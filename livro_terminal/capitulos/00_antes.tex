@@ -1,0 +1,36 @@
+\chapter*{Antes de começar}
+\addcontentsline{toc}{chapter}{Antes de começar}
+\markboth{Antes de começar}{Antes de começar}
+
+Toda pessoa que programa passa a vida dentro de um terminal, e quase ninguém aprendeu a usá-lo: os comandos vêm de respostas
+copiadas da internet, coladas sem entender. Este livreto conserta isso. Ele conta de onde o terminal vem (a história explica
+muitas das suas esquisitices), ensina os comandos que se usam todo dia, e mostra as duas ideias que fazem do terminal uma
+ferramenta poderosa: combinar programas pequenos com \emph{pipes}, e automatizar com \emph{scripts}. É um complemento do livro
+\emph{Computação Científica do Zero} (daqui em diante, o \emph{livro principal}), e usa os mesmos dados de exemplo.
+
+\section*{Como as saídas foram obtidas}
+
+Como no livro principal, \textbf{toda saída mostrada é real}. Cada caixa ``Terminal'' foi gravada por uma ferramenta,
+\code{ferramentas/transcrever.py}, que abre um zsh de verdade num pseudoterminal de 100 colunas, digita os comandos um por um e
+grava o que aparece. O texto do livreto inclui o arquivo gravado diretamente, sem cópia manual. Os comandos rodam numa pasta de
+laboratório (\code{lab/}), criada por \code{ferramentas/montar\_lab.sh}, com arquivos de exemplo sempre iguais.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{A máquina}: um MacBook com processador Apple A18 Pro, macOS 26.6, zsh 5.9. As saídas são as do macOS.
+  \item \textbf{O zsh das transcrições roda sem os arquivos de configuração} (\code{zsh -f}), para que as saídas não dependam da
+        configuração pessoal de ninguém. Por isso o \emph{prompt} aparece como um simples \code{\$}, e o \code{PATH} é curto
+        (capítulo~\capnum{ambiente}).
+  \item \textbf{O Linux não foi executado.} A máquina não tem Linux, nem um contêiner para rodá-lo. Os comandos são quase todos
+        iguais nos dois sistemas; onde não são, o texto diz qual é a diferença, a partir da documentação, e marca o que não pôde
+        ser mostrado. O capítulo~\capnum{mundo} reúne as diferenças.
+  \item As datas e horas que aparecem são as do dia em que o livreto foi escrito (25 de dezembro de 2026), e o sistema está em
+        português, o que muda algumas saídas (o \code{awk} imprime \code{53,51}, com vírgula, por exemplo; o
+        capítulo~\capnum{pipes} explica).
+\end{itemize}
+
+\section*{As convenções}
+
+\textbf{Comandos e saídas} aparecem em caixas escuras, com \code{\$} antes de cada comando (não digite o \code{\$}: ele é o
+\emph{prompt}, o sinal de que o shell está esperando). \textbf{Scripts} e trechos para ler, sem execução, aparecem em caixas
+claras. As caixas ``Por quê?'', ``Atenção'' e ``Nota'', as comparações errado $\times$ certo e os quadros de siglas são os do
+livro principal.

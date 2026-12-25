@@ -1,0 +1,191 @@
+\chapter{Redirecionamento, pipes e as ferramentas de texto}
+\label{cap:pipes}
+
+Este é o capítulo que explica por que o terminal resiste há cinquenta anos. Cada programa faz uma coisa pequena; o shell deixa
+ligar a saída de um à entrada do outro; e com meia dúzia de ferramentas de texto se responde, numa linha, perguntas que
+pediriam um programa inteiro. Os exemplos usam o \code{heart.csv}, e os números batem com os que o livro principal calculou com
+Polars e com código próprio.
+
+%=====================================================================
+\section{As três vias de todo programa}
+%=====================================================================
+
+Todo programa começa com três canais abertos, numerados:
+
+\begin{center}
+\small
+\begin{tabular}{c l l}
+\toprule
+\textbf{Número} & \textbf{Nome} & \textbf{Para quê} \\
+\midrule
+0 & entrada padrão (\code{stdin}) & de onde o programa lê (por padrão, o teclado) \\
+1 & saída padrão (\code{stdout}) & onde escreve os resultados (por padrão, a tela) \\
+2 & saída de erros (\code{stderr}) & onde escreve as mensagens de erro (também a tela) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Separar resultados de erros parece detalhe, mas é o que permite guardar os resultados num arquivo e ainda ver os erros na tela.
+O shell decide para onde cada canal vai, antes de o programa começar:
+
+\transcricao{blocos/c05_redir.txt}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{>} manda a saída para um arquivo, \textbf{apagando o que havia}; \code{>>} acrescenta no fim.
+  \item No primeiro \code{ls poema.txt nao\_existe > lista.txt}, o nome do arquivo que existe foi para \code{lista.txt}, mas o
+        erro continuou na tela: \code{>} só redireciona o canal 1.
+  \item \code{2>} redireciona o canal 2. \code{2>\&1} manda o 2 para onde o 1 estiver indo: os dois juntos no arquivo. (Repare
+        que a mensagem de erro saiu \emph{antes} do nome do arquivo em \code{tudo.txt}, ao contrário da ordem dos argumentos: o
+        \code{ls} confere e reclama dos arquivos que não existem antes de listar os que existem.)
+  \item \code{/dev/null} é um arquivo especial que descarta tudo o que recebe: \code{2> /dev/null} silencia os erros. O código
+        de saída (1) continua lá.
+  \item \code{<} faz o programa ler de um arquivo, em vez do teclado. \code{wc -l < poema.txt} imprime só o número, sem o nome
+        do arquivo: o \code{wc} recebeu o conteúdo, não o nome.
+\end{itemize}
+
+\begin{atencao}[\code{>} apaga antes de o comando rodar]
+\code{sort dados.txt > dados.txt} \textbf{destrói} o arquivo: o shell abre \code{dados.txt} para escrita (zerando-o) antes de o
+\code{sort} começar a ler, e o \code{sort} lê um arquivo vazio. Escreva num arquivo novo e depois renomeie; ou use
+\code{sort -o dados.txt dados.txt}, que o \code{sort} trata com cuidado. No zsh, \code{setopt noclobber} faz o \code{>} recusar
+sobrescrever um arquivo que existe.
+\end{atencao}
+
+%=====================================================================
+\section{Pipes}
+%=====================================================================
+
+O \code{|} (\emph{pipe}, ``cano'') liga a saída padrão de um programa à entrada padrão do seguinte. Os dois rodam ao mesmo
+tempo: o segundo processa o que o primeiro produz, à medida que produz, sem arquivo intermediário. Com as ferramentas de texto,
+cada \emph{pipe} é um passo de uma análise:
+
+\transcricao{blocos/c05_pipes.txt}
+
+Lendo cada linha:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{As colunas}: \code{head -1} pega o cabeçalho, \code{tr ',' '\textbackslash n'} troca cada vírgula por uma quebra
+        de linha, \code{cat -n} numera. Agora se sabe que \code{Sex} é a coluna 2, \code{Cholesterol} a 5, \code{HeartDisease} a
+        12.
+  \item \textbf{Quantos de cada sexo}: \code{cut -d, -f2} extrai a coluna 2 (\code{-d,}: o separador é a vírgula); \code{sort}
+        ordena; \code{uniq -c} conta as linhas iguais \emph{consecutivas} (por isso o \code{sort} antes). 725 homens, 193
+        mulheres, e o cabeçalho \code{Sex} contado uma vez.
+  \item \textbf{Doentes e saudáveis}: o mesmo na coluna 12, com \code{tail -n +2} (a partir da linha 2) para pular o
+        cabeçalho. 508 com doença e 410 sem, os números do capítulo~\caprust{dados-io} do livro principal.
+  \item \textbf{Colesterol zero}: \code{grep -c '\^{}0\$'} conta as linhas que são exatamente \code{0}: os 172 pacientes do mesmo
+        capítulo.
+  \item \textbf{Os zeros por classe}: com \code{awk} (seção seguinte): 152 dos 172 zeros estão entre os doentes, a descoberta
+        do capítulo~\caprust{estatistica} do livro principal, numa linha.
+  \item \textbf{A idade média}: 53,51, igual à do resumo estatístico daquele capítulo. A vírgula decimal é do \code{awk}, que
+        segue o idioma do sistema (português); com \code{LC\_ALL=C awk \ldots}, sairia \code{53.51}.
+  \item \textbf{Ordenar por uma coluna}: \code{sort -t, -k1,1n} usa a vírgula como separador (\code{-t,}) e ordena pela coluna
+        1 (\code{-k1,1}) como número (\code{n}). O cabeçalho foi para o topo porque ``Age'' não é número.
+  \item \textbf{As três maiores frequências cardíacas}: coluna 8, numérica e decrescente (\code{nr}); 202 batimentos, num
+        homem de 29 anos.
+  \item \textbf{O tipo de dor mais comum}: \code{uniq -c | sort -rn} é a receita da contagem por frequência. 496 pacientes
+        ``assintomáticos'' (\code{ASY}).
+\end{enumerate}
+
+\begin{porque}[Por que isso funciona tão bem]
+Cada ferramenta lê linhas de texto e escreve linhas de texto. Nenhuma sabe o que é um CSV, um paciente ou uma doença, e por isso
+servem para qualquer dado em linhas: \emph{logs}, listas de arquivos, saídas de outros programas. É a ``interface universal'' de
+McIlroy (capítulo~\capnum{historia}). O limite também é esse: o \code{cut -d,} quebraria num CSV com vírgulas dentro de aspas
+(\code{"Silva, Maria"}). Para dados de verdade, um leitor de CSV (como o do capítulo~\caprust{dados-io}); para explorar e
+conferir, o \emph{pipe}.
+\end{porque}
+
+%=====================================================================
+\section{\code{awk}: uma linguagem para colunas}
+%=====================================================================
+
+\code{awk} (das iniciais dos autores, Aho, Weinberger e Kernighan, 1977) lê cada linha, a quebra em campos (\code{\$1},
+\code{\$2}\ldots; \code{\$0} é a linha inteira), e executa um programa: pares de \emph{condição} \code{\{ ação \}}.
+
+\begin{codigo}
+awk -F, 'NR > 1 && $5 == 0 { n[$12]++ } END { for (k in n) print k, n[k] }' heart.csv
+\end{codigo}
+
+\code{-F,}: o separador é a vírgula. \code{NR} é o número da linha (\emph{number of records}): \code{NR > 1} pula o cabeçalho.
+Para cada linha com colesterol (\code{\$5}) igual a zero, soma 1 em \code{n[\$12]}, um dicionário indexado pela classe. No fim
+(\code{END}), imprime cada classe e a contagem. É um programa completo, de uma linha, e as variáveis não precisam ser declaradas:
+começam vazias (zero, numa conta).
+
+%=====================================================================
+\section{\code{sed}: editar em fluxo}
+%=====================================================================
+
+\code{sed} (\emph{stream editor}) aplica comandos de edição a cada linha que passa:
+
+\transcricao{blocos/c05_sed.txt}
+
+\code{s/velho/novo/} troca a primeira ocorrência de cada linha; com \code{g} no fim, todas. \code{-n '2,3p'} imprime só as
+linhas 2 e 3. \code{/\^{}tinha/d} apaga as linhas que começam com ``tinha''. E \code{-i} edita o arquivo no lugar, em vez de
+escrever na tela, e aqui está \textbf{a diferença mais famosa entre macOS e Linux}:
+
+\begin{ladoalado}
+\begin{errado}{No macOS, falha}
+sed -i 's/trilho/estrada/g' copia.txt
+# sed: 1: "copia.txt": command c
+# expects \ followed by text
+\end{errado}
+\begin{certo}{No macOS: -i com um argumento}
+sed -i '' 's/caminho/trilho/g' copia.txt
+# '' = sem arquivo de cópia
+\end{certo}
+\end{ladoalado}
+
+No \code{sed} BSD (macOS), \code{-i} exige um argumento: a extensão da cópia de segurança (\code{-i .bak} guarda o original em
+\code{copia.txt.bak}; \code{-i ''}, nenhuma cópia). Sem ele, o \code{sed} toma o \emph{script} \code{'s/trilho/...'} como a
+extensão e o nome do arquivo como o \emph{script}, e reclama de um comando \code{c} (a primeira letra de \code{copia.txt}). No
+\code{sed} GNU (Linux), o argumento é opcional e precisa vir colado (\code{-i.bak}), então \code{sed -i 's/.../'} funciona e
+\code{sed -i '' 's/.../'} falha (o Linux não foi executado aqui; isso é da documentação do GNU \code{sed}). A forma que funciona
+nos dois é \code{sed -i.bak 's/.../.../' arquivo}, apagando o \code{.bak} depois.
+
+%=====================================================================
+\section{\code{xargs} e \code{tee}}
+%=====================================================================
+
+\transcricao{blocos/c05_xargs.txt}
+
+Alguns programas não leem da entrada padrão, e sim dos argumentos: o \code{wc} quer \emph{nomes} de arquivos. \code{xargs}
+transforma linhas da entrada em argumentos: \code{find \ldots{} | xargs wc -l} vira \code{wc -l projeto/src/lib.rs
+projeto/src/main.rs}. Como nomes podem ter espaços (capítulo~\capnum{arquivos}), a forma segura é \code{find -print0} com
+\code{xargs -0}: os nomes são separados pelo byte zero, que não pode aparecer num nome. \code{-I\{\}} põe cada linha onde estiver
+\code{\{\}}, uma chamada por linha.
+
+\code{tee} é a bifurcação do encanamento: copia a entrada para um arquivo \emph{e} para a saída, e o \emph{pipe} continua. Útil
+para guardar um passo intermediário, ou para ver e salvar ao mesmo tempo a saída de um programa demorado.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Canais 0 (\code{stdin}), 1 (\code{stdout}), 2 (\code{stderr}). \code{>}, \code{>>}, \code{2>}, \code{2>\&1},
+        \code{<}, \code{/dev/null}. \code{>} zera o arquivo antes de o comando rodar.
+  \item \code{|} liga programas que rodam juntos. \code{cut}, \code{sort}, \code{uniq -c}, \code{tr}, \code{head},
+        \code{tail -n +2}: no \code{heart.csv}, 508 doentes, 172 colesteróis zero, 152 deles entre os doentes.
+  \item \code{awk}: campos e condições; \code{sed}: \code{s///g}, \code{p}, \code{d}; \code{sed -i} difere entre BSD e GNU.
+  \item \code{xargs} transforma linhas em argumentos (\code{-print0}/\code{-0} para nomes com espaço); \code{tee} bifurca.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{stdin}, \code{stdout}, \code{stderr} & \emph{standard input, output, error}: os canais 0, 1 e 2 \\
+\emph{pipe} & ligação da saída de um programa à entrada de outro \\
+\code{awk} & Aho, Weinberger, Kernighan: linguagem de processamento de colunas \\
+\code{sed} & \emph{stream editor}: editor de fluxo \\
+\code{tr} & \emph{translate}: troca caracteres \\
+\code{NR} & \emph{number of records}: o número da linha no \code{awk} \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Conte os pacientes por tipo de ECG em repouso (\code{RestingECG}, coluna 7), do mais comum ao menos comum.
+  \item Com \code{awk}, calcule a média do colesterol \emph{sem} os zeros. Compare com a média com os zeros.
+  \item Escreva um \emph{pipe} que mostre as 5 palavras mais frequentes de um texto: \code{tr} para trocar espaços por quebras de
+        linha, \code{tr 'A-Z' 'a-z'}, \code{sort}, \code{uniq -c}, \code{sort -rn}, \code{head -5}.
+  \item Rode \code{sort -n} e \code{sort} (sem \code{-n}) na lista \code{2 10 1}. Por que os resultados diferem?
+\end{exercicios}

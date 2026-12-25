@@ -1,0 +1,230 @@
+\chapter{DataFrames com Polars}
+\label{cap:polars}
+
+Os dois capítulos anteriores trabalharam com \emph{structs} e vetores, o que é ótimo quando o formato dos dados é fixo e conhecido.
+A análise exploratória pede outra coisa: uma \termo{tabela} em que se filtram linhas, se criam colunas, se agrupa e se resume com
+poucas palavras, sem declarar um tipo para cada pergunta nova. É o que o pandas faz em Python. Em Rust, a ferramenta é o
+\termo{Polars}, uma biblioteca de \emph{DataFrames} escrita em Rust (e usada, também, a partir do Python, onde muita gente a usa
+no lugar do pandas). Este capítulo refaz no Polars a análise do coração, mostra o que o otimizador de consultas dele faz, e mede
+um agrupamento em 10 milhões de linhas contra o pandas e contra Rust escrito à mão.
+
+%=====================================================================
+\section{Ler e olhar}
+%=====================================================================
+
+\begin{codigotoml}
+[dependencies]
+polars = { version = "0.55.2", features = ["lazy", "csv", "parquet", "dtype-categorical"] }
+\end{codigotoml}
+
+O Polars é dividido em \emph{features}: só se compila o que se pede (e mesmo assim é uma das dependências mais pesadas do livro).
+A API muda bastante entre versões; o código deste capítulo é o da 0.55, e foi conferido na documentação e no código-fonte dela.
+
+\begin{codigo}
+use polars::prelude::*;
+
+let lf = LazyCsvReader::new(PlRefPath::new(HEART)).with_has_header(true).finish()?;
+let df = lf.clone().collect()?;
+println!("{:?}", df.shape());
+println!("{}", df.head(Some(3)));
+\end{codigo}
+
+\begin{terminal}
+(918, 12)
+shape: (3, 12)
+┌─────┬─────┬───────────────┬───────────┬───┬────────────────┬─────────┬──────────┬──────────────┐
+│ Age ┆ Sex ┆ ChestPainType ┆ RestingBP ┆ … ┆ ExerciseAngina ┆ Oldpeak ┆ ST_Slope ┆ HeartDisease │
+│ --- ┆ --- ┆ ---           ┆ ---       ┆   ┆ ---            ┆ ---     ┆ ---      ┆ ---          │
+│ i64 ┆ str ┆ str           ┆ i64       ┆   ┆ str            ┆ f64     ┆ str      ┆ i64          │
+╞═════╪═════╪═══════════════╪═══════════╪═══╪════════════════╪═════════╪══════════╪══════════════╡
+│ 40  ┆ M   ┆ ATA           ┆ 140       ┆ … ┆ N              ┆ 0.0     ┆ Up       ┆ 0            │
+│ 49  ┆ F   ┆ NAP           ┆ 160       ┆ … ┆ N              ┆ 1.0     ┆ Flat     ┆ 1            │
+│ 37  ┆ M   ┆ ATA           ┆ 130       ┆ … ┆ N              ┆ 0.0     ┆ Up       ┆ 0            │
+└─────┴─────┴───────────────┴───────────┴───┴────────────────┴─────────┴──────────┴──────────────┘
+\end{terminal}
+
+O Polars inferiu os tipos sozinho (\code{i64}, \code{str}, \code{f64}), lendo as primeiras linhas. Diferente do
+capítulo~\capnum{dados-io}, não há \emph{struct}: o esquema é descoberto, e cada coluna é um vetor contíguo de um tipo (o formato
+Arrow, capítulo~\capnum{dados-io}).
+
+%=====================================================================
+\section{Expressões: a linguagem do Polars}
+%=====================================================================
+
+Tudo no Polars se escreve com \termo{expressões}: \code{col("Age")}, \code{lit(60)}, \code{col("Age").gt(lit(60))},
+\code{col("Cholesterol").mean()}. Uma expressão descreve uma conta sobre colunas, sem fazê-la; quem a executa é o contexto
+(\code{select}, \code{with\_columns}, \code{filter}, \code{agg}). A primeira tarefa é a que o capítulo~\capnum{estatistica} mostrou
+ser indispensável: transformar os zeros impossíveis em valores faltando (\code{null}).
+
+\begin{codigo}
+let limpo = lf
+    .clone()
+    .with_columns([
+        when(col("Cholesterol").eq(lit(0))).then(lit(NULL)).otherwise(col("Cholesterol")).alias("Cholesterol"),
+        when(col("RestingBP").eq(lit(0))).then(lit(NULL)).otherwise(col("RestingBP")).alias("RestingBP"),
+    ]);
+let nulos = limpo.clone().select([col("Cholesterol").null_count(), col("RestingBP").null_count()]).collect()?;
+\end{codigo}
+
+\begin{terminal}
+┌─────────────┬───────────┐
+│ Cholesterol ┆ RestingBP │
+│ ---         ┆ ---       │
+│ u32         ┆ u32       │
+╞═════════════╪═══════════╡
+│ 172         ┆ 1         │
+└─────────────┴───────────┘
+\end{terminal}
+
+\code{when(\ldots).then(\ldots).otherwise(\ldots)} é o \code{if} das expressões, aplicado a cada linha (e vetorizado por dentro).
+O \code{null} do Polars é diferente de \code{NaN}: significa ``sem valor'', e as agregações o ignoram, como se verá.
+
+\subsection{Agrupar e resumir}
+
+\begin{codigo}
+let grupos = limpo
+    .clone()
+    .group_by([col("Sex"), col("HeartDisease")])
+    .agg([
+        len().alias("n"),
+        col("Age").mean().alias("idade_media"),
+        col("Cholesterol").mean().alias("colesterol_medio"),
+        col("Cholesterol").null_count().alias("sem_colesterol"),
+    ])
+    .sort(["Sex", "HeartDisease"], Default::default())
+    .collect()?;
+\end{codigo}
+
+\begin{terminal}
+┌─────┬──────────────┬─────┬─────────────┬──────────────────┬────────────────┐
+│ Sex ┆ HeartDisease ┆ n   ┆ idade_media ┆ colesterol_medio ┆ sem_colesterol │
+│ --- ┆ ---          ┆ --- ┆ ---         ┆ ---              ┆ ---            │
+│ str ┆ i64          ┆ u32 ┆ f64         ┆ f64              ┆ u32            │
+╞═════╪══════════════╪═════╪═════════════╪══════════════════╪════════════════╡
+│ F   ┆ 0            ┆ 143 ┆ 51.202797   ┆ 249.183099       ┆ 1              │
+│ F   ┆ 1            ┆ 50  ┆ 56.18       ┆ 279.175          ┆ 10             │
+│ M   ┆ 0            ┆ 267 ┆ 50.202247   ┆ 232.806452       ┆ 19             │
+│ M   ┆ 1            ┆ 458 ┆ 55.868996   ┆ 247.503165       ┆ 142            │
+└─────┴──────────────┴─────┴─────────────┴──────────────────┴────────────────┘
+\end{terminal}
+
+Com os zeros como \code{null}, a média do colesterol ignora quem não foi medido, e o resultado faz sentido: em cada sexo, quem tem a
+doença tem colesterol médio \emph{maior} (279 contra 249 nas mulheres, 248 contra 233 nos homens), a direção que a medicina
+espera, ao contrário da correlação negativa que os zeros produziam. E a última coluna mostra onde estão os zeros: 142 dos 172
+são homens com a doença. Uma tabela de quatro linhas contou a história inteira do capítulo~\capnum{estatistica}.
+
+%=====================================================================
+\section{O modo preguiçoso e o otimizador}
+%=====================================================================
+
+\code{LazyCsvReader} não leu o arquivo: devolveu um \code{LazyFrame}, um \emph{plano} de consulta. Cada operação acrescenta um
+passo ao plano, e só \code{collect()} executa. Antes de executar, o Polars \emph{otimiza} o plano, como um banco de dados. Uma
+consulta escrita sem cuidado (limpar as colunas, filtrar, escolher colunas, filtrar de novo):
+
+\begin{codigo}
+let consulta = limpo
+    .filter(col("Age").gt(lit(60)))
+    .select([col("Age"), col("MaxHR"), col("HeartDisease")])
+    .filter(col("HeartDisease").eq(lit(1)));
+println!("plano otimizado:\n{}", consulta.describe_optimized_plan()?);
+\end{codigo}
+
+\begin{terminal}
+plano otimizado:
+Csv SCAN [/Users/almassy/modelagens/algoritmogenetico/examples/heart_disease_classification/heart.csv]
+PROJECT 3/12 COLUMNS
+SELECTION: (col("Age") > 60) & (col("HeartDisease") == 1)
+ESTIMATED ROWS: 921
+pacientes acima de 60 anos com doença: 161
+\end{terminal}
+
+O plano que ele vai executar é bem diferente do escrito:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{a limpeza do colesterol e da pressão sumiu}: nenhuma das duas colunas é usada no resultado, então calcular os
+        \code{when/then} seria trabalho jogado fora (eliminação de código morto, como no compilador, capítulo~\capnum{medir});
+  \item \textbf{só 3 das 12 colunas são lidas} (\termo{projection pushdown}): as outras nem são convertidas de texto;
+  \item \textbf{os dois filtros viraram um só, aplicado durante a leitura} (\termo{predicate pushdown}): as linhas descartadas nunca
+        chegam a ocupar memória.
+\end{itemize}
+
+É a fusão de operações do capítulo~\capnum{hpc-memoria}, feita automaticamente. Num arquivo Parquet de gigabytes, ler 3 de 12
+colunas é ler um quarto do arquivo. Por isso a recomendação é sempre usar o modo preguiçoso e chamar \code{collect} uma vez, no fim.
+
+%=====================================================================
+\section{Desempenho: 10 milhões de linhas}
+%=====================================================================
+
+Um agrupamento simples (média de \code{valor} em 1000 grupos), em 10 milhões de linhas, de três formas, mais o pandas:
+
+\begin{codigo}
+let r = grande.clone().lazy().group_by([col("grupo")]).agg([col("valor").mean().alias("media"), len().alias("n")]).collect()?;
+\end{codigo}
+
+\begin{terminal}
+group_by de 10 M linhas em 1000 grupos (1000 grupos no resultado):
+  Polars (todos os núcleos):           45.6 ms
+  Rust à mão, HashMap:                 61.8 ms
+  Rust à mão, vetor indexado:           5.3 ms
+  média do grupo 0: Polars 4.966365, à mão 4.966365
+pandas groupby: 50.9 ms; média do grupo 0: 4.966365
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Polars e pandas empataram} (46 e 51~ms) neste caso simples. O pandas, por baixo, também é código compilado (C e
+        Cython); a fama de lentidão do pandas vem de operações que caem em Python linha a linha, de cópias desnecessárias e da
+        falta de um otimizador, não dos agrupamentos básicos. Onde o Polars se distancia é nas consultas maiores, em que o plano
+        otimizado evita ler e calcular o que não precisa.
+  \item \textbf{Um \code{HashMap} escrito à mão foi mais lento} que o Polars, que usa uma tabela de \emph{hash} especializada e
+        várias \emph{threads}.
+  \item \textbf{O vetor indexado foi 9 vezes mais rápido que todos.} Ele usa uma informação que nenhuma biblioteca genérica pode
+        supor: os grupos são os inteiros de 0 a 999, então a ``tabela de \emph{hash}'' pode ser um vetor de 1000 posições, sem
+        \emph{hash} nenhum. É o princípio do capítulo~\capnum{desempenho} de novo: conhecer o problema vence a ferramenta genérica.
+\end{itemize}
+
+\begin{porque}[Quando usar Polars, e quando escrever o laço]
+Polars para explorar, limpar, juntar e resumir tabelas: o código é curto, o otimizador cuida do desempenho, e a mesma consulta
+funciona com mil ou com cem milhões de linhas (com \code{LazyFrame} sobre Parquet, ele processa por partes, sem carregar tudo).
+Laço escrito à mão, com \emph{structs} e vetores, para o \emph{kernel} do modelo, que roda milhões de vezes e tem estrutura
+conhecida. Na prática, os dois convivem: o Polars prepara os dados, e uma função \code{fn(\&[f64]) -> f64} recebe as colunas
+(\code{df.column("x")?.f64()?.cont\_slice()?} dá a fatia contígua, sem copiar).
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Polars: \emph{DataFrames} em Rust, colunas no formato Arrow, tipos inferidos. API por \emph{features}, que muda entre
+        versões.
+  \item Expressões (\code{col}, \code{lit}, \code{when/then/otherwise}, \code{mean}, \code{null\_count}) em contextos (\code{select},
+        \code{with\_columns}, \code{filter}, \code{group\_by().agg()}). \code{null} é ``sem valor'', ignorado nas agregações.
+  \item Com os zeros como \code{null}, o colesterol médio dos doentes ficou maior em cada sexo; 142 dos 172 zeros eram homens doentes.
+  \item Modo preguiçoso: o otimizador eliminou a limpeza não usada, leu 3 de 12 colunas e fundiu os filtros na leitura.
+  \item 10 milhões de linhas: Polars 46~ms, pandas 51, \code{HashMap} à mão 62, vetor indexado 5.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{DataFrame} & tabela com colunas nomeadas e tipadas \\
+\code{LazyFrame} & plano de consulta ainda não executado \\
+\emph{projection pushdown} & ler só as colunas que o resultado usa \\
+\emph{predicate pushdown} & aplicar os filtros o mais cedo possível, de preferência na leitura \\
+\code{null} & valor ausente (diferente de \code{NaN}, que é um número inválido) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Calcule, com Polars, a fração de doentes por tipo de dor no peito (\code{ChestPainType}) e ordene. Que tipo de dor é o mais
+        associado à doença?
+  \item Crie a coluna ``colesterol foi medido'' (\code{col("Cholesterol").is\_not\_null()}) e calcule a fração de doentes em cada
+        valor dela.
+  \item Rode a mesma consulta do plano otimizado sobre o \code{/tmp/grande.parquet} e veja o plano: a projeção chega ao Parquet?
+  \item Meça o \emph{group\_by} com 10, 1000 e um milhão de grupos. Onde o vetor indexado deixa de ser possível, e o
+        \code{HashMap} à mão passa a perder feio?
+  \item \emph{(Para pensar.)} O otimizador removeu a limpeza do colesterol porque o resultado não a usava. Que tipo de \emph{bug}
+        isso poderia esconder numa análise em que a limpeza tivesse efeitos que você esperava ver (por exemplo, um erro na conversão)?
+\end{exercicios}

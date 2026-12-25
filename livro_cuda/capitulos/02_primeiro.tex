@@ -1,0 +1,292 @@
+\chapter{Instalação e o primeiro programa}
+\label{cap:primeiro}
+
+Este capítulo explica o que instalar, escreve o primeiro programa completo (somar dois vetores), mostra como compilá-lo e o
+que o compilador gerou, e termina com a regra que mais economiza tempo em CUDA: conferir o resultado de toda chamada.
+
+%=====================================================================
+\section{O que instalar}
+%=====================================================================
+
+São duas peças, e a confusão entre elas é a fonte mais comum de problemas de instalação:
+
+\begin{description}[leftmargin=1.5em]
+  \item[O \emph{driver} da NVIDIA.] Vem com a placa (ou com o sistema, no Linux, pelo gerenciador de pacotes). Ele faz o sistema
+        operacional conversar com a GPU, e inclui a biblioteca \code{libcuda}. Sem ele, nada roda.
+  \item[O CUDA Toolkit.] O kit de desenvolvimento: o compilador \code{nvcc}, o \emph{runtime}, as bibliotecas (cuBLAS, cuFFT\ldots),
+        os cabeçalhos e as ferramentas. Baixa-se do site da NVIDIA (\code{developer.nvidia.com/cuda-downloads}) ou, no Linux, por
+        pacotes; também existe empacotado pelo \code{conda}.
+\end{description}
+
+Cada versão do Toolkit exige um \emph{driver} mínimo. O comando \code{nvidia-smi}, que vem com o \emph{driver}, mostra as placas,
+a memória em uso e, no cabeçalho, a versão do \emph{driver} e a ``CUDA Version'': a \emph{maior} versão do Toolkit que esse
+\emph{driver} aceita (não a instalada). O \code{nvcc --version} mostra a do Toolkit.
+
+\begin{terminal}
+$ nvidia-smi           # driver, placas, memória, processos usando a GPU
+$ nvcc --version       # versão do CUDA Toolkit
+\end{terminal}
+
+(Estes e os próximos comandos são o que você digita; as saídas dependem da sua máquina, e não estão aqui porque o livreto não
+foi escrito numa máquina com GPU NVIDIA.)
+
+\begin{nota}[No macOS e no Windows]
+O CUDA não existe para o macOS desde 2019 (as últimas versões com suporte foram as da série 10). No Windows, funciona
+nativamente, com o Visual Studio como compilador da parte da CPU, ou pelo WSL2 (\emph{Windows Subsystem for Linux}), que dá
+acesso à GPU de dentro de um Linux. Sem uma placa NVIDIA, o caminho é alugar uma na nuvem, por hora.
+\end{nota}
+
+%=====================================================================
+\section{O primeiro programa: somar dois vetores}
+%=====================================================================
+
+Todo programa CUDA tem o mesmo roteiro, em cinco passos: preparar os dados na CPU, reservar memória na GPU, copiar os dados para
+lá, lançar o \emph{kernel}, e copiar o resultado de volta.
+
+\begin{codigo}
+// Cada thread soma um elemento.
+__global__ void soma(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) c[i] = a[i] + b[i];
+}
+\end{codigo}
+
+Isso é um \termo{kernel}: uma função que a CPU manda a GPU executar, \emph{uma vez por thread}. Três novidades:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\_\_global\_\_} marca a função como \emph{kernel}: roda na GPU, é chamada pela CPU, e devolve \code{void} (o
+        resultado volta pela memória, escrito em \code{c}).
+  \item \code{threadIdx.x}, \code{blockIdx.x} e \code{blockDim.x} são variáveis embutidas: o número desta thread dentro do seu
+        bloco, o número do bloco, e o tamanho de cada bloco. As threads são lançadas em \termo{blocos} (capítulo~\capnum{threads}), e
+        \code{blockIdx.x * blockDim.x + threadIdx.x} é a posição global da thread: com blocos de 256, a thread 5 do bloco 2 é a
+        número $2 \times 256 + 5 = 517$.
+  \item \code{if (i < n)}: o número de threads lançadas é um múltiplo do tamanho do bloco, e quase nunca é exatamente \code{n}.
+        As threads que sobram não podem escrever fora do vetor.
+\end{itemize}
+
+Repare no que \emph{não} está ali: nenhum laço. O laço \code{for (int i = 0; i < n; i++)} da CPU virou um milhão de threads, cada
+uma com o seu \code{i}. Escrever CUDA é, em grande parte, transformar ``o corpo de um laço'' em ``o que uma thread faz''.
+
+O lado da CPU:
+
+\begin{codigo}
+int main() {
+    const int n = 1 << 20;
+    const size_t bytes = n * sizeof(float);
+
+    // 1. memória na CPU
+    float* a = (float*)malloc(bytes);
+    float* b = (float*)malloc(bytes);
+    float* c = (float*)malloc(bytes);
+    for (int i = 0; i < n; i++) { a[i] = i; b[i] = 2.0f * i; }
+
+    // 2. memória na GPU
+    float *da, *db, *dc;
+    CONFERE(cudaMalloc((void**)&da, bytes));
+    CONFERE(cudaMalloc((void**)&db, bytes));
+    CONFERE(cudaMalloc((void**)&dc, bytes));
+
+    // 3. CPU -> GPU
+    CONFERE(cudaMemcpy(da, a, bytes, cudaMemcpyHostToDevice));
+    CONFERE(cudaMemcpy(db, b, bytes, cudaMemcpyHostToDevice));
+
+    // 4. o lançamento: blocos de 256 threads, blocos suficientes para cobrir n
+    int bloco = 256;
+    int grade = (n + bloco - 1) / bloco;
+    soma<<<grade, bloco>>>(da, db, dc, n);
+    CONFERE(cudaGetLastError());       // erro na configuração do lançamento
+    CONFERE(cudaDeviceSynchronize());  // erro durante a execução do kernel
+
+    // 5. GPU -> CPU, e conferir
+    CONFERE(cudaMemcpy(c, dc, bytes, cudaMemcpyDeviceToHost));
+    for (int i = 0; i < n; i++) {
+        if (c[i] != 3.0f * i) { printf("erro em %d: %f\n", i, c[i]); return 1; }
+    }
+    printf("ok: %d elementos\n", n);
+
+    cudaFree(da); cudaFree(db); cudaFree(dc);
+    free(a); free(b); free(c);
+    return 0;
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Dois mundos de memória.} \code{a} é um ponteiro para a memória da CPU (o \termo{host}, na terminologia do CUDA);
+        \code{da}, para a memória da GPU (o \termo{device}). São espaços diferentes: a CPU não pode ler \code{da[0]}, nem o
+        \emph{kernel} pode ler \code{a[0]}. Os dois são \code{float*}, e o compilador não impede a troca; a convenção de nomes
+        (\code{d} na frente) é o que salva. (O capítulo~\capnum{host} mostra a memória unificada, que acaba com essa separação, com
+        custos.)
+  \item \textbf{\code{cudaMalloc}} recebe o \emph{endereço} do ponteiro (\code{\&da}) porque escreve nele: devolve o código de
+        erro como resultado, e o ponteiro pelo argumento.
+  \item \textbf{\code{cudaMemcpy(destino, origem, bytes, sentido)}}: a ordem é a do \code{memcpy} do C, com o sentido explícito.
+  \item \textbf{A sintaxe \code{<<<grade, bloco>>>}} configura o lançamento: quantos blocos, e quantas threads em cada.
+        \code{(n + bloco - 1) / bloco} é a divisão arredondada para cima: $\lceil 1\,048\,576 / 256 \rceil = 4096$ blocos.
+  \item \textbf{O lançamento é assíncrono.} \code{soma<<<\ldots>>>} volta imediatamente, antes de o \emph{kernel} terminar; a CPU
+        segue em frente enquanto a GPU trabalha. O \code{cudaMemcpy} seguinte espera sozinho (ele só começa depois do que já está
+        na fila), mas o \code{cudaDeviceSynchronize} explícito, aqui, serve para pegar erros do \emph{kernel} no lugar certo.
+\end{itemize}
+
+%=====================================================================
+\section{Conferir todo erro}
+%=====================================================================
+
+Toda função do \emph{runtime} devolve um \code{cudaError\_t}. Se ninguém olha, um erro (memória insuficiente, ponteiro inválido,
+\emph{kernel} que acessou fora do vetor) passa em silêncio, e o programa segue com lixo, ou falha muito depois, numa linha que não
+tem nada a ver.
+
+\begin{errado}{Erros ignorados}
+cudaMalloc((void**)&da, bytes);
+soma<<<grade, bloco>>>(da, db, dc, n);
+cudaMemcpy(c, dc, bytes, cudaMemcpyDeviceToHost);
+// se algo falhou acima, c tem lixo, e nada avisou
+\end{errado}
+
+\begin{certo}{Todo retorno conferido}
+CONFERE(cudaMalloc((void**)&da, bytes));
+soma<<<grade, bloco>>>(da, db, dc, n);
+CONFERE(cudaGetLastError());
+CONFERE(cudaDeviceSynchronize());
+CONFERE(cudaMemcpy(c, dc, bytes, cudaMemcpyDeviceToHost));
+\end{certo}
+
+A macro, que todos os exemplos usam (\code{codigo/confere.h}):
+
+\begin{codigo}
+// Toda chamada ao runtime devolve um cudaError_t; ignorá-lo esconde erros que aparecem muito depois.
+#define CONFERE(chamada)                                                                 \
+    do {                                                                                 \
+        cudaError_t e_ = (chamada);                                                      \
+        if (e_ != cudaSuccess) {                                                         \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, cudaGetErrorString(e_));  \
+            exit(1);                                                                     \
+        }                                                                                \
+    } while (0)
+\end{codigo}
+
+O lançamento de um \emph{kernel} não devolve nada, então tem dois pontos de conferência: \code{cudaGetLastError()} logo depois
+pega erros de \emph{configuração} (blocos grandes demais, memória compartilhada demais); \code{cudaDeviceSynchronize()} espera o
+\emph{kernel} terminar e devolve erros de \emph{execução} (um acesso inválido, por exemplo). Num programa grande, sincronizar
+depois de cada \emph{kernel} custa desempenho; um meio-termo comum é fazer isso só nas compilações de depuração.
+
+É a mesma ideia do \code{Result} do Rust (capítulo~\caprust{erros}), sem a ajuda do compilador: em C++, ignorar o retorno é
+permitido, e por isso a disciplina tem que vir de você.
+
+%=====================================================================
+\section{Compilar e rodar}
+%=====================================================================
+
+\begin{terminal}
+$ nvcc -O3 -arch=sm_80 01_soma.cu -o soma
+$ ./soma
+\end{terminal}
+
+\code{-arch=sm\_80} diz para qual geração gerar o código: a \termo{capacidade de computação} (\emph{compute capability}) da placa,
+sem o ponto. A tabela das principais:
+
+\begin{center}
+\small
+\begin{tabular}{l l l}
+\toprule
+\textbf{Capacidade} & \textbf{Arquitetura} & \textbf{Exemplos} \\
+\midrule
+7.0 & Volta & V100 \\
+7.5 & Turing & GeForce RTX 20xx, T4 \\
+8.0 & Ampere & A100 \\
+8.6 & Ampere & GeForce RTX 30xx, A10 \\
+8.9 & Ada Lovelace & GeForce RTX 40xx, L4, L40 \\
+9.0 & Hopper & H100, H200 \\
+10.0 & Blackwell & B200 \\
+12.0 & Blackwell & GeForce RTX 50xx \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\code{-arch=native} (nas versões recentes do \code{nvcc}) detecta a placa da máquina. Compilado para \code{sm\_80}, o programa
+leva o SASS da A100 e o PTX, e roda também em placas mais novas, com o \emph{driver} compilando o PTX na primeira execução.
+
+\subsection{O que o compilador gerou}
+
+\begin{ptx}
+.visible .entry _Z4somaPKfS0_Pfi(
+    .param .u64 .ptr .align 1 _Z4somaPKfS0_Pfi_param_0,
+    .param .u64 .ptr .align 1 _Z4somaPKfS0_Pfi_param_1,
+    .param .u64 .ptr .align 1 _Z4somaPKfS0_Pfi_param_2,
+    .param .u32 _Z4somaPKfS0_Pfi_param_3
+)
+{
+    ...
+    mov.u32  %r2, %ctaid.x;
+    mov.u32  %r3, %ntid.x;
+    mov.u32  %r4, %tid.x;
+    mad.lo.s32  %r5, %r2, %r3, %r4;
+    setp.ge.s32  %p1, %r5, %r1;
+    @%p1 bra  $L__BB0_2;
+    mul.wide.s32  %rd10, %r5, 4;
+    add.s64  %rd1, %rd5, %rd10;
+    add.s64  %rd2, %rd7, %rd10;
+    add.s64  %rd3, %rd9, %rd10;
+    ld.global.b32  %r6, [%rd1];
+    ld.global.b32  %r7, [%rd2];
+    add.f32  %r8, %r6, %r7;
+    st.global.b32  [%rd3], %r8;
+$L__BB0_2:
+    ret;
+}
+\end{ptx}
+
+Dá para ler linha a linha:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{.entry \_Z4somaPKfS0\_Pfi}: um ponto de entrada (um \emph{kernel}), com o nome ``decorado'' do C++ (\emph{name
+        mangling}): \code{soma}, com parâmetros \code{PKf} (ponteiro para \code{const float}), \code{S0\_} (o mesmo tipo de novo),
+        \code{Pf} e \code{i}.
+  \item \code{\%ctaid.x}, \code{\%ntid.x}, \code{\%tid.x}: os registradores especiais por trás de \code{blockIdx.x},
+        \code{blockDim.x} e \code{threadIdx.x} (CTA, \emph{Cooperative Thread Array}, é o nome do bloco no PTX).
+  \item \code{mad.lo.s32}: \emph{multiply-add}, a conta do índice inteira numa instrução.
+  \item \code{setp.ge.s32} e \code{@\%p1 bra}: compara \code{i >= n} e guarda o resultado num \termo{predicado} (\code{\%p1}); o
+        desvio só acontece nas threads em que o predicado é verdadeiro. É o \code{if (i < n)}.
+  \item \code{mul.wide.s32 \%rd10, \%r5, 4}: o índice vezes 4 bytes, em 64 bits: o endereço de \code{a[i]}.
+  \item \code{ld.global}, \code{add.f32}, \code{st.global}: lê da memória global, soma, escreve. A conta de verdade é uma
+        instrução entre 22 (contando as sete de preparação omitidas acima, que leem os parâmetros e convertem os endereços); o resto é preparação. Esse \emph{kernel} é limitado pela memória, como o primeiro capítulo previu.
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \emph{Driver} (roda) e Toolkit (compila); \code{nvidia-smi} e \code{nvcc --version}.
+  \item Roteiro: dados na CPU, \code{cudaMalloc}, \code{cudaMemcpy} para a GPU, \emph{kernel}\code{<<<grade, bloco>>>}, cópia de
+        volta. \emph{Host} e \emph{device} são memórias separadas.
+  \item \emph{Kernel} (\code{\_\_global\_\_}): o corpo de um laço, executado uma vez por thread; índice global
+        \code{blockIdx.x * blockDim.x + threadIdx.x}, e sempre o teste de limite.
+  \item Confira todo retorno; depois de um lançamento, \code{cudaGetLastError} e (para erros de execução)
+        \code{cudaDeviceSynchronize}.
+  \item \code{nvcc -O3 -arch=sm\_XX}; a capacidade de computação identifica a geração da placa.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{kernel} & função que roda na GPU, uma vez por thread, lançada pela CPU \\
+\emph{host}, \emph{device} & a CPU e a sua memória; a GPU e a sua memória \\
+\code{nvcc} & \emph{NVIDIA CUDA Compiler}: o compilador do CUDA \\
+\code{nvidia-smi} & \emph{NVIDIA System Management Interface}: mostra placas, memória e processos \\
+capacidade de computação & \emph{compute capability}: o número que identifica a geração da GPU (8.0, 9.0\ldots) \\
+CTA & \emph{Cooperative Thread Array}: o nome do bloco no PTX \\
+predicado & registrador de um bit que decide se uma instrução executa em cada thread \\
+WSL & \emph{Windows Subsystem for Linux} \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Troque o tamanho do bloco de 256 para 1024 e para 2048. Com 2048, o que \code{cudaGetLastError} devolve? (Dica: o limite
+        de threads por bloco, capítulo~\capnum{threads}.)
+  \item Tire o \code{if (i < n)} e use \code{n = 1000}. Que threads escrevem fora do vetor? Rode com
+        \code{compute-sanitizer ./soma} (capítulo~\capnum{ecossistema}) e leia a mensagem.
+  \item Escreva \code{codigo/02\_dispositivo.cu} rodando numa GPU de verdade: ele lista o nome, a capacidade de computação, o
+        número de SMs e a memória de cada placa. Os números batem com a ficha técnica?
+  \item Troque \code{float} por \code{double} no \emph{kernel} e gere o PTX (\code{nvcc -ptx}). Que instruções mudam?
+\end{exercicios}

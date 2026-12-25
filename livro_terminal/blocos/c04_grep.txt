@@ -1,0 +1,27 @@
+$ grep pedra poema.txt
+No meio do caminho tinha uma pedra
+tinha uma pedra no meio do caminho
+tinha uma pedra
+no meio do caminho tinha uma pedra.
+$ grep -c pedra poema.txt
+4
+$ grep -n caminho poema.txt
+1:No meio do caminho tinha uma pedra
+2:tinha uma pedra no meio do caminho
+4:no meio do caminho tinha uma pedra.
+$ grep -i terceira projeto/docs/notas.txt
+TERCEIRA linha
+$ grep -v pedra poema.txt
+$ grep -o pedra poema.txt | wc -l
+       4
+$ grep -r "fn " projeto/src
+projeto/src/lib.rs:pub fn soma(a: i32, b: i32) -> i32 {
+projeto/src/main.rs:fn main() {
+$ grep -rl "fn " projeto
+projeto/src/lib.rs
+projeto/src/main.rs
+$ grep -E '^(No|no) meio' poema.txt
+No meio do caminho tinha uma pedra
+no meio do caminho tinha uma pedra.
+$ grep -w Up projeto/dados/heart.csv | wc -l
+     395

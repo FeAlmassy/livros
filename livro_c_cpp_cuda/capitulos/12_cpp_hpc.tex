@@ -1,0 +1,599 @@
+\chapter{HPC em C++23: tirando o máximo da CPU}
+\label{cap:cpp-hpc}
+
+No capítulo anterior você aprendeu a escrever código concorrente correto em C++23: eliminou \emph{data races} com \code{std::mutex} e \code{std::atomic}, derrotou o falso compartilhamento com \code{alignas(64)} e organizou dados em SoA para facilitar a vetorização. Tudo isso é o alicerce. Mas existe uma distância enorme entre um programa paralelo \emph{correto} e um programa que realmente extrai o que o silício da sua CPU consegue entregar.
+
+Neste capítulo entramos no universo da \textbf{computação de alto desempenho} (\sigla{HPC}{High-Performance Computing}) em CPU. Você vai descobrir por que duas implementações matematicamente idênticas da mesma multiplicação de matrizes podem diferir em mais de \textbf{100 vezes} na mesma máquina, como representar tensores multidimensionais com custo zero usando \code{std::mdspan} (C++23), como alinhar seus laços à geometria das \emph{caches} L1/L2, como conversar com o vetorizador SIMD do compilador, como escalar com OpenMP respeitando máquinas \textbf{NUMA} e quando parar de escrever laços à mão para chamar bibliotecas BLAS afinadas em Assembly.
+
+\section{O mapa da computação de alto desempenho na CPU}
+
+Antes de tocar em uma única linha de código, você precisa de um mapa mental para responder a uma pergunta fundamental: \textbf{qual é o gargalo físico do meu algoritmo nesta máquina?} Sem essa resposta, otimizar código vira tentativa e erro no escuro.
+
+Uma CPU moderna tem dois limites físicos independentes:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Teto de computação} ($P_{\text{pico}}$, em GFLOP/s): quantas operações de ponto flutuante por segundo os núcleos conseguem executar quando todas as unidades vetoriais SIMD e instruções \sigla{FMA}{Fused Multiply-Add} estão saturadas. Um núcleo moderno com AVX2 (4 \code{double}s por registrador), 2 unidades FMA (2 operações por instrução: multiplicação + soma) a 3,5~GHz entrega $4 \times 2 \times 2 \times 3{,}5 = 56$~GFLOP/s por núcleo; em 8 núcleos, quase 450~GFLOP/s.
+  \item \textbf{Teto de largura de banda de memória} ($B_{\text{RAM}}$, em GB/s): quantos gigabytes por segundo o controlador de memória consegue mover entre a DRAM e os núcleos. Em um computador pessoal típico, esse número fica entre 40 e 120~GB/s.
+\end{enumerate}
+
+O \textbf{modelo Roofline} conecta esses dois tetos por meio de uma única grandeza do seu algoritmo: a \termo{intensidade aritmética} $I$, definida como a razão entre o trabalho aritmético realizado e o volume de bytes trafegados da memória principal:
+\[
+I = \frac{\text{FLOPs executados}}{\text{bytes transferidos da RAM}} \quad \left[\frac{\text{FLOP}}{\text{byte}}\right].
+\]
+O desempenho máximo atingível $P(I)$ em qualquer máquina é limitado simultaneamente pela largura de banda (inclinada) e pelo teto computacional (plano):
+\[
+P(I) \le \min\bigl(P_{\text{pico}},\; B_{\text{RAM}} \cdot I\bigr).
+\]
+
+O ponto onde a rampa encontra o teto plano é o \termo{ponto de joelho} (\emph{ridge point}), $I^* = P_{\text{pico}} / B_{\text{RAM}}$. Ele divide o universo dos algoritmos em dois regimes distintos:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Limitado por memória (\emph{memory-bound}, $I < I^*$):} os núcleos passam a maior parte do tempo esperando dados chegarem da RAM. Exemplo clássico: a operação \textbf{AXPY} ($y_i \leftarrow a \cdot x_i + y_i$ em \code{double}), que faz 2 FLOPs para ler $x_i$ (8~B), ler $y_i$ (8~B) e escrever $y_i$ (8~B): $I = 2 / 24 \approx 0{,}083$~FLOP/byte. Nenhuma instrução SIMD mais rápida acelera um código já saturado na RAM --- o único caminho é \textbf{reduzir tráfego de memória} (fusão de laços, tipos menores como \code{float}, melhor reuso em \emph{cache}).
+  \item \textbf{Limitado por computação (\emph{compute-bound}, $I \ge I^*$):} os dados são reutilizados tantas vezes dentro das \emph{caches} e registradores que a CPU consegue alimentar todas as unidades FMA. Exemplo clássico: a multiplicação de matrizes $N \times N$ (\textbf{GEMM}), que executa $2N^3$ FLOPs sobre $3N^2$ elementos ($24N^2$ bytes em \code{double}), alcançando intensidade $I = N/12$. Para $N = 1024$, $I \approx 85$~FLOP/byte --- desde que você reutilize os blocos na \emph{cache}!
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[font=\footnotesize, >=Stealth]
+  % Eixos (escala log-log esquematica)
+  \draw[->, thick, color=corpotexto] (0,0) -- (10.2,0) node[right] {Intensidade aritmética $I$ (FLOP/byte)};
+  \draw[->, thick, color=corpotexto] (0,0) -- (0,4.5) node[above] {Desempenho (GFLOP/s)};
+
+  % Regioes sombreadas
+  \fill[vermelho!8!fundopagina] (0.05,0.05) rectangle (4.6,4.2);
+  \fill[verde!8!fundopagina]    (4.6,0.05)  rectangle (9.8,4.2);
+
+  % Linha divisoria do joelho
+  \draw[dashed, color=amarelo!85!corpotexto, thick] (4.6,0) -- (4.6,3.5);
+  \node[below, color=amarelo!85!corpotexto] at (4.6,-0.05) {$I^* = P_{\text{pico}}/B_{\text{RAM}}$};
+
+  % Teto Roofline
+  \draw[very thick, color=acento] (0.4,0.35) -- (4.6,3.5) -- (9.6,3.5);
+
+  % Rotulos das rampas
+  \node[rotate=36, color=acento, font=\footnotesize\bfseries] at (2.2,2.05) {Banda da RAM ($B_{\text{RAM}} \cdot I$)};
+  \node[above, color=acento, font=\footnotesize\bfseries] at (7.3,3.55) {Teto de computação ($P_{\text{pico}}$: SIMD + FMA + núcleos)};
+
+  % Rotulos das regioes
+  \node[color=vermelho!80!corpotexto, font=\scriptsize\bfseries] at (2.3,3.9) {Memory-bound (gargalo na RAM)};
+  \node[color=verde!80!corpotexto, font=\scriptsize\bfseries]    at (7.3,3.9) {Compute-bound (gargalo na ULA/FMA)};
+
+  % Pontos de algoritmos
+  \fill[vermelho!85!corpotexto] (1.3,1.02) circle (2.5pt) node[right=4pt, color=corpotexto] {AXPY ($I \approx 0{,}08$)};
+  \fill[amarelo!85!corpotexto]  (6.2,1.15) circle (2.5pt) node[right=4pt, color=corpotexto] {GEMM \code{ijk} (perde na cache)};
+  \fill[verde!85!corpotexto]    (7.6,3.25) circle (2.5pt) node[below=4pt, color=corpotexto] {GEMM \emph{tiled} / BLAS};
+
+  % Seta de otimizacao
+  \draw[->, thick, dashed, color=verde!75!corpotexto] (6.3,1.35) -- (7.45,3.1);
+\end{tikzpicture}}
+\caption{Modelo Roofline esquemático na CPU (escala log--log). Algoritmos à esquerda de $I^*$ são limitados pela largura de banda da RAM; à direita, podem se aproximar do teto de computação se explorarem bem \emph{cache}, SIMD e múltiplos núcleos.}
+\label{fig:roofline-cpu}
+\end{figure}
+
+Com o Roofline em mente, existe uma \textbf{hierarquia clara de ganhos} em HPC na CPU --- sempre nessa ordem de impacto:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Algoritmo e complexidade:} trocar $O(N^2)$ por $O(N \log N)$ vence qualquer micro-otimização em Assembly.
+  \item \textbf{Layout de dados e localidade de \emph{cache}:} eliminar ponteiros indiretos, organizar dados contiguamente e acessar linhas de \emph{cache} em sequência costuma gerar ganhos de $5\times$ a $20\times$.
+  \item \textbf{Vetorização SIMD:} processar 4 ou 8 números por instrução com FMA multiplica o rendimento em $2\times$ a $8\times$.
+  \item \textbf{Paralelismo multinúcleo:} distribuir o trabalho pelos $P$ núcleos físicos (respeitando NUMA) escala em até $P\times$.
+  \item \textbf{Bibliotecas afinadas para o hardware (BLAS/LAPACK):} para álgebra linear densa e FFTs, microkernels escritos em Assembly exploram cada registrador e unidade matricial do chip.
+\end{enumerate}
+
+\section{Matrizes e tensores sem sobrecarga com \code{std::mdspan}}
+
+Em livros introdutórios de C++, é muito comum ver matrizes representadas como \code{std::vector<std::vector<double>>}. Em HPC, essa estrutura é um \textbf{desastre de desempenho}. Por quê? Porque um \code{vector} externo guarda apenas cabeçalhos com ponteiros para $M$ vetores independentes espalhados pelo \emph{heap}. Cada troca de linha força uma indireção de ponteiro, quebra a contiguidade na memória, confunde o \emph{hardware prefetcher} da CPU e impede que a matriz seja passada diretamente para BLAS, NumPy ou CUDA.
+
+A solução clássica em C era alocar um único bloco contíguo de $M \times N$ elementos e indexar manualmente com \code{dados[i * N + j]}. Isso é rápido, mas propenso a erros (trocar \code{M} por \code{N}, esquecer o passo de linha \code{lda} em submatrizes) e feio de ler.
+
+O \textbf{C++23} resolve esse dilema com custo zero por meio de \code{std::mdspan} (no cabeçalho \code{<mdspan>}). Assim como \code{std::span} (C++20) é uma visão não-proprietária sobre um vetor 1D contíguo, \code{std::mdspan} é uma \textbf{visão multidimensional não-proprietária} sobre qualquer bloco de memória: ele não aloca, não libera e não copia dados --- apenas carrega um ponteiro e as dimensões (\emph{extents}), traduzindo \code{M[i, j]} (novo operador de subscrito multidimensional do C++23!) em um único deslocamento aritmético que o compilador otimiza para o mesmo código de máquina de \code{ptr[i * N + j]}.
+
+O grande poder de \code{std::mdspan} está nas suas \textbf{políticas de layout}, parametrizadas em tempo de compilação:
+\begin{itemize}[leftmargin=1.4em]
+  \item \code{std::layout\_right} (padrão): armazenamento \termo{row-major} (estilo C, C++ e NumPy), onde o último índice varia mais rápido na memória (\code{i * N + j}).
+  \item \code{std::layout\_left}: armazenamento \termo{column-major} (estilo Fortran, BLAS, LAPACK, MATLAB e Julia), onde o primeiro índice varia mais rápido (\code{i + j * M}).
+  \item \code{std::layout\_stride}: passos (\emph{strides}) arbitrários por dimensão, permitindo representar \textbf{submatrizes}, fatias (\emph{slices}) e até matrizes transpostas sem copiar um único byte!
+\end{itemize}
+
+Veja como escrever uma função genérica em C++23 que aceita qualquer \code{std::mdspan} 2D --- independentemente de ser \emph{row-major}, \emph{column-major} ou fatiado --- e calcula o produto matriz--vetor $y = A x$:
+
+\begin{codigocpp}
+#include <concepts>
+#include <cstddef>
+#include <mdspan>
+#include <print>
+#include <span>
+#include <vector>
+
+template <std::floating_point T, class Extents, class Layout>
+void matvec(std::mdspan<const T, Extents, Layout> A,
+            std::span<const T> x,
+            std::span<T> y) {
+    const size_t linhas = A.extent(0);
+    const size_t cols   = A.extent(1);
+    for (size_t i = 0; i < linhas; ++i) {
+        T soma{};
+        for (size_t j = 0; j < cols; ++j) {
+            soma += A[i, j] * x[j]; // sintaxe multidimensional C++23!
+        }
+        y[i] = soma;
+    }
+}
+
+int main() {
+    constexpr size_t M = 3, N = 4;
+    std::vector<double> buf(M * N, 1.5);
+    std::vector<double> x(N, 2.0), y(M, 0.0);
+
+    // Visao row-major (padrao C/NumPy) sobre o mesmo buffer contiguo
+    std::mdspan<const double, std::dextents<size_t, 2>> A_row(buf.data(), M, N);
+
+    // Visao column-major (Fortran/BLAS) sem copiar nenhum byte
+    std::mdspan<const double, std::dextents<size_t, 2>, std::layout_left>
+        A_col(buf.data(), M, N);
+
+    matvec(A_row, x, y);
+    std::println("y[0] (row-major) = {:.2f}", y[0]);
+
+    matvec(A_col, x, y);
+    std::println("y[0] (col-major) = {:.2f}", y[0]);
+}
+\end{codigocpp}
+
+\begin{porque}[Por que o layout importa tanto quanto a matemática?]
+Na função \code{matvec} acima, o laço interno varia \code{j}. Quando \code{A} usa \code{layout\_right}, \code{A[i, j]} e \code{A[i, j + 1]} são vizinhos imediatos na memória: cada linha de \emph{cache} de 64~bytes traz 8 \code{double}s úteis de uma só vez. Se \code{A} usar \code{layout\_left}, dois acessos consecutivos em \code{j} saltam $M$ posições na memória! Por isso, em bibliotecas de alto desempenho, o código genérico inspeciona o layout em tempo de compilação com \code{if constexpr (std::same\_as<Layout, std::layout\_left>)} para escolher a ordem de laços compatível com a disposição física dos bytes.
+\end{porque}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23 (\code{std::mdspan})]
+std::vector<double> buf(M * N);
+std::mdspan<double,
+    std::dextents<size_t, 2>> A(
+        buf.data(), M, N);
+
+// Acesso direto (sem copia)
+A[i, j] = 3.14;
+// Cuidado: nao checa limites
+// nem tempo de vida de 'buf'!
+\end{comparac}
+\begin{compararust}[Em Rust (\code{ndarray} / \code{faer})]
+use ndarray::ArrayViewMut2;
+
+let mut buf = vec![0.0; m * n];
+let mut a = ArrayViewMut2::from_shape(
+    (m, n), &mut buf
+).unwrap();
+
+a[[i, j]] = 3.14;
+// Borrow checker garante que 'buf'
+// vive mais que 'a' e impede alias!
+\end{compararust}
+\end{ladoalado}
+
+\begin{emrust}[Em Rust: \code{ndarray::ArrayView2} e \code{faer::MatRef}]
+No ecossistema Rust, o papel de \code{std::mdspan} é cumprido por \code{ndarray::ArrayView2<'a, f64>} (para tensores gerais com \emph{strides} arbitrários, muito próximo do NumPy) e por \code{faer::MatRef<'a, f64>} (focado em álgebra linear densa de altíssimo desempenho). A vantagem estrutural do Rust é o tempo de vida explícito \code{'a}: o compilador proíbe estaticamente que a visão sobreviva ao \code{Vec} subjacente (\emph{dangling view}) e impede que duas visões mutáveis apontem para o mesmo buffer ao mesmo tempo --- o que, como veremos adiante, também ajuda o otimizador a provar ausência de \emph{aliasing}. Em C++23, \code{std::mdspan} oferece a mesma abstração de custo zero, mas a responsabilidade de manter o buffer vivo cabe a você.
+\end{emrust}
+
+\section{Otimizando para a hierarquia de \emph{cache}: \emph{loop ordering} e \emph{tiling}}
+
+Nada ilustra melhor o impacto da hierarquia de \emph{cache} do que a multiplicação densa de matrizes quadradas $C = A \cdot B$ (\sigla{GEMM}{General Matrix Multiply}) de dimensão $N \times N$ em precisão dupla (\code{double}):
+\[
+C_{i,j} = \sum_{k=0}^{N-1} A_{i,k}\, B_{k,j}.
+\]
+Matematicamente, a ordem dos três laços aninhados (\code{i}, \code{j}, \code{k}) é irrelevante --- existem $3! = 6$ permutações válidas que produzem exatamente a mesma matriz $C$. Fisicamente, na CPU, a diferença entre a pior e a melhor permutação é abismal.
+
+Considere matrizes armazenadas em \emph{row-major} (\code{layout\_right}):
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Ordem clássica \code{i-j-k}:} no laço interno (\code{k}), \code{A[i, k]} anda com passo 1 (contíguo), mas \code{B[k, j]} anda \textbf{por coluna}, saltando $N$ elementos ($8N$ bytes) a cada iteração! Para $N = 1024$, cada leitura de \code{B[k, j]} salta 8~KiB. Você traz uma linha de \emph{cache} de 64~bytes (8 \code{double}s), usa apenas \textbf{1} e descarta os outros 7. Antes de voltar àquela linha de \code{B} para o próximo \code{j}, ela já foi expulsa da \emph{cache} L1!
+  \item \textbf{Ordem \code{i-k-j}:} basta trocar os dois laços internos! Agora \code{aik = A[i, k]} fica fixo em um registrador durante todo o laço \code{j}, enquanto \code{B[k, j]} e \code{C[i, j]} percorrem a memória \textbf{com passo 1} (totalmente contíguos). Cada linha de \emph{cache} carregada é 100\% aproveitada e o compilador autovetoriza o laço interno com instruções FMA!
+\end{itemize}
+
+Mesmo na ordem \code{i-k-j}, quando $N$ cresce muito (por exemplo, $N = 1024$ ocupa $8$~MiB por matriz), uma linha inteira de $B$ ou $C$ eventualmente disputa espaço na L1 (que tem apenas 32--128~KiB por núcleo). Para maximizar o reuso dentro da \emph{cache} mais rápida, aplicamos \textbf{\emph{cache blocking}} (também chamado de \termo{tiling}): dividimos $A$, $B$ e $C$ em submatrizes (blocos ou \emph{tiles}) de tamanho $B_S \times B_S$ escolhidos de modo que os três blocos ativos caibam folgadamente na \emph{cache} L1/L2:
+\[
+3 \cdot B_S^2 \cdot \text{sizeof(double)} \le \text{tamanho útil da L1}.
+\]
+Para $B_S = 64$, três blocos de \code{double} ocupam $3 \times 64^2 \times 8 = 96$~KiB (cabendo na L1 de 128~KiB de um núcleo Apple Silicon, ou com $B_S = 32$, apenas $24$~KiB, cabendo em qualquer L1 de 32~KiB em x86).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\footnotesize, scale=0.92]
+  % Matriz C
+  \draw[thick, fill=fundopagina, draw=corpotexto] (0,0) rectangle (2.8,2.8);
+  \fill[verde!28!fundopagina, draw=verde!80!corpotexto, thick] (1.4,1.4) rectangle (2.1,2.1);
+  \node[font=\bfseries] at (1.4,3.15) {$C$};
+  \node[font=\scriptsize, color=verde!85!corpotexto] at (1.75,1.75) {$C_{IJ}$};
+
+  \node[font=\large\bfseries] at (3.35,1.4) {$\mathrel{+}=$};
+
+  % Matriz A
+  \draw[thick, fill=fundopagina, draw=corpotexto] (3.9,0) rectangle (6.7,2.8);
+  \fill[acento!12!fundopagina] (3.9,1.4) rectangle (6.7,2.1);
+  \fill[acento!35!fundopagina, draw=acento!85!corpotexto, thick] (4.6,1.4) rectangle (5.3,2.1);
+  \node[font=\bfseries] at (5.3,3.15) {$A$};
+  \node[font=\scriptsize, color=acento!90!corpotexto] at (4.95,1.75) {$A_{IK}$};
+
+  \node[font=\large\bfseries] at (7.15,1.4) {$\times$};
+
+  % Matriz B
+  \draw[thick, fill=fundopagina, draw=corpotexto] (7.6,0) rectangle (10.4,2.8);
+  \fill[amarelo!14!fundopagina] (9.0,0) rectangle (9.7,2.8);
+  \fill[amarelo!38!fundopagina, draw=amarelo!85!corpotexto, thick] (9.0,1.4) rectangle (9.7,2.1);
+  \node[font=\bfseries] at (9.0,3.15) {$B$};
+  \node[font=\scriptsize, color=amarelo!90!corpotexto] at (9.35,1.75) {$B_{KJ}$};
+
+  % Dimensao do bloco
+  \draw[decorate, decoration={brace, amplitude=4pt, mirror}, thick, color=verde!80!corpotexto]
+    (1.4,-0.15) -- (2.1,-0.15) node[midway, below=4pt] {$B_S$};
+  \draw[decorate, decoration={brace, amplitude=4pt}, thick, color=acento!85!corpotexto]
+    (3.78,1.4) -- (3.78,2.1) node[midway, left=4pt] {$B_S$};
+
+  % Caixa da Cache L1/L2
+  \node[draw=azul!75!corpotexto, thick, fill=azul!6!fundopagina, rounded corners=4pt,
+        minimum width=9.6cm, align=center, inner sep=6pt] at (5.2,-1.25)
+    {\textbf{Residentes na \emph{cache} L1/L2:} blocos $A_{IK}$, $B_{KJ}$ e $C_{IJ}$ ($3 \cdot B_S^2 \cdot 8\text{ B}$)\\
+     Cada bloco carregado participa de $2 B_S^3$ FLOPs antes de sair da \emph{cache}!};
+\end{tikzpicture}
+\caption{\emph{Cache blocking} (\emph{tiling}) no GEMM: os três blocos $B_S \times B_S$ permanecem quentes na \emph{cache} enquanto acumulam $C_{IJ} \mathrel{+}= A_{IK} B_{KJ}$, multiplicando o reuso de dados por um fator proporcional a $B_S$.}
+\label{fig:gemm-tiling}
+\end{figure}
+
+Veja o código completo (disponível em \code{codigo/parte3/gemm\_cpu.cpp}) combinando \code{std::mdspan} com as três versões na CPU:
+
+\begin{codigocpp}
+#include <algorithm>
+#include <cstddef>
+#include <mdspan>
+
+using MatView  = std::mdspan<double, std::dextents<size_t, 2>>;
+using MatCView = std::mdspan<const double, std::dextents<size_t, 2>>;
+
+// 1) Ingenuo i-j-k: percorre B por coluna (cache misses constantes)
+void gemm_ijk(MatCView A, MatCView B, MatView C) {
+    const size_t N = A.extent(0);
+    for (size_t i = 0; i < N; ++i)
+        for (size_t j = 0; j < N; ++j) {
+            double soma = 0.0;
+            for (size_t k = 0; k < N; ++k)
+                soma += A[i, k] * B[k, j];
+            C[i, j] = soma;
+        }
+}
+
+// 2) Amigavel a cache i-k-j: B e C contiguos (autovetorizavel!)
+void gemm_ikj(MatCView A, MatCView B, MatView C) {
+    const size_t N = A.extent(0);
+    for (size_t i = 0; i < N; ++i)
+        for (size_t k = 0; k < N; ++k) {
+            const double aik = A[i, k];
+            for (size_t j = 0; j < N; ++j)
+                C[i, j] += aik * B[k, j];
+        }
+}
+
+// 3) Cache blocking (tiling) em blocos BS x BS com miolo i-k-j
+void gemm_tiled(MatCView A, MatCView B, MatView C, size_t BS = 64) {
+    const size_t N = A.extent(0);
+    for (size_t ii = 0; ii < N; ii += BS) {
+        const size_t i_max = std::min(ii + BS, N);
+        for (size_t kk = 0; kk < N; kk += BS) {
+            const size_t k_max = std::min(kk + BS, N);
+            for (size_t jj = 0; jj < N; jj += BS) {
+                const size_t j_max = std::min(jj + BS, N);
+                for (size_t i = ii; i < i_max; ++i)
+                    for (size_t k = kk; k < k_max; ++k) {
+                        const double aik = A[i, k];
+                        for (size_t j = jj; j < j_max; ++j)
+                            C[i, j] += aik * B[k, j];
+                    }
+            }
+        }
+    }
+}
+\end{codigocpp}
+
+Compilando e executando \code{gemm\_cpu.cpp} em um processador Apple Silicon (A18 Pro, L1d de 128~KiB) com \code{clang++ -std=c++23 -O3} para $N = 1024$ ($2N^3 \approx 2{,}15$~GFLOPs), comparando também com a biblioteca BLAS nativa do sistema (\code{cblas\_dgemm} do Apple Accelerate):
+
+\begin{terminal}
+$ clang++ -std=c++23 -O3 -DACCELERATE_NEW_LAPACK -DUSAR_ACCELERATE \
+          -framework Accelerate gemm_cpu.cpp -o gemm_cpu && ./gemm_cpu
+GEMM 1024x1024 (double, 2*N^3 = 2.15 GFLOPs):
+1) i-j-k (ingenuo)  1116.71 ms     1.92 GFLOP/s   (C[0,0]=219.7036)
+2) i-k-j (cache)     196.54 ms    10.93 GFLOP/s   (C[0,0]=219.7036)
+3) tiled (B=64)      174.14 ms    12.33 GFLOP/s   (C[0,0]=219.7036)
+4) cblas_dgemm        10.50 ms   204.60 GFLOP/s   (C[0,0]=219.7036)
+\end{terminal}
+
+Pare um segundo para saborear esses números reais. \textbf{Apenas trocando duas linhas de posição} (\code{i-j-k} $\rightarrow$ \code{i-k-j}), o código ficou \textbf{5,7 vezes mais rápido} --- sem adicionar uma única \emph{thread} nem uma instrução Assembly! O \emph{tiling} levou o desempenho em um único núcleo para 12,33~GFLOP/s (6,4$\times$ sobre o ingênuo). E a quarta linha revela a lição mais importante da seção final deste capítulo: \code{cblas\_dgemm}, que combina \emph{tiling} multinível, \emph{packing} de painéis, microkernels em Assembly, coprocessador matricial e múltiplos núcleos, completou exatamente o mesmo cálculo em \textbf{10,50~ms} --- mais de \textbf{106 vezes} mais rápido que o laço ingênuo!
+
+\section{Vetorização SIMD além da autovetorização}
+
+Em \code{-O3}, compiladores modernos (Clang e GCC) tentam transformar seus laços escalares em instruções \sigla{SIMD}{Single Instruction, Multiple Data} automaticamente. Mas você \textbf{nunca deve assumir} que um laço foi vetorizado: pergunte diretamente ao compilador!
+
+No Clang, as bandeiras \code{-Rpass=loop-vectorize} e \code{-Rpass-missed=loop-vectorize} (no GCC: \code{-fopt-info-vec-optimized} e \code{-fopt-info-vec-missed}) imprimem um diagnóstico exato de cada laço. Veja a saída real ao compilar o nosso \code{gemm\_cpu.cpp} em ARM64 (NEON, registradores de 128~bits = 2 \code{double}s):
+
+\begin{terminal}
+$ clang++ -std=c++23 -O3 -Rpass=loop-vectorize \
+          -Rpass-missed=loop-vectorize gemm_cpu.cpp -o gemm_cpu
+gemm_cpu.cpp:26:13: remark: the cost-model indicates that vectorization
+                    is not beneficial [-Rpass-missed=loop-vectorize]
+            for (size_t k = 0; k < N; ++k) {
+gemm_cpu.cpp:40:13: remark: vectorized loop (vectorization width: 2,
+                    interleaved count: 4) [-Rpass=loop-vectorize]
+            for (size_t j = 0; j < N; ++j) {
+\end{terminal}
+
+Repare na riqueza dessa saída: no laço \code{i-j-k} (linha 26), o modelo de custo do compilador recusou a vetorização porque carregar \code{B[k, j]} por coluna custa caro demais. Já no laço \code{i-k-j} (linha 40), ele não só vetorizou com largura 2 (\code{width: 2}, dois \code{double}s por registrador NEON), como intercalou 4 acumuladores independentes (\code{interleaved count: 4}), processando \textbf{8 \code{double}s por iteração} para esconder a latência do \emph{pipeline} de FMA!
+
+\subsection{Removendo obstáculos ao autovetorizador}
+
+Quando o compilador relata \code{loop not vectorized}, quase sempre o culpado é um de quatro entraves clássicos:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Possibilidade de \emph{aliasing}:} o compilador não consegue provar que o ponteiro de saída \code{c} não se sobrepõe aos ponteiros de entrada \code{a} e \code{b}. Se houver sobreposição, vetorizar mudaria o resultado. A solução é prometer ausência de sobreposição com o qualificador \code{\_\_restrict\_\_} (extensão padrão no GCC e Clang, equivalente ao \code{restrict} do C99).
+  \item \textbf{Alinhamento desconhecido:} informar que o ponteiro está alinhado a 64~bytes com \code{std::assume\_aligned<64>(ptr)} (C++20/23, cabeçalho \code{<memory>}) elimina código de prólogo/epílogo escalar e permite cargas alinhadas.
+  \item \textbf{Reduções de ponto flutuante:} na aritmética IEEE~754, $(a + b) + c$ \textbf{não é estritamente igual} a $a + (b + c)$ por arredondamento. Por isso, sem permissão, o compilador não pode reassociar um somatório \code{soma += x[i]} em 4 acumuladores SIMD paralelos. Você pode autorizar isso pontualmente em um único laço usando \code{\#pragma omp simd reduction(+:soma)} --- o que é muito mais seguro do que ligar \code{-ffast-math} no programa inteiro!
+  \item \textbf{Ramificações complexas ou chamadas opacas:} chamadas de funções definidas em outra unidade de tradução (sem LTO) ou \code{if}s com efeitos colaterais impedem a vetorização.
+\end{enumerate}
+
+\begin{atencao}[O perigo silencioso de \code{-ffast-math}]
+A bandeira \code{-ffast-math} destrava reduções SIMD e aproximações rápidas, mas também autoriza o compilador a \textbf{assumir que \code{NaN} e \code{Inf} nunca existem}. Com ela ligada, \code{std::isnan(x)} pode ser otimizado para \code{false} constante! Prefira \code{\#pragma omp simd reduction(+:soma)} localizado nos laços numéricos críticos ou bandeiras cirúrgicas como \code{-fno-math-errno -ffp-contract=fast}.
+\end{atencao}
+
+\begin{codigocpp}
+#include <cstddef>
+#include <memory>
+
+double produto_escalar(const double* __restrict__ a_raw,
+                       const double* __restrict__ b_raw,
+                       size_t n) {
+    const double* a = std::assume_aligned<64>(a_raw);
+    const double* b = std::assume_aligned<64>(b_raw);
+    double soma = 0.0;
+    #pragma omp simd reduction(+:soma) aligned(a, b: 64)
+    for (size_t i = 0; i < n; ++i) {
+        soma += a[i] * b[i];
+    }
+    return soma;
+}
+\end{codigocpp}
+
+\subsection{SIMD explícito: intrínsecos, Google Highway e \code{std::simd}}
+
+E quando a autovetorização não dá conta --- por exemplo, em \emph{parsers} de JSON, buscas em árvores, compressão de dados ou funções matemáticas vetoriais com tabelas de busca? Você tem três níveis de saída:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Intrínsecos de arquitetura:} funções C que mapeiam 1-para-1 para instruções da CPU, como \code{\_mm256\_fmadd\_pd} (x86 AVX2) ou \code{vfmaq\_f64} (ARM64 NEON). Dão controle total, mas prendem seu código a uma única família de processadores --- você acaba mantendo 3 ou 4 versões da mesma função.
+  \item \textbf{Google Highway (\code{hwy}):} a biblioteca C++ moderna de SIMD portável usada hoje em produção dentro do \textbf{NumPy 2.x}, Chrome, JPEG XL e TensorFlow. Você escreve o algoritmo uma única vez em termos de vetores agnósticos de largura (\code{ScalableTag<float>}) e a Highway compila versões para SSE4, AVX2, AVX-512, ARM NEON e SVE, fazendo \textbf{\emph{dispatch} dinâmico em tempo de execução} para o melhor conjunto de instruções da máquina do usuário.
+  \item \textbf{\code{std::simd} (C++26):} padronização da abstração de vetores portáveis diretamente na biblioteca padrão do C++ (já disponível como \code{std::experimental::simd} no GCC).
+\end{itemize}
+
+\begin{emrust}[Em Rust: \code{std::simd}, \code{pulp} e \code{wide}]
+Em Rust estável, você conta com crates ergonômicas como \code{wide} (vetores de largura fixa portáveis) e \code{pulp} (criada pelo autor do \code{faer}, com \emph{dispatch} dinâmico em tempo de execução para AVX2/AVX-512/NEON sem \code{unsafe} no código do usuário). No compilador \emph{nightly}, o módulo \code{std::simd} (\emph{Portable SIMD}) já oferece tipos como \code{f64x4} e \code{Simd<f64, 8>} com operações portáveis e zero sobrecarga. Além disso, como referências \code{\&mut [f64]} em Rust são garantidamente exclusivas, o LLVM recebe o equivalente a \code{\_\_restrict\_\_} automaticamente em toda fatia mutável!
+\end{emrust}
+
+\section{Paralelismo multinúcleo com OpenMP e considerações de NUMA}
+
+No Capítulo~\capnum{cpp-concorrencia}, você usou \code{std::jthread} para paralelismo geral. Para computação científica e numérica de laços regulares, criar \emph{threads} manualmente, fatiar intervalos e gerenciar barreiras é repetitivo e propenso a erros. É por isso que o \textbf{OpenMP} domina há décadas o HPC em C/C++ e Fortran --- e é o motor multinúcleo por trás do \code{scikit-learn}, OpenBLAS, LightGBM e XGBoost.
+
+Com uma única diretiva \code{\#pragma omp} (compilando com \code{-fopenmp} no GCC ou \code{-Xpreprocessor -fopenmp -lomp} no macOS com \code{libomp}), o compilador gera automaticamente o \emph{pool} de \emph{threads}, divide as iterações, combina reduções parciais sem \emph{data races} e sincroniza ao final da região paralela.
+
+Os quatro recursos essenciais de OpenMP para HPC são:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{\code{parallel for simd}:} combina paralelismo entre núcleos (OpenMP \emph{threads}) com vetorização dentro de cada núcleo (SIMD).
+  \item \textbf{\code{reduction(+:soma)}:} cada \emph{thread} acumula em uma variável privada (evitando \emph{mutex} e falso compartilhamento!) e, no fim, o OpenMP soma os resultados parciais de forma determinística.
+  \item \textbf{\code{collapse(2)}:} funde dois laços perfeitamente aninhados em um único espaço de iteração paralelo --- vital quando o laço externo tem poucas iterações (ex.: 4 linhas em uma CPU de 16 núcleos).
+  \item \textbf{Política \code{schedule}:} controla como as iterações são distribuídas entre as \emph{threads}:
+    \begin{itemize}[leftmargin=1.2em]
+      \item \code{schedule(static)}: divide o trabalho em blocos iguais antes de começar. Sobrecarga quase zero e ótima localidade de \emph{cache}; ideal quando cada iteração custa o mesmo (ex.: GEMM, AXPY, estênceis).
+      \item \code{schedule(dynamic, 64)}: fila compartilhada onde cada \emph{thread} pega 64 iterações quando termina as anteriores. Essencial para trabalho desbalanceado (ex.: matrizes triangulares, grafos, \emph{ray tracing}).
+      \item \code{schedule(guided)}: começa com blocos grandes e diminui o tamanho conforme o trabalho acaba, equilibrando baixa sobrecarga e balanceamento de carga no final.
+    \end{itemize}
+\end{itemize}
+
+\begin{codigocpp}
+#include <cstddef>
+#include <mdspan>
+
+// Paralelismo multinucleo + reducao segura + vetorizacao SIMD
+double norma_frobenius_sq(std::mdspan<const double,
+                                      std::dextents<size_t, 2>> A) {
+    const size_t M = A.extent(0);
+    const size_t N = A.extent(1);
+    double soma = 0.0;
+
+    #pragma omp parallel for collapse(2) schedule(static) \
+                             reduction(+:soma)
+    for (size_t i = 0; i < M; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            soma += A[i, j] * A[i, j];
+        }
+    }
+    return soma;
+}
+\end{codigocpp}
+
+\subsection{NUMA e a regra de ouro do \emph{first-touch}}
+
+Em servidores de ciência de dados e supercomputadores com 2 ou 4 soquetes de CPU (por exemplo, dois AMD EPYC ou dois Intel Xeon na mesma placa-mãe), a memória RAM \textbf{não é uniforme}: cada soquete possui seus próprios canais de DRAM conectados diretamente a ele. Essa arquitetura chama-se \sigla{NUMA}{Non-Uniform Memory Access}.
+
+Um núcleo no Nó~0 acessa a DRAM local do Nó~0 com latência mínima e largura de banda máxima. Se esse mesmo núcleo precisar ler um dado armazenado na DRAM do Nó~1, a requisição precisa atravessar o barramento entre soquetes (Intel UPI ou AMD Infinity Fabric), pagando uma latência muito maior e disputando uma largura de banda bem menor.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\footnotesize, >=Stealth]
+  % No NUMA 0
+  \draw[thick, fill=acento!6!fundopagina, draw=acento!75!corpotexto, rounded corners=5pt]
+    (0,0) rectangle (4.5,3.1);
+  \node[font=\bfseries\color{acento!90!corpotexto}] at (2.25,2.8) {Nó NUMA 0 (Soquete 0)};
+  \node[draw=acento!70!corpotexto, fill=fundopagina, minimum width=3.7cm, minimum height=0.75cm]
+    (cpu0) at (2.25,2.0) {Núcleos 0--31 + L1/L2/L3};
+  \node[draw=verde!75!corpotexto, fill=verde!10!fundopagina, minimum width=3.7cm, minimum height=0.7cm]
+    (ram0) at (2.25,0.65) {DRAM Local 0 (rápida)};
+  \draw[<->, very thick, color=verde!80!corpotexto] (cpu0) -- (ram0)
+    node[midway, right=2pt, font=\scriptsize] {acesso local};
+
+  % No NUMA 1
+  \draw[thick, fill=amarelo!6!fundopagina, draw=amarelo!80!corpotexto, rounded corners=5pt]
+    (6.7,0) rectangle (11.2,3.1);
+  \node[font=\bfseries\color{amarelo!90!corpotexto}] at (8.95,2.8) {Nó NUMA 1 (Soquete 1)};
+  \node[draw=amarelo!75!corpotexto, fill=fundopagina, minimum width=3.7cm, minimum height=0.75cm]
+    (cpu1) at (8.95,2.0) {Núcleos 32--63 + L1/L2/L3};
+  \node[draw=verde!75!corpotexto, fill=verde!10!fundopagina, minimum width=3.7cm, minimum height=0.7cm]
+    (ram1) at (8.95,0.65) {DRAM Local 1 (rápida)};
+  \draw[<->, very thick, color=verde!80!corpotexto] (cpu1) -- (ram1)
+    node[midway, right=2pt, font=\scriptsize] {acesso local};
+
+  % Interconexao remota
+  \draw[<->, very thick, dashed, color=vermelho!85!corpotexto] (4.5,2.0) -- (6.7,2.0)
+    node[midway, above=3pt, font=\scriptsize\bfseries, align=center] {UPI / Infinity Fabric\\(acesso remoto lento)};
+\end{tikzpicture}
+\caption{Arquitetura NUMA de dois soquetes. O acesso à DRAM do próprio soquete é rápido; cruzar a interconexão para a DRAM remota aumenta a latência e estrangula a largura de banda.}
+\label{fig:numa}
+\end{figure}
+
+Agora vem uma armadilha famosa que derruba até engenheiros experientes no Linux: quando você aloca um vetor gigante de 16~GiB com \code{std::vector<double> v(2'000'000'000)}, o sistema operacional usa a política \textbf{\emph{first-touch}} --- ele não atribui páginas físicas na hora da reserva virtual, mas sim \textbf{no momento em que cada página de 4~KiB é escrita pela primeira vez}, colocando-a na DRAM local da \emph{thread} que a tocou!
+
+Se a \emph{thread} principal (rodando no Nó~0) inicializa o vetor inteiro com zero em um laço sequencial (\code{std::vector<double> v(N, 0.0)}), \textbf{todas as páginas dos 16~GiB ficam presas na DRAM do Nó~0}! Depois, quando o seu laço OpenMP roda nos 64 núcleos dos dois soquetes, metade dos núcleos precisa atravessar o barramento remoto para ler cada byte, cortando a largura de banda pela metade.
+
+\textbf{A solução:} aloque sem preencher (ou use alocação bruta / \code{reserve}) e \textbf{inicialize o vetor em paralelo com o mesmo padrão \code{schedule(static)} do cálculo principal!} Assim, cada metade das páginas nasce fisicamente na DRAM do soquete que vai processá-la.
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23 (OpenMP)]
+// First-touch paralelo + reducao
+#pragma omp parallel for \
+    schedule(static)
+for (size_t i = 0; i < n; ++i)
+    v[i] = 1.0;
+
+double soma = 0.0;
+#pragma omp parallel for \
+    schedule(static) reduction(+:soma)
+for (size_t i = 0; i < n; ++i)
+    soma += v[i] * v[i];
+\end{comparac}
+\begin{compararust}[Em Rust (\code{rayon})]
+use rayon::prelude::*;
+
+// Work-stealing automatico e seguro
+let mut v = vec![0.0_f64; n];
+v.par_iter_mut()
+ .for_each(|x| *x = 1.0);
+
+let soma: f64 = v.par_iter()
+    .map(|&x| x * x)
+    .sum();
+// Zero data races garantido!
+\end{compararust}
+\end{ladoalado}
+
+\begin{emrust}[Em Rust: \code{rayon} e \emph{work-stealing}]
+No ecossistema Rust, \code{rayon} cumpre o papel do OpenMP sem diretivas de pré-processador: basta trocar \code{.iter()} por \code{.par\_iter()}. Por baixo dos panos, \code{rayon} usa um escalonador \emph{work-stealing} (roubo de trabalho) que balanceia cargas irregulares automaticamente. Melhor ainda: como o sistema de tipos verifica \code{Send} e \code{Sync} em tempo de compilação, é impossível esquecer uma cláusula \code{reduction} e introduzir uma \emph{data race} silenciosa --- um erro infelizmente comum em diretivas OpenMP mal anotadas. Em contrapartida, OpenMP ainda oferece controle mais fino sobre afinidade de \emph{threads} e posicionamento NUMA (\code{OMP\_PROC\_BIND=true}, \code{OMP\_PLACES=cores}) em grandes clusters HPC.
+\end{emrust}
+
+\section{Não reinvente o que já foi afinado em Assembly: BLAS, LAPACK e perfilamento}
+
+Lembra do nosso \emph{benchmark} de GEMM $1024 \times 1024$? Nosso código \emph{tiled} cuidadoso em C++23 chegou a 12,33~GFLOP/s, enquanto \code{cblas\_dgemm} cravou \textbf{204,60~GFLOP/s}. Por que a diferença ainda é de mais de 16 vezes?
+
+Porque implementações industriais de \sigla{BLAS}{Basic Linear Algebra Subprograms} --- como \textbf{OpenBLAS}, \textbf{Intel oneMKL}, \textbf{BLIS} e \textbf{Apple Accelerate} --- aplicam técnicas que levam anos para afinar por microarquitetura:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{\emph{Packing} de painéis:} antes de multiplicar, a biblioteca copia sub-blocos de $A$ e $B$ para pequenos buffers temporários alinhados e reorganizados na ordem exata de leitura do microkernel, eliminando conflitos de associatividade de \emph{cache} e \emph{TLB misses}.
+  \item \textbf{Microkernels em Assembly:} o miolo que multiplica um painel $m_r \times k_c$ por $k_c \times n_r$ é escrito diretamente para saturar todos os registradores SIMD (ou aceleradores matriciais como Apple AMX e Intel AMX) sem despejar acumuladores para a memória.
+  \item \textbf{\emph{Prefetching} cirúrgico e paralelismo multinúcleo:} o próximo bloco é trazido para a L1 enquanto o bloco atual está nas unidades FMA, dividido sem conflito entre todos os núcleos.
+\end{enumerate}
+
+A regra de ouro em HPC é clara: \textbf{nunca reescreva álgebra linear densa à mão quando existir uma rotina BLAS ou LAPACK para o problema.} A interface BLAS organiza-se em três níveis:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Nível 1 (vetor--vetor, $O(N)$):} \code{daxpy}, \code{ddot}, \code{dnrm2} --- \emph{memory-bound}.
+  \item \textbf{Nível 2 (matriz--vetor, $O(N^2)$):} \code{dgemv}, \code{dger} --- ainda \emph{memory-bound}.
+  \item \textbf{Nível 3 (matriz--matriz, $O(N^3)$):} \code{dgemm}, \code{dsyrk}, \code{dtrsm} --- \emph{compute-bound}! Sempre que puder reformular vários produtos matriz--vetor em um único produto matriz--matriz (por exemplo, processando um \emph{minibatch} inteiro de uma rede neural), você salta da rampa de memória para o teto de computação do Roofline.
+\end{itemize}
+Acima do BLAS vive o \sigla{LAPACK}{Linear Algebra PACKage}, que constrói fatorações LU, Cholesky, QR, decomposição em valores singulares (SVD) e autovalores usando internamente chamadas ao BLAS Nível~3.
+
+Veja como combinar a elegância moderna de \code{std::mdspan} com o desempenho bruto de \code{cblas\_dgemm}:
+
+\begin{codigocpp}
+#include <cblas.h> // OpenBLAS, MKL ou <Accelerate/Accelerate.h>
+#include <cstddef>
+#include <mdspan>
+
+using MatView  = std::mdspan<double, std::dextents<size_t, 2>>;
+using MatCView = std::mdspan<const double, std::dextents<size_t, 2>>;
+
+// C = alpha * A * B + beta * C usando BLAS Nivel 3
+void gemm_blas(MatCView A, MatCView B, MatView C,
+               double alpha = 1.0, double beta = 0.0) {
+    const int M = static_cast<int>(A.extent(0));
+    const int K = static_cast<int>(A.extent(1));
+    const int N = static_cast<int>(B.extent(1));
+
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                M, N, K,
+                alpha, A.data_handle(), K,
+                       B.data_handle(), N,
+                beta,  C.data_handle(), N);
+}
+\end{codigocpp}
+
+\begin{atencao}[\emph{Oversubscription}: o bug silencioso de OpenMP + BLAS]
+Imagine que você escreve um laço \code{\#pragma omp parallel for} para treinar 16 modelos independentes em uma CPU de 16 núcleos, e cada iteração chama \code{cblas\_dgemm}. Se o OpenBLAS também estiver configurado para usar 16 \emph{threads} internamente, seu processo acaba criando $16 \times 16 = 256$ \emph{threads} disputando 16 núcleos! O sistema operacional entra em frenesi de trocas de contexto, as \emph{caches} L1/L2 são constantemente destruídas (\emph{cache thrashing}) e o programa fica \textbf{mais lento do que em 1 núcleo}.
+
+A correção é escolher \textbf{um único nível de paralelismo}: ao paralelizar por fora com OpenMP, fixe a biblioteca BLAS em 1 \emph{thread} com \code{OPENBLAS\_NUM\_THREADS=1}, \code{MKL\_NUM\_THREADS=1} ou chamando \code{openblas\_set\_num\_threads(1)}. É exatamente para evitar esse desastre em Python que o \code{scikit-learn} usa a biblioteca \code{threadpoolctl} por baixo dos panos!
+\end{atencao}
+
+\begin{emrust}[Em Rust: \code{faer} vs \emph{bindings} BLAS]
+Durante anos, projetos numéricos em Rust dependiam de \emph{bindings} C para OpenBLAS ou MKL (via \code{ndarray-linalg} e \code{blas-src}). Hoje, a crate \code{faer} oferece uma biblioteca completa de álgebra linear densa e esparsa escrita \textbf{100\% em Rust}, com \emph{packing}, microkernels SIMD via \code{pulp} e paralelismo via \code{rayon}, atingindo desempenho competitivo com OpenBLAS e MKL --- sem precisar compilar Fortran nem gerenciar bibliotecas dinâmicas C no sistema operacional.
+\end{emrust}
+
+\subsection{Perfilamento real: ouça os contadores de hardware}
+
+Otimizar sem perfilar é adivinhação cara. Antes de reescrever um laço ou suspeitar de \emph{cache misses}, meça o que o silício realmente fez usando os contadores de desempenho da CPU (\sigla{PMU}{Performance Monitoring Unit}):
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{\code{perf stat} (Linux):} em um segundo, mostra instruções por ciclo (\sigla{IPC}{Instructions Per Cycle}), \emph{cache misses} e erros de predição de desvio (\emph{branch misses}). Um IPC abaixo de 1,0 em código numérico quase sempre denuncia espera por memória (\emph{memory-bound}); um IPC de 3,0 ou mais indica que o \emph{pipeline} está bem alimentado.
+  \item \textbf{\code{perf record -g} + \emph{flamegraphs} (Linux):} coleta pilhas de chamada por amostragem estatística e gera o gráfico de chamas mostrando exatamente quais funções consomem o tempo de CPU.
+  \item \textbf{Instruments (macOS):} o \emph{Time Profiler} (equivalente visual ao \emph{flamegraph}) e o modelo \emph{CPU Counters} permitem inspecionar \emph{cache misses} e gargalos em chips Apple Silicon.
+  \item \textbf{\code{valgrind --tool=cachegrind}:} simula a hierarquia de \emph{cache} L1 e LL (último nível) linha por linha do seu código-fonte, apontando exatamente qual instrução causa mais \emph{misses} (como o acesso \code{B[k, j]} no nosso \code{gemm\_ijk}).
+\end{itemize}
+
+\begin{terminal}
+# Linux: medindo IPC, cache misses e branch misses com perf stat
+$ perf stat -e cycles,instructions,cache-references,cache-misses,branch-misses \
+            ./gemm_cpu
+ Performance counter stats for './gemm_cpu':
+     4,812,340,120      cycles
+     3,290,115,400      instructions              #  0.68  insn per cycle
+       142,880,110      cache-references
+        68,412,900      cache-misses              # 47.88% of all cache refs
+         1,120,400      branch-misses
+\end{terminal}
+
+\begin{nota}[A ponte para a Parte~IV: quando até o melhor HPC em CPU bate no teto]
+Neste capítulo você tirou quase tudo que uma CPU moderna pode oferecer: eliminou indireções com \code{std::mdspan}, domou a hierarquia de \emph{cache} com \emph{tiling}, vetorizou com SIMD, escalou para todos os núcleos com OpenMP respeitando NUMA e acionou BLAS afinado em Assembly. Ainda assim, o teto físico de uma CPU de mesa ou servidor gira em torno de centenas de GFLOP/s e $\sim$50--300~GB/s de banda de memória. Quando o problema exige dezenas ou centenas de \textbf{TFLOP/s} e \textbf{terabytes por segundo} de banda --- como o treinamento de redes neurais profundas ou simulações físicas massivas ---, precisamos de um processador radicalmente diferente. No Capítulo~\capnum{gpu-arquitetura}, abrimos a \textbf{Parte~IV} para mergulhar na arquitetura de GPUs e na programação em CUDA, onde os mesmos conceitos de Roofline, \emph{tiling} e localidade de memória reaparecem em uma escala mil vezes mais paralela.
+\end{nota}
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.4em]
+  \item O \textbf{modelo Roofline} classifica algoritmos em \emph{memory-bound} ($I < I^*$) ou \emph{compute-bound} ($I \ge I^*$) a partir da intensidade aritmética $I = \text{FLOPs}/\text{bytes}$.
+  \item \code{std::mdspan} (C++23) fornece visões multidimensionais de custo zero sobre buffers contíguos, suportando \code{layout\_right} (\emph{row-major}), \code{layout\_left} (\emph{column-major}) e \code{layout\_stride} (fatiamento sem cópia).
+  \item No GEMM, trocar \code{i-j-k} por \code{i-k-j} elimina acessos por coluna e destrava autovetorização SIMD; o \textbf{\emph{cache blocking} (\emph{tiling})} mantém blocos $B_S \times B_S$ residentes na L1/L2.
+  \item Sempre confirme a vetorização com \code{-Rpass=loop-vectorize} (Clang) ou \code{-fopt-info-vec} (GCC), use \code{\_\_restrict\_\_}, \code{std::assume\_aligned} e \code{\#pragma omp simd}; para SIMD explícito portável, prefira \textbf{Google Highway} ou o futuro \code{std::simd}.
+  \item Use \textbf{OpenMP} (\code{parallel for simd}, \code{schedule}, \code{reduction}, \code{collapse}) para laços numéricos e respeite o princípio \textbf{\emph{first-touch}} em máquinas \textbf{NUMA}.
+  \item Para álgebra linear densa, chame \textbf{BLAS/LAPACK} (\code{cblas\_dgemm}), evite \emph{oversubscription} de \emph{threads} e valide cada hipótese com perfiladores reais (\code{perf}, Instruments, \code{cachegrind}).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+BLAS & \emph{Basic Linear Algebra Subprograms} --- padrão de bibliotecas altamente otimizadas para operações vetoriais e matriciais (Níveis 1, 2 e 3) \\
+FMA & \emph{Fused Multiply-Add} --- instrução única que calcula $a \cdot b + c$ com um só arredondamento e o dobro de FLOPs por ciclo \\
+GEMM & \emph{General Matrix Multiply} --- multiplicação densa de matrizes $C \leftarrow \alpha A B + \beta C$, pilar do HPC e do aprendizado profundo \\
+HPC & \emph{High-Performance Computing} --- engenharia de software voltada a extrair o máximo desempenho do hardware científico \\
+IPC & \emph{Instructions Per Cycle} --- média de instruções concluídas por ciclo de \emph{clock}, métrica central em \code{perf stat} \\
+LAPACK & \emph{Linear Algebra PACKage} --- biblioteca de fatorações matriciais, sistemas lineares e autovalores construída sobre o BLAS \\
+NUMA & \emph{Non-Uniform Memory Access} --- arquitetura multi-soquete em que o custo de acesso à RAM depende da proximidade física do nó \\
+PMU & \emph{Performance Monitoring Unit} --- contadores de hardware internos à CPU usados por \code{perf} e Instruments \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+\item Calcule a intensidade aritmética $I$ (em FLOP/byte) de uma multiplicação matriz--vetor densa $y = A x$ (\code{dgemv}) de dimensão $N \times N$ em \code{double} para $N = 4096$. Supondo uma CPU com $P_{\text{pico}} = 400$~GFLOP/s e $B_{\text{RAM}} = 80$~GB/s, qual é o ponto de joelho $I^*$? Essa operação é \emph{memory-bound} ou \emph{compute-bound}? Qual é o teto de GFLOP/s atingível?
+\item Implemente uma função genérica em C++23 que recebe um \code{std::mdspan} 2D (\code{layout\_right}) e retorna uma visão transposta usando \code{std::layout\_stride} \textbf{sem copiar nenhum elemento} do buffer original. Verifique imprimindo \code{A[i, j]} e \code{At[j, i]}.
+\item Compile e execute \code{codigo/parte3/gemm\_cpu.cpp} na sua máquina testando tamanhos de bloco $B_S \in \{16, 32, 64, 128, 256\}$ em \code{gemm\_tiled}. Qual valor de $B_S$ produziu o maior GFLOP/s e como ele se relaciona com o tamanho da \emph{cache} L1 de dados da sua CPU?
+\item Escreva uma função que calcula o produto escalar de dois vetores de $50$ milhões de \code{double}s sem e com \code{\#pragma omp simd reduction(+:soma)}. Compile com \code{-O3 -Rpass=loop-vectorize -Rpass-missed=loop-vectorize} (ou as bandeiras equivalentes do GCC), compare os relatórios de vetorização e meça o ganho de velocidade.
+\item Crie um pequeno experimento com OpenMP + OpenBLAS (ou Accelerate) onde um laço \code{\#pragma omp parallel for} executa 32 multiplicações \code{cblas\_dgemm} de tamanho $512 \times 512$. Meça o tempo total em dois cenários: (a) deixando o BLAS usar todas as \emph{threads} padrão (\emph{oversubscription}) e (b) fixando \code{OPENBLAS\_NUM\_THREADS=1} (ou equivalente). Explique a diferença observada.
+\end{exercicios}

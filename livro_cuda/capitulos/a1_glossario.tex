@@ -1,0 +1,75 @@
+\chapter{Glossário de siglas e termos}
+\label{ap:glossario}
+
+Todas as siglas e termos dos quadros ``Siglas'' dos capítulos, em ordem alfabética, com o capítulo em que aparecem pela
+primeira vez. Um termo que aparece em vários capítulos está listado com a primeira definição.
+
+\begin{small}
+\begin{longtable}{@{}p{0.27\linewidth} p{0.6\linewidth} r@{}}
+\toprule
+\textbf{Termo} & \textbf{Significado} & \textbf{Cap.} \\
+\midrule
+\endhead
+\code{\_\_device\_\_} & função que roda na GPU e só pode ser chamada por código da GPU & \capnum{sincronizacao} \\
+banco & \emph{bank}: uma das 32 divisões da memória compartilhada, de 4 bytes de largura & \capnum{memoria} \\
+barreira & ponto em que as threads esperam até todas chegarem & \capnum{sincronizacao} \\
+bloco & \emph{thread block}: grupo de threads que roda num mesmo SM e pode cooperar & \capnum{threads} \\
+capacidade de computação & \emph{compute capability}: o número que identifica a geração da GPU (8.0, 9.0\ldots) & \capnum{primeiro} \\
+CAS & \emph{compare-and-swap}: troca o valor só se ele for igual ao esperado & \capnum{sincronizacao} \\
+CCCL & \emph{CUDA C++ Core Libraries}: Thrust, CUB e libcu++ & \capnum{ecossistema} \\
+coalescência & \emph{coalescing}: os acessos de um warp caem em poucos setores contíguos da memória & \capnum{memoria} \\
+conflito de banco & duas ou mais threads de um warp acessando palavras diferentes do mesmo banco & \capnum{memoria} \\
+CTA & \emph{Cooperative Thread Array}: o nome do bloco no PTX & \capnum{primeiro} \\
+cuBLAS & a BLAS da NVIDIA & \capnum{gemm} \\
+CUDA & \emph{Compute Unified Device Architecture} & \capnum{gpu} \\
+cuDNN & \emph{CUDA Deep Neural Network library} & \capnum{ecossistema} \\
+cuSOLVER, cuSPARSE, cuFFT, cuRAND & as bibliotecas de sistemas lineares, matrizes esparsas, FFT e números aleatórios & \capnum{ecossistema} \\
+\code{dim3} & tipo com três dimensões (\code{x}, \code{y}, \code{z}) para grades e blocos & \capnum{threads} \\
+divergência & threads de um mesmo warp tomando caminhos diferentes num desvio & \capnum{threads} \\
+DMA & \emph{Direct Memory Access}: transferência feita pelo controlador, sem a CPU & \capnum{host} \\
+evento & marca na fila da GPU que registra quando ela foi alcançada & \capnum{host} \\
+FMA & \emph{fused multiply-add}: $a \times b + c$ com um só arredondamento & \capnum{gemm} \\
+FP16, BF16, TF32, FP8 & formatos de ponto flutuante de 16, 16 (com o expoente do FP32), 19 e 8 bits & \capnum{gemm} \\
+FP32, FP64 & ponto flutuante de 32 bits (\code{float}) e de 64 bits (\code{double}) & \capnum{gpu} \\
+GDDR & \emph{Graphics Double Data Rate}: a memória das placas de vídeo comuns & \capnum{memoria} \\
+GEMM & \emph{General Matrix Multiply}: $C = \alpha AB + \beta C$ & \capnum{gemm} \\
+GPU & \emph{Graphics Processing Unit}: unidade de processamento gráfico & \capnum{gpu} \\
+grade & \emph{grid}: o conjunto de blocos de um lançamento & \capnum{threads} \\
+grade com passo & \emph{grid-stride loop}: laço em que cada thread avança pelo número total de threads & \capnum{threads} \\
+\emph{handle} & objeto de contexto de uma biblioteca, criado uma vez e passado a cada chamada & \capnum{ecossistema} \\
+HBM & \emph{High Bandwidth Memory}: memória empilhada junto do chip, de banda muito alta & \capnum{gpu} \\
+HIP & \emph{Heterogeneous-compute Interface for Portability}: a API da AMD, parecida com a do CUDA & \capnum{linguagens} \\
+\emph{host}, \emph{device} & a CPU e a sua memória; a GPU e a sua memória & \capnum{primeiro} \\
+\emph{kernel} & função que roda na GPU, uma vez por thread, lançada pela CPU & \capnum{primeiro} \\
+\emph{leading dimension} & o passo, em elementos, entre colunas (ou linhas) consecutivas na memória & \capnum{gemm} \\
+memória fixa & \emph{pinned}, \emph{page-locked}: páginas que o sistema não move nem manda para o disco & \capnum{host} \\
+memória unificada & \emph{unified memory}: um espaço de endereços para CPU e GPU, com migração automática & \capnum{host} \\
+NCCL & \emph{NVIDIA Collective Communications Library} & \capnum{ecossistema} \\
+\code{nvcc} & \emph{NVIDIA CUDA Compiler}: o compilador do CUDA & \capnum{primeiro} \\
+\code{nvidia-smi} & \emph{NVIDIA System Management Interface}: mostra placas, memória e processos & \capnum{primeiro} \\
+NVRTC & \emph{NVIDIA Runtime Compilation}: compila CUDA C++ dentro do programa, em tempo de execução & \capnum{linguagens} \\
+ocupação & \emph{occupancy}: warps residentes num SM divididos pelo máximo & \capnum{memoria} \\
+OpenACC & \emph{Open Accelerators}: diretivas para levar laços à GPU & \capnum{linguagens} \\
+OpenCL & \emph{Open Computing Language} & \capnum{linguagens} \\
+operação atômica & leitura, modificação e escrita indivisíveis & \capnum{sincronizacao} \\
+PCIe & \emph{Peripheral Component Interconnect Express}: o barramento entre CPU e GPU & \capnum{gpu} \\
+predicado & registrador de um bit que decide se uma instrução executa em cada thread & \capnum{primeiro} \\
+PTX & \emph{Parallel Thread Execution}: a linguagem de máquina virtual das GPUs NVIDIA & \capnum{gpu} \\
+RAII & \emph{Resource Acquisition Is Initialization}: liberar o recurso no destrutor & \capnum{ecossistema} \\
+redução & combinar muitos valores num só (soma, máximo, produto) & \capnum{sincronizacao} \\
+ROCm & \emph{Radeon Open Compute}: a plataforma de computação das GPUs AMD & \capnum{linguagens} \\
+SASS & o código de máquina real de cada geração de GPU NVIDIA & \capnum{gpu} \\
+setor & 32 bytes: a menor unidade lida da memória global & \capnum{memoria} \\
+\emph{shuffle} & troca de registradores entre as threads de um warp & \capnum{sincronizacao} \\
+SIMT & \emph{Single Instruction, Multiple Threads}: uma instrução, várias threads & \capnum{gpu} \\
+SM & \emph{Streaming Multiprocessor}: multiprocessador, a unidade em que a GPU é dividida & \capnum{gpu} \\
+\emph{spill} & variável que não coube nos registradores e foi para a memória local & \capnum{memoria} \\
+\emph{stream} & fila de operações da GPU executadas em ordem & \capnum{host} \\
+SYCL & padrão C++ do Khronos Group para programação heterogênea & \capnum{linguagens} \\
+\emph{tensor core} & unidade que multiplica pequenos blocos de matrizes numa instrução & \capnum{gemm} \\
+TFLOP/s & trilhões de operações de ponto flutuante por segundo & \capnum{gpu} \\
+warp & grupo de 32 threads que executam a mesma instrução juntas & \capnum{gpu} \\
+WSL & \emph{Windows Subsystem for Linux} & \capnum{primeiro} \\
+\bottomrule
+\end{longtable}
+\end{small}

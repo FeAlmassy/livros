@@ -1,0 +1,149 @@
+\chapter{Processos e sinais}
+\label{cap:processos}
+
+Cada comando que você roda vira um \termo{processo}: um programa em execução, com memória própria, um número de identificação
+e um pai. Este capítulo mostra como ver os processos, como rodá-los em segundo plano, como pará-los com sinais, e como os
+códigos de saída permitem encadear comandos.
+
+%=====================================================================
+\section{Processos, pais e filhos}
+%=====================================================================
+
+\transcricao{blocos/c07_proc.txt}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\$\$} é o número do próprio shell, o PID (\emph{process id}). O \code{ps} mostra que o pai dele (PPID) é outro
+        processo: o programa que abriu o terminal (aqui, a ferramenta de transcrição; no seu Mac, o aplicativo Terminal).
+  \item Todo processo é criado por outro: quando você roda \code{ls}, o shell cria uma cópia de si mesmo (a chamada
+        \code{fork} do sistema), e a cópia se transforma no \code{ls} (\code{exec}). O shell espera o filho terminar e lê o código de
+        saída. Seguindo os pais para trás, chega-se ao processo número 1, que o sistema inicia ao ligar (o \code{launchd} no
+        macOS; o \code{systemd}, na maioria dos Linux).
+  \item O \code{\&} no fim roda o comando em \termo{segundo plano}: o shell não espera, e o \emph{prompt} volta na hora.
+        \code{jobs} lista os comandos em segundo plano deste shell; \code{\$!} é o PID do último deles.
+  \item A coluna \code{STAT} resume o estado: \code{S} dormindo (esperando algo, como o fim dos 30 segundos), \code{R} rodando,
+        \code{T} parado, \code{Z} zumbi (terminou, mas o pai ainda não leu o código de saída). O \code{N} indica prioridade
+        baixa: o zsh baixa a prioridade dos comandos em segundo plano. O \code{s} minúsculo do shell indica que ele é o líder da
+        sessão.
+\end{itemize}
+
+%=====================================================================
+\section{Sinais}
+%=====================================================================
+
+Um \termo{sinal} é uma mensagem curta que o sistema entrega a um processo. \code{kill} os envia (o nome é histórico: o sinal
+padrão é o de terminar). \code{kill -l} lista os que existem; os que importam:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Sinal} & \textbf{Número} & \textbf{O que faz} \\
+\midrule
+\code{INT} & 2 & interromper: é o que \code{Ctrl-C} envia ao programa em primeiro plano \\
+\code{TERM} & 15 & terminar, educadamente: o padrão do \code{kill}; o programa pode limpar a casa antes de sair \\
+\code{KILL} & 9 & terminar à força: o programa não pode ignorar nem tratar; nada é limpo \\
+\code{HUP} & 1 & o terminal fechou (\emph{hang up}, ``desligou'', dos tempos dos modems); muitos servidores o usam para reler a configuração \\
+\code{TSTP} & 18 & suspender: é o que \code{Ctrl-Z} envia \\
+\code{STOP}, \code{CONT} & 17, 19 & parar e continuar (o \code{STOP} não pode ser ignorado) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+(Os números são os do macOS; no Linux, \code{TSTP}, \code{STOP} e \code{CONT} são 20, 19 e 18. Os nomes são os mesmos, e por
+isso é melhor usá-los: \code{kill -TERM}, \code{kill -KILL}.) Na transcrição, \code{kill \$!} mandou \code{TERM} ao
+\code{sleep}, e o \code{jobs} seguinte já não tinha nada.
+
+\begin{porque}[Por que \code{kill -9} é o último recurso]
+Com \code{TERM}, um programa bem escrito fecha arquivos, apaga temporários, grava o que estava em memória. Com \code{KILL}, o
+sistema o remove no meio do que estiver fazendo: um banco de dados pode ficar corrompido, um arquivo pela metade. A ordem certa
+é \code{kill PID} (\code{TERM}), esperar alguns segundos, e só então \code{kill -9 PID}.
+\end{porque}
+
+\subsection{\code{Ctrl-Z}, \code{fg} e \code{bg}}
+
+Com um programa rodando em primeiro plano, \code{Ctrl-Z} o suspende (sinal \code{TSTP}) e devolve o \emph{prompt}. A partir daí,
+\code{fg} o traz de volta ao primeiro plano, e \code{bg} o deixa continuar em segundo plano. \code{fg \%2} e \code{kill \%2} agem
+sobre o \emph{job} número 2 do \code{jobs}. (Este trecho não tem transcrição: a ferramenta digita comandos, mas não teclas de
+controle.)
+
+E para um programa continuar depois de o terminal fechar: \code{nohup comando \&} (ignora o \code{HUP}), ou, melhor, rodá-lo
+dentro de um multiplexador de terminal, \code{tmux} ou \code{screen}, que mantém a sessão viva e permite voltar a ela depois,
+inclusive de outra máquina via \code{ssh}.
+
+%=====================================================================
+\section{Códigos de saída e encadeamento}
+%=====================================================================
+
+\code{true} e \code{false} são programas que não fazem nada além de terminar com 0 e com 1. Eles existem para os testes, e
+mostram os operadores de encadeamento:
+
+\begin{center}
+\small
+\begin{tabular}{l l}
+\toprule
+\code{a ; b} & roda \code{a}, depois \code{b}, de qualquer jeito \\
+\code{a \&\& b} & roda \code{b} só se \code{a} deu certo (código 0) \\
+\code{a || b} & roda \code{b} só se \code{a} falhou \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\code{cargo build \&\& ./target/debug/programa} só roda o programa se a compilação funcionou. \code{ls nao\_existe \&\& echo "deu
+certo" || echo "deu errado"} mostrou o caminho da falha.
+
+%=====================================================================
+\section{O que está rodando agora}
+%=====================================================================
+
+\transcricao{blocos/c07_top.txt}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{uptime}: há quanto tempo a máquina está ligada (61 dias) e a \termo{carga média} do último 1, 5 e 15 minutos: o
+        número médio de processos prontos para rodar ou rodando. Com 6 núcleos (\code{sysctl -n hw.ncpu}), uma carga de 2,08
+        deixa folga. A lista mostra quem estava ocupando o processador no momento: o navegador, o servidor de janelas
+        (\code{WindowServer}), e o próprio programa que escrevia este livreto.
+  \item \code{ps -A -o \ldots{} -r} lista todos os processos, ordenados pelo uso de processador (\code{-r}, no macOS). No Linux:
+        \code{ps aux --sort=-\%cpu}.
+  \item \code{top} mostra o mesmo continuamente (\code{-l 1} pede uma amostra só, no macOS). O \code{htop}, instalável, é a versão
+        amigável: cores, barras por núcleo, e \code{F9} para mandar sinais.
+\end{itemize}
+
+Repare que a carga média aparece com vírgula no \code{uptime} (\code{2,08}) e com ponto no \code{top} (\code{2.08}): um segue
+o idioma do sistema, o outro não. Para \emph{scripts} que leem números de saídas de comandos, \code{LC\_ALL=C} na frente do
+comando evita a surpresa (capítulo~\capnum{pipes}).
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Processo: PID, PPID, estado; \code{fork} + \code{exec}; o processo 1 é o \code{launchd} ou o \code{systemd}.
+  \item \code{\&} para segundo plano; \code{jobs}, \code{fg}, \code{bg}, \code{Ctrl-Z}; \code{\$!}.
+  \item Sinais: \code{INT} (\code{Ctrl-C}), \code{TERM} (padrão), \code{KILL} (último recurso), \code{HUP}.
+  \item \code{;}, \code{\&\&}, \code{||} encadeiam pelo código de saída.
+  \item \code{uptime}, \code{ps}, \code{top}, \code{htop}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+PID, PPID & \emph{process id}, \emph{parent process id} \\
+sinal & mensagem curta do sistema a um processo (\code{INT}, \code{TERM}, \code{KILL}\ldots) \\
+HUP & \emph{hang up}: o terminal fechou \\
+\emph{job} & comando iniciado por este shell, em primeiro ou segundo plano \\
+carga média & \emph{load average}: processos prontos ou rodando, em média \\
+\code{tmux} & \emph{terminal multiplexer}: várias sessões num terminal, que sobrevivem ao seu fechamento \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode \code{sleep 100}, aperte \code{Ctrl-Z}, rode \code{jobs}, depois \code{bg}, \code{jobs} de novo, e termine-o com
+        \code{kill \%1}.
+  \item Rode \code{ps -o pid,ppid,command} e siga os PPIDs até o processo 1. Quantos níveis há entre o seu shell e o
+        \code{launchd}?
+  \item Escreva uma linha que compile um projeto Rust e, se der certo, rode os testes, e, se algo falhar, mostre
+        ``falhou'' (\code{\&\&} e \code{||}).
+  \item Instale o \code{htop} (\code{brew install htop}) e descubra qual processo usa mais memória.
+\end{exercicios}

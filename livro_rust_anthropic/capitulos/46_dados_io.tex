@@ -1,0 +1,249 @@
+\chapter{Lendo e escrevendo dados}
+\label{cap:dados-io}
+
+A Parte~V é sobre ciência de dados: o caminho do arquivo ao modelo. Ela começa pelo passo que mais dá errado na prática, e que
+os livros costumam pular: ler os dados. Arquivos reais têm colunas com o tipo errado, valores faltando, codificações estranhas.
+Este capítulo mostra como Rust transforma esses problemas em erros com endereço (linha, coluna e motivo), em vez de
+\code{NaN} silenciosos, e compara os formatos de arquivo mais usados: CSV, JSON, Excel e Parquet.
+
+Os dados são os do seu projeto: o \code{heart.csv} do exemplo de doença cardíaca do algoritmo genético (lido, nunca alterado).
+
+%=====================================================================
+\section{CSV com tipos: \code{csv} + \code{serde}}
+%=====================================================================
+
+A \emph{crate} \code{csv} lê o arquivo; a \code{serde} (\emph{serialize}/\emph{deserialize}) converte cada linha numa
+\emph{struct} com tipos. Basta descrever a linha:
+
+\begin{codigo}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+enum Sexo { M, F }
+
+/// Uma linha do heart.csv. Os nomes das colunas do arquivo são os do serde(rename).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct Paciente {
+    #[serde(rename = "Age")] idade: u8,
+    #[serde(rename = "Sex")] sexo: Sexo,
+    #[serde(rename = "ChestPainType")] dor: String,
+    #[serde(rename = "RestingBP")] pressao: u16,
+    #[serde(rename = "Cholesterol")] colesterol: u16,
+    #[serde(rename = "FastingBS")] glicemia_alta: u8,
+    #[serde(rename = "RestingECG")] ecg: String,
+    #[serde(rename = "MaxHR")] freq_max: u16,
+    #[serde(rename = "ExerciseAngina")] angina: String,
+    #[serde(rename = "Oldpeak")] oldpeak: f64,
+    #[serde(rename = "ST_Slope")] st: String,
+    #[serde(rename = "HeartDisease")] doenca: u8,
+}
+
+fn ler_csv(caminho: &str) -> Result<Vec<Paciente>, csv::Error> {
+    let mut leitor = csv::Reader::from_path(caminho)?;
+    leitor.deserialize().collect()
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\#[derive(Deserialize)]} é uma macro procedural (capítulo~\capnum{macros}) que gera o código de conversão a partir
+        dos campos.
+  \item \code{\#[serde(rename = "Age")]}: o nome no arquivo é \code{Age}, o campo em Rust é \code{idade}.
+  \item \textbf{Os tipos são a validação}: \code{idade: u8} recusa idades negativas ou acima de 255; \code{sexo: Sexo} recusa
+        qualquer coisa que não seja \code{M} ou \code{F}.
+  \item \code{collect()} num iterador de \code{Result} devolve \code{Result<Vec<\_>, \_>}: o primeiro erro interrompe tudo
+        (capítulo~\capnum{erros}).
+\end{itemize}
+
+\begin{terminal}
+heart.csv: 918 pacientes, 508 com doença cardíaca; 172 com colesterol = 0
+primeiro: Paciente { idade: 40, sexo: M, dor: "ATA", pressao: 140, colesterol: 289, glicemia_alta: 0, ecg: "Normal",
+freq_max: 172, angina: "N", oldpeak: 0.0, st: "Up", doenca: 0 }
+\end{terminal}
+
+Repare na terceira informação: \textbf{172 pacientes têm colesterol zero}, o que é fisicamente impossível. É um valor faltando
+gravado como 0, um problema clássico, que nenhum leitor detecta sozinho (0 é um \code{u16} perfeitamente válido). Ele vai
+reaparecer na estatística (capítulo~\capnum{estatistica}) e no projeto completo (capítulo~\capnum{projeto-dados}). Ler os dados é
+também o primeiro momento de olhar para eles.
+
+\subsection{Quando o arquivo tem erros}
+
+Uma cópia do arquivo com dois erros plantados: um \code{X} na coluna do sexo e ``cento e noventa e cinco'' no colesterol.
+
+\begin{terminal}
+erro: CSV deserialize error: record 3 (line: 4, byte: 196): unknown variant `X`, expected `M` or `F`
+\end{terminal}
+
+Linha, posição em bytes, o valor recebido e os valores aceitos. Para não parar no primeiro erro, lê-se tudo e separam-se as
+linhas boas das ruins:
+
+\begin{codigo}
+let mut leitor = csv::Reader::from_path("/tmp/heart_ruim.csv")?;
+let (bons, ruins): (Vec<_>, Vec<_>) = leitor.deserialize::<Paciente>().partition(|r| r.is_ok());
+println!("linhas boas: {}, ruins: {}", bons.len(), ruins.len());
+for r in ruins { println!("  {}", r.unwrap_err()); }
+\end{codigo}
+
+\begin{terminal}
+linhas boas: 916, ruins: 2
+  CSV deserialize error: record 3 (line: 4, byte: 196): unknown variant `X`, expected `M` or `F`
+  CSV deserialize error: record 5 (line: 6, byte: 273): field 4: invalid digit found in string
+\end{terminal}
+
+\begin{ladoalado}
+\begin{errado}{O que o pandas faria}
+# Python, pandas 3.1
+df = pd.read_csv("heart_ruim.csv")
+df.dtypes
+# Sex              str   (aceita o X)
+# Cholesterol      str   (virou texto!)
+# Age            int64
+# 918 linhas, nenhum erro
+\end{errado}
+\begin{certo}{O que o Rust faz}
+// o tipo da coluna está na struct;
+// a linha que não cabe nele é um Err
+// com linha, campo e motivo,
+// e você decide: parar, pular
+// ou corrigir
+\end{certo}
+\end{ladoalado}
+
+No pandas (conferido com a versão 3.1 do ambiente do capítulo~\capnum{pyo3}), um único valor não numérico transforma a
+coluna inteira em texto (\code{str}), sem erro; o problema aparece
+depois, numa conta que falha, ou pior, numa que não falha. Em Rust, o esquema é declarado uma vez, e cada linha é conferida
+contra ele.
+
+%=====================================================================
+\section{JSON e Excel}
+%=====================================================================
+
+A mesma \emph{struct} serve para JSON, com a \emph{crate} \code{serde\_json}, sem uma linha a mais de código de conversão:
+
+\begin{codigo}
+let json = serde_json::to_string_pretty(&pacientes[..2])?;
+let de_volta: Vec<Paciente> = serde_json::from_str(&json)?;
+\end{codigo}
+
+\begin{terminal}
+JSON do primeiro (trecho):
+[
+  {
+    "Age": 40,
+    "Sex": "M",
+    "ChestPainType": "ATA",
+    "RestingBP": 140,
+de volta do JSON: idade 40 e 49
+\end{terminal}
+
+(O \code{rename} vale nos dois sentidos: o JSON usa os nomes do arquivo original.) É o mesmo \code{serde} que salva um modelo
+treinado em disco (a \emph{feature} \code{serde} do capítulo~\capnum{api}).
+
+Planilhas do Excel se leem com \code{calamine}, a mesma que a biblioteca do algoritmo genético usa no \code{read\_excel}:
+
+\begin{codigo}
+let mut planilha: Xlsx<_> = open_workbook(HEART_XLSX)?;
+let nome = planilha.sheet_names()[0].clone();
+let faixa = planilha.worksheet_range(&nome)?;
+\end{codigo}
+
+\begin{terminal}
+Excel: aba 'data', 918 linhas × 23 colunas; cabeçalho ["Lessons", "X11", "X21", "X22"]
+\end{terminal}
+
+A planilha tem 23 colunas, e não 12: é a versão já preparada para o classificador, com as variáveis categóricas transformadas em
+colunas de 0 e 1 (\emph{one-hot}, capítulo~\capnum{projeto-dados}) e o rótulo na primeira coluna.
+
+%=====================================================================
+\section{CSV contra Parquet}
+%=====================================================================
+
+CSV é universal e legível, e péssimo para dados grandes: cada número é texto (que precisa ser convertido a cada leitura), não há
+tipos, e não há compressão. O \termo{Parquet} é o formato padrão da ciência de dados moderna: guarda \emph{por colunas}
+(como a SoA do capítulo~\capnum{hpc-memoria}), em binário, com tipos e comprimido. Com a \emph{crate} \code{parquet} (do projeto
+Apache Arrow), 2 milhões de linhas de três colunas:
+
+\begin{codigo}
+let esquema = Arc::new(Schema::new(vec![
+    Field::new("id", DataType::Int64, false),
+    Field::new("temperatura", DataType::Float64, false),
+    Field::new("umidade", DataType::Float64, false),
+]));
+let lote = RecordBatch::try_new(esquema.clone(), vec![
+    Arc::new(Int64Array::from(ids.clone())), Arc::new(Float64Array::from(temp.clone())), Arc::new(Float64Array::from(umid.clone())),
+])?;
+let props = parquet::file::properties::WriterProperties::builder()
+    .set_compression(parquet::basic::Compression::SNAPPY).build();
+let mut pw = parquet::arrow::ArrowWriter::try_new(File::create("/tmp/medidas.parquet")?, esquema, Some(props))?;
+pw.write(&lote)?;
+pw.close()?;
+\end{codigo}
+
+\begin{terminal}
+2000000 linhas × 3 colunas:
+  CSV:       38.7 MB   escrever    361 ms   ler e somar uma coluna    178 ms
+  Parquet:    9.1 MB   escrever     52 ms   ler e somar uma coluna     16 ms
+  em memória: 48.0 MB; somas iguais? true (49990000.00)
+\end{terminal}
+
+\textbf{O Parquet ficou 4 vezes menor, 7 vezes mais rápido para escrever e 11 vezes mais rápido para ler.} Menor até que os dados
+na memória (48~MB), por causa da compressão. A leitura é rápida por três motivos que já conhecemos: binário (nada de converter
+texto em número, a parte cara do CSV), por colunas (para somar a temperatura, só ela é lida), e os valores de uma coluna chegam
+como uma fatia contígua de \code{f64} (\code{col.values()}), que a soma percorre na velocidade da memória.
+
+\begin{nota}[Arrow: o formato na memória]
+O \code{RecordBatch} é o formato \termo{Apache Arrow}: tabelas por colunas na memória, com um formato binário padronizado. Polars
+(o próximo capítulo), DuckDB, Spark e o pandas~2 usam Arrow por dentro, e por isso podem trocar tabelas entre si sem copiar nem
+converter nada. Parquet é o Arrow em disco, comprimido.
+\end{nota}
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X X}
+\toprule
+\cabtab{Formato} & \cabtab{Bom para} & \cabtab{Evite para} \\
+\midrule
+CSV & troca simples, abrir no editor, dados pequenos & dados grandes; tipos importantes \\
+JSON & configurações, APIs, dados aninhados & tabelas grandes \\
+Excel & receber dados de quem usa planilhas & guardar dados de trabalho \\
+Parquet & dados tabulares de qualquer tamanho, análise & edição manual \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{csv} + \code{serde}: a \emph{struct} é o esquema; cada linha que não cabe vira um \code{Err} com linha, campo e motivo.
+        \code{partition} separa boas e ruins.
+  \item Os tipos validam o formato, não o sentido: 172 colesteróis iguais a 0 passaram. Olhe para os dados.
+  \item A mesma \emph{struct} serve para JSON (\code{serde\_json}); Excel com \code{calamine}.
+  \item Parquet contra CSV em 2 milhões de linhas: 4 vezes menor, 7 vezes mais rápido para escrever, 11 para ler. Arrow é o
+        formato por colunas na memória por trás das ferramentas modernas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+CSV & \emph{comma-separated values}: valores separados por vírgula \\
+JSON & \emph{JavaScript Object Notation}: formato de texto para dados estruturados \\
+\code{serde} & \emph{serialize/deserialize}: converter entre estruturas Rust e formatos de dados \\
+Parquet & formato de arquivo por colunas, binário e comprimido \\
+Arrow & formato padrão de tabelas por colunas na memória (Apache Arrow) \\
+Snappy & algoritmo de compressão rápido, do Google \\
+\emph{one-hot} & codificar uma categoria com $k$ valores em $k$ colunas de 0 e 1 \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Troque \code{colesterol: u16} por \code{colesterol: Option<u16>} e faça os zeros virarem \code{None} com
+        \code{\#[serde(deserialize\_with = ...)]}. Quantos pacientes ficam sem colesterol?
+  \item Crie enums para \code{ChestPainType}, \code{RestingECG} e \code{ST\_Slope} no lugar de \code{String}. Que vantagem isso
+        dá nas análises seguintes?
+  \item Escreva o \code{heart.csv} inteiro em Parquet e compare os tamanhos. A vantagem é a mesma que nos 2 milhões de linhas?
+  \item Meça a leitura do CSV de 2 milhões de linhas convertendo direto para \code{f64} com \code{deserialize} numa \emph{struct},
+        em vez de \code{records()} e \code{parse}. Qual é mais rápido?
+  \item \emph{(Para pensar.)} O pandas aceita o arquivo com erros e muda o tipo da coluna; Rust recusa a linha. Em que situação a
+        atitude do pandas é a melhor?
+\end{exercicios}

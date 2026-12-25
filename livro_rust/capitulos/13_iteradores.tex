@@ -1,0 +1,546 @@
+\chapter{\emph{Closures} e iteradores}
+\label{cap:iteradores}
+
+Duas ferramentas que você já usou várias vezes sem nome completo: as funções anônimas (\code{|x| x * x}) e as
+cadeias como \code{notas.iter().map(...).sum()}. Elas vêm da programação funcional e são, em Rust, o jeito
+idiomático de escrever a maioria dos laços. Este capítulo explica as duas de verdade:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \termo{closures}: funções que capturam variáveis do lugar onde foram criadas, e os três \emph{traits}
+        (\code{Fn}, \code{FnMut}, \code{FnOnce}) que dizem como elas capturam;
+  \item \termo{iteradores}: sequências preguiçosas, os adaptadores (\code{map}, \code{filter}, \code{zip}\ldots)
+        e os consumidores (\code{sum}, \code{collect}\ldots), como escrever o seu próprio, e a medição que mostra
+        que eles custam o mesmo que um laço escrito à mão.
+\end{itemize}
+
+Para quem faz computação científica, as \emph{closures} têm uma aplicação imediata: passar funções
+matemáticas como parâmetro. Um integrador numérico que recebe ``qualquer função $f(x)$'' é uma função que
+recebe uma \emph{closure}.
+
+%=====================================================================
+\section{\emph{Closures}}
+%=====================================================================
+
+\begin{codigo}
+let quadrado = |x: f64| x * x;
+let soma = |a: f64, b: f64| -> f64 { a + b };
+println!("{} {}", quadrado(3.0), soma(1.0, 2.0));    // 9 3
+\end{codigo}
+
+A sintaxe: parâmetros entre barras \code{| |}, depois o corpo. Os tipos dos parâmetros e do retorno podem ser
+omitidos quando o compilador consegue inferir (dentro de funções isso quase sempre acontece). Para corpos com
+várias instruções, use chaves. É o equivalente do \code{lambda} do Python, mas sem a limitação de uma única
+expressão.
+
+\subsection{Captura}
+
+A diferença para uma função comum (\code{fn}) é que uma \emph{closure} pode usar variáveis do ambiente onde foi
+criada:
+
+\begin{codigo}
+let g = 9.80665;
+let altura = |t: f64| 100.0 - 0.5 * g * t * t;   // captura g
+println!("altura em t = 2 s: {:.2} m", altura(2.0));   // 80.39 m
+
+let mut contador = 0;
+let mut contar = || contador += 1;               // captura contador por &mut
+contar();
+contar();
+println!("contador = {contador}");               // 2
+\end{codigo}
+
+O compilador escolhe a forma de captura mais fraca que funciona, olhando o corpo:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X l}
+\toprule
+\textbf{O corpo\ldots} & \textbf{Captura por} & \textbf{\emph{Trait}} \\
+\midrule
+só lê a variável & referência \code{\&} & \code{Fn} \\
+altera a variável & referência \code{\&mut} (a \emph{closure} precisa ser \code{mut}) & \code{FnMut} \\
+move a variável para fora (consome) & valor (posse) & \code{FnOnce} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Todas as regras de empréstimo continuam valendo: enquanto \code{contar} existir e for usada, \code{contador}
+está emprestado como mutável e não pode ser lido por outro caminho (capítulo~\capnum{referencias}). O
+\code{println!} acima funciona porque vem depois do último uso de \code{contar}.
+
+\subsection{\code{move}}
+
+A palavra \code{move} antes das barras força a \emph{closure} a tomar posse de tudo o que captura:
+
+\begin{codigo}
+let dados = vec![1.0, 2.0, 3.0];
+let consumir = move || dados.len();
+println!("{}", consumir());
+println!("{:?}", dados);      // ERRO
+\end{codigo}
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `dados`
+ --> closure_move_erro.rs:5:22
+  |
+2 |     let dados = vec![1.0, 2.0, 3.0];
+  |         ----- move occurs because `dados` has type `Vec<f64>`, which does not implement the `Copy` trait
+3 |     let consumir = move || dados.len();
+  |                    ------- ----- variable moved due to use in closure
+  |                    |
+  |                    value moved into closure here
+4 |     println!("{}", consumir());
+5 |     println!("{:?}", dados);
+  |                      ^^^^^ value borrowed here after move
+\end{terminal}
+
+Para que serve, se impede usar \code{dados} depois? Para \emph{closures} que vão viver mais que o escopo onde
+foram criadas: devolvidas por uma função (seção seguinte) ou enviadas para outra \emph{thread}
+(capítulo~\capnum{concorrencia}). Uma referência a \code{dados} não poderia sobreviver a \code{dados}; com
+\code{move}, a \emph{closure} leva os dados junto.
+
+%=====================================================================
+\section{Funções que recebem e devolvem funções}
+%=====================================================================
+
+\subsection{\code{Fn}, \code{FnMut} e \code{FnOnce} como parâmetros}
+
+Cada \emph{closure} tem um tipo único, que não tem nome. Por isso, uma função que recebe uma \emph{closure} é
+genérica, com um dos três \emph{traits} como restrição (capítulo~\capnum{traits}):
+
+\begin{codigo}
+fn aplicar<F: Fn(f64) -> f64>(f: F, x: f64) -> f64 {
+    f(x)
+}
+fn repetir<F: FnMut()>(mut f: F, n: usize) {
+    for _ in 0..n {
+        f();
+    }
+}
+fn uma_vez<F: FnOnce() -> String>(f: F) -> String {
+    f()
+}
+
+let k = 3.0;
+println!("{}", aplicar(|x| k * x, 2.0));        // 6
+println!("{}", aplicar(f64::sqrt, 16.0));       // 4: funções comuns também servem
+let mut total = 0;
+repetir(|| total += 5, 4);
+println!("total = {total}");                    // 20
+let nome = String::from("relatório");
+println!("{}", uma_vez(move || nome + " final"));   // relatório final
+\end{codigo}
+
+\code{Fn(f64) -> f64} lê-se ``algo que pode ser chamado com um \code{f64} e devolve um \code{f64}''. Os três
+\emph{traits} formam uma hierarquia: toda \code{Fn} também é \code{FnMut}, e toda \code{FnMut} também é
+\code{FnOnce}. Por isso, \textbf{peça o mais fraco que basta}: quem só chama uma vez pede \code{FnOnce} e aceita
+qualquer \emph{closure}; quem chama várias vezes sem permitir efeitos colaterais pede \code{Fn}. Passar uma
+\emph{closure} que altera algo para quem pediu \code{Fn} não compila, e a mensagem diz como resolver dos dois
+lados:
+
+\begin{terminal}
+error[E0594]: cannot assign to `chamadas`, as it is a captured variable in a `Fn` closure
+ --> fn_errada.rs:6:27
+  |
+1 | fn aplicar<F: Fn(f64) -> f64>(f: F, x: f64) -> f64 {
+  |                                  - change this to accept `FnMut` instead of `Fn`
+...
+5 |     let mut chamadas = 0;
+  |         ------------ `chamadas` declared here, outside the closure
+6 |     let r = aplicar(|x| { chamadas += 1; x * 2.0 }, 1.0);
+  |             ------- ---   ^^^^^^^^^^^^^ cannot assign
+  |             |       |
+  |             |       in this closure
+  |             expects `Fn` instead of `FnMut`
+\end{terminal}
+
+\subsection{Aplicação: integração numérica}
+
+A regra do trapézio aproxima $\int_a^b f(x)\,dx$ somando as áreas de $n$ trapézios. Com uma \emph{closure} como
+parâmetro, a mesma função integra qualquer $f$:
+
+\begin{codigo}
+/// Regra do trapézio com n intervalos.
+fn trapezio(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+    let h = (b - a) / n as f64;
+    let mut soma = 0.5 * (f(a) + f(b));
+    for i in 1..n {
+        soma += f(a + i as f64 * h);
+    }
+    soma * h
+}
+
+/// Devolve uma função: o polinômio com os coeficientes dados.
+fn polinomio(coeficientes: Vec<f64>) -> impl Fn(f64) -> f64 {
+    move |x| coeficientes.iter().rev().fold(0.0, |acc, c| acc * x + c)
+}
+
+use std::f64::consts::PI;
+println!("∫ sen(x), 0..π   = {:.10}", trapezio(f64::sin, 0.0, PI, 1000));
+println!("∫ x², 0..1      = {:.10}", trapezio(|x| x * x, 0.0, 1.0, 1000));
+let p = polinomio(vec![1.0, -3.0, 2.0]); // 1 - 3x + 2x²
+println!("p(2) = {}", p(2.0));
+println!("∫ p, 0..2       = {:.10}", trapezio(&p, 0.0, 2.0, 1000));
+\end{codigo}
+
+\begin{terminal}
+∫ sen(x), 0..π   = 1.9999983551
+∫ x², 0..1      = 0.3333335000
+p(2) = 3
+∫ p, 0..2       = 1.3333360000
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{impl Fn(f64) -> f64} no parâmetro é a forma curta do genérico \code{<F: Fn(f64) -> f64>}. Como
+        \code{trapezio} é monomorfizada para cada \emph{closure}, a chamada \code{f(x)} dentro do laço vira
+        código direto, sem nenhum custo de ``chamar uma função passada como parâmetro''. Em Python, cada
+        \code{f(x)} passaria pelo interpretador; aqui o compilador pode até embutir o \code{x * x} no laço.
+  \item \code{-> impl Fn(f64) -> f64} no retorno: \code{polinomio} devolve uma \emph{closure}, cujo tipo não tem
+        nome, então a assinatura diz ``algo que implementa \code{Fn(f64) -> f64}''. O \code{move} é obrigatório: a
+        \emph{closure} precisa levar \code{coeficientes} consigo, porque a função termina e a variável local
+        deixaria de existir.
+  \item O \code{fold} avalia o polinômio pelo \termo{método de Horner}: $1 - 3x + 2x^2 = 1 + x(-3 + x \cdot 2)$,
+        sem calcular potências.
+  \item \code{trapezio(\&p, ...)}: uma referência a uma \emph{closure} \code{Fn} também é \code{Fn}, então dá para
+        emprestar \code{p} sem consumi-la.
+  \item Os erros ($1{,}6 \times 10^{-6}$ para $\int \sin$ com 1000 intervalos) são os da regra do trapézio,
+        proporcionais a $1/n^2$. A Parte~III compara com Simpson e com quadratura de Gauss.
+\end{itemize}
+
+%=====================================================================
+\section{Iteradores}
+%=====================================================================
+
+\subsection{O \emph{trait} \code{Iterator}}
+
+Um iterador é qualquer coisa que implementa um único método obrigatório:
+
+\begin{codigo}
+trait Iterator {
+    type Item;
+    fn next(&mut self) -> Option<Self::Item>;
+    // ... e mais de 70 métodos com implementação padrão: map, filter, sum, ...
+}
+\end{codigo}
+
+Cada chamada a \code{next} devolve \code{Some(próximo)} ou \code{None} quando acabou. Um laço \code{for} é
+exatamente isso: \code{for x in coisa \{ ... \}} chama \code{coisa.into\_iter()} e depois \code{next()} até
+receber \code{None}. Todos os outros métodos (\code{map}, \code{sum}\ldots) são escritos em cima de \code{next}.
+
+\subsection{\code{iter()}, \code{iter\_mut()} e \code{into\_iter()}}
+
+Uma coleção oferece três iteradores, um para cada forma de acesso do capítulo~\capnum{ownership}:
+
+\begin{center}
+\small
+\begin{tabular}{l l l l}
+\toprule
+\textbf{Método} & \textbf{Atalho no \code{for}} & \textbf{Produz} & \textbf{A coleção\ldots} \\
+\midrule
+\code{v.iter()} & \code{for x in \&v} & \code{\&T} & continua existindo \\
+\code{v.iter\_mut()} & \code{for x in \&mut v} & \code{\&mut T} & continua, alterada \\
+\code{v.into\_iter()} & \code{for x in v} & \code{T} & é consumida \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{codigo}
+let v = vec![String::from("a"), String::from("b")];
+for s in &v { print!("{s} "); }       // &String
+let mut w = vec![1, 2, 3];
+for x in &mut w { *x *= 10; }         // &mut i32
+for s in v { print!("{s} "); }         // String: consome v
+println!("{}", v.len());               // ERRO
+\end{codigo}
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `v`
+   --> into_iter.rs:10:20
+    |
+  8 |     for s in v { print!("{s} "); }         // String: consome v
+    |              - `v` moved due to this implicit call to `.into_iter()`
+  9 |     println!();
+ 10 |     println!("{}", v.len());
+    |                    ^ value borrowed here after move
+    |
+note: the `for` loop is desugared into a call to `std::iter::IntoIterator::into_iter`, which takes
+ownership of the receiver `self`, which moves `v`
+help: consider iterating over a slice of the `Vec<String>`'s content to avoid moving into the `for` loop
+    |
+  8 |     for s in &v { print!("{s} "); }         // String: consome v
+    |              +
+\end{terminal}
+
+A nota confirma o que foi dito: o \code{for} ``é transformado numa chamada a \code{into\_iter}'' (o termo é
+\emph{desugared}, ``tirar o açúcar sintático''). Por isso \code{for s in v} consome \code{v}.
+
+\subsection{Adaptadores e consumidores}
+
+\termo{Adaptadores} transformam um iterador em outro (\code{map}, \code{filter}, \code{zip}\ldots);
+\termo{consumidores} percorrem o iterador e produzem um resultado (\code{sum}, \code{collect}, \code{count}\ldots).
+Com notas e pesos:
+
+\begin{codigo}
+let notas = vec![7.5, 4.0, 9.0, 6.5, 8.0];
+
+let aprovados: Vec<f64> = notas.iter().copied().filter(|&n| n >= 6.0).collect();
+let dobradas: Vec<f64> = notas.iter().map(|n| n * 2.0).collect();
+for (i, n) in notas.iter().enumerate().skip(1).take(2) {
+    println!("  posição {i}: {n}");
+}
+
+let pesos = [1.0, 2.0, 1.0, 2.0, 4.0];
+let media_ponderada = notas.iter().zip(&pesos).map(|(n, p)| n * p).sum::<f64>()
+    / pesos.iter().sum::<f64>();
+
+println!("{} {}", notas.iter().any(|&n| n < 5.0), notas.iter().all(|&n| n > 3.0));
+println!("{:?} {:?}", notas.iter().find(|&&n| n > 8.0), notas.iter().position(|&n| n == 9.0));
+let maior = notas.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+let menor = notas.iter().copied().min_by(|a, b| a.total_cmp(b));
+
+let medias_moveis: Vec<f64> = notas.windows(3).map(|w| w.iter().sum::<f64>() / 3.0).collect();
+for bloco in notas.chunks(2) { print!("{bloco:?} "); }
+
+let letras: String = ["ola", "mundo"].iter().flat_map(|p| p.chars()).collect();
+let tudo: Vec<i32> = (1..=3).chain(7..=8).rev().collect();
+\end{codigo}
+
+\begin{terminal}
+aprovados: [7.5, 9.0, 6.5, 8.0]
+dobradas: [15.0, 8.0, 18.0, 13.0, 16.0]
+  posição 1: 4
+  posição 2: 9
+média ponderada: 6.950
+alguma abaixo de 5? true  todas acima de 3? true
+primeira acima de 8: Some(9.0)  posição de 9.0: Some(2)
+maior 9, menor Some(4.0), contagem 5
+médias móveis (janela 3): [6.833, 6.500, 7.833]
+[7.5, 4.0] [9.0, 6.5] [8.0]
+olamundo
+[8, 7, 3, 2, 1]
+\end{terminal}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Adaptador} & \textbf{Produz} \\
+\midrule
+\code{map(f)} & \code{f(x)} para cada \code{x} \\
+\code{filter(p)} & só os \code{x} com \code{p(\&x)} verdadeiro \\
+\code{enumerate()} & pares \code{(índice, x)} \\
+\code{zip(outro)} & pares \code{(x, y)}, parando no menor dos dois \\
+\code{skip(n)}, \code{take(n)} & pula / pega os $n$ primeiros \\
+\code{step\_by(k)} & um a cada $k$ \\
+\code{rev()} & ao contrário (se o iterador permitir) \\
+\code{chain(outro)} & um depois do outro \\
+\code{flat\_map(f)} & achata: cada \code{x} vira vários \\
+\code{copied()}, \code{cloned()} & transforma \code{\&T} em \code{T} (cópia) \\
+\bottomrule
+\toprule
+\textbf{Consumidor} & \textbf{Produz} \\
+\midrule
+\code{sum()}, \code{product()} & a soma / o produto \\
+\code{count()} & quantos elementos \\
+\code{collect()} & uma coleção: \code{Vec}, \code{String}, \code{HashMap}\ldots{} (o tipo de destino decide) \\
+\code{fold(inicial, f)} & acumula: \code{f(f(f(inicial, x1), x2), x3)}\ldots \\
+\code{min\_by}, \code{max\_by} & menor / maior segundo uma comparação (útil para \code{f64}) \\
+\code{any(p)}, \code{all(p)} & algum / todos satisfazem \code{p} (param assim que souberem) \\
+\code{find(p)}, \code{position(p)} & o primeiro que satisfaz \code{p} / a posição dele \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+E dois métodos de fatias (não de iteradores) que aparecem o tempo todo em séries temporais:
+\code{windows(k)} (janelas deslizantes de tamanho $k$, que se sobrepõem) e \code{chunks(k)} (blocos de $k$, sem
+sobreposição).
+
+\subsection{Iteradores são preguiçosos}
+
+Um adaptador sozinho não faz nada:
+
+\begin{codigo}
+let v = vec![1, 2, 3];
+v.iter().map(|x| {
+    println!("processando {x}");
+    x * 2
+});
+println!("fim");
+\end{codigo}
+
+\begin{terminal}
+warning: unused `Map` that must be used
+ --> preguica.rs:3:5
+  |
+3 | /     v.iter().map(|x| {
+4 | |         println!("processando {x}");
+5 | |         x * 2
+6 | |     });
+  | |______^
+  |
+  = note: iterators are lazy and do nothing unless consumed
+fim
+\end{terminal}
+
+Nenhum ``processando'' foi impresso: \code{map} só monta a receita. O trabalho acontece quando um consumidor
+pede elementos, um por vez. Isso permite trabalhar com sequências infinitas e parar assim que possível:
+
+\begin{codigo}
+let primeiros: Vec<u64> = (1..)                // 1, 2, 3, ... sem fim
+    .map(|n: u64| {
+        println!("  calculando {n}²");
+        n * n
+    })
+    .filter(|q| q % 3 == 0)                     // quadrados múltiplos de 3
+    .take(2)                                     // só os dois primeiros
+    .collect();
+println!("{primeiros:?}");
+\end{codigo}
+
+\begin{terminal}
+  calculando 1²
+  calculando 2²
+  calculando 3²
+  calculando 4²
+  calculando 5²
+  calculando 6²
+[9, 36]
+\end{terminal}
+
+Só 6 quadrados foram calculados: assim que \code{take(2)} recebeu o segundo, a cadeia parou. Note também a ordem:
+cada número passa por \code{map}, \code{filter} e \code{take} antes do próximo começar. Não há vetores
+intermediários; com NumPy, \code{(x**2)[x**2 \% 3 == 0][:2]} calcularia todos os quadrados de um array inteiro e
+criaria arrays temporários.
+
+\subsection{Escrevendo o seu iterador}
+
+Basta implementar \code{next}. Um \code{linspace} como o do NumPy, que gera $n$ pontos igualmente espaçados:
+
+\begin{codigo}
+/// Pontos igualmente espaçados de `inicio` a `fim`, como np.linspace.
+struct Linspace {
+    inicio: f64,
+    passo: f64,
+    atual: usize,
+    n: usize,
+}
+
+fn linspace(inicio: f64, fim: f64, n: usize) -> Linspace {
+    let passo = if n > 1 { (fim - inicio) / (n - 1) as f64 } else { 0.0 };
+    Linspace { inicio, passo, atual: 0, n }
+}
+
+impl Iterator for Linspace {
+    type Item = f64;
+    fn next(&mut self) -> Option<f64> {
+        if self.atual >= self.n {
+            return None;
+        }
+        let x = self.inicio + self.atual as f64 * self.passo;
+        self.atual += 1;
+        Some(x)
+    }
+}
+\end{codigo}
+
+\begin{codigo}
+let xs: Vec<f64> = linspace(0.0, 1.0, 5).collect();               // [0.0, 0.25, 0.5, 0.75, 1.0]
+let soma: f64 = linspace(0.0, 1.0, 101).map(|x| x * x).sum();      // 33.8350
+for (i, x) in linspace(-1.0, 1.0, 3).enumerate() { /* ... */ }
+\end{codigo}
+
+Com um único método, \code{Linspace} ganhou os mais de 70 adaptadores e consumidores do \emph{trait}. E o ponto é
+calculado como \code{inicio + i * passo}, a partir de um contador inteiro, e não somando o passo repetidamente:
+a mesma precaução contra acúmulo de erro do capítulo~\capnum{fundamentos}.
+
+%=====================================================================
+\section{Iteradores custam o mesmo que laços}
+%=====================================================================
+
+Uma preocupação natural: tantas \emph{closures} e camadas de adaptadores não deixam o código mais lento que um
+laço com índice? Medido, com o produto escalar de dois vetores de 10 milhões de \code{f64} (o melhor de 20
+execuções, com \code{black\_box}):
+
+\begin{codigo}
+fn com_indice(a: &[f64], b: &[f64]) -> f64 {
+    let mut s = 0.0;
+    for i in 0..a.len() {
+        s += a[i] * b[i];
+    }
+    s
+}
+
+fn com_iterador(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+\end{codigo}
+
+\begin{terminal}
+com índice       5.499 ms  (resultado 1.34999982e8)
+com iterador     5.715 ms  (resultado 1.34999982e8)
+\end{terminal}
+
+Praticamente o mesmo tempo. Repetindo o programa mais três vezes, os tempos ficaram entre 5,5 e 5,7~ms para
+as duas versões, e numa das vezes o iterador foi o mais rápido: a diferença é ruído de medição. Depois da
+monomorfização e do \emph{inlining}, a cadeia \code{iter().zip().map().sum()} vira o mesmo laço de máquina. É o
+que se chama de \termo{abstração de custo zero} (\emph{zero-cost abstraction}): ``o que você não usa, você não
+paga; e o que você usa, não daria para escrever melhor à mão''.
+
+\begin{nota}[Às vezes o iterador é até mais rápido]
+Com o índice, cada \code{a[i]} e \code{b[i]} tem uma verificação de limites (capítulo~\capnum{fundamentos}), que
+o compilador só remove se conseguir provar que \code{b} tem pelo menos o tamanho de \code{a}. Com \code{zip}, não
+há índice e nada a verificar. Neste caso o compilador conseguiu nos dois; em laços mais complicados, a versão com
+iteradores costuma ser a que vetoriza melhor. O capítulo~\capnum{simd} compara o \emph{assembly} das duas, contando as
+verificações de limite que sobram em cada uma.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \emph{Closures} (\code{|x| ...}) são funções que capturam o ambiente: por \code{\&} (\code{Fn}), por
+        \code{\&mut} (\code{FnMut}) ou por posse (\code{FnOnce}); \code{move} força a posse.
+  \item Funções que recebem \emph{closures} são genéricas (\code{impl Fn(f64) -> f64}); peça o \emph{trait} mais
+        fraco que basta. Para devolver uma \emph{closure}, use \code{-> impl Fn(...)} e \code{move}.
+  \item Um iterador implementa \code{next() -> Option<Item>}; \code{for} chama \code{into\_iter}. \code{iter},
+        \code{iter\_mut} e \code{into\_iter} dão \code{\&T}, \code{\&mut T} e \code{T}.
+  \item Adaptadores (\code{map}, \code{filter}, \code{zip}\ldots) são preguiçosos; consumidores (\code{sum},
+        \code{collect}\ldots) fazem o trabalho, elemento a elemento, sem coleções intermediárias.
+  \item Implementar \code{next} dá acesso a todos os métodos do \emph{trait}.
+  \item Iteradores custam o mesmo que laços escritos à mão (medido).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{closure} & ``fechamento'': função que guarda (``fecha sobre'') variáveis do ambiente \\
+\code{Fn}, \code{FnMut}, \code{FnOnce} & chamável muitas vezes / muitas vezes, alterando o ambiente / uma vez \\
+\code{move} & força a \emph{closure} a tomar posse do que captura \\
+\code{Item} & tipo associado: o tipo dos elementos de um iterador \\
+\emph{desugar} & ``tirar o açúcar'': reescrever uma sintaxe conveniente na forma básica equivalente \\
+\code{fold} & ``dobrar'': acumular os elementos com uma função \\
+\code{flat\_map} & mapear e ``achatar'' o resultado \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva \code{fn derivada(f: impl Fn(f64) -> f64, x: f64, h: f64) -> f64} por diferença central
+        $\frac{f(x+h) - f(x-h)}{2h}$ e teste com $\sin$ em $x = 1$. Que $h$ dá o menor erro?
+  \item Escreva \code{fn compor(f: impl Fn(f64) -> f64, g: impl Fn(f64) -> f64) -> impl Fn(f64) -> f64} que
+        devolve $f \circ g$. Por que precisa de \code{move}?
+  \item Usando só iteradores (sem \code{for}), calcule para uma fatia: a soma dos quadrados dos números
+        positivos; a quantidade de valores acima da média; o índice do maior valor.
+  \item Calcule o coeficiente de correlação de Pearson entre duas fatias usando \code{zip}, \code{map} e
+        \code{sum}.
+  \item Escreva um iterador \code{Fibonacci} (infinito) e use-o com \code{take\_while} para somar os termos
+        menores que 4 milhões.
+  \item Escreva um iterador \code{Newton} que, a cada \code{next}, devolve o próximo $x_k$ do método de Newton
+        para $\sqrt{a}$. Use \code{take(20)} e \code{collect} para ver a convergência.
+  \item Repita a medição índice $\times$ iterador na sua máquina, agora para a soma dos elementos de uma fatia e
+        para \code{a[i] * b[i]} com \code{b} menor que \code{a} (o que acontece?).
+  \item \emph{(Para pensar.)} Por que \code{(1..).map(...).filter(...).take(2)} termina, se \code{1..} é infinito?
+        Explique em termos de quem chama \code{next} em quem.
+\end{exercicios}

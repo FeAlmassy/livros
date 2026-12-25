@@ -1,0 +1,61 @@
+\chapter{Referência rápida}
+\label{ap:referencia}
+
+Os comandos do livreto, agrupados por tarefa, com o capítulo em que aparecem.
+
+\begin{center}
+\small
+\begin{longtable}{@{}p{0.42\linewidth} p{0.47\linewidth} r@{}}
+\toprule
+\textbf{Comando} & \textbf{Para quê} & \textbf{Cap.} \\
+\midrule
+\endhead
+\multicolumn{3}{@{}l}{\textbf{Ajuda e informação}} \\
+\code{man cmd}, \code{cmd --help} & documentação & \capnum{primeiros} \\
+\code{type}, \code{which} & o que é um nome, e onde está o programa & \capnum{ambiente} \\
+\code{whoami}, \code{id}, \code{uname -a} & usuário, grupos, sistema & \capnum{permissoes} \\
+\code{echo \$?} & código de saída do último comando & \capnum{primeiros} \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Navegar e organizar}} \\
+\code{pwd}, \code{cd}, \code{cd -}, \code{ls -lha} & onde estou, mudar, voltar, listar & \capnum{arquivos} \\
+\code{mkdir -p}, \code{touch} & criar pastas e arquivos & \capnum{arquivos} \\
+\code{cp -r}, \code{mv}, \code{rm -r}, \code{rmdir} & copiar, mover, apagar (sem lixeira) & \capnum{arquivos} \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Ler e procurar}} \\
+\code{cat}, \code{less}, \code{head}, \code{tail -f} & ver conteúdo & \capnum{ler} \\
+\code{wc -l}, \code{file}, \code{stat} & contar, tipo, metadados & \capnum{ler} \\
+\code{grep -rni padrão pasta} & procurar texto & \capnum{ler} \\
+\code{find . -name "*.rs" -type f} & procurar arquivos & \capnum{ler} \\
+\code{du -sh}, \code{du -h -d 1}, \code{df -h} & espaço em disco & \capnum{ler} \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Combinar}} \\
+\code{>}, \code{>>}, \code{2>}, \code{2>\&1}, \code{<}, \code{/dev/null} & redirecionar & \capnum{pipes} \\
+\code{a | b}, \code{tee} & encadear, bifurcar & \capnum{pipes} \\
+\code{cut -d, -f2}, \code{sort}, \code{uniq -c}, \code{tr} & colunas, ordem, contagem, troca & \capnum{pipes} \\
+\code{awk -F, '\{print \$1\}'} & processar colunas & \capnum{pipes} \\
+\code{sed 's/a/b/g'} & substituir (\code{-i ''} no macOS) & \capnum{pipes} \\
+\code{xargs}, \code{find -print0 | xargs -0} & linhas em argumentos & \capnum{pipes} \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Permissões}} \\
+\code{chmod +x}, \code{chmod 644}, \code{chmod 755} & permissões & \capnum{permissoes} \\
+\code{sudo cmd}, \code{chown} & como \code{root}; mudar dono & \capnum{permissoes} \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Processos}} \\
+\code{cmd \&}, \code{jobs}, \code{fg}, \code{bg}, \code{Ctrl-Z} & segundo plano & \capnum{processos} \\
+\code{ps}, \code{top}, \code{htop}, \code{uptime} & o que está rodando & \capnum{processos} \\
+\code{kill PID}, \code{kill -9 PID}, \code{Ctrl-C} & sinais & \capnum{processos} \\
+\code{a \&\& b}, \code{a || b}, \code{a ; b} & encadear pelo código de saída & \capnum{processos} \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Ambiente e \emph{scripts}}} \\
+\code{export VAR=valor}, \code{env}, \code{echo \$PATH} & variáveis & \capnum{ambiente} \\
+\code{alias}, funções, \code{source \textasciitilde/.zshrc} & configuração & \capnum{ambiente} \\
+\code{\$(cmd)}, \code{\$((conta))}, \code{\{a,b\}} & expansões & \capnum{ambiente} \\
+\code{\#!/bin/bash}, \code{set -euo pipefail} & \emph{scripts} & \capnum{scripts} \\
+\code{"\$var"}, \code{"\$\{var:?\}"}, \code{"\$@"} & aspas e proteções & \capnum{scripts} \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Rede e pacotes}} \\
+\code{brew install}, \code{apt install} & instalar & \capnum{mundo} \\
+\code{ping}, \code{curl -sI}, \code{ssh}, \code{scp}, \code{rsync -av} & rede & \capnum{mundo} \\
+\bottomrule
+\end{longtable}
+\end{center}

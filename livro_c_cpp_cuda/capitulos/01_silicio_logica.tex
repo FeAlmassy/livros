@@ -1,0 +1,416 @@
+\chapter{Do silício à lógica booleana}\label{cap:silicio}
+
+Quando você escreve \code{int x = a + b;} em C e aperta Enter para compilar, parece que o computador ``entende'' números, variáveis e somas. Não entende. No fundo do processador não existem letras, nem números decimais, nem comandos \code{if}. Existem bilhões de chaves microscópicas esculpidas em silício que abrem e fecham bilhões de vezes por segundo, deixando passar ou bloqueando pulsos de tensão elétrica.
+
+Este capítulo constrói o primeiro andar do nosso modelo mental: como sair de um pedaço de areia purificada (silício) e chegar a circuitos capazes de somar números, tomar decisões, guardar memória e representar tanto inteiros negativos quanto números reais em ponto flutuante. Cada detalhe aqui vai voltar nos capítulos de C, C++ e CUDA --- do tamanho de um \code{int} ao motivo pelo qual \code{0.1 + 0.2} não é igual a \code{0.3}.
+
+\section{Eletricidade, tensão e por que computadores usam binário}
+
+Um circuito digital não transporta ``números''; ele transporta \termo{tensão elétrica} (diferença de potencial, medida em volts, V) entre fios microscópicos de cobre e um referencial comum chamado \termo{terra} (\sigla{GND}{Ground}, $0\,\text{V}$). Em um processador moderno, a tensão de alimentação chamada $V_{DD}$ fica em torno de $0{,}7\,\text{V}$ a $1{,}1\,\text{V}$.
+
+Você poderia perguntar: se podemos variar a tensão de $0\,\text{V}$ até $1{,}0\,\text{V}$, por que não usar dez níveis distintos --- $0{,}0\,\text{V}$ para o dígito $0$, $0{,}1\,\text{V}$ para o $1$, $0{,}2\,\text{V}$ para o $2$, e assim por diante até $0{,}9\,\text{V}$ para o $9$? Afinal, nós humanos pensamos em base $10$, e cada fio carregaria mais informação.
+
+A resposta é física, não histórica: \termo{margem de ruído} (\emph{noise margin}). Dentro de um chip com dezenas de bilhões de chaves comutando a gigahertz, fios vizinhos induzem interferência eletromagnética uns nos outros, a temperatura agita elétrons aleatoriamente (ruído térmico) e a fonte de alimentação oscila ligeiramente quando milhões de circuitos ligam ao mesmo tempo. Além disso, dois transistores fabricados lado a lado nunca são atomicamente idênticos.
+
+Com apenas \textbf{dois} níveis lógicos --- tensão baixa próxima de $0\,\text{V}$ representando \textbf{0} e tensão alta próxima de $V_{DD}$ representando \textbf{1} --- podemos deixar uma larga ``zona proibida'' no meio. Se um sinal de $0{,}8\,\text{V}$ sofrer uma queda de $0{,}15\,\text{V}$ por ruído, chegando a $0{,}65\,\text{V}$, o circuito receptor ainda o reconhece sem nenhuma dúvida como \textbf{1} e o regenera para $0{,}8\,\text{V}$ na saída. Em base $10$, a distância entre níveis adjacentes seria de apenas $0{,}1\,\text{V}$: um ruído de $0{,}06\,\text{V}$ transformaria um $6$ em um $7$ silenciosamente.
+
+\begin{porque}[Por que a tensão dos chips caiu de 5\,V para menos de 1\,V?]
+Nos anos 1980, computadores operavam a $5\,\text{V}$. Hoje, núcleos de CPU e GPU trabalham abaixo de $1\,\text{V}$. O motivo está na equação da potência dinâmica dissipada por um circuito digital:
+\[
+P_{\text{din}} = \alpha \cdot C \cdot V^2 \cdot f
+\]
+onde $\alpha$ é o fator de atividade (fração de chaves mudando de estado), $C$ é a capacitância total dos fios e portas, $f$ é a frequência do relógio e $V$ é a tensão de alimentação. Como a potência cresce com o \textbf{quadrado} de $V$, reduzir a tensão pela metade corta o consumo dinâmico por um fator de $4$. É por isso que processadores modernos baixam a tensão quando reduzem a frequência --- e é também por isso que a frequência travou perto de $4$--$6\,\text{GHz}$ desde meados dos anos 2000: subir mais exigiria tensão mais alta e derreteria o chip.
+\end{porque}
+
+A aritmética de dois estados casa perfeitamente com a \termo{álgebra booleana}, formalizada por George Boole no século XIX e aplicada a circuitos de chaveamento por Claude Shannon em 1937. Um único dígito binário ($0$ ou $1$) chama-se \termo{bit} (\emph{binary digit}). Todo o resto da computação é a arte de combinar bits.
+
+\section{O transistor MOSFET e a lógica CMOS}
+
+Para construir circuitos digitais, precisamos de uma chave eletrônica: um componente sem partes móveis capaz de ligar ou desligar a passagem de corrente usando apenas uma tensão elétrica de controle. Essa chave é o \sigla{MOSFET}{Metal-Oxide-Semiconductor Field-Effect Transistor}.
+
+O silício puro é um semicondutor medíocre: seus átomos formam uma rede cristalina com poucos elétrons livres. A mágica acontece quando introduzimos quantidades minúsculas de impurezas controladas (\termo{dopagem}):
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Silício tipo N:} dopado com elementos como fósforo, que oferecem elétrons livres extras (portadores de carga negativa).
+  \item \textbf{Silício tipo P:} dopado com elementos como boro, que criam lacunas --- ausências de elétrons que se comportam como cargas positivas móveis.
+\end{itemize}
+
+Um MOSFET possui três terminais relevantes no circuito digital: \termo{fonte} (\emph{source}), \termo{dreno} (\emph{drain}) e \termo{porta} (\emph{gate}). Entre a fonte e o dreno existe um canal de silício; logo acima desse canal, separado por uma camada ultrafina de material isolante (óxido, com poucos átomos de espessura), fica a porta. Como há um isolante sob a porta, praticamente nenhuma corrente entra por ela: ela atua apenas criando um campo elétrico.
+
+Existem dois tipos complementares de MOSFET:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{NMOS:} quando aplicamos tensão \textbf{alta} ($1$) na porta, o campo elétrico atrai elétrons para o canal, fechando a chave e deixando corrente fluir entre dreno e fonte. Com tensão \textbf{baixa} ($0$), a chave abre.
+  \item \textbf{PMOS:} funciona ao contrário. Com tensão \textbf{baixa} ($0$) na porta, a chave fecha e conduz; com tensão \textbf{alta} ($1$), ela abre e bloqueia.
+\end{itemize}
+
+\subsection{A elegância da tecnologia CMOS}
+
+Se construíssemos circuitos usando apenas transistores NMOS e resistores, sempre que a saída fosse $0$ haveria corrente escoando continuamente de $V_{DD}$ para o terra, desperdiçando energia mesmo com o computador parado. A solução universal da microeletrônica moderna chama-se \sigla{CMOS}{Complementary Metal-Oxide-Semiconductor}: toda porta lógica combina uma rede de transistores PMOS ligada a $V_{DD}$ (\termo{rede pull-up}) com uma rede complementar de transistores NMOS ligada ao terra (\termo{rede pull-down}).
+
+Veja o circuito mais simples possível: o \textbf{inversor} (porta NOT), feito com apenas um PMOS em cima e um NMOS embaixo, ambos recebendo a mesma entrada $A$ na porta:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item Se $A = 0$: o PMOS fecha (conectando a saída a $V_{DD} \rightarrow 1$) e o NMOS abre (desconectando a saída do terra). Resultado: saída $= 1$.
+  \item Se $A = 1$: o PMOS abre e o NMOS fecha (conectando a saída ao terra $\rightarrow 0$). Resultado: saída $= 0$.
+\end{itemize}
+
+Repare na propriedade fundamental: em qualquer estado estacionário ($A = 0$ ou $A = 1$), \textbf{um dos transistores está aberto}. Não existe caminho contínuo de $V_{DD}$ para o terra. O circuito só consome energia de verdade no instante fugaz em que a chave comuta de $0$ para $1$ ou de $1$ para $0$, carregando e descarregando a minúscula capacitância dos fios.
+
+\begin{nota}[Corrente de fuga em escala nanométrica]
+Em transistores modernos de $3$ ou $5\,\text{nm}$, o canal sob a porta tem apenas algumas dezenas de átomos de largura. Nessa escala, efeitos quânticos (como tunelamento de elétrons através do óxido isolante) fazem com que um transistor ``desligado'' ainda vaze uma pequena corrente chamada \termo{corrente de fuga} (\emph{leakage current}). Quando há $50$ bilhões de transistores no mesmo chip, bilhões de vazamentos minúsculos somam dezenas de watts --- um dos maiores desafios da engenharia de silício atual.
+\end{nota}
+
+\section{Portas lógicas e a pilha de abstrações}
+
+Combinando alguns transistores CMOS em série e em paralelo, construímos as \termo{portas lógicas}, os blocos elementares que avaliam funções booleanas. A Tabela~\ref{tab:portas} resume as seis portas fundamentais para entradas $A$ e $B$.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}ccccccccc@{}}
+\toprule
+$A$ & $B$ & $\text{NOT}(A)$ & $\text{AND}$ & $\text{OR}$ & $\text{NAND}$ & $\text{NOR}$ & $\text{XOR}$ \\
+\midrule
+$0$ & $0$ & $1$ & $0$ & $0$ & $1$ & $1$ & $0$ \\
+$0$ & $1$ & $1$ & $0$ & $1$ & $1$ & $0$ & $1$ \\
+$1$ & $0$ & $0$ & $0$ & $1$ & $1$ & $0$ & $1$ \\
+$1$ & $1$ & $0$ & $1$ & $1$ & $0$ & $0$ & $0$ \\
+\bottomrule
+\end{tabular}
+\caption{Tabela-verdade das portas lógicas fundamentais.}
+\label{tab:portas}
+\end{table}
+
+Uma porta \textbf{NAND} de duas entradas usa apenas \textbf{4 transistores}: dois PMOS em paralelo na rede \emph{pull-up} (se qualquer entrada for $0$, a saída vai para $1$) e dois NMOS em série na rede \emph{pull-down} (a saída só vai para $0$ se $A = 1$ \emph{e} $B = 1$). Curiosamente, construir uma porta AND em CMOS exige \textbf{6 transistores}: uma NAND seguida de um inversor NOT! Isso acontece porque circuitos CMOS são naturalmente inversores (a rede superior conecta a $1$ quando acionada por $0$, e a inferior conecta a $0$ quando acionada por $1$). Por essa razão, engenheiros de hardware preferem projetar circuitos em torno de portas NAND e NOR sempre que possível: elas são menores, mais rápidas e consomem menos energia.
+
+Além de eficiente no silício, a porta NAND tem uma propriedade matemática notável: ela é \termo{funcionalmente completa} (universal). Qualquer função lógica imaginável pode ser construída usando exclusivamente portas NAND:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item $\text{NOT}(A) = \text{NAND}(A, A)$ (basta ligar as duas entradas juntas);
+  \item $\text{AND}(A, B) = \text{NOT}(\text{NAND}(A, B))$;
+  \item $\text{OR}(A, B) = \text{NAND}(\text{NOT}(A), \text{NOT}(B))$ (pela lei de De Morgan).
+\end{itemize}
+
+A partir do momento em que temos portas lógicas confiáveis, podemos esquecer a física dos elétrons e pensar apenas em $0$s e $1$s. Essa ideia --- esconder detalhes de baixo nível atrás de uma interface limpa --- é a \termo{pilha de abstrações} que torna computadores possíveis. Nenhum engenheiro projeta uma CPU pensando em $20$ bilhões de MOSFETs individuais; projeta-se em camadas, como ilustra a Figura~\ref{fig:pilha-abstracoes}.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  camada/.style={draw=acento!70!corpotexto, fill=acento!10!fundopagina, minimum width=10.8cm, minimum height=0.82cm, align=center, font=\small},
+  seta/.style={-{Stealth[length=2.5mm]}, thick, color=azul}
+]
+  \node[camada, fill=verde!10!fundopagina, draw=verde!70!corpotexto] (c5) at (0, 4.4)
+    {\textbf{Software (C, C++, CUDA)} --- algoritmos, tipos, funções, \emph{kernels}};
+  \node[camada, fill=azul!10!fundopagina, draw=azul!70!corpotexto] (c4) at (0, 3.3)
+    {\textbf{ISA e Arquitetura da CPU} --- instruções, registradores, \emph{pipeline}, \emph{caches}};
+  \node[camada, fill=acento!10!fundopagina] (c3) at (0, 2.2)
+    {\textbf{Blocos funcionais} --- ALU, multiplexadores, banco de registradores, memória};
+  \node[camada, fill=amarelo!12!fundopagina, draw=amarelo!75!corpotexto] (c2) at (0, 1.1)
+    {\textbf{Portas lógicas e flip-flops} --- NAND, NOR, XOR, \emph{latches}, circuitos síncronos};
+  \node[camada, fill=fundopagina, draw=corpotexto!60] (c1) at (0, 0.0)
+    {\textbf{Física do silício} --- semicondutores dopados, transistores MOSFET, lógica CMOS};
+
+  \draw[seta] (c1.north) -- (c2.south);
+  \draw[seta] (c2.north) -- (c3.south);
+  \draw[seta] (c3.north) -- (c4.south);
+  \draw[seta] (c4.north) -- (c5.south);
+\end{tikzpicture}
+\caption{A pilha de abstrações do computador: cada camada esconde a complexidade da camada inferior e oferece blocos mais expressivos à camada superior.}
+\label{fig:pilha-abstracoes}
+\end{figure}
+
+\section{Circuitos combinacionais: somando e escolhendo bits}
+
+Um \termo{circuito combinacional} é uma rede de portas lógicas sem laços de realimentação: suas saídas dependem \textbf{exclusivamente} dos valores presentes nas entradas naquele instante (descontado o pequeno atraso de propagação dos transistores). Com circuitos combinacionais, já conseguimos fazer aritmética de verdade.
+
+\subsection{Do meio-somador ao somador de 64 bits}
+
+Como somar dois bits $A$ e $B$ em binário? Os casos possíveis são $0+0=00_2$, $0+1=01_2$, $1+0=01_2$ e $1+1=10_2$. Precisamos de duas saídas: o bit de soma $S$ e o bit de transporte (\termo{vai-um}, ou \emph{carry-out}, $C_{\text{out}}$). Olhando para a Tabela~\ref{tab:portas}, a solução salta aos olhos:
+\[
+S = A \oplus B \qquad (\text{XOR}), \qquad C_{\text{out}} = A \cdot B \qquad (\text{AND}).
+\]
+Esse circuito de duas portas chama-se \termo{meio-somador} (\emph{half adder}). Ele tem um limite óbvio: quando somamos números de vários bits coluna por coluna, cada coluna além da primeira precisa receber também o transporte vindo da coluna anterior ($C_{\text{in}}$).
+
+Para lidar com três entradas ($A$, $B$ e $C_{\text{in}}$), construímos o \termo{somador completo} (\emph{full adder}):
+\[
+S = A \oplus B \oplus C_{\text{in}}, \qquad C_{\text{out}} = (A \cdot B) + (C_{\text{in}} \cdot (A \oplus B)).
+\]
+Em português: o bit de soma vale $1$ quando um número ímpar de entradas é $1$; o transporte vale $1$ quando pelo menos duas das três entradas são $1$.
+
+Agora encadeie $64$ somadores completos lado a lado, conectando o $C_{\text{out}}$ do bit $i$ ao $C_{\text{in}}$ do bit $i+1$. Pronto: você acabou de construir um somador de $64$ bits chamado \termo{ripple-carry adder} (somador com propagação em cascata). Ele funciona perfeitamente, mas sofre de um problema sério de velocidade: no pior caso (por exemplo, somar $1$ a \code{0xFFFFFFFFFFFFFFFF}), o transporte nasce no bit $0$ e precisa ``viajar'' como uma fila de dominós por todos os $64$ estágios até o bit $63$. O atraso cresce linearmente com o número de bits, $O(n)$, o que seria lento demais para uma CPU a $5\,\text{GHz}$.
+
+A solução usada em processadores reais é o \termo{carry-lookahead} (antecipação de transporte). Em vez de esperar o transporte chegar da coluna anterior, cada bit calcula imediatamente dois sinais auxiliares:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Gerar (\emph{Generate}):} $G_i = A_i \cdot B_i$ --- esta posição gera um transporte por conta própria, não importa o que venha de trás.
+  \item \textbf{Propagar (\emph{Propagate}):} $P_i = A_i \oplus B_i$ --- se chegar um transporte da direita, esta posição o repassa adiante.
+\end{itemize}
+Combinando $G_i$ e $P_i$ em árvores paralelas de portas lógicas (como os somadores de Kogge--Stone ou Brent--Kung), todos os transportes são calculados em profundidade logarítmica, $O(\log n)$. Para $64$ bits, em vez de esperar $64$ estágios em série, a soma termina em cerca de $6$ níveis de lógica.
+
+\subsection{Multiplexadores e a ALU}
+
+Além de somar, o processador precisa \textbf{escolher} qual resultado enviar adiante. O circuito responsável por isso é o \sigla{MUX}{Multiplexer}. Um MUX $2:1$ recebe duas entradas de dados ($D_0$ e $D_1$) e um bit de seleção ($Sel$): se $Sel = 0$, a saída copia $D_0$; se $Sel = 1$, copia $D_1$. Em álgebra booleana:
+\[
+Y = (\overline{Sel} \cdot D_0) + (Sel \cdot D_1).
+\]
+Na prática, o MUX é a tradução em hardware de um \code{if/else} ou \code{switch} combinacional. Empilhando multiplexadores em árvore, selecionamos entre $4$, $8$, $16$ ou mais fontes de dados.
+
+Juntando um somador/subtrator rápido, portas lógicas bit a bit (AND, OR, XOR), deslocadores de bits (\emph{barrel shifters}) e um grande MUX controlado por um código de operação (\emph{opcode}), obtemos a \sigla{ALU}{Arithmetic Logic Unit} --- a calculadora central da CPU. Ela recebe dois operandos $A$ e $B$ (de $32$ ou $64$ bits), executa a operação pedida e produz não apenas o resultado $R$, mas também bits de estado chamados \termo{flags}:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Zero (Z):} vale $1$ se todos os bits do resultado $R$ forem $0$;
+  \item \textbf{Negative (N):} copia o bit mais significativo de $R$ (sinal em complemento de dois);
+  \item \textbf{Carry (C):} indica transbordo (\emph{overflow}) em aritmética sem sinal;
+  \item \textbf{Overflow (V):} indica transbordo em aritmética com sinal.
+\end{itemize}
+No Capítulo~\capnum{cpu}, você verá como desvios condicionais (\code{if}, \code{while}, \code{for}) apenas consultam essas \emph{flags} geradas pela ALU.
+
+\section{Circuitos sequenciais, memória e o relógio}
+
+Circuitos combinacionais têm amnésia: assim que a tensão na entrada some, a saída desaparece. Para executar um programa passo a passo --- guardar o valor de uma variável \code{soma}, incrementar um contador \code{i++}, lembrar qual instrução vem depois --- precisamos de \termo{memória}.
+
+Como guardar $1$ bit usando apenas portas lógicas? A resposta é \textbf{realimentação}: conectar a saída de uma porta na entrada da outra. Pegue dois inversores ligados em anel: a saída do primeiro entra no segundo, e a saída do segundo volta ao primeiro. Se o primeiro nó estiver em $1$, o segundo estará em $0$, que mantém o primeiro em $1$ indefinidamente enquanto houver energia. Se invertermos o estado, ele segura $0$ indefinidamente. Esse circuito biestável é a célula básica da memória estática (\sigla{SRAM}{Static Random-Access Memory}).
+
+Para conseguir \emph{escrever} um novo valor nessa célula de forma controlada, substituímos os inversores por portas NOR ou NAND, obtendo um \termo{latch SR} (\emph{Set--Reset}), e em seguida adicionamos controle de habilitação e um sinal de sincronização para construir o componente rei da eletrônica digital moderna: o \textbf{flip-flop D} (\emph{Data flip-flop}).
+
+Um flip-flop D tem uma entrada de dados $D$, uma saída $Q$ e uma entrada de relógio (\termo{clock}, $\text{CLK}$). Ele ignora qualquer mudança em $D$ durante quase todo o tempo; somente no instante exato em que o sinal de \emph{clock} sobe de $0$ para $1$ (a \termo{borda de subida}), o flip-flop fotografa o valor de $D$ e o transfere para $Q$, mantendo $Q$ estável até a próxima borda de subida.
+
+Agrupando $64$ flip-flops D em paralelo, todos compartilhando o mesmo fio de \emph{clock}, formamos um \termo{registrador} de $64$ bits --- a memória mais rápida que existe dentro de um processador.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  reg/.style={draw=azul!80!corpotexto, fill=azul!10!fundopagina, minimum width=1.9cm, minimum height=1.7cm, align=center, font=\small},
+  comb/.style={draw=acento!80!corpotexto, fill=acento!10!fundopagina, minimum width=3.8cm, minimum height=1.7cm, align=center, font=\small},
+  seta/.style={-{Stealth[length=2.4mm]}, thick, color=corpotexto}
+]
+  \node[reg] (r1) at (0,0) {\textbf{Registrador}\\(Flip-flops D)};
+  \node[comb] (comb) at (4.1,0) {\textbf{Lógica Combinacional}\\(ALU, MUX, somadores)\\\footnotesize atraso $t_{\text{comb}}$};
+  \node[reg] (r2) at (8.2,0) {\textbf{Registrador}\\(Flip-flops D)};
+
+  \draw[seta] (-1.9,0.2) -- node[above, font=\footnotesize] {entrada} (r1.west |- 0,0.2);
+  \draw[seta] (r1.east |- 0,0.2) -- node[above, font=\footnotesize] {$Q_1$} (comb.west |- 0,0.2);
+  \draw[seta] (comb.east |- 0,0.2) -- node[above, font=\footnotesize] {$D_2$} (r2.west |- 0,0.2);
+  \draw[seta] (r2.east |- 0,0.2) -- node[above, font=\footnotesize] {$Q_2$} (10.1,0.2);
+
+  % Clock distribution
+  \draw[thick, color=verde!80!corpotexto] (-1.5,-1.55) node[left, font=\footnotesize\bfseries, color=verde!80!corpotexto] {CLK} -- (8.2,-1.55);
+  \draw[-{Stealth[length=2.2mm]}, thick, color=verde!80!corpotexto] (0,-1.55) -- (r1.south);
+  \draw[-{Stealth[length=2.2mm]}, thick, color=verde!80!corpotexto] (8.2,-1.55) -- (r2.south);
+
+  % Constraint note
+  \node[font=\footnotesize, color=corpotexto!85] at (4.1,-1.95)
+    {Condição de operação correta: $t_{\text{clk-q}} + t_{\text{comb}} + t_{\text{setup}} < T_{\text{clk}}$};
+\end{tikzpicture}
+\caption{Circuito sequencial síncrono: registradores capturam novos valores simultaneamente na borda do \emph{clock}, dando tempo para a lógica combinacional estabilizar entre um pulso e outro.}
+\label{fig:circuito-sincrono}
+\end{figure}
+
+A Figura~\ref{fig:circuito-sincrono} revela por que computadores têm uma frequência de \emph{clock} máxima. Durante cada ciclo de período $T_{\text{clk}}$ (por exemplo, $T_{\text{clk}} = 0{,}25\,\text{ns}$ em uma CPU de $4\,\text{GHz}$), o sinal sai do primeiro registrador (atraso $t_{\text{clk-q}}$), atravessa a nuvem de portas lógicas combinacionais (atraso $t_{\text{comb}}$) e precisa chegar estável à entrada do registrador seguinte um pouco antes da próxima borda (\emph{setup time}, $t_{\text{setup}}$). O caminho mais lento de todo o chip chama-se \termo{caminho crítico}. Se tentarmos rodar o relógio mais rápido do que o caminho crítico permite, o segundo registrador captura um valor intermediário corrompido --- é exatamente isso que acontece quando um \emph{overclock} agressivo trava a máquina.
+
+\section{Representação de dados no silício}
+
+Até aqui vimos como armazenar e transformar bits. Mas na memória RAM e nos registradores não existem etiquetas dizendo ``isto é um caractere'', ``isto é um inteiro negativo'' ou ``isto é um número com vírgula''. Existem apenas sequências de $0$s e $1$s. O significado de um padrão de bits depende exclusivamente da \textbf{interpretação} que o programa (e as instruções da CPU escolhidas pelo compilador) dá a ele.
+
+\subsection{Bits, bytes, hexadecimal e prefixos}
+
+A menor unidade endereçável na memória de computadores modernos é o \termo{byte}, composto por $8$ bits (capaz de representar $2^8 = 256$ padrões distintos, de $0$ a $255$). Um grupo de $4$ bits chama-se \termo{nibble}, e o tamanho natural de registradores da arquitetura chama-se \termo{palavra} (\emph{word}) --- $64$ bits ($8$ bytes) em CPUs modernas x86-64 e ARM64.
+
+Escrever sequências de $32$ ou $64$ bits em binário é ilegível para humanos. Como $16 = 2^4$, a base \textbf{hexadecimal} (dígitos \code{0}--\code{9} e \code{A}--\code{F}) mapeia cada dígito diretamente para exatamente $4$ bits, sem nenhuma conta complicada:
+\[
+\bigl(\underbrace{1100}_{\text{\code{C}}}\;
+\underbrace{0000}_{\text{\code{0}}}\;
+\underbrace{1101}_{\text{\code{D}}}\;
+\underbrace{0000}_{\text{\code{0}}}\bigr)_2
+\;=\; \text{\code{0xC0D0}}.
+\]
+Em C, C++ e CUDA, o prefixo \code{0x} indica um literal hexadecimal (e \code{0b} indica binário).
+
+Outro detalhe que confunde quem trabalha com tamanhos de memória e discos são os prefixos de unidade. A Tabela~\ref{tab:prefixos} compara os prefixos decimais (\sigla{SI}{Sistema Internacional}) com os binários (\sigla{IEC}{International Electrotechnical Commission}).
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Prefixo SI (decimal) & Valor & Prefixo IEC (binário) & Valor \\
+\midrule
+kB (kilobyte) & $10^3 = 1\,000\,\text{B}$ & KiB (kibibyte) & $2^{10} = 1\,024\,\text{B}$ \\
+MB (megabyte) & $10^6 = 1\,000\,000\,\text{B}$ & MiB (mebibyte) & $2^{20} = 1\,048\,576\,\text{B}$ \\
+GB (gigabyte) & $10^9\,\text{B}$ & GiB (gibibyte) & $2^{30} = 1\,073\,741\,824\,\text{B}$ \\
+TB (terabyte) & $10^{12}\,\text{B}$ & TiB (tebibyte) & $2^{40} \approx 1{,}10 \times 10^{12}\,\text{B}$ \\
+\bottomrule
+\end{tabular}
+\caption{Prefixos decimais (SI, usados por fabricantes de SSD e taxas de rede) \emph{vs.} binários (IEC, usados para RAM, páginas de memória e tamanhos de \emph{cache}).}
+\label{tab:prefixos}
+\end{table}
+
+É por causa dessa diferença que um SSD vendido como ``1\,TB'' ($10^{12}$ bytes) aparece no sistema operacional como aproximadamente $931\,\text{GiB}$ ($10^{12} / 2^{30} \approx 931{,}3$). Neste livro, usamos KiB, MiB e GiB sempre que falarmos de potências exatas de $2$ (memória, \emph{caches}, páginas).
+
+\subsection{Inteiros sem sinal e complemento de dois}
+
+Um inteiro \textbf{sem sinal} (\emph{unsigned}) de $n$ bits representa valores de $0$ até $2^n - 1$: cada bit $b_i$ na posição $i$ vale $b_i \cdot 2^i$. Com $8$ bits (\code{uint8\_t} em C), vamos de $0$ a $255$; com $32$ bits (\code{uint32\_t}), de $0$ a $4\,294\,967\,295$.
+
+Mas como representar números \textbf{negativos}? A primeira ideia intuitiva seria reservar o bit mais significativo como sinal ($0$ para $+$, $1$ para $-$) e usar os outros $n-1$ bits para a magnitude. Essa representação (\termo{sinal-magnitude}) tem dois defeitos graves: desperdiça uma combinação criando $+0$ e $-0$, e obriga o hardware a ter circuitos diferentes para somar e subtrair dependendo dos sinais dos operandos.
+
+Por isso, praticamente todo computador construído desde os anos 1960 usa \termo{complemento de dois} (\emph{two's complement}). A regra é surpreendentemente simples: o bit mais significativo $b_{n-1}$ tem peso \textbf{negativo}, $-2^{n-1}$, enquanto todos os outros bits continuam com pesos positivos $+2^i$:
+\[
+x = -b_{n-1} \cdot 2^{n-1} + \sum_{i=0}^{n-2} b_i \cdot 2^i.
+\]
+Com $n$ bits, o intervalo vai de $-2^{n-1}$ até $+2^{n-1} - 1$. Para $8$ bits (\code{int8\_t}), vai de $-128$ (\code{10000000}) até $+127$ (\code{01111111}), e existe apenas um zero (\code{00000000}). O valor $-1$ é sempre \textbf{todos os bits iguais a $1$} (\code{11111111} em $8$ bits, \code{0xFFFFFFFF} em $32$ bits).
+
+Para inverter o sinal de qualquer número $x$ em complemento de dois, basta inverter todos os seus bits (complemento bit a bit, \code{\~{}x}) e somar $1$:
+\[
+-x = (\sim x) + 1.
+\]
+Por exemplo, em $8$ bits: $+5 = \text{\code{00000101}}$. Invertendo todos os bits temos \code{11111010}; somando $1$, obtemos \code{11111011} $= -128 + 64 + 32 + 16 + 8 + 2 + 1 = -5$.
+
+\begin{porque}[A beleza do complemento de dois no silício]
+Some $+5$ e $-5$ em $8$ bits usando o mesmíssimo somador binário sem sinal que construímos na seção anterior:
+\[
+\begin{array}{r@{\;}l}
+  & \text{\code{00000101}} \quad (+5) \\
++ & \text{\code{11111011}} \quad (-5) \\
+\hline
+(1) & \text{\code{00000000}} \quad (0, \text{ descartando o 9º bit})
+\end{array}
+\]
+O resultado é zero! O somador da ALU não precisa saber se os bits representam inteiros sem sinal ou inteiros com sinal em complemento de dois: a aritmética modular em $2^n$ produz exatamente os mesmos bits. E a subtração $A - B$ vira simplesmente $A + (\sim B) + 1$, reaproveitando o mesmo somador apenas invertendo as entradas de $B$ e injetando $C_{\text{in}} = 1$ no primeiro bit!
+\end{porque}
+
+\subsection{Operações bit a bit}
+
+Como a ALU manipula palavras inteiras de $32$ ou $64$ bits em paralelo em um único ciclo de relógio, C, C++ e CUDA expõem diretamente as operações bit a bit (\emph{bitwise}):
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \code{a \& b} (AND): usado para \termo{mascarar} (zerar) bits selecionados; por exemplo, \code{x \& 1} testa se \code{x} é ímpar.
+  \item \code{a | b} (OR): usado para ligar (\emph{setar}) bits específicos sem alterar os demais.
+  \item \code{a \^{} b} (XOR): inverte bits selecionados; note que \code{x \^{} x == 0} sempre.
+  \item \code{\~{}a} (NOT): inverte todos os bits.
+  \item \code{a << k} e \code{a >> k} (deslocamentos): deslocar para a esquerda por $k$ posições equivale a multiplicar por $2^k$ (enquanto não houver transbordo). No deslocamento à direita há uma sutileza importante: em inteiros sem sinal, o hardware faz \termo{deslocamento lógico} (preenche a esquerda com $0$s); em inteiros negativos com sinal, processadores fazem \termo{deslocamento aritmético} (replicam o bit de sinal à esquerda para preservar o sinal negativo).
+\end{itemize}
+
+\subsection{Endianness: em que ordem os bytes moram na memória?}
+
+Um número de $32$ bits como \code{0x12345678} ocupa $4$ bytes consecutivos na memória RAM: \code{12}, \code{34}, \code{56} e \code{78}. Em que ordem eles são gravados nos endereços $E, E+1, E+2, E+3$?
+
+Existem duas convenções:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Big-endian:} o byte mais significativo (\code{0x12}) fica no menor endereço $E$. É a ordem que lemos no papel e a convenção padrão de protocolos de rede (TCP/IP).
+  \item \textbf{Little-endian:} o byte menos significativo (\code{0x78}) fica no menor endereço $E$, então na memória aparece \code{78 56 34 12}. É a convenção usada por praticamente todos os computadores pessoais, servidores e GPUs atuais (x86-64, ARM64 em Linux/macOS/Windows, GPUs NVIDIA).
+\end{itemize}
+
+Por que \emph{little-endian} venceu? Entre outras vantagens, ler o mesmo endereço como um inteiro de $8$, $16$, $32$ ou $64$ bits aponta sempre para o byte menos significativo, simplificando conversões e somas de precisão múltipla em hardware. No dia a dia, você raramente percebe \emph{endianness} dentro da mesma máquina, mas ela se torna crítica ao serializar arquivos binários ou enviar dados pela rede.
+
+\subsection{Ponto flutuante IEEE 754}
+
+Inteiros não conseguem representar $0{,}5$, $\pi$ ou a massa de um elétron ($9{,}109 \times 10^{-31}\,\text{kg}$). Para lidar com números reais em uma faixa gigantesca de escalas, os computadores usam notação científica em base $2$, padronizada pela norma \textbf{IEEE~754}.
+
+Um número em ponto flutuante é dividido em três campos:
+\[
+(-1)^s \times (1{,}f)_2 \times 2^{e - \text{viés}}
+\]
+onde $s$ é o bit de sinal ($0$ para positivo, $1$ para negativo), $e$ é o expoente armazenado com um deslocamento (\termo{viés} ou \emph{bias}) para evitar expoentes negativos, e $f$ é a fração (\termo{mantissa} ou significando). Como todo número normalizado em binário diferente de zero começa com $1{,}\dots$, o dígito $1$ antes da vírgula não precisa ser guardado: ele é o \termo{bit implícito}, que nos dá $1$ bit extra de precisão de graça.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Tipo em C/CUDA & Total & Sinal ($s$) & Expoente ($e$) & Viés & Mantissa ($f$) \\
+\midrule
+\code{float} (precisão simples) & $32$ bits & $1$ bit & $8$ bits & $127$ & $23$ bits ($\approx 7$ dígitos dec.) \\
+\code{double} (precisão dupla) & $64$ bits & $1$ bit & $11$ bits & $1023$ & $52$ bits ($\approx 15$--$17$ dígitos) \\
+\bottomrule
+\end{tabular}
+\caption{Layout dos formatos IEEE~754 mais comuns em C, C++ e CUDA (em GPUs também existem \code{fp16} e \code{bf16} de $16$ bits, muito usados em IA).}
+\label{tab:ieee754}
+\end{table}
+
+Vamos codificar \code{-6.5f} em IEEE~754 de $32$ bits na mão para ver a fórmula funcionando:
+\begin{enumerate}[leftmargin=1.8em,itemsep=0.2em]
+  \item \textbf{Sinal:} negativo $\Rightarrow s = 1$.
+  \item \textbf{Binário:} $6{,}5 = 4 + 2 + 0{,}5 = 110{,}1_2 = 1{,}101_2 \times 2^2$.
+  \item \textbf{Expoente com viés:} $e = 2 + 127 = 129 = \text{\code{10000001}}_2$.
+  \item \textbf{Mantissa:} descartamos o $1$ implícito e completamos com zeros até $23$ bits: \code{10100000000000000000000}.
+\end{enumerate}
+Juntando os $32$ bits: \code{1 10000001 10100000000000000000000} $= \text{\code{0xC0D00000}}$.
+
+O padrão IEEE~754 também reserva os valores extremos do expoente para casos especiais essenciais à computação científica:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{$e = 0$ e $f = 0$:} representa zero (existe $+0{,}0$ e $-0{,}0$, que comparam como iguais com \code{==}).
+  \item \textbf{$e = 0$ e $f \neq 0$:} números \termo{subnormais} (sem o $1$ implícito), que permitem \emph{underflow} gradual até zero em vez de um salto abrupto.
+  \item \textbf{$e = \text{todos } 1$ e $f = 0$:} $+\infty$ e $-\infty$ (por exemplo, \code{1.0 / 0.0}).
+  \item \textbf{$e = \text{todos } 1$ e $f \neq 0$:} \sigla{NaN}{Not a Number}, resultado de operações indefinidas como \code{0.0 / 0.0} ou \code{sqrt(-1.0)}. Uma propriedade famosa: \code{NaN} nunca é igual a nada, nem a si mesmo (\code{x != x} é verdadeiro apenas para \code{NaN}).
+\end{itemize}
+
+\subsection{Verificando tudo em C}
+
+Nada substitui ver o hardware responder ao vivo. O pequeno programa a seguir inspeciona na prática \emph{endianness}, o clássico \code{0.1 + 0.2} e os bits exatos de \code{-6.5f}:
+
+\begin{codigoc}
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+
+int main(void) {
+    uint32_t v = 0x12345678;
+    unsigned char b[4];
+    memcpy(b, &v, 4);
+    printf("Bytes de 0x12345678 na memoria: %02x %02x %02x %02x\n",
+           b[0], b[1], b[2], b[3]);
+
+    double a = 0.1, c = 0.2, s = a + c;
+    printf("0.1 + 0.2 = %.17f (igual a 0.3? %s)\n",
+           s, (s == 0.3) ? "sim" : "nao");
+
+    float f = -6.5f;
+    uint32_t bits;
+    memcpy(&bits, &f, 4);
+    printf("-6.5f em IEEE 754 (hex): 0x%08x\n", bits);
+    return 0;
+}
+\end{codigoc}
+
+Compilando e executando em uma máquina moderna (\emph{little-endian}):
+
+\begin{terminal}
+$ clang -Wall -Wextra -O2 bits.c -o bits && ./bits
+Bytes de 0x12345678 na memoria: 78 56 34 12
+0.1 + 0.2 = 0.30000000000000004 (igual a 0.3? nao)
+-6.5f em IEEE 754 (hex): 0xc0d00000
+\end{terminal}
+
+Por que \code{0.1 + 0.2} deu \code{0.30000000000000004}? Pelo mesmo motivo que $1/3 = 0{,}3333\dots$ não tem representação finita em base $10$: o denominador $10 = 2 \times 5$ tem o fator primo $5$, que não divide nenhuma potência de $2$. Em binário, $0{,}1_{10} = 0{,}0001100110011\dots_2$ é uma dízima periódica infinita! Ao arredondar \code{0.1} e \code{0.2} para $52$ bits de mantissa e somá-los, o pequeno erro de arredondamento se acumula no último bit, produzindo um padrão diferente do arredondamento direto de \code{0.3}.
+
+\begin{atencao}[Nunca confie cegamente em \code{==} para ponto flutuante]
+Além de frações decimais virarem dízimas em binário, a soma em ponto flutuante \textbf{não é associativa}: em geral, \code{(a + b) + c != a + (b + c)} devido aos arredondamentos intermediários. Em computação paralela (CPU com SIMD ou GPU com CUDA), mudar a ordem em que somamos elementos de um vetor muda os últimos bits do resultado! Para comparar números reais, use uma tolerância relativa/absoluta (\code{fabs(x - y) <= eps}) --- e para dinheiro, nunca use \code{float} ou \code{double}: trabalhe com centavos em inteiros.
+\end{atencao}
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item Computadores usam binário porque dois níveis de tensão oferecem ampla \textbf{margem de ruído} contra interferências físicas.
+  \item Transistores \textbf{MOSFET} (NMOS e PMOS) organizados em pares complementares (\textbf{CMOS}) formam portas lógicas com consumo estático quase nulo.
+  \item A porta \textbf{NAND} é universal e mais eficiente em silício; combinando portas construímos somadores (\emph{full adder}, \emph{carry-lookahead}), multiplexadores e a \textbf{ALU}.
+  \item \textbf{Flip-flops D} sincronizados por um \textbf{clock} guardam estado em registradores; o caminho crítico de propagação define a frequência máxima do chip.
+  \item Na memória só existem bits: inteiros negativos usam \textbf{complemento de dois} (mesmo circuito de soma!), múltiplos bytes seguem \emph{little-endian} na maioria das máquinas e reais seguem \textbf{IEEE~754}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+ALU & \emph{Arithmetic Logic Unit} --- unidade que executa operações aritméticas e lógicas \\
+CMOS & \emph{Complementary Metal-Oxide-Semiconductor} --- tecnologia de circuitos com pares PMOS e NMOS \\
+GND & \emph{Ground} --- referencial elétrico de $0\,\text{V}$ (terra) \\
+IEC & \emph{International Electrotechnical Commission} --- padroniza prefixos binários (KiB, MiB, GiB) \\
+IEEE~754 & Padrão internacional para aritmética de ponto flutuante (\code{float}, \code{double}) \\
+MOSFET & \emph{Metal-Oxide-Semiconductor Field-Effect Transistor} --- transistor de efeito de campo \\
+MUX & \emph{Multiplexer} --- circuito combinacional seletor de entradas \\
+NaN & \emph{Not a Number} --- valor IEEE~754 para operações matematicamente indefinidas \\
+SI & \emph{Sistema Internacional de Unidades} --- prefixos decimais (kB, MB, GB) \\
+SRAM & \emph{Static Random-Access Memory} --- memória estática rápida baseada em inversores realimentados \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item \textbf{Universalidade da porta NAND.} Usando apenas a função $\text{NAND}(a, b)$, escreva as expressões booleanas para $\text{NOT}(a)$, $\text{AND}(a, b)$, $\text{OR}(a, b)$ e $\text{XOR}(a, b)$. Quantas portas NAND você precisou para construir a XOR?
+  \item \textbf{Complemento de dois na mão.} Trabalhando em $8$ bits (\code{int8\_t}), converta $+42$ e $-42$ para binário e hexadecimal. Em seguida, some $+100$ e $+50$ em $8$ bits e verifique o resultado interpretado como \code{uint8\_t} e como \code{int8\_t}. Por que a \emph{flag} Overflow ($V$) acende nesse caso?
+  \item \textbf{Codificação IEEE~754.} Encontre na mão a representação hexadecimal de $32$ bits (\code{float}) para os valores \code{1.0f}, \code{-0.75f} e \code{13.25f}. Depois modifique o programa \code{bits.c} deste capítulo para confirmar suas respostas no terminal.
+  \item \textbf{Não associatividade do ponto flutuante.} Escreva um pequeno programa em C que some \code{1e8f + 1.0f - 1e8f} e compare o resultado com \code{(1e8f - 1e8f) + 1.0f}. Explique usando os $23$ bits de mantissa do \code{float} por que a primeira ordem perde o \code{1.0f} completamente.
+  \item \textbf{Caminho crítico e frequência.} Se um somador de $64$ bits tem atraso combinacional $t_{\text{comb}} = 0{,}32\,\text{ns}$, $t_{\text{clk-q}} = 0{,}05\,\text{ns}$ e $t_{\text{setup}} = 0{,}03\,\text{ns}$, qual é a frequência máxima de \emph{clock} em GHz que esse circuito suporta sem corromper dados?
+\end{exercicios}

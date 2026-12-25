@@ -1,0 +1,18 @@
+$ ping -c 2 -q 1.1.1.1
+PING 1.1.1.1 (1.1.1.1): 56 data bytes
+
+--- 1.1.1.1 ping statistics ---
+2 packets transmitted, 2 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 8.268/10.495/12.721/2.227 ms
+$ curl -sI https://www.rust-lang.org | head -5
+HTTP/2 301
+server: GitHub.com
+content-type: text/html
+location: https://rust-lang.org/
+x-github-request-id: DEAE:153A77:9919C4:A93E85:6B2EA336
+$ curl -s https://api.github.com/repos/torvalds/linux | grep -E '"(full_name|created_at|language)"'
+  "full_name": "torvalds/linux",
+  "created_at": "2011-09-04T22:48:12Z",
+  "language": "C",
+$ curl -s -o /dev/null -w "%{http_code} em %{time_total}s\n" https://www.kernel.org
+200 em 0.027164s

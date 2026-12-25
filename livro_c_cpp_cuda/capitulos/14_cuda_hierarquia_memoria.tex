@@ -1,0 +1,391 @@
+\chapter{Hierarquia de memória da GPU, coalescência e bancos}
+\label{cap:cuda-memoria}
+
+Na maioria dos programas CUDA reais, o gargalo de desempenho \textbf{não} está nas unidades aritméticas — está na memória. Uma GPU moderna é capaz de executar dezenas de trilhões de operações de ponto flutuante por segundo, mas toda essa potência fica parada esperando se você não alimentar os registradores de maneira disciplinada.
+
+Diferentemente da CPU, onde o hardware tenta adivinhar seus padrões de acesso por meio de caches automáticos e pré-buscadores (\termo{prefetchers}), a GPU coloca nas suas mãos o controle explícito da hierarquia de memória. Neste capítulo, você vai mapear todos os espaços de memória do CUDA, entender por que o padrão de acesso de um warp determina se você extrai 100\% ou 3\% da largura de banda da VRAM (\textbf{coalescência}), descobrir como funcionam os \textbf{32 bancos} da memória compartilhada e aplicar tudo isso em um estudo prático de transposição de matrizes.
+
+%----------------------------------------------------------------
+\section{Mapa completo dos espaços de memória em CUDA}
+
+Quando uma thread CUDA lê ou escreve uma variável, o dado pode estar fisicamente em cinco lugares bem diferentes — desde o arquivo de registradores a milímetros da ALU até os chips de memória GDDR6X ou HBM3 soldados na placa. A diferença de velocidade entre o nível mais rápido e o mais lento ultrapassa \textbf{duas ordens de grandeza}.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, thick, align=center, font=\footnotesize, inner sep=4pt},
+  arr/.style={<->, >=Stealth, thick}
+]
+  % Bloco / SM
+  \draw[thick, fill=fundopagina] (0, 2.3) rectangle (12.6, 6.2);
+  \node[font=\small\bfseries, anchor=west] at (0.2, 5.9) {Dentro de um SM (on-chip — latência de ciclos)};
+
+  % Threads + Registradores
+  \foreach \i/\x in {0/0.4, 1/3.45, 2/6.5, 3/9.55} {
+    \draw[fill=acento!10!fundopagina] (\x, 3.85) rectangle (\x+2.65, 5.55);
+    \node[font=\scriptsize\bfseries] at (\x+1.32, 5.32) {Thread \i};
+    \node[draw, thin, fill=verde!10!fundopagina, minimum width=2.25cm, minimum height=0.52cm, font=\scriptsize] at (\x+1.32, 4.78) {Registradores ($\sim 1$ ciclo)};
+    \node[draw, thin, fill=amarelo!12!fundopagina, minimum width=2.25cm, minimum height=0.45cm, font=\tiny] at (\x+1.32, 4.18) {Mem. local (spilling $\to$ VRAM!)};
+  }
+
+  % Memoria compartilhada + L1
+  \node[box, fill=azul!10!fundopagina, minimum width=7.5cm, minimum height=0.9cm] (smem) at (4.15, 2.95) {\textbf{Memória Compartilhada (\texttt{\_\_shared\_\_})} + \textbf{Cache L1}\\Visível a todas as threads do bloco ($\sim 20\text{--}30$ ciclos)};
+  \node[box, fill=amarelo!12!fundopagina, minimum width=4.0cm, minimum height=0.9cm] (ccache) at (10.35, 2.95) {\textbf{Cache Constante / Textura}\\Somente leitura ($\sim 5\text{--}30$ ciclos)};
+
+  % L2 + VRAM (off-chip)
+  \draw[thick, fill=fundopagina] (0, 0) rectangle (12.6, 1.85);
+  \node[font=\small\bfseries, anchor=west] at (0.2, 1.55) {Compartilhado por toda a GPU (off-chip / L2 — latência alta)};
+  \node[box, fill=azul!10!fundopagina, minimum width=3.8cm, minimum height=0.85cm] (l2) at (2.2, 0.72) {\textbf{Cache L2 unificado}\\($\sim 150\text{--}250$ ciclos)};
+  \node[box, fill=acento!10!fundopagina, minimum width=7.6cm, minimum height=0.85cm] (vram) at (8.5, 0.72) {\textbf{Memória Global (VRAM: GDDR6X / HBM3)}\\Global, Local (spilling), Constante e Textura ($\sim 300\text{--}600$ ciclos)};
+
+  \draw[arr] (4.15, 2.48) -- (4.15, 1.88);
+  \draw[arr] (10.35, 2.48) -- (10.35, 1.88);
+  \draw[arr] (l2.east) -- (vram.west);
+\end{tikzpicture}
+\caption{Hierarquia de memória de uma GPU CUDA, destacando a fronteira entre a SRAM ultrarrápida \termo{on-chip} dentro de cada SM e a memória \termo{off-chip} (VRAM) compartilhada por toda a placa.}
+\label{fig:hierarquia-memoria-gpu}
+\end{figure}
+
+A tabela a seguir resume as características de cada espaço de memória, com valores de ordem de grandeza típicos de arquiteturas NVIDIA modernas (Ampere, Ada Lovelace e Hopper):
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l l l l X}
+\toprule
+\textbf{Espaço} & \textbf{Escopo} & \textbf{Vida útil} & \textbf{Local físico} & \textbf{Latência / Observação} \\
+\midrule
+Registradores & Thread & Thread & On-chip (SM) & $\sim 1$ ciclo; recurso mais rápido e limitado por SM \\
+Mem. local & Thread & Thread & VRAM (+L1/L2) & $\sim 300\text{--}600$ ciclos (sem hit); \termo{register spilling} \\
+\code{\_\_shared\_\_} & Bloco & Bloco & On-chip (SM) & $\sim 20\text{--}30$ ciclos; 32 bancos; gerenciada por você \\
+Global & Grid / Host & Aplicação & VRAM (+L1/L2) & $\sim 300\text{--}600$ ciclos; GBs de capacidade \\
+\code{\_\_constant\_\_} & Grid / Host & Aplicação & VRAM + cache & 64\,KB; \termo{broadcast} rápido se warp lê igual \\
+Textura / \code{\_\_ldg} & Grid / Host & Aplicação & VRAM + cache & Somente leitura; ótimo para localidade 2D \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Registradores e o perigo do \termo{register spilling}}
+
+Variáveis escalares locais declaradas dentro de um kernel (\code{float soma = 0.0f;}, \code{int k;}) são colocadas automaticamente em \textbf{registradores}. Eles têm a maior largura de banda da GPU inteira (dezenas de TB/s agregados entre todos os SMs!) e latência praticamente nula.
+
+Porém, cada thread tem um teto rígido de registradores (255 registradores de 32 bits por thread nas arquiteturas NVIDIA modernas), e o SM inteiro compartilha 65\,536 registradores. Se o seu kernel declarar variáveis demais — ou declarar um array local cujo índice não é conhecido em tempo de compilação, como \code{float buf[64]; buf[i] = x;} — o compilador é forçado a despejar (\termo{spill}) essas variáveis na chamada \textbf{memória local}.
+
+\begin{atencao}[Memória ``local'' não é rápida!]
+O adjetivo ``local'' em CUDA refere-se apenas ao \textbf{escopo} (privada à thread), e \emph{não} à proximidade física! Fisicamente, a memória local fica na \textbf{mesma VRAM lenta} da memória global (apenas passando pelos caches L1/L2). Você pode inspecionar quantos registradores e quantos bytes de \termo{spill} seu kernel consome compilando com a flag \code{nvcc -Xptxas -v arquivo.cu}. Se \code{lmem} ou \code{spill stores/loads} for maior que zero em um kernel crítico, revise suas variáveis locais e arrays internos!
+\end{atencao}
+
+\subsection{Memória compartilhada: estática versus dinâmica}
+
+A memória compartilhada (\code{\_\_shared\_\_}) é uma SRAM ultrarrápida dentro do SM que funciona como um \textbf{cache gerenciado manualmente pelo programador}. Todas as threads de um mesmo bloco enxergam o mesmo array \code{\_\_shared\_\_}, permitindo carregar um dado uma única vez da VRAM lenta e reutilizá-lo dezenas de vezes dentro do bloco.
+
+Existem duas formas de alocá-la:
+\begin{itemize}
+  \item \textbf{Estática} (tamanho conhecido em tempo de compilação):
+  \begin{codigocuda}
+  __shared__ float bloco[256];
+  \end{codigocuda}
+  \item \textbf{Dinâmica} (tamanho decidido em tempo de execução, passado no terceiro argumento entre \code{<<<...>>>}):
+  \begin{codigocuda}
+  __global__ void meu_kernel(const float* in, float* out, int n) {
+      extern __shared__ float buffer[]; // tamanho em bytes vem do lancamento
+      // ...
+  }
+  // No host: 3o parametro especifica o tamanho em bytes da shared memory
+  size_t smem_bytes = tamBloco * sizeof(float);
+  meu_kernel<<<numBlocos, tamBloco, smem_bytes>>>(d_in, d_out, n);
+  \end{codigocuda}
+\end{itemize}
+
+\subsection{Memória constante e cache somente leitura (\code{\_\_ldg})}
+
+A \textbf{memória constante} (\code{\_\_constant\_\_}) ocupa até 64\,KB, é inicializada a partir do host via \code{cudaMemcpyToSymbol} e não pode ser modificada pelo kernel. Ela possui um cache dedicado com uma propriedade especial: se todas as 32 threads de um warp lerem o \textbf{mesmo endereço} (por exemplo, um filtro de convolução ou parâmetros físicos de uma simulação), o hardware faz um \termo{broadcast} para o warp inteiro em uma única operação tão rápida quanto um registrador! Por outro lado, se as 32 threads lerem 32 endereços diferentes na memória constante, as leituras são serializadas.
+
+Veja um exemplo clássico de uso de \code{\_\_constant\_\_} em uma convolução 1D com filtro de 9 coeficientes:
+
+\begin{codigocuda}
+constexpr int RAIO = 4;
+constexpr int TAM_FILTRO = 2 * RAIO + 1;
+
+// Declarada no escopo de arquivo (visivel a todos os kernels do .cu)
+__constant__ float c_filtro[TAM_FILTRO];
+
+__global__ void convolucao_1d(const float* __restrict__ in,
+                              float* __restrict__ out, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) {
+        float soma = 0.0f;
+        for (int k = -RAIO; k <= RAIO; ++k) {
+            int j = i + k;
+            if (j >= 0 && j < n) {
+                // Todas as 32 threads do warp leem o MESMO c_filtro[k + RAIO]:
+                // broadcast em 1 ciclo pelo cache constante!
+                soma += in[j] * c_filtro[k + RAIO];
+            }
+        }
+        out[i] = soma;
+    }
+}
+
+// No host, antes de lancar o kernel:
+// cudaMemcpyToSymbol(c_filtro, h_filtro, TAM_FILTRO * sizeof(float));
+\end{codigocuda}
+
+Para dados maiores que 64\,KB que o kernel apenas lê (como matrizes de entrada), marcar os ponteiros com \code{const float* \_\_restrict\_\_} avisa ao compilador que aquele ponteiro não sofre \termo{aliasing} com ponteiros de escrita. Isso autoriza o compilador a emitir a instrução de carga pelo caminho de cache somente leitura (\code{\_\_ldg}), reduzindo pressão sobre o cache L1 convencional.
+
+%----------------------------------------------------------------
+\section{Coalescência de memória global}
+
+Agora chegamos ao conceito que separa um kernel CUDA mediano de um kernel veloz: a \textbf{coalescência de memória} (\termo{memory coalescing}).
+
+A VRAM da GPU não transfere 4 bytes isolados quando uma thread pede um \code{float}. O controlador de memória e o cache L2 operam em setores alinhados de \textbf{32 bytes} (e linhas de cache de \textbf{128 bytes}, exatamente o tamanho de 32 \code{float}s — um para cada thread de um warp!).
+
+Quando um warp executa uma instrução de leitura \code{float v = dados[idx];}, a unidade de carga/armazenamento (\termo{LD/ST}) inspeciona simultaneamente os 32 endereços pedidos pelas 32 threads do warp e tenta \textbf{fundi-los (coalescê-los)} no menor número possível de transações de 32 bytes:
+
+\begin{itemize}
+  \item \textbf{Acesso perfeitamente coalescido}: a thread \code{t} lê \code{dados[base + t]}. Os 32 \code{float}s ocupam 128 bytes contíguos na memória. O hardware busca exatamente \textbf{4 setores de 32 bytes} (1 linha de cache de 128 bytes). Eficiência da banda de memória: \textbf{100\%}!
+  \item \textbf{Acesso com passo grande (\termo{strided})}: a thread \code{t} lê \code{dados[t * 32]}. Os 32 \code{float}s estão separados por 128 bytes uns dos outros, caindo em 32 setores diferentes! O hardware precisa disparar \textbf{32 transações de 32 bytes} (1\,024 bytes trafegados pela VRAM) para entregar apenas 128 bytes úteis. Você desperdiçou \textbf{87{,}5\% a 96{,}9\%} da banda de memória (dependendo da granularidade de setor/linha)!
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  th/.style={draw, thin, fill=verde!10!fundopagina, minimum width=0.68cm, minimum height=0.45cm, font=\tiny},
+  mem/.style={draw, thin, fill=azul!10!fundopagina, minimum width=0.68cm, minimum height=0.45cm, font=\tiny},
+  membad/.style={draw, thin, fill=amarelo!12!fundopagina, minimum width=0.68cm, minimum height=0.45cm, font=\tiny},
+  arr/.style={->, >=Stealth, thin}
+]
+  % Coalescido
+  \node[font=\footnotesize\bfseries, anchor=west] at (0, 4.1) {(a) Acesso coalescido: \texttt{a[tid]} $\rightarrow$ 1 linha contígua (100\% útil)};
+  \foreach \i in {0,1,2,3,4,5,6,7} {
+    \node[th] (t\i) at (0.5+\i*0.8, 3.5) {T\i};
+    \node[mem] (m\i) at (0.5+\i*0.8, 2.55) {a[\i]};
+    \draw[arr] (t\i.south) -- (m\i.north);
+  }
+  \draw[thick, dashed, acento] (0.08, 2.24) rectangle (6.52, 2.86);
+  \node[font=\scriptsize, anchor=west] at (6.8, 2.55) {1 única transação coalescida};
+
+  % Strided
+  \node[font=\footnotesize\bfseries, anchor=west] at (0, 1.75) {(b) Acesso com passo (\emph{strided}): \texttt{a[tid * stride]} $\rightarrow$ múltiplas transações};
+  \foreach \i/\k in {0/0, 1/32, 2/64, 3/96} {
+    \node[th] (st\i) at (0.5+\i*1.6, 1.15) {T\i};
+    \node[membad] (sm\i) at (0.5+\i*1.6, 0.2) {a[\k]};
+    \draw[arr] (st\i.south) -- (sm\i.north);
+    \draw[thick, dashed, vermelho] (0.08+\i*1.6, -0.1) rectangle (0.92+\i*1.6, 0.5);
+  }
+  \node[font=\scriptsize, anchor=west] at (6.8, 0.2) {32 transações separadas!};
+\end{tikzpicture}
+\caption{Comparação entre leitura coalescida (threads consecutivas acessam posições consecutivas) e leitura \termo{strided} (cada thread dispara um setor separado de memória).}
+\label{fig:coalescencia}
+\end{figure}
+
+\subsection{AoS versus SoA: layout de dados na GPU}
+
+Esse mesmo princípio determina como você deve estruturar seus dados em C++/CUDA. Suponha que você simule um milhão de partículas com posição $(x, y, z)$ e massa $m$. Se você usar um \textbf{Array of Structs (AoS)}, cada thread lendo apenas \code{particulas[i].x} salta 16 bytes entre elementos vizinhos, desperdiçando três quartos da largura de banda ao puxar \code{y}, \code{z} e \code{m} sem usar. Transformando para \textbf{Structure of Arrays (SoA)}, o acesso a \code{x[i]} torna-se 100\% coalescido!
+
+\begin{ladoalado}
+\begin{errado}{AoS — leitura esparsa}
+struct Particula {
+    float x, y, z, massa;
+};
+
+__global__ void mover_x(
+    Particula* p, int n, float dx)
+{
+    int i = blockIdx.x * blockDim.x
+          + threadIdx.x;
+    if (i < n) {
+        // Passo de 16 bytes entre
+        // threads vizinhas!
+        p[i].x += dx;
+    }
+}
+\end{errado}
+\begin{certo}{SoA — 100\% coalescido}
+struct Particulas {
+    float *x, *y, *z, *massa;
+};
+
+__global__ void mover_x(
+    Particulas p, int n, float dx)
+{
+    int i = blockIdx.x * blockDim.x
+          + threadIdx.x;
+    if (i < n) {
+        // Threads vizinhas leem floats
+        // contiguos (passo de 4 bytes)!
+        p.x[i] += dx;
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{Conflitos de banco na memória compartilhada}
+
+A memória compartilhada (\code{\_\_shared\_\_}) é rapidíssima porque, fisicamente, ela não é um bloco monolítico: ela é fatiada em \textbf{32 módulos de memória independentes chamados bancos} (\termo{banks}), cada um capaz de servir 32 bits (4 bytes — um \code{float} ou \code{int}) por ciclo de clock.
+
+Endereços consecutivos de 32 bits são distribuídos ciclicamente entre os bancos:
+\[
+  \text{banco}(\text{índice}) = \text{índice} \bmod 32
+\]
+Assim, \code{s[0]} fica no Banco~0, \code{s[1]} no Banco~1, \ldots, \code{s[31]} no Banco~31, e \code{s[32]} volta para o Banco~0, \code{s[33]} para o Banco~1, e assim por diante.
+
+Quando as 32 threads de um warp acessam a memória compartilhada simultaneamente, existem três cenários possíveis:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Sem conflito (1 ciclo)}: cada uma das 32 threads acessa um banco diferente (por exemplo, \code{s[tid]} ou uma permutação qualquer onde todos os 32 bancos são distintos). Todas as 32 leituras acontecem em paralelo num único ciclo!
+  \item \textbf{Broadcast (1 ciclo — sem conflito!)}: várias threads (ou todas as 32) leem \textbf{exatamente a mesma palavra de 32 bits} dentro do mesmo banco (por exemplo, \code{s[0]}). O hardware detecta o endereço idêntico e distribui o valor por \termo{broadcast} sem nenhuma penalidade.
+  \item \textbf{Conflito de banco ($k$-vias $\Rightarrow$ $k$ ciclos)}: $k$ threads do mesmo warp acessam \textbf{endereços diferentes} que caem no \textbf{mesmo banco}! Como cada banco só tem uma porta de leitura/escrita por ciclo, o hardware é obrigado a serializar esses $k$ acessos em $k$ ciclos consecutivos.
+\end{enumerate}
+
+O pior caso clássico acontece quando você tem uma matriz quadrada \code{\_\_shared\_\_ float tile[32][32];} e um warp lê uma \textbf{coluna inteira}: a thread \code{t} acessa \code{tile[t][col]}. Como cada linha tem exatamente 32 floats, o endereço linear é \code{t * 32 + col}. Calculando o banco:
+\[
+  (t \times 32 + \text{col}) \bmod 32 = \text{col} \bmod 32
+\]
+Todas as 32 threads do warp caem no \textbf{mesmo banco}, mas em 32 endereços diferentes! Resultado: \textbf{conflito de banco de 32 vias} — a leitura da memória compartilhada fica 32 vezes mais lenta!
+
+\subsection{O truque clássico do \termo{padding}: \code{tile[32][33]}}
+
+Como eliminar completamente esse conflito de 32 vias com uma única mudança de dois caracteres? Basta declarar a matriz compartilhada com \textbf{uma coluna extra de preenchimento (\termo{padding})}:
+
+\begin{codigocuda}
+__shared__ float tile[32][33]; // +1 coluna de padding!
+\end{codigocuda}
+
+Veja a mágica da aritmética modular agora: o endereço linear de \code{tile[t][col]} passa a ser \code{t * 33 + col}. Calculando o banco:
+\[
+  (t \times 33 + \text{col}) \bmod 32 = (t \times (32 + 1) + \text{col}) \bmod 32 = (t + \text{col}) \bmod 32
+\]
+Como $t$ varia de 0 a 31, $(t + \text{col}) \bmod 32$ percorre todos os 32 bancos distintos exatamente uma vez! O custo extra de memória é mínimo (32 floats = 128 bytes por bloco), e o conflito de 32 vias cai instantaneamente para \textbf{zero conflitos}.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  cell/.style={draw, thin, minimum width=0.95cm, minimum height=0.45cm, font=\tiny, align=center},
+  bad/.style={cell, fill=vermelho!10!fundopagina},
+  good/.style={cell, fill=verde!10!fundopagina},
+  norm/.style={cell, fill=fundopagina}
+]
+  % Sem padding
+  \node[font=\footnotesize\bfseries, anchor=west] at (0, 3.2) {(a) \texttt{tile[32][32]}: coluna 0 cai toda no Banco 0};
+  \foreach \r in {0,1,2,3} {
+    \node[font=\tiny, anchor=east] at (-0.05, 2.55-\r*0.52) {Linha \r};
+    \node[bad]  at (0.5, 2.55-\r*0.52) {B0};
+    \node[norm] at (1.5, 2.55-\r*0.52) {B1};
+    \node[norm] at (2.5, 2.55-\r*0.52) {B2};
+    \node[norm] at (3.5, 2.55-\r*0.52) {$\cdots$};
+    \node[norm] at (4.5, 2.55-\r*0.52) {B31};
+  }
+  \node[font=\scriptsize\color{vermelho}, anchor=west] at (0.05, 0.45) {Conflito de 32 vias ao ler coluna!};
+
+  % Com padding
+  \node[font=\footnotesize\bfseries, anchor=west] at (6.4, 3.2) {(b) \texttt{tile[32][33]}: coluna 0 gira pelos bancos};
+  \foreach \r/\bzero/\bone/\btwo/\blast in {0/B0/B1/B2/B0 (pad), 1/B1/B2/B3/B1 (pad), 2/B2/B3/B4/B2 (pad), 3/B3/B4/B5/B3 (pad)} {
+    \node[good] at (6.9, 2.55-\r*0.52) {\bzero};
+    \node[norm] at (7.9, 2.55-\r*0.52) {\bone};
+    \node[norm] at (8.9, 2.55-\r*0.52) {\btwo};
+    \node[norm] at (9.9, 2.55-\r*0.52) {$\cdots$};
+    \node[norm, fill=amarelo!12!fundopagina, minimum width=1.15cm] at (11.0, 2.55-\r*0.52) {\blast};
+  }
+  \node[font=\scriptsize\color{verde}, anchor=west] at (6.45, 0.45) {Zero conflitos (B0, B1, B2, ..., B31)!};
+\end{tikzpicture}
+\caption{Como uma única coluna extra de \termo{padding} (\code{tile[32][33]}) desloca o mapeamento de bancos a cada linha e elimina conflitos de banco de 32 vias.}
+\label{fig:conflito-bancos}
+\end{figure}
+
+%----------------------------------------------------------------
+\section{Estudo prático: transposição de matrizes}
+
+Para ver coalescência e conflitos de banco agindo juntos em um problema real, vamos transpor uma matriz $N \times N$ armazenada por linhas (\termo{row-major}): queremos calcular $B[c][l] = A[l][c]$.
+
+\subsection{Versão 1: transposição ingênua}
+
+Na versão ingênua, cada thread lê \code{A[linha * n + col]} e escreve em \code{B[col * n + linha]}:
+
+\begin{codigocuda}
+__global__ void transpor_ingenua(const float* __restrict__ A,
+                                 float* __restrict__ B, int n) {
+    int col   = blockIdx.x * blockDim.x + threadIdx.x;
+    int linha = blockIdx.y * blockDim.y + threadIdx.y;
+    if (linha < n && col < n) {
+        // Leitura em A: threads com threadIdx.x consecutivo leem col consecutivo -> COALESCIDA!
+        // Escrita em B: threads com threadIdx.x consecutivo escrevem col*n -> STRIDED (lenta)!
+        B[col * n + linha] = A[linha * n + col];
+    }
+}
+\end{codigocuda}
+
+Veja o dilema: \code{threadIdx.x} varia continuamente dentro de um warp. Na leitura de \code{A}, \code{col} varia de 1 em 1 (100\% coalescida). Mas na escrita em \code{B}, \code{col * n} salta $N$ floats entre threads vizinhas! O controlador de memória precisa disparar dezenas de transações desperdiçadas na escrita, derrubando a banda efetiva para uma pequena fração da capacidade da VRAM.
+
+\subsection{Versão 2: transposição em blocos com \code{\_\_shared\_\_} e \termo{padding}}
+
+A solução é usar a memória compartilhada como uma ``área de manobra'' \termo{on-chip}:
+\begin{enumerate}[leftmargin=1.6em]
+  \item O bloco lê um ladrilho (\termo{tile}) $32 \times 32$ de \code{A} de forma \textbf{100\% coalescida} e grava em \code{tile[ty][tx]}.
+  \item Chamamos \code{\_\_syncthreads()} para garantir que todo o ladrilho foi preenchido (detalharemos essa barreira no Capítulo~\capnum{cuda-padroes}).
+  \item Trocamos os papéis de \code{blockIdx.x} e \code{blockIdx.y} para calcular o destino transposto em \code{B}, lemos \code{tile[tx][ty]} (sem conflitos de banco graças ao \code{[33]}!) e gravamos em \code{B} de forma \textbf{100\% coalescida}!
+\end{enumerate}
+
+\begin{codigocuda}
+constexpr int TILE = 32;
+
+__global__ void transpor_otimizada(const float* __restrict__ A,
+                                   float* __restrict__ B, int n) {
+    // +1 coluna de padding elimina conflitos de banco de 32 vias!
+    __shared__ float tile[TILE][TILE + 1];
+
+    // 1. Leitura coalescida da matriz A para a memoria compartilhada
+    int col_a   = blockIdx.x * TILE + threadIdx.x;
+    int linha_a = blockIdx.y * TILE + threadIdx.y;
+    if (linha_a < n && col_a < n) {
+        tile[threadIdx.y][threadIdx.x] = A[linha_a * n + col_a];
+    }
+
+    __syncthreads();
+
+    // 2. Coordenadas do bloco transposto em B
+    int col_b   = blockIdx.y * TILE + threadIdx.x;
+    int linha_b = blockIdx.x * TILE + threadIdx.y;
+    if (linha_b < n && col_b < n) {
+        // Leitura da coluna de tile (zero conflitos) -> escrita coalescida em B!
+        B[linha_b * n + col_b] = tile[threadIdx.x][threadIdx.y];
+    }
+}
+\end{codigocuda}
+
+\begin{porque}[Por que isso é tão mais rápido?]
+Na versão otimizada, \textbf{ambos} os acessos à VRAM lenta (a leitura de \code{A} e a escrita em \code{B}) são 100\% coalescidos — toda linha de 128 bytes trafegada entre SM e VRAM é aproveitada integralmente. A ``virada'' de linha para coluna acontece inteiramente dentro da SRAM \termo{on-chip} do SM, onde a largura de banda é ordens de grandeza maior e onde o \termo{padding} \code{[TILE + 1]} garante acesso em 1 ciclo sem conflitos de banco. Em matrizes grandes ($4096 \times 4096$ ou maiores), essa versão frequentemente atinge 75\% a 90\% da largura de banda de pico da placa — muitas vezes 3x a 5x mais rápida que a versão ingênua.
+\end{porque}
+
+\begin{nota}[E o tamanho do bloco $32 \times 32$?]
+Um bloco \code{dim3(32, 32)} tem exatamente 1\,024 threads (o limite máximo por bloco). Em kernels de transposição ainda mais otimizados, é comum lançar blocos menores como \code{dim3(32, 8)} (256 threads) onde cada thread copia 4 linhas do ladrilho $32 \times 32$ em um pequeno laço, aumentando a ocupação de blocos por SM e reduzindo o custo de sincronização.
+\end{nota}
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}
+  \item A hierarquia de memória da GPU vai dos \textbf{registradores} ($\sim 1$ ciclo) e \textbf{memória compartilhada} ($\sim 20\text{--}30$ ciclos, \termo{on-chip}) até a \textbf{memória global/VRAM} ($\sim 300\text{--}600$ ciclos, \termo{off-chip}).
+  \item A \textbf{memória local} reside na VRAM lenta e ocorre quando há \termo{register spilling}; verifique sempre com \code{-Xptxas -v}.
+  \item \textbf{Coalescência} é essencial para a memória global: faça com que threads consecutivas de um warp acessem endereços consecutivos na memória (prefira layout \textbf{SoA} em vez de \textbf{AoS}).
+  \item A memória compartilhada é dividida em \textbf{32 bancos} de 4 bytes. Múltiplas threads lendo o mesmo endereço fazem \termo{broadcast} sem penalidade; lendo endereços diferentes no mesmo banco causam \textbf{conflitos de banco} serializados.
+  \item Um \termo{padding} de 1 coluna (\code{tile[32][33]}) elimina conflitos de 32 vias ao transpor ou ler colunas na memória compartilhada.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+VRAM & \emph{Video Random Access Memory} — memória global \termo{off-chip} da GPU \\
+AoS & \emph{Array of Structs} — vetor de estruturas (frequentemente ruim para coalescência) \\
+SoA & \emph{Structure of Arrays} — estrutura de vetores paralelos (ideal para coalescência) \\
+LD/ST & \emph{Load/Store Unit} — unidade do SM que emite e coalesce acessos à memória \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Por que um array local \code{float temp[16];} dentro de um kernel pode ficar em registradores se indexado por constantes conhecidas em compilação (laço desenrolado), mas cai em memória local (\termo{spilling}) se indexado por uma variável lida da VRAM?
+  \item Considere um warp de 32 threads lendo um vetor \code{float a[]} em memória global com o padrão \code{a[tid * 2]}. Em comparação com \code{a[tid]}, qual porcentagem da largura de banda trafegada nos setores de 32 bytes está sendo efetivamente aproveitada?
+  \item Dado \code{\_\_shared\_\_ float s[1024];}, identifique se há conflito de banco (e de quantas vias) para cada padrão de acesso de um warp (\code{tid} de 0 a 31): (a) \code{s[tid]}; (b) \code{s[tid * 2]}; (c) \code{s[tid * 3]}; (d) \code{s[tid * 16]}; (e) \code{s[5]}.
+  \item No kernel \code{transpor\_otimizada}, o que aconteceria se esquecêssemos a chamada \code{\_\_syncthreads()} entre a escrita em \code{tile[ty][tx]} e a leitura de \code{tile[tx][ty]}? Explique em termos de warps independentes dentro do bloco.
+  \item Reescreva \code{transpor\_otimizada} usando blocos \code{dim3(32, 8)} (256 threads por bloco) de forma que cada thread carregue e grave 4 elementos separados por 8 linhas (\code{for (int j = 0; j < 32; j += 8)}), mantendo o mesmo ladrilho \code{tile[32][33]}.
+\end{exercicios}

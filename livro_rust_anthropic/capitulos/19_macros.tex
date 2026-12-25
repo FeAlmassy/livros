@@ -1,0 +1,521 @@
+\chapter{Macros}
+\label{cap:macros}
+
+Desde o primeiro programa, este livro usa macros: \code{println!}, \code{vec!}, \code{assert\_eq!}, \code{format!}. O
+ponto de exclamação as distingue das funções. Também os \code{\#[derive(Debug, Clone)]} são macros, de outro tipo. Este
+capítulo explica o que elas são, por que existem (o que uma função não consegue fazer), como escrever as suas e quando
+\emph{não} escrever.
+
+A ideia central: uma \termo{macro} é código que \emph{escreve código}. Ela roda durante a compilação, recebe um pedaço
+do programa e devolve outro pedaço, que é então compilado como se você o tivesse escrito à mão. O capítulo~\capnum{compilador}
+mostra em que etapa da compilação isso acontece.
+
+%=====================================================================
+\section{Por que macros: o que uma função não faz}
+%=====================================================================
+
+Três coisas que \code{println!} faz e nenhuma função de Rust poderia fazer:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Número variável de argumentos.} \code{println!("\{\}", a)} e \code{println!("\{\} \{\} \{\}", a, b, c)}. Uma
+        função em Rust tem um número fixo de parâmetros.
+  \item \textbf{Argumentos de tipos diferentes}, cada um formatado do seu jeito.
+  \item \textbf{Verificar o texto de formato na compilação.} \code{println!("\{\} \{\}", a)} (dois \code{\{\}}, um
+        argumento) é um \emph{erro de compilação}, não de execução. A macro lê a \emph{string} enquanto o programa
+        compila. Em C, \code{printf("\%d \%d", a)} compila e lê lixo da memória.
+\end{enumerate}
+
+Uma quarta capacidade, que aparece no \code{assert\_eq!}: a macro enxerga o \emph{texto} do código que recebeu, e não só o
+valor. É assim que uma falha consegue mostrar a expressão que falhou.
+
+%=====================================================================
+\section{\code{macro\_rules!}: macros por padrões}
+%=====================================================================
+
+O jeito mais simples de escrever uma macro é com \code{macro\_rules!}, que funciona como um \code{match} sobre o
+\emph{código}: cada regra tem um padrão e o código que o substitui.
+
+\subsection{Primeiro exemplo: uma asserção com tolerância}
+
+O capítulo~\capnum{testes} escreveu a função \code{quase\_igual}. Como macro, ela ganha duas coisas que a função não tinha:
+tolerância opcional e uma mensagem de erro com o texto das expressões.
+
+\begin{codigo}
+/// Afirma que dois f64 são iguais dentro de uma tolerância relativa.
+macro_rules! assert_quase {
+    ($a:expr, $b:expr) => {
+        assert_quase!($a, $b, 1e-12)
+    };
+    ($a:expr, $b:expr, $tol:expr) => {{
+        let (a, b, tol): (f64, f64, f64) = ($a, $b, $tol);
+        let escala = a.abs().max(b.abs()).max(1.0);
+        assert!(
+            (a - b).abs() <= tol * escala,
+            "{} = {} e {} = {} diferem em {:e} (tolerância {:e})",
+            stringify!($a), a, stringify!($b), b, (a - b).abs(), tol
+        );
+    }};
+}
+
+fn main() {
+    assert_quase!(0.1 + 0.2, 0.3);
+    println!("0.1 + 0.2 ≈ 0.3: ok");
+    assert_quase!(2f64.sqrt() * 2f64.sqrt(), 2.0, 1e-15);
+    println!("√2·√2 ≈ 2: ok");
+    assert_quase!(std::f64::consts::PI, 22.0 / 7.0, 1e-6);
+}
+\end{codigo}
+
+\begin{terminal}
+0.1 + 0.2 ≈ 0.3: ok
+√2·√2 ≈ 2: ok
+
+thread 'main' panicked at quase.rs:22:5:
+std::f64::consts::PI = 3.141592653589793 e 22.0 / 7.0 = 3.142857142857143 diferem em
+1.2644892673496777e-3 (tolerância 1e-6)
+\end{terminal}
+
+Peça por peça:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{(\$a:expr, \$b:expr) => \{ ... \}} é uma \textbf{regra}. À esquerda, o padrão; à direita, o código gerado. As
+        regras são tentadas em ordem, e a primeira que casar é usada, como num \code{match}.
+  \item \code{\$a:expr} é uma \termo{metavariável}: ``case aqui uma expressão qualquer e chame-a de \code{\$a}''. O
+        \code{expr} é o \termo{tipo de fragmento} (tabela adiante).
+  \item A primeira regra chama a própria macro com a tolerância padrão. Macros podem ser recursivas.
+  \item \code{stringify!(\$a)} transforma o \emph{código} recebido em texto: \code{"std::f64::consts::PI"}. É o que nenhuma
+        função conseguiria: ela receberia só o número.
+  \item As chaves duplas \code{\{\{ ... \}\}}: as de fora delimitam o corpo da regra; as de dentro fazem parte do código
+        gerado, formando um \emph{bloco}. Assim as variáveis \code{a}, \code{b}, \code{tol} vivem só ali dentro.
+  \item \code{let (a, b, tol): (f64, f64, f64) = (\$a, \$b, \$tol);} avalia cada expressão \textbf{uma vez só} e fixa o tipo.
+        A seção~\ref{sec:armadilhas} mostra por que isso importa.
+\end{itemize}
+
+\subsection{Tipos de fragmento}
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X l}
+\toprule
+\cabtab{Fragmento} & \cabtab{Casa com} & \cabtab{Exemplo} \\
+\midrule
+\code{expr} & uma expressão & \code{1 + 2}, \code{f(x)}, \code{v[0]} \\
+\code{ident} & um identificador (nome) & \code{x}, \code{media} \\
+\code{ty} & um tipo & \code{f64}, \code{Vec<u8>} \\
+\code{literal} & um literal & \code{3}, \code{"texto"}, \code{1e-9} \\
+\code{pat} & um padrão & \code{Some(x)}, \code{0..=9} \\
+\code{block} & um bloco & \code{\{ x + 1 \}} \\
+\code{tt} & uma \emph{token tree}: um \emph{token} só, ou um grupo entre parênteses/colchetes/chaves & qualquer coisa \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+O tipo de fragmento é verificado. Uma macro que espera um nome e recebe uma expressão:
+
+\begin{codigo}
+macro_rules! dobro {
+    ($x:ident) => { $x * 2 };
+}
+println!("{}", dobro!(n));       // ok: n é um identificador
+println!("{}", dobro!(3 + 4));   // ERRO
+\end{codigo}
+
+\begin{terminal}
+error: no rules expected `3`
+ --> erro_tipo_frag.rs:7:27
+  |
+1 | macro_rules! dobro {
+  | ------------------ when calling this macro
+...
+7 |     println!("{}", dobro!(3 + 4));
+  |                           ^ no rules expected this token in macro call
+  |
+note: while trying to match meta-variable `$x:ident`
+ --> erro_tipo_frag.rs:2:6
+  |
+2 |     ($x:ident) => { $x * 2 };
+  |      ^^^^^^^^
+\end{terminal}
+
+\subsection{Repetições: o número variável de argumentos}
+
+\code{\$( ... ),+} quer dizer ``uma ou mais repetições deste padrão, separadas por vírgula''. Os quantificadores são os
+das expressões regulares: \code{+} (uma ou mais), \code{*} (zero ou mais), \code{?} (zero ou uma). No lado direito,
+\code{\$( ... ),+} repete o código uma vez para cada repetição que casou.
+
+Um polinômio avaliado pela regra de Horner ($a_0 + x(a_1 + x(a_2 + \ldots))$, que usa $n$ multiplicações em vez de
+calcular cada potência):
+
+\begin{codigo}
+/// Avalia um polinômio pela regra de Horner: poli!(x; a0, a1, a2) = a0 + a1 x + a2 x².
+macro_rules! poli {
+    ($x:expr; $($coef:expr),+ $(,)?) => {{
+        let x: f64 = $x;
+        let coefs = [$($coef as f64),+];
+        coefs.iter().rev().fold(0.0, |acc, &c| acc * x + c)
+    }};
+}
+
+// 1 + 2x + 3x² em x = 2: 1 + 4 + 12 = 17
+println!("{}", poli!(2.0; 1, 2, 3));
+// série de Taylor de e^x até x^4 em x = 0.5
+let aprox = poli!(0.5; 1.0, 1.0, 1.0/2.0, 1.0/6.0, 1.0/24.0,);
+println!("e^0.5 ≈ {aprox:.6} (exato {:.6})", 0.5f64.exp());
+\end{codigo}
+
+\begin{terminal}
+17
+e^0.5 ≈ 1.648438 (exato 1.648721)
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\$x:expr;} o ponto e vírgula no padrão é literal: a chamada precisa tê-lo. Separa o ponto dos coeficientes.
+  \item \code{[\$(\$coef as f64),+]} gera \code{[1 as f64, 2 as f64, 3 as f64]}. Assim \code{poli!(2.0; 1, 2, 3)} aceita
+        inteiros.
+  \item \code{\$(,)?} aceita uma vírgula final opcional (a do segundo exemplo), como o \code{vec!} da biblioteca padrão.
+\end{itemize}
+
+\subsection{Repetições aninhadas: uma matriz linha a linha}
+
+Repetições podem ficar uma dentro da outra. Uma macro que escreve matrizes como em matemática, com \code{;} separando as
+linhas:
+
+\begin{ladoalado}
+\begin{errado}{Errado: \code{Vec<Vec<f64>>}}
+macro_rules! matriz {
+    ($($($x:expr),+);+ $(;)?) => {
+        vec![$(vec![$($x as f64),+]),+]
+    };
+}
+
+let ruim = matriz![1, 2; 3];
+// compila! [[1.0, 2.0], [3.0]]
+\end{errado}
+\begin{certo}{Certo: \emph{arrays} de tamanho fixo}
+macro_rules! matriz {
+    ($($($x:expr),+);+ $(;)?) => {
+        [$([$($x as f64),+]),+]
+    };
+}
+
+let a = matriz![1, 2, 3; 4, 5, 6];
+// tipo: [[f64; 3]; 2]
+\end{certo}
+\end{ladoalado}
+
+A versão da esquerda funciona, mas aceita uma ``matriz'' com linhas de tamanhos diferentes: \code{[[1.0, 2.0], [3.0]]}. A
+macro não conta elementos. A da direita gera \emph{arrays}, e um array de arrays precisa ter todas as linhas do mesmo tipo,
+incluindo o tamanho. O erro aparece na compilação:
+
+\begin{terminal}
+error[E0308]: mismatched types
+  --> matriz_arr.rs:4:12
+   |
+ 4 |         [$([$($x as f64),+]),+]
+   |            ^^^^^^^^^^^^^^^^ expected an array with a size of 2, found one with a size of 1
+...
+10 |     let ruim = matriz![1, 2; 3];
+   |                ---------------- in this macro invocation
+\end{terminal}
+
+É um padrão útil: em vez de a macro verificar coisas, ela gera código cujo \emph{tipo} só existe se a entrada estiver
+certa, e deixa o compilador verificar.
+
+%=====================================================================
+\section{As armadilhas, e por que Rust evita as do C}
+\label{sec:armadilhas}
+%=====================================================================
+
+Macros em C (\code{\#define}) são substituição de texto pura, feita antes da compilação. Isso gera dois \emph{bugs}
+clássicos. Rust evita o primeiro por construção; o segundo, você evita com um cuidado.
+
+\subsection{Precedência}
+
+\begin{codigoc}
+#define QUADRADO(x) x * x
+printf("QUADRADO(1 + 2) = %d\n", QUADRADO(1 + 2));   // QUADRADO(1 + 2) = 5
+\end{codigoc}
+
+O texto \code{1 + 2} é colado no lugar de \code{x}: \code{1 + 2 * 1 + 2}, que vale 5, não 9. Em Rust, \code{\$x:expr}
+captura uma \emph{expressão já analisada}, que é inserida como uma unidade, como se tivesse parênteses:
+
+\begin{codigo}
+// $($x:tt)* repete tokens soltos: substituição textual, como no C
+macro_rules! quadrado_tt {
+    ($($x:tt)*) => { $($x)* * $($x)* };
+}
+// $x:expr é uma expressão inteira
+macro_rules! quadrado {
+    ($x:expr) => { $x * $x };
+}
+\end{codigo}
+
+\begin{terminal}
+quadrado_tt!(1 + 2) = 5
+quadrado!(1 + 2)    = 9
+\end{terminal}
+
+Com \code{tt} (\emph{tokens} soltos), o \emph{bug} do C volta. É mais um motivo para usar o fragmento mais específico
+possível.
+
+\subsection{Avaliação dupla}
+
+\code{\$x * \$x} insere a expressão \emph{duas vezes}. Se ela tiver um efeito (chamar uma função que altera algo, sortear
+um número), o efeito acontece duas vezes:
+
+\begin{codigo}
+fn proximo(c: &mut i32) -> i32 { *c += 1; *c }
+
+macro_rules! quadrado       { ($x:expr) => { $x * $x }; }
+macro_rules! quadrado_certo { ($x:expr) => {{ let v = $x; v * v }}; }
+\end{codigo}
+
+\begin{terminal}
+quadrado!(proximo)       = 2
+quadrado_certo!(proximo) = 1
+\end{terminal}
+
+\code{quadrado!} chamou \code{proximo} duas vezes: $1 \times 2 = 2$, em vez de $1 \times 1$. A versão certa guarda o valor
+numa variável e usa a variável. É exatamente por isso que o \code{assert\_quase!} começa com
+\code{let (a, b, tol) = (\$a, \$b, \$tol);}.
+
+\subsection{Higiene}
+
+E se a macro declara uma variável com o mesmo nome de uma variável de quem a chama?
+
+\begin{codigo}
+macro_rules! com_temp {
+    ($e:expr) => {{
+        let temp = 100;
+        $e + temp
+    }};
+}
+
+let temp = 1;
+println!("{}", com_temp!(temp));   // 101
+\end{codigo}
+
+O resultado é 101: o \code{temp} passado por quem chama é o \code{temp = 1} de fora; o da macro é outro, mesmo com o mesmo
+nome. As macros de Rust são \termo{higiênicas}: os nomes criados dentro da macro não se misturam com os de fora. Em C, o
+resultado seria 200.
+
+%=====================================================================
+\section{Macros procedurais}
+%=====================================================================
+
+\code{macro\_rules!} casa padrões. Para transformações mais complexas, existem as \termo{macros procedurais}: funções Rust
+comuns que recebem o código como uma sequência de \emph{tokens} e devolvem outra. Há três tipos:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\emph{derive}}: \code{\#[derive(MinhaMacro)]} numa \emph{struct} ou \emph{enum}, e a macro gera um
+        \code{impl}. \code{Debug}, \code{Clone}, \code{serde::Serialize} são todas assim;
+  \item \textbf{de atributo}: \code{\#[minha\_macro]} sobre um item, que ela pode reescrever (o \code{\#[test]} é um
+        atributo embutido; o \code{\#[pyfunction]} do PyO3, capítulo~\capnum{pyo3}, é uma macro de atributo);
+  \item \textbf{com cara de função}: \code{minha\_macro!(...)}, como \code{macro\_rules!}, mas com código arbitrário por trás.
+\end{itemize}
+
+\subsection{Projeto: \code{\#[derive(Parametros)]}}
+
+Num modelo matemático, é comum precisar dos nomes e valores dos parâmetros (para imprimir, salvar num CSV, passar a um
+otimizador). Escrever isso à mão para cada \emph{struct} é repetitivo, e fica desatualizado quando se acrescenta um campo.
+Uma macro \emph{derive} gera os dois métodos a partir dos campos.
+
+Uma macro procedural precisa de uma \emph{crate} própria, de um tipo especial. Um \emph{workspace} com as duas
+(capítulo~\capnum{modulos}):
+
+\begin{terminal}
+derive_ws/
+├── Cargo.toml                     [workspace] members = ["parametros_derive", "modelo"]
+├── parametros_derive/             a macro
+│   ├── Cargo.toml                 [lib] proc-macro = true
+│   └── src/lib.rs
+└── modelo/                        quem usa
+    └── src/main.rs
+\end{terminal}
+
+\begin{codigotoml}
+# parametros_derive/Cargo.toml
+[dependencies]
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+syn = "3.0.10"
+
+[lib]
+proc-macro = true
+\end{codigotoml}
+
+Três \emph{crates} fazem quase todo o trabalho, e praticamente toda macro procedural do ecossistema as usa:
+\code{syn} transforma os \emph{tokens} numa árvore de sintaxe (``isto é uma \emph{struct} com estes campos''),
+\code{quote} transforma código escrito de forma natural de volta em \emph{tokens}, e \code{proc-macro2} faz a ponte entre
+as duas e o compilador.
+
+\begin{codigo}
+//! Macro `#[derive(Parametros)]`: gera `nomes()` e `valores()` para uma struct de campos f64.
+use proc_macro::TokenStream;
+use quote::quote;
+use syn::{Data, DeriveInput, Fields, parse_macro_input};
+
+#[proc_macro_derive(Parametros)]
+pub fn derive_parametros(entrada: TokenStream) -> TokenStream {
+    let ast = parse_macro_input!(entrada as DeriveInput);
+    let nome = &ast.ident;
+
+    let campos = match &ast.data {
+        Data::Struct(s) => match &s.fields {
+            Fields::Named(f) => &f.named,
+            _ => {
+                return syn::Error::new_spanned(&ast, "Parametros precisa de campos com nome")
+                    .to_compile_error()
+                    .into();
+            }
+        },
+        _ => {
+            return syn::Error::new_spanned(&ast, "Parametros só funciona em structs")
+                .to_compile_error()
+                .into();
+        }
+    };
+
+    let idents: Vec<_> = campos.iter().map(|c| c.ident.as_ref().unwrap()).collect();
+    let textos: Vec<String> = idents.iter().map(|i| i.to_string()).collect();
+    let n = idents.len();
+
+    let gerado = quote! {
+        impl #nome {
+            /// Nomes dos parâmetros, na ordem de declaração.
+            pub fn nomes() -> [&'static str; #n] {
+                [#(#textos),*]
+            }
+            /// Valores dos parâmetros, na mesma ordem.
+            pub fn valores(&self) -> [f64; #n] {
+                [#(self.#idents),*]
+            }
+        }
+    };
+    gerado.into()
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\#[proc\_macro\_derive(Parametros)]} registra a função como a macro \code{derive} chamada \code{Parametros}.
+  \item \code{parse\_macro\_input!(entrada as DeriveInput)}: o \code{syn} analisa os \emph{tokens} da \emph{struct}.
+        \code{ast} (\emph{abstract syntax tree}, árvore sintática abstrata) tem o nome (\code{ast.ident}) e os campos.
+  \item O \code{match} recusa \emph{enums} e \emph{structs} sem nomes de campo, com uma mensagem de erro que o compilador
+        mostra apontando para o código de quem usou a macro (\code{new\_spanned}).
+  \item Dentro de \code{quote!}, \code{\#nome} insere uma variável, e \code{\#(\#textos),*} repete para cada elemento, com
+        vírgulas: a mesma ideia das repetições do \code{macro\_rules!}, com \code{\#} no lugar de \code{\$}.
+\end{itemize}
+
+Quem usa só escreve o \code{derive}:
+
+\begin{codigo}
+use parametros_derive::Parametros;
+
+/// Parâmetros do modelo logístico de crescimento populacional.
+#[derive(Parametros)]
+struct Logistico {
+    taxa: f64,
+    capacidade: f64,
+    populacao_inicial: f64,
+}
+
+fn main() {
+    let p = Logistico { taxa: 0.3, capacidade: 1000.0, populacao_inicial: 10.0 };
+    for (nome, valor) in Logistico::nomes().iter().zip(p.valores()) {
+        println!("{nome:>18} = {valor}");
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+              taxa = 0.3
+        capacidade = 1000
+ populacao_inicial = 10
+\end{terminal}
+
+Acrescentar um campo à \emph{struct} atualiza \code{nomes()} e \code{valores()} sozinho. E usar a macro onde não se deve:
+
+\begin{terminal}
+error: Parametros só funciona em structs
+  --> modelo/src/main.rs:19:1
+   |
+19 | enum Errado { A, B }
+   | ^^^^^^^^^^^^^^^^^^^^
+\end{terminal}
+
+Para ver o que uma macro gera, existe a ferramenta \code{cargo expand} (\code{cargo install cargo-expand}), que imprime o
+código depois da expansão de todas as macros. É a melhor forma de entender um \code{derive} de outra pessoa e de depurar
+os seus.
+
+%=====================================================================
+\section{Quando (não) escrever uma macro}
+%=====================================================================
+
+\begin{atencao}[Prefira uma função]
+Macros são mais difíceis de ler, de documentar e de depurar que funções; as mensagens de erro dentro delas são piores; e o
+\emph{rust-analyzer} as entende com mais dificuldade. A regra: \textbf{se uma função resolve, use uma função}; se um
+\emph{trait} genérico resolve, use um \emph{trait}. Escreva uma macro só quando precisar do que só ela faz: número variável
+de argumentos, o texto do código (\code{stringify!}), gerar itens (\code{impl}, funções) ou verificar algo na compilação.
+\end{atencao}
+
+Casos em que macros valem a pena em computação científica: asserções de teste (\code{assert\_quase!}); notação compacta
+(\code{matriz!}, como as macros \code{array!} da \code{ndarray} e \code{dmatrix!} da \code{nalgebra}); implementar o mesmo
+\emph{trait} para \code{f32} e \code{f64} sem duplicar código; e \code{derive} para tirar repetição de \emph{structs} de
+parâmetros. Duas observações finais:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{macro\_rules!} definida num módulo só pode ser usada \emph{depois} da definição, no arquivo. Para exportá-la
+        de uma biblioteca, marque-a com \code{\#[macro\_export]}: ela vai para a raiz da \emph{crate}
+        (\code{minha\_crate::assert\_quase!}).
+  \item macros procedurais rodam código arbitrário durante a compilação, e \code{syn} é uma dependência pesada: são parte
+        do motivo pelo qual projetos com muitas dependências demoram para compilar (capítulo~\capnum{compilador}).
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Macros escrevem código durante a compilação. Fazem o que funções não fazem: número variável de argumentos, ler o
+        texto do código, gerar itens, verificar na compilação.
+  \item \code{macro\_rules!} casa padrões com metavariáveis (\code{\$x:expr}, \code{ident}, \code{ty}, \code{tt}\ldots) e
+        repetições (\code{\$(...),+}, \code{*}, \code{?}).
+  \item \code{\$x:expr} evita o \emph{bug} de precedência do C; avalie cada argumento uma vez com \code{let}; os nomes são
+        higiênicos.
+  \item Gere código cujo tipo só existe se a entrada estiver certa (arrays em \code{matriz!}).
+  \item Macros procedurais (\code{derive}, atributo, função) ficam numa \emph{crate} \code{proc-macro} e usam \code{syn} e
+        \code{quote}. \code{cargo expand} mostra o código gerado.
+  \item Se uma função ou um \emph{trait} resolve, prefira-os.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{macro\_rules!} & ``regras de macro'': macro definida por padrões \\
+\code{expr}, \code{ident}, \code{ty}, \code{tt} & \emph{expression}, \emph{identifier}, \emph{type}, \emph{token tree} \\
+\emph{token} & a menor unidade do código: um nome, número, símbolo \\
+\code{stringify!} & transforma código em texto (\emph{string}) \\
+\code{proc-macro} & \emph{procedural macro}: macro escrita como função Rust \\
+AST & \emph{abstract syntax tree}: árvore sintática abstrata \\
+\code{syn}, \code{quote} & análise sintática (\emph{syntax}) / geração de código (\emph{quote}, ``citar'') \\
+\emph{hygiene} & higiene: nomes da macro não colidem com os de quem a chama \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva \code{assert\_vetor\_quase!(a, b, tol)} que compara dois vetores elemento a elemento e, na falha, diz o
+        primeiro índice diferente.
+  \item Escreva \code{max!(a, b, c, ...)} para qualquer número de argumentos, recursivamente: \code{max!(x)} é \code{x};
+        \code{max!(x, resto...)} é o maior entre \code{x} e \code{max!(resto...)}.
+  \item Estenda \code{poli!} para gerar também a derivada: \code{poli\_derivada!(x; a0, a1, a2)} $= a_1 + 2 a_2 x$.
+        (Dica: é mais fácil com uma função auxiliar que recebe o array de coeficientes. Isso diz algo sobre quando usar
+        macros?)
+  \item Use \code{macro\_rules!} para implementar um \emph{trait} \code{Norma} para \code{f32} e \code{f64} com uma única
+        definição: \code{impl\_norma!(f32, f64);}.
+  \item Acrescente a \code{\#[derive(Parametros)]} um método \code{fn de\_valores(v: [f64; N]) -> Self}, que monta a
+        \emph{struct} a partir de um array (útil para otimizadores).
+  \item Faça o \code{derive} recusar, com uma mensagem clara, campos que não sejam \code{f64}. (Dica: compare
+        \code{campo.ty} com o tipo \code{f64} usando \code{syn::parse\_quote!(f64)}.)
+\end{exercicios}

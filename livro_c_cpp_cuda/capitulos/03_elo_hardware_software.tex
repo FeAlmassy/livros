@@ -1,0 +1,339 @@
+\chapter{O elo entre o hardware e o software}\label{cap:elo}
+
+Nos Capítulos~\capnum{silicio} e~\capnum{cpu}, construímos a máquina de baixo para cima: saímos dos transistores MOSFET e chegamos a um núcleo de CPU superescalar, com \emph{pipeline}, execução fora de ordem e hierarquia de \emph{caches}. Agora vamos atravessar a ponte que liga esse silício ao código que você escreve no editor.
+
+Neste capítulo, acompanhamos a jornada completa de um programa mínimo em C --- de um arquivo de texto legível até os bytes exatos carregados na RAM e executados pela ALU. Em seguida, abrimos os mecanismos que o hardware e o sistema operacional constroem juntos para que dezenas de programas convivam sem se destruir: memória virtual, anéis de privilégio, chamadas de sistema, interrupções e comunicação com dispositivos externos como SSDs e GPUs.
+
+\section{De um arquivo de texto até os bytes de máquina}
+
+Considere o menor programa completo em C que ilustra chamada de função e aritmética:
+
+\begin{codigoc}
+int soma(int a, int b) {
+    return a + b;
+}
+
+int main(void) {
+    return soma(40, 2);
+}
+\end{codigoc}
+
+Salvo como \code{soma.c}, esse arquivo não passa de $78$ bytes de texto ASCII no disco. A CPU não faz a menor ideia do que significam as letras \code{i}, \code{n}, \code{t} ou \code{return}. Para que o processador execute esse código, ele precisa atravessar quatro estágios clássicos --- a \termo{cadeia de compilação} (\emph{build toolchain}), ilustrada na Figura~\ref{fig:cadeia-compilacao}.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=acento!80!corpotexto, fill=acento!10!fundopagina, minimum width=2.35cm, minimum height=1.05cm, align=center, font=\scriptsize},
+  arq/.style={draw=corpotexto!55, fill=fundopagina, minimum width=1.45cm, minimum height=0.65cm, align=center, font=\scriptsize\ttfamily},
+  seta/.style={-{Stealth[length=2.2mm]}, thick, color=azul}
+]
+  % Top row
+  \node[arq] (c)   at (0, 0)    {soma.c};
+  \node[box] (pp)  at (2.4, 0)  {\textbf{Pré-processador}\\(\code{-E})};
+  \node[arq] (i)   at (4.8, 0)  {soma.i};
+  \node[box, fill=azul!12!fundopagina, draw=azul!80!corpotexto, minimum width=3.4cm] (comp) at (7.8, 0)
+    {\textbf{Compilador}\\Léxico $\rightarrow$ AST $\rightarrow$ IR\\Otimização $\rightarrow$ Backend};
+
+  % Bottom row
+  \node[arq] (s)   at (7.8, -1.95) {soma.s};
+  \node[box, fill=amarelo!12!fundopagina, draw=amarelo!80!corpotexto] (asm) at (5.1, -1.95)
+    {\textbf{Montador}\\(\emph{Assembler})};
+  \node[arq] (o)   at (2.6, -1.95) {soma.o};
+  \node[box, fill=verde!12!fundopagina, draw=verde!80!corpotexto] (ld) at (0, -1.95)
+    {\textbf{Ligador}\\(\emph{Linker})};
+  \node[arq, fill=verde!10!fundopagina, draw=verde!75!corpotexto] (exe) at (0, -3.55)
+    {\textbf{soma} (ELF /\\Mach-O / PE)};
+
+  % Libraries feeding linker
+  \node[arq, dashed] (libs) at (2.8, -3.55) {libc / outros .o};
+
+  \draw[seta] (c) -- (pp);
+  \draw[seta] (pp) -- (i);
+  \draw[seta] (i) -- (comp);
+  \draw[seta] (comp) -- (s);
+  \draw[seta] (s) -- (asm);
+  \draw[seta] (asm) -- (o);
+  \draw[seta] (o) -- (ld);
+  \draw[seta] (libs) -| (ld);
+  \draw[seta] (ld) -- (exe);
+\end{tikzpicture}
+\caption{A cadeia de compilação completa em C e C++: do texto-fonte (\code{.c}) até o arquivo executável pronto para o sistema operacional.}
+\label{fig:cadeia-compilacao}
+\end{figure}
+
+Vamos abrir cada caixa dessa cadeia:
+
+\begin{enumerate}[leftmargin=1.8em,itemsep=0.3em]
+  \item \textbf{Pré-processamento (\code{.c} $\rightarrow$ \code{.i}):} é uma transformação puramente textual. O pré-processador remove comentários, cola literalmente o conteúdo de todo \code{\#include} no arquivo e expande macros \code{\#define}. Se você rodar \code{clang -E soma.c}, verá o código C expandido que o compilador realmente enxerga.
+
+  \item \textbf{Compilação (\code{.i} $\rightarrow$ \code{.s}):} é a etapa mais sofisticada e se divide internamente em três fases:
+  \begin{itemize}[leftmargin=1.4em,itemsep=0.2em]
+    \item \emph{Front-end:} a análise léxica quebra o texto em \termo{tokens} (\code{int}, \code{soma}, \code{(}, \dots); a análise sintática monta uma árvore chamada \sigla{AST}{Abstract Syntax Tree}; a análise semântica verifica tipos, escopos e regras da linguagem.
+    \item \emph{Middle-end:} a AST é traduzida para uma \sigla{IR}{Intermediate Representation} independente de CPU (LLVM~IR no Clang; GIMPLE no GCC). Sobre essa IR rodam centenas de passes de otimização: propagação de constantes (\emph{constant folding}), expansão de funções pequenas (\emph{inlining}), eliminação de código morto e vetorização SIMD.
+    \item \emph{Back-end:} seleciona as instruções reais da ISA-alvo (x86-64, ARM64, PTX para GPU) e decide quais variáveis vivem em quais registradores (\termo{alocação de registradores}), emitindo código \termo{Assembly} (\code{.s}).
+  \end{itemize}
+
+  \item \textbf{Montagem (\code{.s} $\rightarrow$ \code{.o}):} o \termo{montador} (\emph{assembler}) traduz cada mnemônico legível (como \code{add w0, w1, w0}) para os bytes exatos de código de máquina especificados pela ISA, produzindo um \termo{arquivo objeto} (\code{.o}). Um arquivo objeto ainda não pode ser executado sozinho: ele contém apenas o código daquele arquivo e uma lista de símbolos pendentes (como \code{printf}, definido em outro lugar).
+
+  \item \textbf{Ligação (\code{.o} + bibliotecas $\rightarrow$ executável):} o \termo{ligador} (\emph{linker}, como \code{ld} ou \code{lld}) combina todos os arquivos \code{.o} do projeto com bibliotecas do sistema (como a biblioteca padrão C, \code{libc}), resolve cada endereço pendente (\termo{relocação}) e empacota o resultado no formato executável do sistema operacional: \sigla{ELF}{Executable and Linkable Format} no Linux, \textbf{Mach-O} no macOS e \sigla{PE}{Portable Executable} no Windows.
+\end{enumerate}
+
+\subsection{Inspecionando o assembly e os bytes reais}
+
+Vamos compilar \code{soma.c} com otimização (\code{-O2}) e pedir ao desmontador \code{objdump -d} que mostre os bytes de máquina exatos gerados pelo Clang tanto para ARM64 quanto para x86-64:
+
+\begin{terminal}
+$ clang -O2 -c soma.c -o soma_arm64.o && objdump -d soma_arm64.o
+Disassembly of section __TEXT,__text:
+
+0000000000000000 <_soma>:
+       0: 0b000020     	add	w0, w1, w0
+       4: d65f03c0     	ret
+
+0000000000000008 <_main>:
+       8: 52800540     	mov	w0, #0x2a               ; =42
+       c: d65f03c0     	ret
+\end{terminal}
+
+Olhe para essas quatro linhas com atenção --- há ouro puro nelas:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item A função \code{soma} inteira virou \textbf{duas instruções} ($8$ bytes)! Pela convenção de chamada (\sigla{ABI}{Application Binary Interface}) do ARM64, o primeiro argumento \code{a} chega em \code{w0}, o segundo \code{b} chega em \code{w1}, e o valor de retorno deve sair em \code{w0}. Logo, \code{add w0, w1, w0} soma \code{w1 + w0}, guarda em \code{w0}, e \code{ret} volta para quem chamou.
+  \item Os bytes \code{0b000020} são literalmente os $32$ bits que o decodificador da CPU recebe: os bits mais altos (\code{00001011000}) dizem ``\code{ADD} de $32$ bits sem deslocamento'', os campos internos codificam os registradores $1$ (\code{w1}), $0$ (\code{w0}) e destino $0$ (\code{w0}).
+  \item Olhe para \code{main}: o compilador \textbf{nem chamou \code{soma}}! Ele fez \emph{inlining} da função, somou $40 + 2 = 42$ em tempo de compilação (\emph{constant folding}) e emitiu apenas \code{mov w0, \#0x2a} ($0\text{x}2\text{a} = 42$). O trabalho já foi feito antes de o programa sequer rodar.
+\end{itemize}
+
+Em x86-64, o mesmo \code{soma.c} gera instruções de tamanho variável (observe os $1$, $3$ e $5$ bytes por instrução):
+
+\begin{terminal}
+$ clang -target x86_64-apple-darwin -O2 -c soma.c -o soma_x86.o && objdump -d soma_x86.o
+0000000000000000 <_soma>:
+       0: 55               pushq  %rbp
+       1: 48 89 e5         movq   %rsp, %rbp
+       4: 8d 04 37         leal   (%rdi,%rsi), %eax
+       7: 5d               popq   %rbp
+       8: c3               retq
+
+0000000000000010 <_main>:
+      10: 55               pushq  %rbp
+      11: 48 89 e5         movq   %rsp, %rbp
+      14: b8 2a 00 00 00   movl   $0x2a, %eax
+      19: 5d               popq   %rbp
+      1a: c3               retq
+\end{terminal}
+
+Repare no truque do compilador x86-64: em vez de \code{add}, ele usou \code{leal (\%rdi,\%rsi), \%eax} (\emph{Load Effective Address}), uma instrução originalmente criada para calcular endereços de memória que permite somar dois registradores (\code{rdi + rsi}) e colocar o resultado em um terceiro (\code{eax}) em uma única instrução, sem alterar as \emph{flags}.
+
+\section{Como o sistema operacional carrega e inicia um programa}
+
+Quando você digita \code{./soma} no terminal, o \emph{shell} pede ao sistema operacional (via chamadas \code{fork}/\code{execve} ou \code{posix\_spawn}) que crie um novo \termo{processo}. Entra em cena o \termo{carregador} (\emph{loader}) do kernel.
+
+O carregador lê o cabeçalho do executável (ELF ou Mach-O) e mapeia suas diferentes \termo{seções} na memória do novo processo, atribuindo permissões de hardware específicas a cada uma (resumidas na Tabela~\ref{tab:secoes-binario}):
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{\code{.text} (permissão \code{R-X}):} contém o código de máquina executável. É somente leitura e executável --- nunca gravável, impedindo que um bug sobrescreva as próprias instruções do programa (política \emph{Write XOR Execute}, \code{W\^{}X}).
+  \item \textbf{\code{.rodata} (permissão \code{R--}):} constantes somente leitura, como literais de texto (\code{"Olá, silício!\textbackslash n"}). Tentar escrever aqui derruba o programa imediatamente.
+  \item \textbf{\code{.data} (permissão \code{RW-}):} variáveis globais e estáticas que já começam com um valor diferente de zero (por exemplo, \code{int limite = 100;}).
+  \item \textbf{\code{.bss} (permissão \code{RW-}):} variáveis globais e estáticas inicializadas com zero. Um detalhe inteligente: a seção \code{.bss} \textbf{não ocupa espaço no arquivo executável no disco}; o cabeçalho apenas diz ``reserve $4\,\text{MiB}$ zerados'', e o kernel entrega páginas de zeros sob demanda.
+\end{itemize}
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}l c c X@{}}
+\toprule
+Região / Seção & Permissões & No arquivo em disco? & Conteúdo típico \\
+\midrule
+\code{.text} & \code{R-X} & Sim & Instruções de máquina das funções \\
+\code{.rodata} & \code{R--} & Sim & Literais de \emph{string} e tabelas \code{const} \\
+\code{.data} & \code{RW-} & Sim & Variáveis globais/estáticas inicializadas ($\neq 0$) \\
+\code{.bss} & \code{RW-} & Não (só tamanho) & Variáveis globais/estáticas zeradas \\
+\emph{Heap} & \code{RW-} & Não (dinâmica) & Memória alocada em tempo de execução (\code{malloc}/\code{new}) \\
+\emph{Stack} (pilha) & \code{RW-} & Não (dinâmica) & Variáveis locais, parâmetros e endereços de retorno \\
+\bottomrule
+\end{tabularx}
+\caption{Principais regiões mapeadas na memória virtual de um processo recém-carregado pelo sistema operacional.}
+\label{tab:secoes-binario}
+\end{table}
+
+Em seguida, o carregador aloca a \termo{pilha} (\emph{stack}) inicial --- colocando nela os argumentos de linha de comando (\code{argc}, \code{argv}) e as variáveis de ambiente (\code{envp}) ---, ajusta o registrador \code{SP} para o topo da pilha e aponta o \code{PC} para o ponto de entrada do executável. Curiosamente, o ponto de entrada \textbf{não é \code{main}}: é uma rotina pequena da biblioteca C chamada \code{\_start}, que inicializa estruturas internas (como \code{stdout}), chama a sua função \code{main(argc, argv)} e, quando \code{main} retorna um inteiro (como \code{42}), repassa esse valor ao sistema operacional por meio da chamada de sistema \code{exit}.
+
+\section{Memória virtual: a ilusão de exclusividade}
+
+Abra dois terminais e rode o mesmo programa duas vezes ao mesmo tempo. Se você imprimir o endereço da variável global \code{x} em ambos, ambos podem mostrar exatamente o mesmo endereço hexadecimal --- digamos, \code{0x100004000} --- mas alterar \code{x} em um processo \textbf{jamais} altera \code{x} no outro. Como dois programas podem guardar valores diferentes no ``mesmo'' endereço de memória?
+
+A resposta é uma das abstrações mais importantes da computação: \termo{memória virtual}. Nenhum programa de usuário jamais enxerga um endereço físico real da RAM. Todo ponteiro em C, C++ ou qualquer outra linguagem é um \textbf{endereço virtual}, válido apenas dentro do espaço de endereçamento privado daquele processo.
+
+Essa ilusão traz quatro benefícios decisivos:
+\begin{enumerate}[leftmargin=1.8em,itemsep=0.2em]
+  \item \textbf{Isolamento e segurança:} um programa com um ponteiro corrompido não consegue ler senhas do navegador nem sobrescrever dados do sistema operacional, porque esses endereços físicos simplesmente não estão mapeados na tabela dele.
+  \item \textbf{Simplicidade:} todo processo enxerga um espaço linear contínuo e gigante (tipicamente $2^{48}$ bytes $= 256\,\text{TiB}$ em máquinas de $64$ bits), mesmo que a RAM física esteja fragmentada em blocos espalhados.
+  \item \textbf{Compartilhamento seguro:} se $50$ processos usam a biblioteca padrão C (\code{libc}), o kernel mantém \textbf{uma única cópia física} da seção \code{.text} da \code{libc} na RAM e a mapeia como somente leitura no espaço virtual de todos os $50$ processos.
+  \item \textbf{Alocação sob demanda e \emph{swap}:} páginas não utilizadas não consomem RAM física até serem realmente tocadas, e páginas inativas podem ser gravadas temporariamente em disco se a RAM apertar.
+\end{enumerate}
+
+\subsection{Páginas, tabelas de páginas, MMU e TLB}
+
+A memória virtual e a RAM física são divididas em blocos de tamanho fixo chamados \termo{páginas} (\emph{pages}) --- tipicamente \textbf{4\,KiB} ($4\,096$ bytes) em x86-64 e Linux ARM64, ou \textbf{16\,KiB} no macOS em Apple Silicon. (Também existem \emph{huge pages} de $2\,\text{MiB}$ ou $1\,\text{GiB}$ para cargas de alto desempenho.)
+
+Cada acesso à memória passa por um circuito dedicado dentro da CPU chamado \sigla{MMU}{Memory Management Unit}. Para páginas de $4\,\text{KiB}$ ($2^{12}$ bytes), a MMU divide o endereço virtual em duas partes:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item Os \textbf{12 bits menos significativos} formam o \termo{deslocamento na página} (\emph{page offset}), que passa intacto para o endereço físico (a posição do byte dentro da página não muda).
+  \item Os \textbf{bits restantes} formam o \sigla{VPN}{Virtual Page Number}, que a MMU traduz para um \sigla{PFN}{Physical Frame Number} consultando a \termo{tabela de páginas} (\emph{page table}) mantida pelo kernel na RAM.
+\end{itemize}
+
+Por que a tabela de páginas é \textbf{multinível} (uma árvore de $4$ níveis em x86-64)? Faça a conta: com espaço virtual de $48$ bits e páginas de $4\,\text{KiB}$, existem $2^{36} \approx 68{,}7$ bilhões de páginas virtuais possíveis. Uma tabela plana de $8$ bytes por entrada ocuparia $512\,\text{GiB}$ \emph{por processo}! Como uma árvore de $4$ níveis só aloca ramos para as faixas realmente usadas, um processo pequeno gasta apenas alguns kilobytes de tabelas de páginas.
+
+Mas há um problema evidente: se toda leitura de variável exigisse $4$ leituras extras na RAM só para caminhar pela tabela de páginas (\emph{page table walk}), o computador ficaria $5\times$ mais lento! Por isso, a MMU possui um \emph{cache} interno minúsculo e ultrarrápido exclusivo para traduções recentes chamado \sigla{TLB}{Translation Lookaside Buffer}. A Figura~\ref{fig:memoria-virtual} mostra o caminho rápido (\emph{TLB hit}) e o caminho lento (\emph{TLB miss}).
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  bloco/.style={draw=acento!80!corpotexto, fill=acento!10!fundopagina, align=center, font=\scriptsize, minimum height=0.85cm},
+  campo/.style={draw=corpotexto!70, fill=fundopagina, minimum height=0.62cm, align=center, font=\scriptsize\ttfamily},
+  seta/.style={-{Stealth[length=2.2mm]}, thick, color=corpotexto}
+]
+  % Virtual address
+  \node[font=\scriptsize\bfseries] at (1.5, 2.75) {Endereço Virtual (48 bits úteis)};
+  \node[campo, fill=azul!12!fundopagina, minimum width=2.4cm] (vpn) at (0.8, 2.15) {VPN (36 bits)};
+  \node[campo, fill=amarelo!14!fundopagina, minimum width=1.6cm] (off) at (2.8, 2.15) {Offset (12)};
+
+  % TLB
+  \node[bloco, fill=verde!12!fundopagina, draw=verde!80!corpotexto, minimum width=2.5cm] (tlb) at (0.8, 0.55)
+    {\textbf{TLB (cache MMU)}\\VPN $\rightarrow$ PFN + perm.};
+
+  % Page Table Walk
+  \node[bloco, fill=amarelo!12!fundopagina, draw=amarelo!80!corpotexto, minimum width=3.2cm] (pt) at (5.5, 0.55)
+    {\textbf{Tabela de Páginas}\\(4 níveis na RAM)\\\emph{page table walk}};
+
+  % Page Fault
+  \node[bloco, fill=vermelho!10!fundopagina, draw=vermelho!75!corpotexto, minimum width=2.5cm] (pf) at (9.6, 0.55)
+    {\textbf{Page Fault}\\(Kernel: aloca,\\carrega ou \code{SIGSEGV})};
+
+  % Physical Address
+  \node[campo, fill=verde!14!fundopagina, minimum width=2.4cm] (pfn) at (2.6, -1.25) {PFN (quadro físico)};
+  \node[campo, fill=amarelo!14!fundopagina, minimum width=1.6cm] (poff) at (4.6, -1.25) {Offset (12)};
+  \node[font=\scriptsize\bfseries] at (3.6, -1.85) {Endereço Físico na RAM};
+
+  \draw[seta] (vpn.south) -- (tlb.north);
+  \draw[seta, color=verde!80!corpotexto] (tlb.south) |- node[pos=0.25, left, font=\scriptsize\bfseries, color=verde!80!corpotexto] {Hit ($<1$ ciclo)} (pfn.west);
+  \draw[seta, color=amarelo!80!corpotexto] (tlb.east) -- node[above, font=\scriptsize\bfseries, color=amarelo!80!corpotexto] {Miss} (pt.west);
+  \draw[seta, color=azul] (pt.south) |- node[pos=0.25, right, font=\scriptsize, color=azul] {válida (atualiza TLB)} (pfn.north east);
+  \draw[seta, color=vermelho!80!corpotexto] (pt.east) -- node[above, font=\scriptsize\bfseries, color=vermelho!80!corpotexto] {inválida} (pf.west);
+  \draw[seta, dashed, color=corpotexto!75] (off.south) -- ++(0,-0.45) -| (poff.north);
+\end{tikzpicture}
+\caption{Tradução de endereço virtual para físico pela MMU: o TLB resolve $>99\%$ dos acessos em menos de $1$ ciclo; em caso de falta, a MMU percorre a tabela de páginas ou dispara um \emph{page fault}.}
+\label{fig:memoria-virtual}
+\end{figure}
+
+Quando o endereço virtual não está mapeado na tabela de páginas (ou o programa tenta escrever em uma página somente leitura como \code{.rodata}), a MMU interrompe a instrução e dispara uma exceção de hardware chamada \termo{page fault}, entregando o controle ao kernel. Existem três desfechos possíveis:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Minor page fault:} o acesso é legítimo (por exemplo, o primeiro toque em uma página recém-alocada por \code{malloc}); o kernel associa um quadro físico livre na RAM, atualiza a tabela de páginas e retoma a instrução sem o programa perceber.
+  \item \textbf{Major page fault:} a página foi movida para o disco (\emph{swap}) ou faz parte de um arquivo mapeado; o kernel lê os $4\,\text{KiB}$ do SSD (levando microssegundos ou milissegundos) e retoma o processo.
+  \item \textbf{Acesso inválido:} o endereço não pertence ao processo (como desreferenciar um ponteiro nulo \code{NULL} ou sair dos limites de um vetor) ou viola permissões. O kernel envia o sinal \code{SIGSEGV} e encerra o processo --- o famoso \termo{segmentation fault}.
+\end{itemize}
+
+\section{Anéis de privilégio, chamadas de sistema e interrupções}
+
+Se o seu código em C roda na mesma CPU que o sistema operacional, o que impede um programa comum (ou malicioso) de sobrescrever a própria tabela de páginas, ler a memória de outros processos ou enviar comandos direto para formatar o disco?
+
+A proteção está gravada nos transistores da CPU: os \termo{níveis de privilégio} (ou \termo{anéis de proteção}). Embora o hardware suporte mais níveis (por exemplo, para hipervisores de máquinas virtuais), dois modos governam o dia a dia:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Modo usuário (\emph{User mode}):} Ring~3 em x86-64, EL0 (\emph{Exception Level 0}) em ARM64. É onde rodam todos os aplicativos comuns. Instruções sensíveis (alterar tabelas de páginas, desabilitar interrupções, acessar hardware direto) são bloqueadas pela CPU e disparam uma exceção imediata.
+  \item \textbf{Modo núcleo (\emph{Kernel mode}):} Ring~0 em x86-64, EL1 em ARM64. É onde roda o kernel do sistema operacional (Linux, XNU no macOS, NT no Windows), com acesso irrestrito à memória física e a todos os dispositivos.
+\end{itemize}
+
+\subsection{Chamadas de sistema (\emph{syscalls})}
+
+Mas um programa em modo usuário precisa ler arquivos, escrever no terminal, alocar memória do sistema e abrir conexões de rede! Como ele pede esses serviços ao kernel sem ganhar privilégios indevidos? Através de uma porta controlada única chamada \termo{chamada de sistema} (\termo{syscall}).
+
+Quando você chama \code{printf("Olá\textbackslash n")} em C, a biblioteca padrão prepara os bytes em um tampão e, na hora de enviá-los ao terminal, invoca a \emph{syscall} \code{write}:
+\begin{enumerate}[leftmargin=1.8em,itemsep=0.2em]
+  \item A biblioteca coloca nos registradores o número identificador da \emph{syscall} (\code{write}) e os argumentos (descritor do arquivo, ponteiro do texto, tamanho).
+  \item Executa uma instrução especial de porta de entrada: \code{syscall} em x86-64 ou \code{svc \#0} (\emph{Supervisor Call}) em ARM64.
+  \item O hardware salva o estado atual do programa, eleva o nível de privilégio para \emph{kernel mode} e salta para um endereço fixo registrado pelo kernel na inicialização (o programa de usuário não pode escolher para onde saltar!).
+  \item O kernel valida rigorosamente todos os argumentos (verifica se o ponteiro realmente pertence ao processo, se o descritor é válido), executa a operação de escrita e executa a instrução de retorno (\code{sysret} / \code{eret}), baixando o privilégio de volta para \emph{user mode}.
+\end{enumerate}
+
+Para desmistificar completamente o que uma \emph{syscall} realmente é no nível da máquina, veja a chamada \code{write(1, msg, 5)} escrita diretamente em \emph{assembly} x86-64 no Linux:
+
+\begin{codigoasm}
+    mov  rax, 1          ; número da syscall 'write' no Linux x86-64
+    mov  rdi, 1          ; arg 1: fd = 1 (stdout)
+    lea  rsi, [rip+msg]  ; arg 2: endereço virtual do texto
+    mov  rdx, 5          ; arg 3: quantidade de bytes
+    syscall              ; entra em Ring 0 (kernel mode) e executa
+\end{codigoasm}
+
+Em ARM64 no Linux, o princípio é idêntico: o número da \emph{syscall} vai em \code{x8}, os argumentos vão em \code{x0}, \code{x1}, \code{x2} e a porta de entrada é a instrução \code{svc \#0}. Todo recurso que um programa de usuário usa --- abrir um arquivo, alocar páginas novas, enviar um pacote TCP ou falar com o \emph{driver} de uma GPU --- passa em última instância por uma dessas instruções.
+
+\begin{porque}[Por que \code{printf} usa \emph{buffering} em vez de chamar \code{write} a cada caractere?]
+Chamar uma função normal em C custa de $1$ a $5$ ciclos de relógio. Atravessar a fronteira de uma \emph{syscall} custa de centenas a alguns milhares de ciclos (troca de privilégio, salvamento de contexto, validações de segurança e perda parcial de localidade no cache e no TLB). Se \code{printf} disparasse uma \emph{syscall} por caractere, imprimir um arquivo de $1\,\text{MiB}$ faria um milhão de trocas de modo e ficaria centenas de vezes mais lento. Acumular bytes em um \emph{buffer} em espaço de usuário e descarregá-los em blocos de $4\,\text{KiB}$ amortiza o custo da \emph{syscall} em milhares de caracteres.
+\end{porque}
+
+\subsection{Interrupções e exceções}
+
+Além das \emph{syscalls} (que o programa dispara de propósito), o kernel também assume o controle da CPU por dois eventos fundamentais:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Exceções síncronas:} causadas diretamente pela instrução em execução --- divisão inteira por zero, instrução inválida, \emph{page fault}.
+  \item \textbf{Interrupções de hardware (\sigla{IRQ}{Interrupt Request}):} sinais elétricos assíncronos vindos de fora do núcleo --- um pacote chegando na placa de rede, uma tecla pressionada, o término de uma leitura no SSD ou o \textbf{temporizador do sistema} (\emph{timer interrupt}).
+\end{itemize}
+
+O temporizador de hardware é o segredo da \termo{multitarefa preemptiva}: a cada poucos milissegundos, ele dispara uma interrupção que força a CPU a pausar o processo atual e entregar o controle ao \termo{escalonador} (\emph{scheduler}) do kernel. O escalonador salva os registradores do processo atual na memória, carrega os registradores e o ponteiro da tabela de páginas de outro processo pronto para rodar (\termo{troca de contexto}, ou \emph{context switch}) e retoma a execução. É assim que um notebook com $8$ núcleos aparenta rodar $300$ processos simultaneamente --- mesmo se um deles entrar em um laço infinito \code{while (1) \{\}}.
+
+\section{Conversando com dispositivos externos: MMIO, PCIe e DMA}
+
+Falta um último elo para fechar a arquitetura completa do computador --- e ele é o ponto exato onde a programação em GPU começa. Como um programa em C envia um arquivo para um SSD NVMe, transmite um pacote Ethernet ou dispara um \emph{kernel} CUDA em uma placa de vídeo?
+
+A CPU não possui instruções especiais chamadas ``ler\_ssd'' ou ``executar\_gpu''. Em vez disso, a comunicação com periféricos se apoia em quatro pilares elegantes:
+
+\begin{itemize}[leftmargin=1.5em,itemsep=0.3em]
+  \item \textbf{\sigla{MMIO}{Memory-Mapped I/O}:} certas faixas de endereços físicos do barramento não apontam para pentes de RAM, mas sim para \textbf{registradores de controle dentro dos dispositivos} (placa de rede, controlador NVMe, GPU). Quando o sistema operacional escreve um número de $32$ bits em um endereço MMIO, o controlador de memória roteia aquela escrita eletricamente para o dispositivo, acionando comandos como ``inicie leitura'' ou ``despache fila de trabalho''.
+
+  \item \textbf{\sigla{PCIe}{PCI Express}:} é a rodovia de alta velocidade que conecta a CPU aos dispositivos de alto desempenho (SSDs NVMe, placas de rede de $100\,\text{Gbps}$ e GPUs). Em vez de um barramento paralelo antigo, o PCIe usa múltiplas pistas seriais ponto a ponto (\emph{lanes}, como \code{x4} ou \code{x16}) bidirecionais. Um enlace PCIe~4.0~x16 transfere cerca de $32\,\text{GB/s}$ em cada direção; PCIe~5.0~x16 chega a $\approx 64\,\text{GB/s}$. Ainda assim, como veremos na Parte~IV, isso é muito menos do que os $1\,000$ a $3\,000\,\text{GB/s}$ da memória interna de uma GPU moderna --- por isso minimizar cópias entre CPU e GPU é regra de ouro em CUDA.
+
+  \item \textbf{\sigla{DMA}{Direct Memory Access}:} imagine copiar $2\,\text{GiB}$ de matrizes da RAM para a memória de uma GPU usando a CPU para ler e escrever $8$ bytes por vez: um núcleo inteiro ficaria bloqueado por dezenas de milissegundos fazendo trabalho braçal. Com DMA, o \emph{driver} apenas escreve via MMIO uma descrição curta para o motor de DMA do dispositivo: ``leia $2\,\text{GiB}$ começando no endereço físico $X$ da RAM, copie para o endereço $Y$ na sua memória local e dispare uma interrupção quando terminar''. O controlador de DMA transfere os dados diretamente pelo PCIe sem ocupar a CPU, que fica livre para executar outro trabalho enquanto a cópia acontece.
+
+  \item \textbf{Drivers de dispositivo:} como MMIO e DMA operam sobre endereços físicos e controle direto de hardware, apenas o kernel pode acessá-los diretamente. Um \termo{driver} é um módulo que roda em \emph{kernel mode}, traduzindo requisições seguras vindas do espaço de usuário (por exemplo, uma chamada \code{cudaMemcpy} ou \code{read}) em comandos MMIO, filas circulares na memória (\emph{ring buffers}) e transferências DMA.
+\end{itemize}
+
+\begin{nota}[Preparando o terreno para CUDA]
+Tudo o que você acabou de ver reaparece literalmente na Parte~IV. Quando seu programa chama \code{cudaMemcpy} em C++, o \emph{runtime} CUDA conversa com o \emph{driver} NVIDIA, que programa o motor de DMA da GPU via PCIe para copiar seus vetores da RAM do \emph{host} (CPU) para a VRAM do \emph{device} (GPU) --- e, quando você usa memória \emph{pinned} (páginas travadas que o kernel não pode mover de lugar na memória física), o DMA alcança a largura de banda máxima do PCIe sem precisar de cópias intermediárias!
+\end{nota}
+
+Com isso, encerramos a Parte~I. A caixa-preta do computador está aberta de ponta a ponta: do silício dopado ao transistor MOSFET, da porta NAND à ALU, do \emph{pipeline} e dos \emph{caches} até o compilador, o \emph{assembly}, a memória virtual, as \emph{syscalls} e o DMA. A partir do próximo capítulo, começamos a falar diretamente com essa máquina usando a linguagem que foi construída para ser a sua interface mais transparente: \textbf{C}.
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item A \textbf{cadeia de compilação} transforma texto em executável em quatro etapas: pré-processador (\code{.i}) $\rightarrow$ compilador (AST, IR, otimizações $\rightarrow$ \code{.s}) $\rightarrow$ montador (\code{.o}) $\rightarrow$ ligador (ELF / Mach-O / PE).
+  \item O \textbf{carregador} mapeia as seções \code{.text} (\code{R-X}), \code{.rodata} (\code{R--}), \code{.data} e \code{.bss} (\code{RW-}), cria a pilha e inicia em \code{\_start} $\rightarrow$ \code{main}.
+  \item A \textbf{memória virtual} isola processos traduzindo endereços virtuais em físicos por páginas ($4$ ou $16\,\text{KiB}$), usando a \textbf{MMU}, tabelas multinível e o cache \textbf{TLB}; acessos inválidos geram \emph{page fault} e \code{SIGSEGV}.
+  \item \textbf{Anéis de privilégio} separam \emph{user mode} de \emph{kernel mode}; programas pedem serviços ao kernel via \textbf{syscalls} (\code{syscall}/\code{svc}), e \textbf{interrupções} de hardware (como o \emph{timer}) permitem multitarefa preemptiva.
+  \item Softwares comandam SSDs, redes e GPUs por meio de \textbf{drivers}, registradores mapeados em memória (\textbf{MMIO}), barramentos \textbf{PCIe} e transferências diretas via \textbf{DMA}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+ABI & \emph{Application Binary Interface} --- convenções binárias de chamadas, registradores e tipos \\
+AST & \emph{Abstract Syntax Tree} --- representação em árvore da sintaxe do código-fonte \\
+DMA & \emph{Direct Memory Access} --- transferência direta entre RAM e periféricos sem ocupar a CPU \\
+ELF & \emph{Executable and Linkable Format} --- formato padrão de executáveis e objetos no Linux \\
+IR & \emph{Intermediate Representation} --- representação intermediária independente de arquitetura no compilador \\
+IRQ & \emph{Interrupt Request} --- sinal elétrico assíncrono de hardware que interrompe a CPU \\
+MMIO & \emph{Memory-Mapped I/O} --- registradores de dispositivos expostos como endereços físicos de memória \\
+MMU & \emph{Memory Management Unit} --- hardware da CPU que traduz endereços virtuais em físicos \\
+PCIe & \emph{PCI Express} --- barramento serial de alta velocidade para GPUs, SSDs e placas de rede \\
+PE & \emph{Portable Executable} --- formato padrão de executáveis no Windows \\
+PFN & \emph{Physical Frame Number} --- número do quadro físico de página na RAM \\
+TLB & \emph{Translation Lookaside Buffer} --- cache de hardware para traduções recentes da tabela de páginas \\
+VPN & \emph{Virtual Page Number} --- número da página virtual em um endereço virtual \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item \textbf{Inspecionando cada estágio da compilação.} Crie o arquivo \code{soma.c} deste capítulo e execute separadamente \code{clang -E soma.c -o soma.i}, \code{clang -S -O0 soma.c -o soma\_O0.s}, \code{clang -S -O2 soma.c -o soma\_O2.s} e \code{clang -O2 -c soma.c -o soma.o \&\& objdump -d soma.o}. Compare o \emph{assembly} com \code{-O0} e com \code{-O2}: quais instruções desapareceram com a otimização?
+  \item \textbf{Tamanho do executável e seção \code{.bss}.} Crie dois programas mínimos em C: no primeiro, declare \code{int dados[1000000];} (global zerado); no segundo, declare \code{int dados[1000000] = \{1\};} (global inicializado). Compile ambos e compare o tamanho dos arquivos binários gerados com \code{ls -lh}. Explique a diferença brutal usando \code{.bss} \emph{vs.} \code{.data}.
+  \item \textbf{Alcance do TLB.} Suponha que uma CPU possua um TLB de dados L1 com $64$ entradas e páginas de $4\,\text{KiB}$. Qual é a quantidade máxima de memória que um programa pode acessar simultaneamente sem sofrer nenhum \emph{TLB miss}? Como esse alcance muda se o sistema usar \emph{huge pages} de $2\,\text{MiB}$?
+  \item \textbf{Custo de \emph{syscalls} na prática.} Escreva um programa em C que escreva $100\,000$ vezes o caractere \code{'a'} em \code{/dev/null}: primeiro usando a chamada direta de baixo nível \code{write(fd, "a", 1)} (uma \emph{syscall} por byte) e depois usando \code{fwrite} ou um \emph{buffer} de $4\,096$ bytes. Meça a diferença de tempo no terminal com \code{time}.
+  \item \textbf{Transferência PCIe e DMA.} Um modelo de inteligência artificial precisa transferir $8\,\text{GiB}$ de pesos da RAM da CPU para a memória de uma GPU conectada via PCIe~4.0~x16 (largura de banda efetiva $\approx 25\,\text{GB/s}$). Qual é o tempo mínimo dessa transferência? Por que faz diferença crítica usar DMA em vez de cópia controlada byte a byte pela CPU?
+\end{exercicios}

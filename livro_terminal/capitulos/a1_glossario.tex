@@ -1,0 +1,81 @@
+\chapter{Glossário de siglas e termos}
+\label{ap:glossario}
+
+Todas as siglas e termos dos quadros ``Siglas'' dos capítulos, em ordem alfabética, com o capítulo em que aparecem pela
+primeira vez. Um termo que aparece em vários capítulos está listado com a primeira definição.
+
+\begin{small}
+\begin{longtable}{@{}p{0.27\linewidth} p{0.6\linewidth} r@{}}
+\toprule
+\textbf{Termo} & \textbf{Significado} & \textbf{Cap.} \\
+\midrule
+\endhead
+\code{"\$@"} & todos os argumentos, cada um preservado como uma palavra & \capnum{scripts} \\
+\emph{alias} & apelido para um comando & \capnum{ambiente} \\
+ANSI & \emph{American National Standards Institute}; as sequências de escape padronizadas por ele & \capnum{historia} \\
+\code{apt}, \code{dnf}, \code{pacman} & os gerenciadores de pacotes do Debian/Ubuntu, do Fedora e do Arch & \capnum{mundo} \\
+\code{awk} & Aho, Weinberger, Kernighan: linguagem de processamento de colunas & \capnum{pipes} \\
+bash & \emph{Bourne-again shell} & \capnum{historia} \\
+BSD & \emph{Berkeley Software Distribution} & \capnum{historia} \\
+\emph{builtin} & comando embutido: executado pelo próprio shell, sem programa separado & \capnum{primeiros} \\
+carga média & \emph{load average}: processos prontos ou rodando, em média & \capnum{processos} \\
+\code{cat} & \emph{concatenate}: juntar arquivos na saída & \capnum{ler} \\
+\code{cd} & \emph{change directory} & \capnum{arquivos} \\
+\code{chmod}, \code{chown} & \emph{change mode}, \emph{change owner} & \capnum{permissoes} \\
+código de saída & \emph{exit status}: o número que um programa devolve ao terminar; 0 é sucesso & \capnum{primeiros} \\
+\code{cp}, \code{mv}, \code{rm} & \emph{copy}, \emph{move}, \emph{remove} & \capnum{arquivos} \\
+\code{curl} & \emph{client URL}: requisições de rede pela linha de comando & \capnum{mundo} \\
+Darwin, XNU & o sistema por baixo do macOS; o seu \emph{kernel} (\emph{X is Not Unix}) & \capnum{historia} \\
+DEC & \emph{Digital Equipment Corporation}, fabricante dos PDP e do VT100 & \capnum{historia} \\
+DNS & \emph{Domain Name System}: traduz nomes em endereços & \capnum{mundo} \\
+\code{du}, \code{df} & \emph{disk usage}, \emph{disk free} & \capnum{ler} \\
+ELF, Mach-O & os formatos de executável do Linux e do macOS & \capnum{ler} \\
+\emph{errexit}, \emph{nounset} & as opções \code{-e} e \code{-u} do \code{set} & \capnum{scripts} \\
+expressão regular & \emph{regex}: linguagem de padrões de texto & \capnum{ler} \\
+FHS & \emph{Filesystem Hierarchy Standard}: a organização das pastas no Linux & \capnum{arquivos} \\
+\emph{glob} & curinga: padrão de nomes de arquivo expandido pelo shell & \capnum{arquivos} \\
+GNU & \emph{GNU's Not Unix}: o projeto de software livre de Richard Stallman & \capnum{historia} \\
+GPL & \emph{GNU General Public License}: a licença do GNU (versões 2 e 3) & \capnum{historia} \\
+\code{grep} & \emph{global regular expression print} & \capnum{ler} \\
+HTTP & \emph{Hypertext Transfer Protocol} & \capnum{mundo} \\
+HUP & \emph{hang up}: o terminal fechou & \capnum{processos} \\
+\emph{job} & comando iniciado por este shell, em primeiro ou segundo plano & \capnum{processos} \\
+JSON & \emph{JavaScript Object Notation} & \capnum{mundo} \\
+\emph{log} & registro de eventos de um programa, um por linha & \capnum{ler} \\
+\code{ls} & \emph{list}: lista arquivos & \capnum{primeiros} \\
+\code{man} & \emph{manual}: as páginas de documentação do sistema & \capnum{primeiros} \\
+\code{mkdir}, \code{rmdir} & \emph{make directory}, \emph{remove directory} & \capnum{arquivos} \\
+\code{NR} & \emph{number of records}: o número da linha no \code{awk} & \capnum{pipes} \\
+\code{PATH} & a lista de pastas onde o shell procura os programas & \capnum{ambiente} \\
+PID, PPID & \emph{process id}, \emph{parent process id} & \capnum{processos} \\
+\emph{pipe} & ligação da saída de um programa à entrada de outro & \capnum{pipes} \\
+\code{pipefail} & um \emph{pipe} falha se qualquer parte falhar & \capnum{scripts} \\
+POSIX & \emph{Portable Operating System Interface}: o padrão dos sistemas tipo Unix & \capnum{historia} \\
+\emph{prompt} & o texto que o shell mostra quando está pronto para um comando & \capnum{primeiros} \\
+\code{pwd} & \emph{print working directory} & \capnum{arquivos} \\
+\code{rc} & \emph{run commands}: o sufixo dos arquivos de configuração (\code{.zshrc}) & \capnum{ambiente} \\
+\code{root} & o usuário administrador & \capnum{primeiros} \\
+\code{scp}, \code{rsync} & \emph{secure copy}; \emph{remote sync} & \capnum{mundo} \\
+\code{sed} & \emph{stream editor}: editor de fluxo & \capnum{pipes} \\
+\code{setuid} & \emph{set user id}: o programa roda com os poderes do dono do arquivo & \capnum{permissoes} \\
+\emph{shebang} & a primeira linha \code{\#!}, que diz qual programa interpreta o arquivo & \capnum{scripts} \\
+shell & o interpretador de comandos & \capnum{historia} \\
+sinal & mensagem curta do sistema a um processo (\code{INT}, \code{TERM}, \code{KILL}\ldots) & \capnum{processos} \\
+SIP & \emph{System Integrity Protection} (macOS) & \capnum{permissoes} \\
+\code{ssh} & \emph{Secure Shell}: terminal remoto cifrado & \capnum{mundo} \\
+\code{stdin}, \code{stdout}, \code{stderr} & \emph{standard input, output, error}: os canais 0, 1 e 2 & \capnum{pipes} \\
+substituição de comando & \code{\$(\ldots)}: a saída de um comando no lugar dele & \capnum{ambiente} \\
+\code{sudo} & \emph{superuser do}: executar um comando como \code{root} & \capnum{permissoes} \\
+TCC & \emph{Transparency, Consent, and Control} (macOS) & \capnum{permissoes} \\
+\code{tmux} & \emph{terminal multiplexer}: várias sessões num terminal, que sobrevivem ao seu fechamento & \capnum{processos} \\
+\code{tr} & \emph{translate}: troca caracteres & \capnum{pipes} \\
+TTY & \emph{teletypewriter}: teletipo; hoje, qualquer terminal & \capnum{historia} \\
+\code{uid}, \code{gid} & \emph{user id}, \emph{group id}: os números de usuário e de grupo & \capnum{permissoes} \\
+\code{umask} & \emph{user mask}: as permissões tiradas dos arquivos novos & \capnum{permissoes} \\
+Unix & sistema operacional dos Bell Labs (1969) & \capnum{historia} \\
+variável de ambiente & variável copiada para todo processo filho & \capnum{ambiente} \\
+VT100 & \emph{Video Terminal 100}: o terminal de vídeo da DEC que virou padrão & \capnum{historia} \\
+\code{wc} & \emph{word count} & \capnum{ler} \\
+\bottomrule
+\end{longtable}
+\end{small}

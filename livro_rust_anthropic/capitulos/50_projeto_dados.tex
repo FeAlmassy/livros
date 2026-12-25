@@ -1,0 +1,176 @@
+\chapter{Do dado ao modelo}
+\label{cap:projeto-dados}
+
+Este capítulo fecha a Parte~V com um projeto completo, na ordem em que se faz na prática: preparar os dados, escolher como avaliar,
+comparar modelos, e decidir se uma diferença é real. Os dados são, de novo, os do coração; os modelos, uma referência trivial, o
+$k$-NN (o vizinho mais próximo do capítulo~\capnum{desempenho}, generalizado) e o seu classificador genético, pela biblioteca Rust
+do capítulo~\capnum{github}. A pergunta que o projeto responde é a que os três capítulos anteriores levantaram: \textbf{tratar os
+zeros do colesterol como faltantes melhora o modelo?}
+
+%=====================================================================
+\section{Preparar: de linhas a números}
+%=====================================================================
+
+Um classificador recebe uma matriz de números. O \code{heart.csv} tem texto, categorias e valores faltando disfarçados. Cada
+transformação tem um motivo:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Binárias viram 0/1}: sexo (\code{M} $\to$ 1), angina no esforço (\code{Y} $\to$ 1).
+  \item \textbf{Categorias viram colunas \emph{one-hot}}: o tipo de dor (\code{ATA}, \code{NAP}, \code{ASY}, \code{TA}) vira quatro
+        colunas de 0 e 1. Codificar como 0, 1, 2, 3 diria ao modelo que \code{NAP} está ``entre'' \code{ATA} e \code{ASY}, o que
+        não significa nada.
+  \item \textbf{Faltantes}: duas estratégias, comparadas adiante. \code{ComoZero} deixa o 0; \code{MedianaEIndicador} troca o 0
+        pela mediana e acrescenta uma coluna ``o colesterol foi medido?''.
+  \item \textbf{Padronização}: cada coluna com média 0 e desvio 1, para que nenhuma domine só pela escala (o colesterol vai até 603;
+        a glicemia, até 1). O $k$-NN mede distâncias, e sem isso seria praticamente um classificador de colesterol.
+\end{itemize}
+
+\begin{codigo}
+/// Transforma as linhas em números. As medianas vêm do treino, nunca do teste.
+fn atributos(l: &Bruto, modo: Faltantes, med_col: f64, med_pres: f64) -> Vec<f64> {
+    let (mut col, mut pres) = (l.colesterol, l.pressao);
+    let mut extra = vec![];
+    if modo == Faltantes::MedianaEIndicador {
+        extra.push(if l.colesterol > 0.0 { 1.0 } else { 0.0 });
+        if col == 0.0 { col = med_col; }
+        if pres == 0.0 { pres = med_pres; }
+    }
+    let mut x = vec![l.idade, if l.sexo == "M" { 1.0 } else { 0.0 }, pres, col, l.glicemia, l.fmax,
+                     if l.angina == "Y" { 1.0 } else { 0.0 }, l.oldpeak];
+    x.extend(um_quente(&l.dor, &["ATA", "NAP", "ASY", "TA"]));
+    x.extend(um_quente(&l.ecg, &["Normal", "ST", "LVH"]));
+    x.extend(um_quente(&l.st, &["Up", "Flat", "Down"]));
+    x.extend(extra);
+    x
+}
+\end{codigo}
+
+\begin{atencao}[Vazamento de dados: as estatísticas vêm só do treino]
+A mediana usada para preencher os faltantes, e a média e o desvio da padronização, são calculados \emph{só com os dados de
+treino} de cada dobra, e depois aplicados ao teste. Calcular com todos os dados seria deixar informação do teste ``vazar'' para o
+treino (\termo{data leakage}): o modelo veria, indiretamente, os dados em que vai ser avaliado, e a acurácia medida seria otimista.
+É o erro mais comum em projetos de dados, e passa despercebido porque o código funciona e os números ficam \emph{melhores}.
+\end{atencao}
+
+%=====================================================================
+\section{Avaliar: validação cruzada}
+%=====================================================================
+
+Com 918 pacientes, uma única divisão treino/teste dá um número que depende muito de quais pacientes caíram em cada lado. A
+\termo{validação cruzada} em 5 dobras divide os dados em 5 partes; treina com 4 e testa na quinta, cinco vezes, trocando a parte
+de teste. Cada paciente é testado exatamente uma vez, e a variação entre as dobras mostra a incerteza. As dobras são
+\termo{estratificadas}: cada uma tem a mesma proporção de doentes (55\%) que o total.
+
+\begin{codigo}
+// dobras estratificadas: embaralha cada classe e distribui alternadamente
+let mut rng = StdRng::seed_from_u64(7);
+let mut dobra = vec![0usize; dados.len()];
+for classe in 0..2 {
+    let mut idx: Vec<usize> = (0..dados.len()).filter(|&i| dados[i].doenca == classe).collect();
+    idx.shuffle(&mut rng);
+    for (k, i) in idx.into_iter().enumerate() { dobra[i] = k % 5; }
+}
+\end{codigo}
+
+Os modelos, em cada dobra:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{maioria}: prevê sempre a classe mais comum no treino. Não aprende nada; serve de régua. Um modelo que não passa
+        dela não serve;
+  \item \textbf{$k$-NN} com $k = 15$: a classe da maioria dos 15 pacientes de treino mais próximos (com
+        \code{select\_nth\_unstable\_by}, que encontra os 15 menores sem ordenar tudo, a lição do capítulo~\capnum{desempenho});
+  \item \textbf{o classificador genético}, com os parâmetros padrão e semente fixa:
+\end{itemize}
+
+\begin{codigo}
+let mut ga = GeneticClassifier::new().seed(f as u64);
+ga.fit(&para_matrix(&xtr), &ytr).unwrap();
+let p_ga = ga.predict(&para_matrix(&xte)).unwrap();
+\end{codigo}
+
+%=====================================================================
+\section{Os resultados}
+%=====================================================================
+
+\begin{terminal}
+faltantes: ComoZero (18 atributos)
+  maioria (sempre 'doente')    acurácia 0.553 ± 0.001   dobras: [0.554, 0.554, 0.554, 0.552, 0.552]
+  k-NN, k = 15                 acurácia 0.846 ± 0.037   dobras: [0.815, 0.815, 0.837, 0.863, 0.902]
+  classificador genético       acurácia 0.851 ± 0.036   dobras: [0.875, 0.793, 0.842, 0.858, 0.885]
+  genético, matriz de confusão: VN 338  FP 72  FN 65  VP 443   sensibilidade 0.872  especificidade 0.824
+
+faltantes: MedianaEIndicador (19 atributos)
+  maioria (sempre 'doente')    acurácia 0.553 ± 0.001   dobras: [0.554, 0.554, 0.554, 0.552, 0.552]
+  k-NN, k = 15                 acurácia 0.863 ± 0.036   dobras: [0.842, 0.821, 0.853, 0.885, 0.913]
+  classificador genético       acurácia 0.867 ± 0.034   dobras: [0.88, 0.821, 0.864, 0.858, 0.913]
+  genético, matriz de confusão: VN 351  FP 59  FN 63  VP 445   sensibilidade 0.876  especificidade 0.856
+\end{terminal}
+
+\subsection{A diferença é real?}
+
+Tratar os faltantes subiu a acurácia média de 0,846 para 0,863 no $k$-NN e de 0,851 para 0,867 no genético: 1,6 ponto. Mas o
+desvio entre as dobras é de 3,6 pontos, maior que a diferença. Olhando só as médias e os desvios, a conclusão honesta seria ``não
+dá para saber''.
+
+A comparação certa é \textbf{pareada}: as duas estratégias foram avaliadas \emph{nas mesmas dobras}, e a variação entre dobras
+(umas são mais fáceis que outras) é comum às duas. Dobra a dobra, o genético foi de 0,875 a 0,880, de 0,793 a 0,821, de 0,842 a
+0,864, de 0,858 a 0,858 e de 0,885 a 0,913: \textbf{melhorou ou empatou nas cinco}. O $k$-NN melhorou nas cinco. Uma melhora que
+aparece em todas as dobras, nos dois modelos, é muito mais convincente que a diferença entre as médias sugeria.
+
+\subsection{Além da acurácia}
+
+A matriz de confusão do genético (somando os 918 testes) mostra o tipo de erro. A \termo{sensibilidade} (dos doentes, quantos o
+modelo pegou) ficou em 0,876; a \termo{especificidade} (dos saudáveis, quantos ele liberou), em 0,856. Tratar os faltantes
+melhorou principalmente a especificidade (0,824 $\to$ 0,856): o modelo com os zeros tendia a chamar de doente quem tinha
+colesterol ``zero'', porque nos dados de treino o zero quase sempre significava doença. Num exame de triagem, os dois erros têm
+custos diferentes (um doente liberado é pior que um saudável encaminhado a mais exames), e a escolha do modelo deve considerar
+isso, não só a acurácia.
+
+\begin{porque}[O que este projeto ensina]
+Os três modelos, os dois tratamentos e as cinco dobras rodam em poucos segundos, e o código inteiro cabe num arquivo. A parte que
+decide a qualidade do resultado não é o algoritmo do modelo (o $k$-NN, que não ``aprende'' nada, empatou com o genético), e sim
+o que veio antes: olhar os dados (capítulo~\capnum{estatistica}), tratar o que está errado neles, avaliar sem vazamento, e comparar
+de forma pareada. É por isso que a Parte~V vem antes da Parte~VI: uma rede neural sobre dados mal preparados aprende os defeitos
+dos dados.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Preparação: binárias 0/1, categorias \emph{one-hot}, faltantes (mediana + indicador), padronização; estatísticas
+        sempre do treino, nunca do teste (vazamento).
+  \item Validação cruzada estratificada em 5 dobras: cada paciente testado uma vez, variação entre dobras como incerteza.
+  \item Referência (maioria): 0,553. $k$-NN e genético: cerca de 0,85 com os zeros, 0,86--0,87 tratando os faltantes.
+  \item A melhora (1,6 ponto) é menor que o desvio entre dobras, mas aparece em todas as dobras, nos dois modelos: compare de
+        forma pareada. Ela veio da especificidade.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{data leakage} & vazamento: informação do teste usada no treino \\
+validação cruzada & avaliar em várias divisões treino/teste e combinar \\
+estratificada & cada dobra com a mesma proporção de classes do total \\
+VP, VN, FP, FN & verdadeiros positivos/negativos, falsos positivos/negativos \\
+sensibilidade & VP/(VP + FN): fração dos positivos que o modelo detecta \\
+especificidade & VN/(VN + FP): fração dos negativos que o modelo reconhece \\
+comparação pareada & comparar duas versões nas mesmas divisões dos dados \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Calcule a mediana e a padronização com \emph{todos} os dados (o vazamento) e compare as acurácias. A diferença é grande
+        neste caso? Por quê?
+  \item Varie o $k$ do $k$-NN (1, 5, 15, 51, 151). Qual dá a melhor acurácia média? O que acontece com $k = 1$ e com $k$ muito
+        grande (lembre-se do sobreajuste do capítulo~\capnum{mmq})?
+  \item Repita a validação com 10 sementes diferentes para as dobras. A melhora do tratamento dos faltantes aparece em todas?
+  \item Ajuste o limiar do classificador genético (use os escores em vez da classe) para atingir sensibilidade de 0,95. Quanto cai
+        a especificidade?
+  \item \emph{(Para pensar.)} Os dados combinam pacientes de vários hospitais. Se um hospital não medisse o colesterol e tivesse
+        mais casos graves, um modelo que usa a coluna ``foi medido'' estaria aprendendo medicina ou aprendendo o hospital? Como você
+        testaria isso?
+\end{exercicios}

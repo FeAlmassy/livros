@@ -1,0 +1,187 @@
+\chapter{Estatística descritiva do zero}
+\label{cap:estatistica}
+
+Antes de qualquer modelo, os dados precisam ser \emph{olhados}: onde estão concentrados, quanto variam, o que se relaciona com
+o quê, o que está estranho. Este capítulo escreve as ferramentas da estatística descritiva do zero (média, desvio, quantis,
+histograma, correlações), confere cada uma contra o NumPy, e as aplica aos dados de doença cardíaca do capítulo anterior. A
+aplicação encontra um problema real nos dados, que inverte uma conclusão, e é o motivo do capítulo existir.
+
+%=====================================================================
+\section{As medidas}
+%=====================================================================
+
+A biblioteca \code{descritiva} reaproveita o que o livro já construiu: a média que não estoura (capítulo~\capnum{testes}) e a
+variância de Welford, que não sofre cancelamento (capítulo~\capnum{flutuante}). As novidades:
+
+\subsection{Quantis}
+
+O quantil $q$ é o valor abaixo do qual fica a fração $q$ dos dados: a mediana é o quantil 0,5; os quartis $Q_1$ e $Q_3$, os de
+0,25 e 0,75. Com uma amostra finita, ``o valor abaixo do qual fica 25\%'' geralmente cai entre dois dados, e há \emph{nove}
+definições em uso para decidir o que fazer (Hyndman e Fan, 1996). A do NumPy e do R (o ``tipo 7'') interpola linearmente:
+
+\begin{codigo}
+/// Quantil q ∈ [0, 1] por interpolação linear entre as posições (o "tipo 7", padrão do NumPy e do R).
+/// Recebe os dados já ordenados.
+pub fn quantil_ordenado(ord: &[f64], q: f64) -> Option<f64> {
+    if ord.is_empty() || !(0.0..=1.0).contains(&q) { return None; }
+    let h = (ord.len() - 1) as f64 * q;
+    let (i, frac) = (h.floor() as usize, h - h.floor());
+    let prox = ord[(i + 1).min(ord.len() - 1)];
+    Some(ord[i] + frac * (prox - ord[i]))
+}
+\end{codigo}
+
+O teste fixa o caso conhecido: para $[1, 2, 3, 4]$, o quartil inferior é 1,75 (o que o NumPy devolve). Outra definição daria 1,5
+ou 2, e nenhuma é ``a certa''; o importante é saber qual se usa ao comparar com outro programa. Ordenar usa \code{total\_cmp}
+(capítulo~\capnum{flutuante}), à prova de \code{NaN}.
+
+\subsection{Correlações}
+
+A correlação de \termo{Pearson} mede o quanto duas variáveis variam juntas \emph{linearmente}, de $-1$ a $+1$. A de
+\termo{Spearman} é a de Pearson aplicada aos \emph{postos} (a posição de cada valor na ordem), e mede qualquer relação
+\emph{monótona} (sempre crescente ou sempre decrescente), mesmo que não seja uma reta:
+
+\begin{codigo}
+/// Postos (1, 2, …), com a média dos postos em empates.
+pub fn postos(x: &[f64]) -> Vec<f64> {
+    let mut idx: Vec<usize> = (0..x.len()).collect();
+    idx.sort_by(|&a, &b| x[a].total_cmp(&x[b]));
+    let mut r = vec![0.0; x.len()];
+    let mut i = 0;
+    while i < idx.len() {
+        let mut j = i;
+        while j + 1 < idx.len() && x[idx[j + 1]] == x[idx[i]] { j += 1; }
+        let posto = (i + j) as f64 / 2.0 + 1.0;
+        for &k in &idx[i..=j] { r[k] = posto; }
+        i = j + 1;
+    }
+    r
+}
+
+/// Correlação de Spearman: Pearson dos postos. Mede relação monótona, não só linear.
+pub fn spearman(x: &[f64], y: &[f64]) -> Option<f64> {
+    pearson(&postos(x), &postos(y))
+}
+\end{codigo}
+
+(O \code{==} entre \code{f64} aqui é intencional: empates são valores idênticos, não ``quase iguais''.) Os testes cobrem os
+empates (\code{[10, 20, 10, 30]} tem postos \code{[1.5, 3, 1.5, 4]}) e a diferença entre as duas: para $y = x^3$, Spearman dá
+exatamente 1 (sempre crescente), e Pearson menos que 0,95 (não é uma reta).
+
+%=====================================================================
+\section{Olhando para os dados}
+%=====================================================================
+
+Um resumo de cada variável numérica do \code{heart.csv}, com os quartis e quantos valores ficam fora das ``cercas'' de Tukey
+($Q_1 - 1{,}5\,\text{IQR}$ e $Q_3 + 1{,}5\,\text{IQR}$, com $\text{IQR} = Q_3 - Q_1$, a amplitude interquartil):
+
+\begin{terminal}
+idade                  n=918  média   53.51  desvio   9.43  mín   28.0  Q1   47.0  mediana   54.0  Q3   60.0  máx   77.0  fora (IQR) 0
+pressão em repouso     n=918  média  132.40  desvio  18.51  mín    0.0  Q1  120.0  mediana  130.0  Q3  140.0  máx  200.0  fora (IQR) 28
+colesterol             n=918  média  198.80  desvio 109.38  mín    0.0  Q1  173.2  mediana  223.0  Q3  267.0  máx  603.0  fora (IQR) 183
+colesterol sem zeros   n=746  média  244.64  desvio  59.15  mín   85.0  Q1  207.2  mediana  237.0  Q3  275.0  máx  603.0  fora (IQR) 23
+frequência máxima      n=918  média  136.81  desvio  25.46  mín   60.0  Q1  120.0  mediana  138.0  Q3  156.0  máx  202.0  fora (IQR) 2
+\end{terminal}
+
+(Conferido com o pandas: média 198,80, desvio 109,38, $Q_1$ 173,25, mediana 223, $Q_3$ 267 para o colesterol.) Duas coisas saltam:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{a pressão em repouso tem mínimo 0}: um paciente sem pressão. Um valor faltando, gravado como zero;
+  \item \textbf{o colesterol} tem média (199) bem abaixo da mediana (223) e um desvio enorme (109), e 183 valores ``fora''. Sem os
+        zeros, a média sobe para 245, o desvio cai para 59, e só 23 ficam fora. Os zeros não são colesteróis baixos: são dados
+        faltando.
+\end{itemize}
+
+O histograma mostra o mesmo, sem nenhuma conta:
+
+\begin{terminal}
+histograma do colesterol (0 a 603):
+      0–50     172 ###########################################
+     50–100      3
+    100–151     17 ####
+    151–201    130 ################################
+    201–251    292 #########################################################################
+    251–302    201 ##################################################
+    302–352     76 ###################
+    352–402     14 ###
+    ...
+\end{terminal}
+
+Uma distribuição em forma de sino em torno de 240, e uma barra isolada no zero. É o tipo de coisa que um resumo numérico
+esconde e um gráfico mostra em um segundo (o capítulo~\capnum{graficos} faz os gráficos de verdade).
+
+%=====================================================================
+\section{A correlação que mentia}
+%=====================================================================
+
+A pergunta natural: que variáveis se relacionam com a doença?
+
+\begin{terminal}
+correlação com a doença:      Pearson  Spearman
+  idade                        0.282    0.290
+  frequência máxima           -0.400   -0.405
+  oldpeak                      0.404    0.419
+  colesterol                  -0.233   -0.140
+\end{terminal}
+
+Idade e \emph{oldpeak} (depressão do segmento ST no eletrocardiograma) com correlação positiva; frequência cardíaca máxima,
+negativa (quem tem doença atinge frequências menores no esforço). E \textbf{o colesterol com correlação negativa}: mais colesterol,
+\emph{menos} doença cardíaca? Isso contradiz décadas de medicina. A explicação está nos zeros:
+
+\begin{terminal}
+colesterol = 0: 172 pacientes, 152 deles com doença (88%; na amostra inteira, 55%)
+correlação colesterol × doença sem os zeros: Pearson 0.104
+\end{terminal}
+
+\textbf{Os valores faltando não estão espalhados ao acaso: 88\% dos pacientes sem colesterol medido têm a doença.} (Provavelmente
+vêm de um dos hospitais que compõem este conjunto, que não registrava o colesterol e atendia mais casos graves.) Tratados como
+``colesterol 0'', eles criam um grupo grande de doentes com colesterol ``baixíssimo'', e a correlação vira negativa. Retirados, a
+correlação passa a ser \textbf{positiva}, 0,104, a direção esperada. (Os três valores foram conferidos com o NumPy:
+$-0{,}233$, $-0{,}140$ e $0{,}104$.)
+
+\begin{porque}[A lição: o padrão da falta é informação]
+Dados faltando quase nunca faltam ao acaso. Quando a falta se relaciona com o que se quer prever, tratar o valor faltando como um
+número (zero, a média) produz conclusões erradas com toda a aparência de corretas. O que fazer depende do objetivo: excluir as
+linhas (perde 172 pacientes e muda a amostra), marcar a falta com uma coluna própria (``colesterol medido?'', que é ela mesma uma
+variável preditiva forte aqui), ou estimar o valor a partir das outras variáveis. O que \emph{não} se pode fazer é não olhar.
+Repare que um modelo treinado com os zeros, inclusive o seu algoritmo genético, ``aprende'' que colesterol baixo indica doença: o
+modelo acerta mais, por um motivo que não generaliza para outro hospital.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Média que não estoura, variância de Welford, quantis do ``tipo 7'' (como o NumPy), postos com empates, Pearson e Spearman;
+        todos conferidos contra o NumPy.
+  \item Resumo por variável, cercas de Tukey e histograma: encontraram uma pressão 0 e 172 colesteróis 0.
+  \item A correlação colesterol $\times$ doença era $-0{,}233$ com os zeros e $+0{,}104$ sem eles: 88\% dos zeros eram doentes.
+        O padrão da falta é informação; não trate falta como número.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+quantil, quartil & valor abaixo do qual fica uma fração dos dados; os de 25\%, 50\% e 75\% \\
+IQR & \emph{interquartile range}: amplitude interquartil, $Q_3 - Q_1$ \\
+cercas de Tukey & limites $Q_1 - 1{,}5\,\text{IQR}$ e $Q_3 + 1{,}5\,\text{IQR}$ para valores atípicos \\
+Pearson & correlação linear \\
+Spearman & correlação dos postos: relação monótona \\
+posto & a posição de um valor na ordem dos dados \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Implemente os quantis ``tipo 6'' e ``tipo 1'' (consulte Hyndman e Fan) e compare as três definições nos dados do colesterol.
+        Quanto elas diferem para $n = 918$? E para $n = 10$?
+  \item Calcule a correlação entre a doença e uma nova variável ``colesterol foi medido'' (1 se diferente de zero). Que valor dá?
+  \item Treine o classificador genético (capítulo~\capnum{pyo3}) no \code{heart} com e sem as linhas de colesterol zero. A acurácia
+        muda? O que isso diz sobre os 88\%?
+  \item Escreva um teste de propriedade (capítulo~\capnum{testes}): Spearman é invariante a qualquer transformação crescente das
+        variáveis ($\log$, $x^3$, $e^x$).
+  \item \emph{(Para pensar.)} O ``paradoxo de Simpson'' é uma correlação que muda de sinal quando se separam os dados em grupos. O
+        caso do colesterol é um exemplo? Em que se parece e em que difere?
+\end{exercicios}

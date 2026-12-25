@@ -1,0 +1,312 @@
+\chapter{Vetorização a fundo}
+\label{cap:simd}
+
+O capítulo~\capnum{unsafe} apresentou o SIMD: registradores de 128 bits, a soma em fila que não vetoriza, os vários
+acumuladores que resolvem e os intrínsecos de \code{std::arch}. A conclusão de lá foi que, quase sempre, o melhor caminho é
+escrever código que o \emph{compilador} vetoriza. Este capítulo trata de como saber se ele vetorizou e do que o impede. São seis
+casos, cada um conferido no \emph{assembly} e medido, e um deles mostra uma vantagem de Rust sobre C que vem direto do
+\emph{borrow checker}.
+
+%=====================================================================
+\section{Como saber se vetorizou}
+%=====================================================================
+
+Três formas, da mais rápida à mais completa:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{O tempo por elemento}, com os dados no L1 (para medir as contas, não a memória). Uma soma de dois vetores
+        vetorizada leva cerca de 0,1~ns por elemento nesta máquina; sem vetorização, perto de 0,5.
+  \item \textbf{O \emph{assembly}} (capítulo~\capnum{compilador}): instruções terminadas em \code{.2d} (dois \code{f64}) ou
+        \code{.4s} (quatro \code{f32}), e carregamentos de registradores \code{q} (128 bits) são vetoriais; \code{d0},
+        \code{fadd d0} são escalares.
+  \item \textbf{As observações do otimizador} (\emph{remarks}): o \code{clang} as mostra com \code{-Rpass=loop-vectorize}; o
+        \code{rustc} aceita \code{-C remark=loop-vectorize}, mas pelo Cargo, nesta versão, elas não apareceram na saída. Para
+        Rust, o \emph{assembly} é o caminho confiável.
+\end{enumerate}
+
+Os casos deste capítulo estão numa biblioteca, cada um numa função \code{\#[unsafe(no\_mangle)]} (para que o nome apareça
+legível no \emph{assembly}). Para cada um, contando no \emph{assembly} as instruções \code{.2d}, as chamadas de função e os
+\code{panic\_bounds\_check}:
+
+\begin{terminal}
+soma_indices: instruções .2d=4 chamadas=3 panic_bounds_check=3
+soma_indices_conferidos: instruções .2d=4 chamadas=3 panic_bounds_check=0
+soma_iter: instruções .2d=4 chamadas=0 panic_bounds_check=0
+soma_ate_negativo: instruções .2d=2 chamadas=0 panic_bounds_check=0
+limitar: instruções .2d=10 chamadas=0 panic_bounds_check=0
+exp_std: instruções .2d=0 chamadas=3 panic_bounds_check=0
+exp_poli: instruções .2d=33 chamadas=0 panic_bounds_check=0
+\end{terminal}
+
+E os tempos, com vetores de 4096 elementos (32~KiB, no L1):
+
+\begin{terminal}
+índices (n de fora)                  0.104 ns por elemento
+índices, limites conferidos antes    0.097 ns por elemento
+iteradores                           0.100 ns por elemento
+soma até o primeiro negativo         0.606 ns por elemento
+clamp(0, 1)                          0.154 ns por elemento
+exp da biblioteca padrão             2.078 ns por elemento
+exp por polinômio (vetoriza)         0.875 ns por elemento
+maior erro relativo do polinômio em [-20, 20]: 9.10e-15
+\end{terminal}
+
+%=====================================================================
+\section{Verificação de limites: menos grave do que se diz}
+%=====================================================================
+
+\begin{codigo}
+/// Índices com tamanhos que o compilador não conhece: verificação de limites a cada acesso.
+pub fn soma_indices(a: &[f64], b: &[f64], c: &mut [f64], n: usize) {
+    for i in 0..n {
+        c[i] = a[i] + b[i];
+    }
+}
+
+/// Os mesmos índices, com os limites conferidos uma vez antes do laço.
+pub fn soma_indices_conferidos(a: &[f64], b: &[f64], c: &mut [f64], n: usize) {
+    let (a, b, c) = (&a[..n], &b[..n], &mut c[..n]);
+    for i in 0..n {
+        c[i] = a[i] + b[i];
+    }
+}
+
+/// Iteradores: nenhum índice, nenhuma verificação.
+pub fn soma_iter(a: &[f64], b: &[f64], c: &mut [f64]) {
+    for ((ci, ai), bi) in c.iter_mut().zip(a).zip(b) {
+        *ci = ai + bi;
+    }
+}
+\end{codigo}
+
+A crença comum é que \code{v[i]} em Rust é lento, porque cada acesso verifica o índice, e que isso impede a vetorização. A
+medição diz outra coisa: \textbf{as três versões levam o mesmo tempo} (0,10~ns por elemento), e as três vetorizam. Na primeira,
+o compilador ainda gerou 3 chamadas a \code{panic\_bounds\_check}, mas \emph{fora} do laço: ele calcula antes até onde $i$ pode
+ir sem estourar nenhum dos três vetores, roda o laço vetorizado nesse trecho, e só entra no caminho com verificação no fim, se
+\code{n} for maior que algum dos vetores. Na segunda, \code{\&a[..n]} faz a verificação uma vez, explicitamente, e o
+compilador sabe que todos os índices do laço são válidos. A terceira não tem índices.
+
+A recomendação continua sendo a dos capítulos anteriores, iteradores e fatias com \code{zip}, mas pela clareza. Quando um laço
+com índices precisar ser rápido, \textbf{fatiar antes} (\code{let a = \&a[..n];}) é o truque que garante a remoção das
+verificações. E \code{get\_unchecked}, com o \code{unsafe} que exige (capítulo~\capnum{unsafe}), quase nunca é necessário.
+
+%=====================================================================
+\section{\emph{Aliasing}: a vantagem que vem do \emph{borrow checker}}
+%=====================================================================
+
+A mesma soma em C:
+
+\begin{codigoc}
+void soma(const double *a, const double *b, double *c, long n) {
+    for (long i = 0; i < n; i++) c[i] = a[i] + b[i];
+}
+void soma_restrict(const double *restrict a, const double *restrict b, double *restrict c, long n) {
+    for (long i = 0; i < n; i++) c[i] = a[i] + b[i];
+}
+\end{codigoc}
+
+\begin{terminal}
+$ clang -O3 -c soma.c -Rpass=loop-vectorize
+soma.c:2:5: remark: vectorized loop (vectorization width: 2, interleaved count: 4)
+soma.c:5:5: remark: vectorized loop (vectorization width: 2, interleaved count: 4)
+\end{terminal}
+
+As duas vetorizam, mas a primeira tem 45 instruções e a segunda 38. As 7 a mais são esta verificação, no começo da função:
+
+\begin{terminal}
+LBB0_6:
+    sub   x9, x2, x0          ; c - a
+    cmp   x9, #64
+    b.lo  LBB0_3              ; se c está a menos de 64 bytes depois de a: laço escalar
+    sub   x9, x2, x1          ; c - b
+    cmp   x9, #64
+    b.lo  LBB0_3              ; idem para b
+\end{terminal}
+
+\begin{porque}[Por que o C precisa disso]
+Em C, nada impede que \code{c} aponte para o meio de \code{a}: \code{soma(v, v, v + 1, n)} é uma chamada válida. Nesse caso,
+escrever \code{c[i]} altera \code{a[i+1]}, que a iteração seguinte vai ler, e calcular 2 elementos de uma vez daria um resultado
+diferente do laço escalar. Ponteiros que podem apontar para a mesma memória se chamam \termo{aliasing}. Sem saber, o compilador
+gera as duas versões, a vetorial e a escalar, e escolhe ao rodar. A palavra \code{restrict} é a promessa do programador de que
+não há sobreposição; se a promessa for falsa, o comportamento é indefinido, e nenhum compilador avisa.
+\end{porque}
+
+Em Rust, a versão com iteradores não tem verificação nenhuma: depois de calcular o menor dos três tamanhos (o \code{zip}),
+vai direto para o laço vetorial:
+
+\begin{terminal}
+_soma_iter:
+    cmp   x5, x1
+    csel  x8, x5, x1, lo      ; menor tamanho entre c e a
+    cmp   x8, x3
+    csel  x8, x8, x3, lo      ; e b
+    ...
+LBB6_4:
+    ldp   q0, q1, [x11, #-32]
+    ldp   q2, q3, [x11], #64
+    ldp   q4, q5, [x12, #-32]
+    ldp   q6, q7, [x12], #64
+    fadd.2d v0, v0, v4
+    ...
+\end{terminal}
+
+A assinatura \code{c: \&mut [f64]} \emph{é} a promessa do \code{restrict}, mas verificada: a regra ``um \code{\&mut} exclui
+qualquer outro acesso'' (capítulo~\capnum{referencias}) garante que \code{c} não se sobrepõe a \code{a} nem a \code{b}, e o
+compilador de Rust passa essa informação ao LLVM (o atributo \code{noalias}). A chamada equivalente a
+\code{soma(v, v, v + 1, n)} não compila. A regra que parecia só uma restrição de segurança é também uma informação de
+otimização que o C só tem quando o programador a escreve à mão, e sem verificação.
+
+%=====================================================================
+\section{Saídas antecipadas e condições}
+%=====================================================================
+
+\begin{ladoalado}
+\begin{errado}{Não vetoriza: sai no meio}
+pub fn soma_ate_negativo(a: &[f64]) -> f64 {
+    let mut s = 0.0;
+    for &x in a {
+        if x < 0.0 {
+            break;
+        }
+        s += x;
+    }
+    s
+}
+\end{errado}
+\begin{certo}{Vetoriza: a condição vira seleção}
+pub fn limitar(a: &mut [f64]) {
+    for x in a.iter_mut() {
+        *x = x.clamp(0.0, 1.0);
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+\code{soma\_ate\_negativo} levou 0,61~ns por elemento, seis vezes a soma vetorizada. Com o \code{break}, o número de iterações
+depende dos dados: processar 2 elementos de uma vez exigiria saber, antes, que nenhum dos dois é negativo. O \emph{assembly} confirma: o laço é \code{ldr d1} (um \code{f64}), \code{fcmp}, \code{b.mi} (sai se negativo),
+\code{fadd d0}; as duas instruções \code{.2d} contadas acima são só \code{movi.2d v0, \#0}, que zera o acumulador. (E a soma é em
+fila, o problema do capítulo~\capnum{unsafe}.) \code{limitar} tem uma condição em cada elemento, mas sem sair do laço:
+\code{clamp} vira comparações vetoriais (\code{fcmlt.2d}, \code{fcmgt.2d}: ``menor que'', ``maior que'', em dois \code{f64}
+de uma vez) seguidas de uma seleção, e roda a 0,15~ns por elemento.
+
+\textbf{Regra}: condições que \emph{escolhem um valor} vetorizam (\code{max}, \code{min}, \code{clamp}, \code{abs},
+\code{if c \{ a \} else \{ b \}} sem efeitos); condições que \emph{mudam o fluxo} (\code{break}, \code{return}, \code{?} no meio
+do laço, \emph{panic}) não. Para buscas (``o primeiro negativo''), a saída é processar em blocos: verificar um bloco inteiro de
+8 ou 16 elementos sem sair, e só então decidir.
+
+%=====================================================================
+\section{Funções que não vetorizam: \code{exp}, \code{sin}, \code{ln}}
+%=====================================================================
+
+\code{exp\_std} chama \code{x.exp()} para cada elemento: o \emph{assembly} tem 3 chamadas de função e nenhuma instrução vetorial.
+\code{f64::exp} é uma função da biblioteca matemática do sistema, escalar, e o compilador não pode trocá-la por outra. Num laço
+que só faz isso (calcular uma \emph{softmax}, uma densidade normal, um fator de Boltzmann), a função é o gargalo: 2,1~ns por
+elemento.
+
+A alternativa é uma \code{exp} escrita só com operações que vetorizam. A ideia clássica: $e^x = 2^k \cdot e^r$, com $k$ inteiro
+e $r$ pequeno ($|r| \le \ln 2 / 2$), e $e^r$ por um polinômio:
+
+\begin{codigo}
+/// exp aproximada, só com somas e produtos: e^x = 2^k · e^r, com r pequeno e um polinômio de grau 11 em r.
+/// Válida para |x| < 700; erro relativo perto de 1e-15.
+pub fn exp_poli(a: &[f64], out: &mut [f64]) {
+    const LN2: f64 = std::f64::consts::LN_2;
+    for (o, &x) in out.iter_mut().zip(a) {
+        let k = (x / LN2).round();
+        let r = x - k * LN2; // |r| <= ln2/2
+        // Taylor de e^r até r^11, por Horner
+        let mut p: f64 = 1.0 / 39_916_800.0;
+        for c in [1.0 / 3_628_800.0, 1.0 / 362_880.0, 1.0 / 40_320.0, 1.0 / 5040.0, 1.0 / 720.0, 1.0 / 120.0,
+                  1.0 / 24.0, 1.0 / 6.0, 0.5, 1.0, 1.0] {
+            p = p.mul_add(r, c);
+        }
+        // 2^k montando o expoente do f64 diretamente (capítulo de memória)
+        let dois_k = f64::from_bits(((k as i64 + 1023) as u64) << 52);
+        *o = p * dois_k;
+    }
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{A redução}: $k = \text{round}(x / \ln 2)$ e $r = x - k \ln 2$. Como $|r| \le 0{,}35$, a série de Taylor de $e^r$
+        com 12 termos já tem erro abaixo de $\epsilon$.
+  \item \textbf{O polinômio} é avaliado por Horner com FMA (capítulos~\capnum{macros} e~\capnum{flutuante}).
+  \item \textbf{$2^k$ sem conta nenhuma}: um \code{f64} é $1{,}m \times 2^{e - 1023}$ (capítulo~\capnum{memoria}); com a
+        mantissa zero e o expoente $k + 1023$, os bits são o próprio $2^k$. \code{from\_bits} monta o número a partir deles.
+\end{itemize}
+
+O resultado: \textbf{0,88~ns por elemento, 2,4 vezes mais rápido}, com erro relativo máximo de $9 \times 10^{-15}$ (uns 40 ULPs)
+em $[-20, 20]$, conferido contra a \code{exp} padrão. As limitações são as que o comentário diz: $|x| < 700$ (fora disso, o
+expoente estoura o campo de 11 bits; a \code{exp} padrão devolve infinito ou zero corretamente), e nenhum tratamento de
+\code{NaN}. Bibliotecas como \code{sleef} (em C, com ligações para Rust) oferecem versões vetoriais de todas as funções
+matemáticas, com precisão garantida e casos especiais tratados. É o que o NumPy faz por baixo, e o que as bibliotecas de redes
+neurais usam.
+
+%=====================================================================
+\section{Portabilidade e escolha em tempo de execução}
+%=====================================================================
+
+Tudo neste capítulo foi medido num ARM (NEON, 128 bits). Num x86 moderno, os registradores vetoriais podem ter 256 bits (AVX2)
+ou 512 (AVX-512), mas nem todo processador x86 os tem. Três estratégias, da mais simples à mais trabalhosa:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Escrever código vetorizável e compilar para a máquina}: \code{RUSTFLAGS="-C target-cpu=native"}
+        (capítulo~\capnum{compilando}). O compilador usa as instruções mais largas da máquina em que compila. O executável pode
+        não rodar em outra.
+  \item \textbf{Uma \emph{crate} de SIMD portátil}: \code{wide} e \code{pulp}, no \emph{stable}, oferecem tipos como
+        \code{f64x4} que viram as instruções certas em cada arquitetura. O \code{std::simd} da biblioteca padrão faz o mesmo,
+        mas só no \emph{nightly}.
+  \item \textbf{Várias versões e escolha ao rodar}: compilar a função para cada conjunto de instruções
+        (\code{\#[target\_feature(enable = "avx2")]}) e escolher com \code{is\_x86\_feature\_detected!("avx2")} no início. É o
+        que \code{faer}, \code{simdutf} e as bibliotecas de compressão fazem. A \emph{crate} \code{multiversion} automatiza.
+\end{enumerate}
+
+Para uma biblioteca que outros vão usar, a opção 3 (ou uma dependência que já faça isso) é a única que dá desempenho máximo sem
+exigir que cada usuário compile para a própria máquina.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Confira a vetorização pelo tempo por elemento (dados no L1) e pelo \emph{assembly} (\code{.2d}, registradores \code{q}).
+  \item Verificação de limites: índices, índices com fatia antes e iteradores empataram (0,10~ns); o compilador tira as
+        verificações do laço.
+  \item \emph{Aliasing}: o C sem \code{restrict} gera uma verificação de sobreposição ao rodar; o \code{\&mut} de Rust dá a
+        mesma garantia verificada, e o compilador vai direto ao laço vetorial.
+  \item \code{break} no meio do laço não vetoriza (6 vezes mais lento); condições que escolhem valores (\code{clamp}) vetorizam.
+  \item \code{exp}, \code{sin}, \code{ln} da biblioteca são escalares; uma \code{exp} por polinômio vetorizou e foi 2,4 vezes
+        mais rápida, com erro de $9 \times 10^{-15}$.
+  \item Portabilidade: \code{target-cpu=native}, \code{wide}/\code{pulp}, ou várias versões escolhidas ao rodar.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{aliasing} & duas referências ou ponteiros para a mesma memória \\
+\code{restrict} & palavra do C que promete ausência de \emph{aliasing} (sem verificação) \\
+\code{noalias} & o atributo do LLVM que Rust gera para referências \code{\&mut} \\
+\code{.2d}, \code{.4s} & sufixos ARM: 2 \emph{doubles} (\code{f64}) / 4 \emph{singles} (\code{f32}) por registrador \\
+AVX2, AVX-512 & extensões vetoriais do x86, de 256 e 512 bits \\
+\emph{remark} & observação do otimizador sobre o que conseguiu ou não fazer \\
+\code{sleef} & \emph{SIMD library for evaluating elementary functions}: funções matemáticas vetoriais \\
+\emph{softmax} & $e^{x_i} / \sum_j e^{x_j}$, usada para transformar números em probabilidades (Parte~VI) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Reescreva \code{soma\_ate\_negativo} processando blocos de 16 elementos: para cada bloco, verifique sem desvio se há
+        algum negativo (\code{iter().any} sobre o bloco); se não houver, some o bloco com acumuladores. Quanto ganha?
+  \item Escreva uma \code{ln} vetorizável: separe expoente e mantissa com \code{to\_bits} ($\ln x = e \ln 2 + \ln m$) e use um
+        polinômio para $\ln m$. Meça o erro e a velocidade contra \code{f64::ln}.
+  \item Use \code{exp\_poli} para escrever uma \emph{softmax} estável ($e^{x_i - \max x} / \sum$) e compare com a versão com
+        \code{exp} padrão num vetor de $10^6$ elementos.
+  \item Repita a tabela de tempos com \code{f32} (a \code{exp\_poli} precisa de menos termos: quantos?). A razão entre vetorizado
+        e não vetorizado aumenta? Por quê?
+  \item Escreva em C a chamada \code{soma(v, v, v + 1, n)} e confira que o resultado é o de um laço escalar. Tente escrever o
+        equivalente em Rust e leia o erro do compilador.
+  \item \emph{(Para pensar.)} Se a garantia do \code{\&mut} vale também para \code{\&mut f64} isolados, que otimizações ela
+        permite numa função como \code{fn atualiza(x: \&mut f64, y: \&f64)} que o C não pode fazer sem \code{restrict}?
+\end{exercicios}

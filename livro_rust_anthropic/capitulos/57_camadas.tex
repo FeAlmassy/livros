@@ -1,0 +1,213 @@
+\chapter{Camadas e redes}
+\label{cap:camadas}
+
+Com o \emph{autograd}, qualquer conta feita com \code{Var} tem gradiente. Uma rede neural é só uma conta organizada: camadas de
+neurônios, cada uma recebendo a saída da anterior. Este capítulo dá forma a essa organização com uma \emph{trait} (capítulo~\capnum{traits})
+e três tipos, e resolve o problema que o capítulo~\capnum{neuronio} deixou: uma fronteira que nenhuma reta traça.
+
+%=====================================================================
+\section{Uma camada de neurônios é uma multiplicação de matrizes}
+%=====================================================================
+
+O neurônio do capítulo~\capnum{neuronio} calcula $z = w \cdot x + b$. Com $k$ neurônios lado a lado, cada um com os seus pesos, os
+$k$ vetores de peso formam as colunas de uma matriz $W$ ($d \times k$), e os $k$ vieses um vetor $b$ ($1 \times k$). Para um lote
+$X$ ($n \times d$), todas as saídas de todos os neurônios para todos os exemplos saem de uma conta só:
+\[
+  Z = X W + b \qquad (n \times d)\cdot(d \times k) + (1 \times k) = (n \times k).
+\]
+É a \termo{camada densa} (ou \emph{totalmente conectada}: cada entrada se liga a cada neurônio), e em código é uma linha:
+
+\begin{codigo}
+/// Camada densa: y = x·W + b, com W de (entradas × saídas).
+pub struct Linear {
+    pub w: Var,
+    pub b: Var,
+}
+
+impl Modulo for Linear {
+    fn frente(&self, x: &Var) -> Var {
+        x.matmul(&self.w).mais_linha(&self.b)
+    }
+    fn parametros(&self) -> Vec<Var> {
+        vec![self.w.clone(), self.b.clone()]
+    }
+}
+\end{codigo}
+
+%=====================================================================
+\section{A \emph{trait} \code{Modulo}}
+%=====================================================================
+
+Tudo que faz parte de uma rede precisa responder a duas perguntas: \emph{dada uma entrada, qual a saída?} e \emph{quais são os seus
+parâmetros?} (para o otimizador ajustá-los). Isso é uma \emph{trait}:
+
+\begin{codigo}
+/// Tudo o que pode fazer parte de uma rede.
+pub trait Modulo {
+    /// Calcula a saída para um lote de entradas (uma linha por exemplo).
+    fn frente(&self, x: &Var) -> Var;
+    /// Os parâmetros que o otimizador deve ajustar.
+    fn parametros(&self) -> Vec<Var>;
+}
+\end{codigo}
+
+Repare que \code{frente} recebe \code{\&self}, e não \code{\&mut self}, mesmo que o treino vá alterar os pesos. Quem altera é o
+otimizador, através do \code{RefCell} dentro de cada \code{Var} (capítulo~\capnum{autograd}). A rede em si é só uma receita de
+contas, e pode ser usada por referência compartilhada.
+
+A ativação também é um módulo, sem parâmetros:
+
+\begin{codigo}
+/// Ativação ReLU: max(0, x). Sem parâmetros.
+pub struct Relu;
+
+impl Modulo for Relu {
+    fn frente(&self, x: &Var) -> Var {
+        x.relu()
+    }
+    fn parametros(&self) -> Vec<Var> {
+        vec![]
+    }
+}
+\end{codigo}
+
+E a rede inteira é um módulo feito de módulos, em sequência. Como cada camada tem um tipo diferente, a lista guarda
+\code{Box<dyn Modulo>}: objetos de \emph{trait} (capítulo~\capnum{traits}), com despacho dinâmico. O custo de uma chamada indireta
+por camada é desprezível perto de uma multiplicação de matrizes.
+
+\begin{codigo}
+/// Camadas em sequência: a saída de uma é a entrada da próxima.
+pub struct Sequencial {
+    camadas: Vec<Box<dyn Modulo>>,
+}
+
+impl Modulo for Sequencial {
+    fn frente(&self, x: &Var) -> Var {
+        self.camadas.iter().fold(x.clone(), |acc, c| c.frente(&acc))
+    }
+    fn parametros(&self) -> Vec<Var> {
+        self.camadas.iter().flat_map(|c| c.parametros()).collect()
+    }
+}
+\end{codigo}
+
+\code{fold} (capítulo~\capnum{iteradores}) é exatamente ``passar o resultado de uma etapa para a próxima''. Uma rede com uma camada
+escondida de 8 neurônios fica:
+
+\begin{codigo}
+let rede = Sequencial::new(vec![
+    Box::new(Linear::new(2, 8, &mut rng)), Box::new(Relu),
+    Box::new(Linear::new(8, 2, &mut rng)),
+]);
+\end{codigo}
+
+%=====================================================================
+\section{Por que a ativação é indispensável}
+%=====================================================================
+
+\begin{errado}[Duas camadas sem ativação entre elas]
+\begin{codigo}
+let rede = Sequencial::new(vec![
+    Box::new(Linear::new(2, 8, &mut rng)),
+    Box::new(Linear::new(8, 2, &mut rng)),
+]);
+\end{codigo}
+\end{errado}
+
+Isso calcula $(X W_1 + b_1) W_2 + b_2 = X (W_1 W_2) + (b_1 W_2 + b_2)$: outra camada linear, com a matriz $W_1 W_2$. Empilhar
+camadas lineares não dá nada que uma só não dê; a rede inteira continua traçando uma fronteira reta. A ativação \textbf{não linear}
+entre as camadas é o que permite dobrar o espaço. A ReLU, $\max(0, z)$, é a mais simples que funciona: cada neurônio fica
+``ligado'' numa metade do espaço e ``desligado'' na outra, e somas de muitas dessas metades formam regiões de qualquer formato.
+
+\begin{certo}[Uma não linearidade entre cada par de camadas lineares]
+\begin{codigo}
+let rede = Sequencial::new(vec![
+    Box::new(Linear::new(2, 8, &mut rng)), Box::new(Relu),
+    Box::new(Linear::new(8, 2, &mut rng)),
+]);
+\end{codigo}
+\end{certo}
+
+%=====================================================================
+\section{XOR: o teste clássico}
+%=====================================================================
+
+O OU exclusivo (\emph{XOR}: verdadeiro quando exatamente uma das entradas é verdadeira; em Rust, o operador \code{\^{}} em
+booleanos e inteiros) com duas entradas tem quatro casos: $(0,0) \to 0$, $(0,1) \to 1$,
+$(1,0) \to 1$, $(1,1) \to 0$. Desenhe os quatro pontos num plano: os ``1'' estão numa diagonal, os ``0'' na outra, e nenhuma reta
+separa as duas diagonais. Foi o exemplo com que Minsky e Papert, em 1969, mostraram os limites de um neurônio sozinho. O
+exemplo \code{xor} treina as duas versões, cada uma com duas saídas (uma por classe) e entropia cruzada:
+
+\begin{codigo}
+let x = Var::constante(Tensor::de_linhas(&[&[0.0, 0.0], &[0.0, 1.0], &[1.0, 0.0], &[1.0, 1.0]]));
+let rotulos = [0usize, 1, 1, 0];
+let rede = Sequencial::new(vec![Box::new(Linear::new(2, 8, &mut rng)), Box::new(Relu), Box::new(Linear::new(8, 2, &mut rng))]);
+let mut otim = Sgd::new(rede.parametros(), 0.5, 0.0);
+for passo in 0..=2000 {
+    otim.zerar();
+    let perda = rede.frente(&x).entropia_cruzada(&rotulos);
+    perda.retropropagar();
+    otim.passo();
+}
+\end{codigo}
+
+\begin{terminal}
+sem camada escondida: previsões [1, 1, 0, 0] (certo: [0, 1, 1, 0]), perda 0.693
+  passo    0: perda 0.9147
+  passo  400: perda 0.0051
+  passo  800: perda 0.0023
+  passo 1200: perda 0.0015
+  passo 1600: perda 0.0011
+  passo 2000: perda 0.0008
+com camada escondida: previsões [0, 1, 1, 0] (certo: [0, 1, 1, 0]); 42 parâmetros
+\end{terminal}
+
+Sem camada escondida, depois de 2000 passos, a perda é exatamente $0{,}693 = \ln 2$: o modelo desistiu e diz ``50\% de chance''
+para todos os casos, que é o melhor que uma reta consegue (acerta dois dos quatro). Com uma camada escondida de 8 neurônios e
+ReLU, 42 parâmetros ($2 \cdot 8 + 8$ na primeira camada, $8 \cdot 2 + 2$ na segunda), a perda cai para 0,0008 e as quatro
+respostas saem certas.
+
+O laço de treino tem sempre as mesmas quatro linhas, e elas vão se repetir em todos os capítulos daqui em diante:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \code{otim.zerar()}: os gradientes \emph{acumulam} (capítulo~\capnum{autograd}), então é preciso zerá-los antes de cada
+        retropropagação;
+  \item \code{rede.frente(\&x).entropia\_cruzada(\&rotulos)}: a ida, que monta o grafo e calcula a perda;
+  \item \code{perda.retropropagar()}: a volta, que preenche os gradientes;
+  \item \code{otim.passo()}: a atualização dos pesos (capítulo~\capnum{otimizadores}).
+\end{enumerate}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Camada densa: $Z = XW + b$, todos os neurônios e todos os exemplos numa multiplicação.
+  \item \code{trait Modulo} com \code{frente} e \code{parametros}; \code{Linear}, \code{Relu} e \code{Sequencial} (uma lista de
+        \code{Box<dyn Modulo>}) a implementam.
+  \item Sem ativação não linear, várias camadas equivalem a uma. Com ReLU, uma camada escondida resolve o XOR, que nenhuma reta separa.
+  \item O laço de treino: zerar, ida, volta, passo.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+camada densa & \emph{dense}, \emph{fully connected}: cada entrada ligada a cada neurônio, $Z = XW + b$ \\
+camada escondida & \emph{hidden layer}: qualquer camada que não seja a de saída \\
+ReLU & \emph{Rectified Linear Unit}: $\max(0, z)$ \\
+MLP & \emph{Multi-Layer Perceptron}: rede de camadas densas com ativações entre elas \\
+XOR & \emph{exclusive or}: verdadeiro se exatamente uma das entradas for verdadeira \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Resolva o XOR com 2 neurônios na camada escondida em vez de 8. Funciona sempre? Experimente cinco sementes diferentes.
+  \item Implemente um módulo \code{Sigmoide} e um \code{Tanh} e compare, no XOR, quantos passos cada ativação leva até a perda
+        ficar abaixo de 0,01.
+  \item Confira a afirmação do quadro ``errado'': monte as duas camadas sem ativação, treine no XOR e mostre que a perda para em
+        $\ln 2$.
+  \item \emph{(Para pensar.)} \code{Sequencial} implementa \code{Modulo}, então uma \code{Sequencial} pode conter outra. Para que
+        isso serve?
+\end{exercicios}

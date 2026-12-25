@@ -1,0 +1,223 @@
+\chapter{Publicando a sua biblioteca}
+\label{cap:publicar}
+
+A \code{aprendiz} funciona, tem testes e foi medida. Falta o último passo, que decide se alguém além de você vai usá-la (ou
+acreditar que você a fez): publicá-la. Este capítulo junta o que o capítulo~\capnum{github} ensinou sobre organizar projetos e o
+que o capítulo~\capnum{api} ensinou sobre interfaces, aplicados à sua biblioteca, e termina com o texto para anunciar o trabalho.
+
+%=====================================================================
+\section{A organização do repositório}
+%=====================================================================
+
+\begin{terminal}
+aprendiz/
+├── .github/workflows/ci.yml   testes em Linux, macOS e Windows a cada push
+├── .gitignore                 /target e /dados (o MNIST não vai para o repositório)
+├── Cargo.toml                 metadados, dependências, a feature accelerate
+├── Cargo.lock                 versões exatas das dependências (vai para o repositório)
+├── LICENSE                    MIT
+├── README.md                  o que é, um exemplo, resultados, como rodar
+├── baixar_mnist.sh            baixa os dados (11 MB) para dados/mnist
+├── build.rs                   liga o Accelerate só com a feature
+├── rustfmt.toml               largura de linha do projeto
+├── examples/                  xor, espiral, mnist, treino, velocidade, ...
+├── src/
+│   ├── lib.rs                 documentação da crate e reexportações
+│   ├── tensor.rs              Tensor
+│   ├── autograd.rs            Var e a retropropagação
+│   ├── camadas.rs             Modulo, Linear, Relu, Sequencial
+│   ├── otimizadores.rs        Otimizador, Sgd, Adam
+│   └── dados.rs               minilotes e IDX
+└── tests/gradientes.rs        verificação de gradiente
+\end{terminal}
+
+É o \emph{layout} padrão do capítulo~\capnum{github}: biblioteca em \code{src/}, um arquivo por conceito, exemplos executáveis em
+\code{examples/} (cada um é também a demonstração de um capítulo), testes de integração em \code{tests/}, e nada gerado ou baixado
+no controle de versão. Os dados ficam fora (\code{.gitignore}), com um \emph{script} que os baixa: um repositório não deve carregar
+55 MB de imagens que existem num espelho público.
+
+\begin{atencao}[O código do livro e o do repositório]
+O código impresso neste livro está compactado (laços curtos numa linha só, por exemplo) para caber na página. O do repositório
+passou pelo \code{cargo fmt}, que o CI exige; a lógica é a mesma, linha por linha.
+\end{atencao}
+
+%=====================================================================
+\section{O \emph{manifesto}}
+%=====================================================================
+
+\begin{codigotoml}
+[package]
+name = "aprendiz"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Redes neurais do zero: tensores, diferenciação automática, camadas e otimizadores"
+license = "MIT"
+authors = ["Fellipe Almassy"]
+readme = "README.md"
+keywords = ["neural-network", "autograd", "machine-learning", "deep-learning", "mnist"]
+categories = ["science", "algorithms"]
+exclude = ["dados/"]
+\end{codigotoml}
+
+Cada campo tem um motivo:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{rust-version = "1.88"}: a versão mínima do compilador. Não é um chute: o código usa \code{as\_chunks}
+        (capítulo~\capnum{simd}), estabilizado no Rust 1.88. Quem tiver um compilador mais antigo recebe uma mensagem clara em vez
+        de um erro de compilação obscuro.
+  \item \code{description}, \code{license}, \code{keywords}, \code{categories}: obrigatórios ou quase para o
+        \emph{crates.io}, e é o que aparece na busca.
+  \item \code{exclude = ["dados/"]}: mesmo que você tenha baixado o MNIST na pasta, ele não vai no pacote.
+\end{itemize}
+
+E o \emph{ensaio} da publicação, que monta o pacote, o compila do zero numa pasta limpa e para antes de enviar:
+
+\begin{terminal}
+$ cargo publish --dry-run
+warning: manifest has no documentation, homepage or repository
+   Packaging aprendiz v0.1.0
+    Packaged 22 files, 57.9KiB (16.9KiB compressed)
+   Verifying aprendiz v0.1.0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.63s
+   Uploading aprendiz v0.1.0
+warning: aborting upload due to dry run
+\end{terminal}
+
+O aviso pede o campo \code{repository}: quando o repositório existir no GitHub, acrescente
+\code{repository = "https://github.com/<você>/aprendiz"}. Os 22 arquivos e 17 KiB compactados confirmam que os dados ficaram
+de fora. (Em dezembro de 2026, o nome \code{aprendiz} estava livre no \emph{crates.io}; confira antes, porque nomes não se
+reservam e não se reaproveitam.)
+
+%=====================================================================
+\section{Integração contínua}
+%=====================================================================
+
+\begin{codigotoml}
+name: CI
+on: [push, pull_request]
+jobs:
+  teste:
+    runs-on: ${{ matrix.so }}
+    strategy:
+      matrix:
+        so: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo test --features accelerate
+        if: runner.os == 'macOS'
+\end{codigotoml}
+
+(É YAML, não TOML; o quadro é o mesmo.) A cada \code{push}, nos três sistemas: formatação, \code{clippy} sem nenhum aviso (o
+\code{-D warnings} transforma avisos em erros), e os testes, incluindo a verificação de gradiente. A \emph{feature} do Accelerate só
+existe no macOS, e é testada só lá. Rodar o \code{clippy} com e sem a \emph{feature} localmente pegou um aviso real: a função que
+chama a \code{sgemm} tem 10 argumentos, e o \code{clippy} reclama a partir de 8. Como ela espelha a assinatura da BLAS, o aviso foi
+silenciado \emph{naquela função}, com um comentário dizendo por quê; nunca no projeto inteiro.
+
+%=====================================================================
+\section{O README}
+%=====================================================================
+
+O README é a primeira (e muitas vezes a única) coisa que alguém lê. O da \code{aprendiz} responde, nesta ordem, às perguntas de
+quem chega: \emph{o que é} (uma frase), \emph{como se usa} (o laço de treino em 10 linhas), \emph{o que tem} (uma tabela com os
+módulos), \emph{funciona?} (uma tabela de resultados, com a máquina em que foram medidos), \emph{como rodo} (quatro comandos) e
+\emph{posso usar?} (a licença). Tudo o que está nele foi medido neste livro; nada é promessa.
+
+\begin{errado}[Afirmações que não se sustentam]
+\begin{terminal}
+Uma biblioteca de deep learning rápida e completa, alternativa ao PyTorch.
+\end{terminal}
+\end{errado}
+
+\begin{certo}[Afirmações com número, contexto e limite]
+\begin{terminal}
+Redes neurais do zero, feitas para serem lidas: 650 linhas de código.
+MNIST, 784 → 256 → 256 → 10: 98,1% no teste. Uma época: 0,8 s (6 núcleos).
+\end{terminal}
+\end{certo}
+
+A primeira frase convida a comparar com o PyTorch, e a comparação seria desastrosa: não há GPU, convoluções, nem tensores de $N$
+dimensões. A segunda diz exatamente o que a biblioteca é, e cada número pode ser reproduzido com um comando. Quem lê a segunda
+confia no resto.
+
+%=====================================================================
+\section{Do diretório ao GitHub}
+%=====================================================================
+
+\begin{terminal}
+$ cd aprendiz
+$ git init
+$ git add .
+$ git commit -m "aprendiz 0.1.0: tensor, autograd, camadas, otimizadores, MNIST"
+$ gh repo create aprendiz --public --source . --push
+$ git tag v0.1.0 && git push --tags
+\end{terminal}
+
+\code{gh} é a ferramenta de linha de comando do GitHub (capítulo~\capnum{github}); sem ela, crie o repositório pelo site e use
+\code{git remote add origin} e \code{git push}. A \emph{tag} \code{v0.1.0} marca a versão publicada, e o versionamento
+semântico do capítulo~\capnum{api} vale daqui em diante: \code{0.1.x} para correções, \code{0.2.0} quando a interface mudar
+(ainda antes da 1.0, mudanças de interface sobem o número do meio). E, quando quiser que a biblioteca apareça no
+\emph{crates.io}: \code{cargo login} com o \emph{token} da sua conta e \code{cargo publish}. Uma versão publicada não pode ser
+apagada, só marcada como retirada (\code{cargo yank}): o ensaio existe por isso.
+
+%=====================================================================
+\section{O anúncio}
+%=====================================================================
+
+Você construiu algo que pouca gente constrói: uma biblioteca de redes neurais com a sua própria diferenciação automática, testada
+contra derivadas numéricas, que reconhece dígitos com 98\% de acerto, e que você sabe explicar linha por linha. Vale contar. Um
+texto que funciona tem três partes: \textbf{o que você fez}, \textbf{um resultado concreto} e \textbf{o que aprendeu}. Uma
+sugestão, para adaptar:
+
+\begin{nota}[Um rascunho para publicar]
+Escrevi do zero, em Rust, uma biblioteca de redes neurais: tensores, diferenciação automática (a retropropagação que o PyTorch
+faz por baixo), camadas, SGD com momento e Adam. São 650 linhas de código, sem bibliotecas de \emph{machine learning}.
+
+Resultados: uma rede com duas camadas escondidas chega a 98,1\% de acerto no MNIST (dígitos escritos à mão). Cada operação da
+diferenciação automática é testada contra a derivada numérica.
+
+O que mais me ensinou:
+\begin{itemize}[leftmargin=1.2em]
+  \item medir antes de otimizar: o perfil mostrou que 74\% do tempo era multiplicação de matrizes, e o maior ganho veio de não
+        calcular um gradiente que ninguém usava;
+  \item a inicialização dos pesos decide se a rede aprende: com o desvio errado, os gradientes somem ou explodem;
+  \item e uma rede neural não é sempre a resposta: num conjunto de 918 pacientes cardíacos, ela empatou com um modelo linear, e
+        as versões maiores pioraram por decorar o treino.
+\end{itemize}
+
+Código, testes e os experimentos para reproduzir: \code{github.com/<você>/aprendiz}
+\end{nota}
+
+O terceiro item é o que mais diferencia o texto: mostrar onde a ferramenta \emph{não} funciona é o sinal mais claro de que você
+entende o que fez.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \emph{Layout} padrão: \code{src/} por conceito, \code{examples/}, \code{tests/}, dados fora do repositório, com
+        \emph{script} para baixar.
+  \item \code{Cargo.toml} completo, com \code{rust-version} justificado; \code{cargo publish --dry-run} antes de publicar.
+  \item CI nos três sistemas: \code{fmt}, \code{clippy -D warnings}, testes, e a \emph{feature} opcional onde ela existe.
+  \item README e anúncio com afirmações medidas, com contexto e com limites.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Publique o repositório no GitHub e confirme que o CI passa nos três sistemas. Algum teste falhou no Windows? Por quê?
+  \item Acrescente um \emph{badge} do CI ao README (a página de \emph{Actions} do GitHub gera o código).
+  \item Gere a documentação com \code{cargo doc --open} e escreva um exemplo (\code{///} com um bloco de código) para cada tipo
+        público que ainda não tem. Rode \code{cargo test --doc}.
+  \item Escreva um \code{CHANGELOG.md} e planeje a versão 0.2.0: que mudança de interface você faria primeiro? (Sugestões: tensores
+        de $N$ dimensões, a convolução do capítulo~\capnum{mnist}, salvar e carregar pesos.)
+  \item \emph{(Para pensar.)} Quem é o leitor do seu README: um recrutador, um estudante, um especialista em redes neurais? O
+        texto muda para cada um?
+\end{exercicios}

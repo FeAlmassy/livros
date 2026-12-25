@@ -1,0 +1,378 @@
+\chapter{Como a CPU executa instruções}\label{cap:cpu}
+
+No Capítulo~\capnum{silicio}, saímos do silício dopado e construímos uma ALU capaz de somar, comparar e manipular bits, além de registradores capazes de guardar valores entre pulsos do relógio. Mas uma ALU e alguns registradores sozinhos são como uma calculadora em cima da mesa: sem alguém apertando os botões na ordem certa, nada acontece.
+
+Este capítulo monta o processador completo --- a \sigla{CPU}{Central Processing Unit} --- e abre sua tampa para mostrar o que realmente acontece dentro de um núcleo moderno. Você vai entender como instruções viram ações elétricas, por que a frequência em GHz deixou de ser o único termômetro de velocidade, por que um \code{if} imprevisível custa caro e por que a hierarquia de \emph{caches} é o fator que mais determina o desempenho de código em C e C++.
+
+\section{Arquitetura de von Neumann e os barramentos}
+
+Em 1945, John von Neumann e colaboradores descreveram a organização que ainda define os computadores atuais: a \termo{arquitetura de programa armazenado}. A ideia revolucionária era simples: em vez de reconectar fios físicos para mudar o que a máquina calcula, as \textbf{instruções} do programa são codificadas como números binários e armazenadas na \textbf{mesma memória principal} que os \textbf{dados}.
+
+Para o silício da memória RAM, não existe diferença entre um byte que faz parte da instrução \code{add} e um byte que guarda a idade de um usuário. É a CPU quem decide: se um byte foi buscado pelo endereço do contador de programa, é tratado como instrução; se foi buscado por uma operação de leitura de variável, é tratado como dado. Essa unificação é o que permite que um compilador (um programa) escreva outro programa na memória e o sistema operacional o execute imediatamente.
+
+A CPU conversa com a memória principal através de três conjuntos de trilhas paralelas chamados \termo{barramentos} (\emph{buses}):
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Barramento de endereços:} unidirecional (CPU $\rightarrow$ memória). Carrega o endereço binário da posição que a CPU quer ler ou escrever. Um barramento de $k$ bits consegue endereçar até $2^k$ bytes.
+  \item \textbf{Barramento de dados:} bidirecional (CPU $\leftrightarrow$ memória). Transporta os bytes lidos da memória ou enviados para escrita.
+  \item \textbf{Barramento de controle:} carrega sinais de coordenação --- se a operação é leitura ou escrita, o sinal de \emph{clock}, confirmações de término e pedidos de interrupção.
+\end{itemize}
+
+A arquitetura pura de von Neumann sofre de um gargalo conhecido como \termo{gargalo de von Neumann}: como instruções e dados compartilham o mesmo caminho até a memória, a CPU não consegue buscar a próxima instrução e ler uma variável no mesmo ciclo. A alternativa clássica, chamada \termo{arquitetura de Harvard}, separa fisicamente a memória de instruções da memória de dados.
+
+Processadores modernos adotam um híbrido chamado \termo{arquitetura de Harvard modificada}: a memória RAM principal continua unificada (von Neumann), mas logo dentro da CPU o primeiro nível de \emph{cache} é dividido em dois blocos independentes --- \textbf{L1i} (exclusivo para instruções) e \textbf{L1d} (exclusivo para dados). Assim, o núcleo busca instruções e lê dados simultaneamente em cada ciclo, mantendo a flexibilidade da memória unificada. A Figura~\ref{fig:von-neumann} resume essa organização.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  bloco/.style={draw=acento!75!corpotexto, fill=acento!10!fundopagina, align=center, font=\small},
+  sub/.style={draw=azul!75!corpotexto, fill=azul!10!fundopagina, align=center, font=\footnotesize, minimum width=2.4cm, minimum height=0.95cm},
+  mem/.style={draw=verde!75!corpotexto, fill=verde!10!fundopagina, align=center, font=\small, minimum width=3.1cm, minimum height=3.8cm},
+  seta/.style={-{Stealth[length=2.4mm]}, thick, color=corpotexto},
+  biseta/.style={{Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}, thick, color=corpotexto}
+]
+  % CPU outer box
+  \node[bloco, fill=fundopagina, draw=acento!80!corpotexto, thick, minimum width=6.1cm, minimum height=4.4cm] (cpu) at (0,0) {};
+  \node[font=\small\bfseries, color=acento] at (0, 1.88) {Núcleo da CPU};
+
+  % Internal blocks
+  \node[sub] (uc) at (-1.55, 0.85) {\textbf{Unidade de}\\ \textbf{Controle}};
+  \node[sub] (regs) at (1.55, 0.85) {\textbf{Registradores}\\(PC, SP, GPRs)};
+  \node[sub, fill=amarelo!12!fundopagina, draw=amarelo!75!corpotexto] (alu) at (-1.55, -0.45) {\textbf{ALU / FPU}\\(cálculo + flags)};
+  \node[sub, fill=acento!10!fundopagina] (l1) at (1.55, -0.45) {\textbf{Cache L1}\\L1i $|$ L1d};
+
+  \node[font=\scriptsize, color=corpotexto!80] at (0, -1.65) {Harvard modificada (L1i/L1d separados)};
+
+  \draw[seta] (uc) -- (regs);
+  \draw[seta] (uc) -- (alu);
+  \draw[biseta] (regs) -- (alu);
+  \draw[biseta] (regs) -- (l1);
+
+  % Main Memory
+  \node[mem] (ram) at (6.7, 0) {\textbf{Memória}\\\textbf{Principal}\\\textbf{(RAM)}\\[0.4em]\footnotesize Instruções\\[-0.1em]\footnotesize +\\[-0.1em]\footnotesize Dados};
+
+  % Buses
+  \draw[seta, color=acento] ($(cpu.east)+(0,1.0)$) -- node[above, font=\scriptsize\bfseries, color=acento] {Endereços} ($(ram.west)+(0,1.0)$);
+  \draw[biseta, color=verde!80!corpotexto] (cpu.east) -- node[above, font=\scriptsize\bfseries, color=verde!80!corpotexto] {Dados} (ram.west);
+  \draw[biseta, color=amarelo!80!corpotexto] ($(cpu.east)+(0,-1.0)$) -- node[above, font=\scriptsize\bfseries, color=amarelo!80!corpotexto] {Controle} ($(ram.west)+(0,-1.0)$);
+\end{tikzpicture}
+\caption{Organização da CPU e da memória principal conectadas pelos três barramentos. Internamente, L1i e L1d eliminam o conflito entre buscar instruções e acessar dados.}
+\label{fig:von-neumann}
+\end{figure}
+
+\section{Registradores internos e o ciclo de instrução}
+
+Antes de a CPU fazer qualquer conta com um valor que está na RAM, ela traz esse valor para dentro do núcleo, armazenando-o em um \termo{registrador}. Registradores são feitos de flip-flops diretamente acoplados à ALU: acessá-los leva menos de $1$ ciclo de relógio.
+
+Um núcleo moderno possui dezenas de registradores organizados em grupos:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Registradores de propósito geral (\sigla{GPR}{General-Purpose Register}):} guardam inteiros, ponteiros e resultados intermediários. A arquitetura x86-64 expõe $16$ GPRs de $64$ bits (\code{rax}, \code{rbx}, \code{rcx}, \code{rdx}, \code{rsi}, \code{rdi}, \code{rbp}, \code{rsp}, \code{r8}--\code{r15}); a arquitetura ARM64 expõe $31$ GPRs de $64$ bits (\code{x0}--\code{x30}, com metades de $32$ bits chamadas \code{w0}--\code{w30}).
+  \item \textbf{Registradores de ponto flutuante e vetoriais:} dedicados a \code{float}, \code{double} e operações \sigla{SIMD}{Single Instruction, Multiple Data} (\code{xmm0}--\code{zmm31} em x86-64; \code{v0}--\code{v31} em ARM64).
+  \item \textbf{\sigla{PC}{Program Counter} (ou \code{rip} em x86-64):} guarda o endereço de memória da \textbf{próxima instrução} a ser executada.
+  \item \textbf{\sigla{SP}{Stack Pointer} (\code{rsp} / \code{sp}):} aponta para o topo da pilha de chamadas (\emph{call stack}), onde moram variáveis locais e endereços de retorno de funções.
+  \item \textbf{Registrador de \emph{flags} (\code{RFLAGS} / \code{NZCV}):} guarda os bits de estado produzidos pela ALU (Zero, Negative, Carry, Overflow), consultados por instruções de desvio condicional.
+\end{itemize}
+
+\subsection{O ciclo buscar--decodificar--executar--escrever}
+
+Toda CPU funciona como um laço infinito gravado em silício, repetido bilhões de vezes por segundo. Veja o que acontece passo a passo quando um núcleo ARM64 executa a instrução \code{add w0, w1, w0} (somar o registrador \code{w1} com \code{w0} e guardar o resultado em \code{w0}), localizada no endereço \code{0x1000}:
+
+\begin{enumerate}[leftmargin=1.8em,itemsep=0.25em]
+  \item \textbf{Buscar (\emph{Fetch}, IF):} a CPU envia o valor do \code{PC} (\code{0x1000}) ao \emph{cache} L1i, lê os $4$ bytes da instrução (\code{0x0b000020}) e avança o \code{PC} para \code{0x1004}.
+  \item \textbf{Decodificar (\emph{Decode}, ID):} o decodificador inspeciona os bits de \code{0x0b000020}, descobre que o \emph{opcode} significa ``soma inteira de $32$ bits'', identifica os registradores-fonte (\code{w1} e \code{w0}) e o registrador-destino (\code{w0}), e lê os valores atuais de \code{w1} e \code{w0} no banco de registradores.
+  \item \textbf{Executar (\emph{Execute}, EX):} a ALU recebe os dois operandos e o sinal de controle ``somar'', calcula $w_1 + w_0$ em um único ciclo e atualiza as \emph{flags} se a instrução pedir.
+  \item \textbf{Memória (\emph{Memory}, MEM):} se a instrução fosse um \code{ldr} (ler da memória) ou \code{str} (escrever na memória), ela acessaria o \emph{cache} L1d agora. Para \code{add}, este estágio apenas repassa o resultado adiante.
+  \item \textbf{Escrever de volta (\emph{Writeback}, WB):} o resultado da ALU é gravado de volta no registrador \code{w0}.
+\end{enumerate}
+
+Um desvio condicional (como um \code{if (a == b)}) segue o mesmo mecanismo: uma instrução \code{cmp} subtrai \code{b} de \code{a} apenas para atualizar as \emph{flags} (acendendo a \emph{flag} Zero se forem iguais), e a instrução seguinte (\code{beq} em ARM64 ou \code{je} em x86-64) simplesmente sobrescreve o \code{PC} com o endereço de destino se a \emph{flag} Zero estiver ligada! Não há mágica nenhuma em laços ou condicionais: todos eles são apenas alterações controladas no \code{PC}. Veja como um pequeno laço que soma de $1$ até $n$ aparece em \emph{assembly} ARM64:
+
+\begin{codigoasm}
+// w0 = soma (acumulador), w1 = i (contador), w2 = n (limite)
+    mov  w0, #0          // soma = 0
+    mov  w1, #1          // i = 1
+loop:
+    cmp  w1, w2          // calcula (w1 - w2) e atualiza flags NZCV
+    bgt  fim             // se w1 > w2, altera o PC para o endereço 'fim'
+    add  w0, w0, w1      // soma += i
+    add  w1, w1, #1      // i++
+    b    loop            // salto incondicional: PC = endereço 'loop'
+fim:
+    ret                  // retorna com o resultado em w0
+\end{codigoasm}
+
+Cada uma dessas linhas vira uma palavra de $32$ bits na memória. O núcleo apenas repete o ciclo buscar--decodificar--executar--escrever, avançando o \code{PC} de $4$ em $4$ bytes e voltando para \code{loop} até \code{bgt} encerrar o laço.
+
+\section{ISA: o contrato entre hardware e software}
+
+A \sigla{ISA}{Instruction Set Architecture} é a especificação formal que define o conjunto de instruções que um processador entende, seus registradores visíveis ao programador, os modos de endereçamento, o formato binário das instruções e o modelo de memória. A ISA é o \textbf{contrato} entre quem escreve compiladores e quem projeta chips.
+
+É fundamental distinguir \textbf{arquitetura (ISA)} de \textbf{microarquitetura}:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{ISA} é \emph{o que} o processador faz (por exemplo, x86-64 ou ARM64). Um binário compilado para x86-64 roda tanto em um Intel Core quanto em um AMD Ryzen.
+  \item \textbf{Microarquitetura} é \emph{como} o silício implementa esse contrato internamente (profundidade do \emph{pipeline}, tamanho dos \emph{caches}, número de ALUs, algoritmo do preditor de desvios).
+\end{itemize}
+
+Historicamente, duas filosofias de ISA dominaram a indústria: \sigla{CISC}{Complex Instruction Set Computer} e \sigla{RISC}{Reduced Instruction Set Computer}. A Tabela~\ref{tab:cisc-risc} contrasta seus representantes mais importantes hoje.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}l X X@{}}
+\toprule
+Característica & x86-64 (CISC) & ARM64 / RISC-V (RISC) \\
+\midrule
+Tamanho da instrução & Variável ($1$ a $15$ bytes) & Fixo ($4$ bytes; $2$ bytes em extensões comprimidas) \\
+Acesso à memória & Instruções aritméticas podem operar direto na memória & Arquitetura \emph{load--store}: só \code{ldr}/\code{str} acessam memória \\
+GPRs de $64$ bits & $16$ registradores & $31$ registradores \\
+Decodificação & Complexa (limites de instrução variam byte a byte) & Simples e paralela (cada instrução começa a cada $4$ bytes) \\
+Onde domina & Desktops, notebooks e servidores x86 & Smartphones, Apple Silicon, servidores ARM, embarcados \\
+\bottomrule
+\end{tabularx}
+\caption{Comparação entre as filosofias CISC (x86-64) e RISC (ARM64 / RISC-V).}
+\label{tab:cisc-risc}
+\end{table}
+
+\begin{nota}[Por baixo do capô, CPUs x86-64 falam RISC]
+Apesar de a ISA x86-64 ser CISC por razões de compatibilidade retroativa com programas dos anos 1970 e 1980, nenhum núcleo x86-64 moderno executa instruções complexas diretamente. Na entrada do núcleo, decodificadores sofisticados quebram cada instrução x86-64 em uma ou mais \termo{micro-operações} (\textbf{$\mu$ops}) simples e de tamanho fixo --- idênticas a instruções RISC --- que são então executadas por um núcleo interno de altíssimo desempenho. O preço pago é energia e área de silício extra no estágio de decodificação.
+\end{nota}
+
+\section{Por dentro de um núcleo moderno}
+
+Se uma CPU executasse uma instrução inteira (IF $\rightarrow$ ID $\rightarrow$ EX $\rightarrow$ MEM $\rightarrow$ WB) antes de começar a próxima, levaria $5$ ciclos por instrução e quatro quintos do circuito ficariam ociosos a cada instante. Para extrair desempenho máximo do silício, núcleos modernos empilham quatro grandes técnicas de paralelismo no nível de instrução (\sigla{ILP}{Instruction-Level Parallelism}).
+
+\subsection{Pipeline: a linha de montagem}
+
+O \termo{pipeline} aplica a mesma lógica de uma fábrica de automóveis: enquanto a instrução $I_1$ está no estágio de execução (EX), a instrução $I_2$ já está sendo decodificada (ID) e a instrução $I_3$ já está sendo buscada (IF). A Figura~\ref{fig:pipeline} mostra o diagrama temporal desse paralelismo.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  est/.style={draw=corpotexto!60, minimum width=1.18cm, minimum height=0.62cm, font=\scriptsize\bfseries, align=center},
+  if/.style={est, fill=azul!14!fundopagina},
+  stid/.style={est, fill=acento!14!fundopagina},
+  ex/.style={est, fill=verde!14!fundopagina},
+  mem/.style={est, fill=amarelo!16!fundopagina},
+  wb/.style={est, fill=azul!8!fundopagina},
+  stall/.style={est, fill=vermelho!14!fundopagina, draw=vermelho!70!corpotexto}
+]
+  % Header cycles
+  \node[font=\scriptsize\bfseries, anchor=east] at (-0.2, 0.72) {Ciclo $\rightarrow$};
+  \foreach \c in {1,...,9} {
+    \node[font=\scriptsize\bfseries] at (\c*1.25 - 0.62, 0.72) {\c};
+  }
+
+  % Row 1: I1 (ldr)
+  \node[font=\scriptsize\ttfamily, anchor=east] at (-0.2, 0) {I1: ldr w1, [x2]};
+  \node[if]  at (0.63, 0) {IF};
+  \node[stid]  at (1.88, 0) {ID};
+  \node[ex]  at (3.13, 0) {EX};
+  \node[mem] (m1) at (4.38, 0) {MEM};
+  \node[wb]  at (5.63, 0) {WB};
+
+  % Row 2: I2 (add dependent on w1 -> 1 stall + forwarding)
+  \node[font=\scriptsize\ttfamily, anchor=east] at (-0.2, -0.82) {I2: add w3, w1, w4};
+  \node[if]    at (1.88, -0.82) {IF};
+  \node[stid]    at (3.13, -0.82) {ID};
+  \node[stall] at (4.38, -0.82) {bolha};
+  \node[ex]  (e2) at (5.63, -0.82) {EX};
+  \node[mem]   at (6.88, -0.82) {MEM};
+  \node[wb]    at (8.13, -0.82) {WB};
+
+  % Row 3: I3
+  \node[font=\scriptsize\ttfamily, anchor=east] at (-0.2, -1.64) {I3: sub w5, w3, w6};
+  \node[if]  at (3.13, -1.64) {IF};
+  \node[stid]  at (4.38, -1.64) {ID};
+  \node[stid, fill=fundopagina, dashed] at (5.63, -1.64) {ID*};
+  \node[ex]  (e3) at (6.88, -1.64) {EX};
+  \node[mem] at (8.13, -1.64) {MEM};
+  \node[wb]  at (9.38, -1.64) {WB};
+
+  % Forwarding arrows
+  \draw[-{Stealth[length=2mm]}, thick, color=verde!80!corpotexto] (m1.south east) -- (e2.north west);
+  \draw[-{Stealth[length=2mm]}, thick, color=verde!80!corpotexto] (e2.south east) -- (e3.north west);
+
+  \node[font=\scriptsize, color=verde!80!corpotexto, anchor=west] at (0.1, -2.35)
+    {Setas verdes: \emph{forwarding} (resultado entregue direto à ALU sem esperar o estágio WB).};
+\end{tikzpicture}
+\caption{Pipeline clássico de 5 estágios com um risco de dados \emph{load--use} entre $I_1$ e $I_2$ (exigindo $1$ ciclo de bolha) e \emph{forwarding} direto entre $I_2$ e $I_3$ (zero bolhas).}
+\label{fig:pipeline}
+\end{figure}
+
+Repare no ganho: o \emph{pipeline} \textbf{não diminui a latência} de uma instrução isolada (ela continua levando $5$ ciclos do início ao fim), mas multiplica a \textbf{vazão} (\emph{throughput}): no estado estacionário, $1$ instrução completa a cada ciclo. CPUs reais têm \emph{pipelines} bem mais fundos --- entre $14$ e $20$ estágios --- para que cada estágio tenha menos lógica combinacional e possa rodar a frequências maiores.
+
+Mas o \emph{pipeline} cria três classes de problemas chamados \termo{hazards} (riscos):
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Hazard estrutural:} duas instruções precisam do mesmo bloco físico no mesmo ciclo (por exemplo, memória única). Resolve-se duplicando o recurso (L1i e L1d separados).
+  \item \textbf{Hazard de dados:} uma instrução precisa do resultado de uma instrução anterior que ainda não passou pelo estágio WB (como $I_3$ precisando de \code{w3} produzido por $I_2$ na Figura~\ref{fig:pipeline}). Resolve-se com \termo{forwarding} (\emph{bypassing}): um fio dedicado leva o resultado direto da saída da ALU para a entrada da ALU no ciclo seguinte. Somente quando o valor vem da memória (\emph{load--use}, entre $I_1$ e $I_2$) o dado chega tarde demais e o hardware insere uma \termo{bolha} (\emph{stall}) de $1$ ciclo.
+  \item \textbf{Hazard de controle:} quando a CPU encontra um desvio condicional (\code{if}, \code{while}), ela ainda não sabe qual é a próxima instrução até avaliar a condição vários ciclos depois.
+\end{itemize}
+
+\subsection{Previsão de desvios (\emph{branch prediction})}
+
+Em um \emph{pipeline} de $16$ estágios, esperar a condição de todo \code{if} ser resolvida desperdiçaria $15$ ciclos a cada desvio --- e programas típicos têm um desvio a cada $5$ a $7$ instruções! A solução é \textbf{apostar}: o \termo{preditor de desvios} (\emph{branch predictor}) olha o histórico recente daquele desvio (e dos desvios anteriores que levaram até ele) e chuta se o salto será tomado ou não, continuando a buscar e executar instruções \termo{especulativamente}.
+
+Preditores modernos (como variações do algoritmo TAGE) atingem de $95\%$ a $99\%$ de acerto em padrões regulares. Quando acertam, o desvio custa praticamente zero. Quando \textbf{erram} (\emph{branch misprediction}), a CPU precisa jogar fora todo o trabalho especulativo no \emph{pipeline} (\emph{flush}) e recomeçar do caminho certo --- perdendo de $12$ a $20$ ciclos de uma vez.
+
+\begin{porque}[Por que um \code{if} imprevisível derruba o desempenho?]
+Imagine percorrer um vetor de $10$ milhões de inteiros somando apenas os valores maiores que $128$:
+\code{if (v[i] > 128) soma += v[i];}.
+Se o vetor estiver \textbf{ordenado}, a condição será falsa milhões de vezes seguidas e depois verdadeira milhões de vezes seguidas: o preditor erra uma única vez em todo o laço! Se o vetor estiver \textbf{aleatório}, a condição é uma moeda jogada para o alto ($50\%$ de erro) e a CPU desperdiça cerca de $15$ ciclos em metade das iterações, deixando o laço de $3\times$ a $5\times$ mais lento --- exatamente o mesmo código, exatamente o mesmo número de instruções!
+\end{porque}
+
+\subsection{Execução superescalar e fora de ordem (OoO)}
+
+Um núcleo moderno não busca apenas $1$ instrução por ciclo: ele é \termo{superescalar}, contendo múltiplos decodificadores, $4$ a $6$ ALUs inteiras, múltiplas unidades de ponto flutuante e unidades dedicadas de leitura/escrita em memória, podendo iniciar de $4$ a $8$ instruções simultaneamente a cada ciclo.
+
+Além disso, núcleos de alto desempenho fazem \termo{execução fora de ordem} (\sigla{OoO}{Out-of-Order Execution}). Suponha que a instrução $A$ tenta ler um dado que não está no \emph{cache} e vai demorar $200$ ciclos para chegar da RAM. As instruções $B$, $C$ e $D$ logo abaixo não dependem de $A$. Em vez de ficar de braços cruzados por $200$ ciclos, o núcleo executa $B$, $C$ e $D$ imediatamente!
+
+Como fazer isso sem corromper o resultado do programa? Por meio de dois mecanismos engenhosos:
+\begin{enumerate}[leftmargin=1.8em,itemsep=0.25em]
+  \item \textbf{Renomeação de registradores:} internamente, a CPU tem centenas de registradores físicos (por exemplo, $200$ a $500$), muito mais do que os $16$ ou $31$ registradores visíveis na ISA. Quando duas instruções independentes escrevem no mesmo registrador arquitetural \code{rax}, o hardware mapeia cada escrita para um registrador físico diferente, eliminando falsas dependências.
+  \item \textbf{\sigla{ROB}{Reorder Buffer}:} um grande tampão circular (com $200$ a $600$ entradas) que guarda as instruções em voo na ordem original do programa. Elas podem \emph{executar} fora de ordem assim que seus operandos estiverem prontos, mas só são \textbf{confirmadas} (\emph{committed/retired}) para o estado visível do programa na ordem estrita do código. Se um desvio especulativo falhou ou ocorreu uma divisão por zero, basta descartar tudo após aquele ponto no ROB.
+\end{enumerate}
+
+Isso explica por que comparar CPUs apenas pela frequência em GHz é um erro clássico. O tempo de execução de um programa é dado por:
+\[
+T = \frac{N_{\text{inst}}}{\text{IPC} \times f}
+\]
+onde $N_{\text{inst}}$ é o número de instruções executadas, $f$ é a frequência do relógio e \sigla{IPC}{Instructions Per Cycle} é a média de instruções concluídas por ciclo. Um núcleo moderno a $3{,}5\,\text{GHz}$ com $\text{IPC} = 3{,}0$ faz quase o dobro de trabalho por segundo de um núcleo antigo a $5{,}0\,\text{GHz}$ com $\text{IPC} = 1{,}1$.
+
+\section{Hierarquia de memória e o muro da memória}
+
+Mesmo com \emph{pipeline} profundo, superescalaridade e OoO, existe um inimigo implacável de todo processador moderno: a velocidade da memória principal.
+
+Por que não fazemos toda a RAM com os mesmos transistores rápidos dos registradores? Porque existem duas tecnologias de memória com compromissos opostos:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{\sigla{SRAM}{Static Random-Access Memory}:} usa $6$ transistores por bit (o laço biestável do Capítulo~\capnum{silicio}). É ultrarrápida (menos de $1\,\text{ns}$) e não precisa ser recarregada, mas ocupa muita área de silício, é cara e consome mais energia por bit. Usada nos \textbf{caches}.
+  \item \textbf{\sigla{DRAM}{Dynamic Random-Access Memory}:} usa apenas $1$ transistor e $1$ capacitor microscópico por bit. É dezenas de vezes mais densa e barata (por isso você tem $32$ ou $64\,\text{GiB}$ de RAM), mas o capacitor vaza carga e precisa ser lido e reescrito periodicamente (\emph{refresh}), além de exigir tempo físico para abrir linhas e colunas. Latência típica: $60$ a $100\,\text{ns}$.
+\end{itemize}
+
+Desde a década de 1980, a velocidade das CPUs cresceu exponencialmente mais rápido do que a latência da DRAM. Essa distância crescente chama-se \termo{muro da memória} (\emph{memory wall}). Hoje, em uma CPU a $4\,\text{GHz}$ ($0{,}25\,\text{ns}$ por ciclo), esperar um dado vir da RAM ($75\,\text{ns}$) custa cerca de \textbf{300 ciclos de relógio} --- tempo suficiente para o núcleo executar mais de $1\,000$ instruções!
+
+\subsection{Localidade e os níveis de cache}
+
+A única razão pela qual o computador não passa $99\%$ do tempo parado esperando a RAM é que programas reais obedecem ao \termo{princípio da localidade}:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Localidade temporal:} se o programa acessou um endereço agora (como o contador \code{i} de um laço ou uma variável local), é muito provável que acesse o \textbf{mesmo} endereço novamente em breve.
+  \item \textbf{Localidade espacial:} se o programa acessou o endereço $E$, é muito provável que acesse $E+4$, $E+8$, $E+12$ logo em seguida (como ao percorrer um vetor ou ler campos vizinhos de uma \code{struct}).
+\end{itemize}
+
+Para explorar essas duas propriedades, a CPU interpõe uma pirâmide de memórias SRAM cada vez maiores (e ligeiramente mais lentas) entre o núcleo e a RAM: os \termo{caches} \textbf{L1}, \textbf{L2} e \textbf{L3}. A Tabela~\ref{tab:latencias} mostra as ordens de grandeza típicas em um processador moderno a $\approx 4\,\text{GHz}$.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Nível de armazenamento & Capacidade típica & Latência (ciclos) & Latência (tempo) \\
+\midrule
+Registradores & $\sim 1\,\text{KiB}$ / núcleo & $0$--$1$ ciclo & $< 0{,}3\,\text{ns}$ \\
+Cache L1 (L1i + L1d) & $32$--$128\,\text{KiB}$ / núcleo & $3$--$5$ ciclos & $\approx 1\,\text{ns}$ \\
+Cache L2 & $256\,\text{KiB}$--$2\,\text{MiB}$ / núcleo & $10$--$16$ ciclos & $\approx 3$--$4\,\text{ns}$ \\
+Cache L3 (compartilhado) & $8$--$96\,\text{MiB}$ / chip & $35$--$60$ ciclos & $\approx 10$--$15\,\text{ns}$ \\
+Memória principal (DRAM) & $16$--$512\,\text{GiB}$ & $200$--$350$ ciclos & $\approx 60$--$100\,\text{ns}$ \\
+SSD NVMe (armazenamento) & $512\,\text{GiB}$--$8\,\text{TiB}$ & $\sim 100\,000+$ ciclos & $\approx 25$--$100\,\mu\text{s}$ \\
+\bottomrule
+\end{tabular}
+\caption{Ordens de grandeza de capacidade e latência na hierarquia de memória de uma CPU moderna.}
+\label{tab:latencias}
+\end{table}
+
+\subsection{Linhas de cache, associatividade, escrita e coerência}
+
+Quando o seu código lê um único \code{int} de $4$ bytes que não está no \emph{cache} (\termo{cache miss}), a CPU \textbf{não} traz apenas $4$ bytes da RAM. Para aproveitar a localidade espacial, ela transfere sempre um bloco contíguo chamado \termo{linha de cache} (\emph{cache line}): \textbf{64 bytes} em praticamente todas as CPUs x86-64 (e $64$ ou $128$ bytes em ARM64, como nos chips Apple Silicon). Os próximos $15$ inteiros contíguos do seu vetor já vêm de carona e geram \termo{cache hits} instantâneos no L1!
+
+Como o hardware descobre em $1$ nanossegundo se um endereço de $64$ bits está guardado no L1? Ele divide o endereço em três pedaços:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Offset} (últimos $6$ bits para linhas de $64$ bytes): escolhe qual byte dentro da linha de cache queremos.
+  \item \textbf{Index} (bits do meio): seleciona diretamente qual \termo{conjunto} (\emph{set}) do cache pode conter aquele endereço.
+  \item \textbf{Tag} (bits superiores): comparado em paralelo com as etiquetas armazenadas nas poucas entradas (vias) daquele conjunto.
+\end{itemize}
+Esse esquema chama-se \termo{mapeamento associativo por conjuntos} (\emph{set-associative}, tipicamente $8$-way ou $16$-way no L1/L2). Ele evita que dois endereços com o mesmo índice fiquem expulsando um ao outro o tempo todo (problema do mapeamento direto), sem o custo elétrico proibitivo de comparar o endereço com todas as linhas do cache de uma vez.
+
+Quando o programa \textbf{escreve} em uma variável, o \emph{cache} usa a política \termo{write-back} (em vez de \emph{write-through}, que escreveria na RAM a cada modificação): a CPU altera apenas a cópia no cache e marca aquela linha com um bit \emph{dirty} (``suja''). A linha só é enviada de volta à RAM quando precisa ser despejada para dar espaço a outro dado. Além disso, unidades de \termo{hardware prefetching} observam os endereços que seu programa acessa: se você está percorrendo um vetor em sequência, o \emph{prefetcher} antecipa e traz as próximas linhas de cache da RAM \emph{antes} mesmo de a instrução de leitura ser executada.
+
+\begin{atencao}[Percorrer matrizes por linha \emph{vs.} por coluna]
+Em C e C++, matrizes 2D são armazenadas \textbf{linha por linha} (\emph{row-major}). Se você percorre uma matriz grande por linhas, cada \emph{cache miss} traz $64$ bytes úteis e o \emph{prefetcher} trabalha a seu favor. Se você inverte os laços e percorre por colunas, cada acesso pula milhares de bytes, desperdiça $60$ dos $64$ bytes trazidos na linha de cache e sofre \emph{cache misses} em quase toda iteração --- podendo deixar o mesmo algoritmo $10\times$ mais lento!
+\end{atencao}
+
+Compare lado a lado as duas ordens de percurso sobre uma matriz \code{int m[N][N]}:
+
+\begin{ladoalado}
+\begin{errado}{Por coluna (hostil ao cache)}
+long long soma = 0;
+for (int j = 0; j < N; j++)
+    for (int i = 0; i < N; i++)
+        soma += m[i][j]; // salta 4*N bytes!
+\end{errado}
+\begin{certo}{Por linha (amigo do cache)}
+long long soma = 0;
+for (int i = 0; i < N; i++)
+    for (int j = 0; j < N; j++)
+        soma += m[i][j]; // contíguo (+4 B)
+\end{certo}
+\end{ladoalado}
+
+No código da esquerda, a cada iteração do laço interno o endereço salta uma linha inteira da matriz ($4N$ bytes), estourando a localidade espacial e confundindo o \emph{prefetcher}. No código da direita, cada leitura de $64$ bytes alimenta $16$ iterações consecutivas direto do L1d em $3$--$4$ ciclos, enquanto o \emph{prefetcher} já traz a próxima linha da RAM em paralelo. Esse mesmo princípio de acesso contíguo reaparecerá com força ainda maior na Parte~IV, quando estudarmos \termo{coalescência de memória} em GPUs.
+
+Por fim, em um processador com vários núcleos, cada núcleo tem seu próprio L1 e L2 privados. O que acontece se o Núcleo~0 altera uma variável \code{x} no seu L1 enquanto o Núcleo~1 tem uma cópia antiga de \code{x} no L1 dele? O hardware resolve isso automaticamente com um protocolo de \termo{coerência de cache}, cuja base clássica é o protocolo \sigla{MESI}{Modified, Exclusive, Shared, Invalid}. Cada linha de cache carrega um de quatro estados:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Modified (M):} só este núcleo tem a linha, e ela foi modificada (difere da RAM).
+  \item \textbf{Exclusive (E):} só este núcleo tem a linha, e ela está igual à RAM.
+  \item \textbf{Shared (S):} outros núcleos também podem ter cópias somente leitura desta linha.
+  \item \textbf{Invalid (I):} esta entrada não é válida (foi invalidada porque outro núcleo escreveu nela).
+\end{itemize}
+Antes de escrever em uma linha no estado \emph{Shared}, o núcleo precisa invalidar as cópias nos outros núcleos --- uma comunicação interna cara que opera no nível da \textbf{linha de $64$ bytes inteira}. Se duas \emph{threads} em núcleos diferentes escrevem em variáveis distintas que por acaso moram na mesma linha de $64$ bytes, a linha fica quicando entre os caches --- fenômeno chamado \termo{false sharing}, que veremos como evitar no Capítulo~\capnum{cpp-concorrencia}.
+
+\section{Múltiplos núcleos, SMT e arquitetura híbrida}
+
+Até cerca de 2005, cada nova geração de transistores permitia subir a frequência mantendo a densidade de potência constante (\termo{escalonamento de Dennard}). Quando os transistores ficaram tão pequenos que a corrente de fuga e a dissipação térmica impediram novas subidas de frequência, a indústria mudou de estratégia: em vez de um único núcleo cada vez mais rápido, colocou \textbf{vários núcleos} independentes no mesmo chip (\emph{multicore}).
+
+Para aproveitar ainda melhor cada núcleo físico, muitas CPUs implementam \sigla{SMT}{Simultaneous Multithreading} (chamado de \emph{Hyper-Threading} pela Intel). A ideia é simples: mesmo com execução fora de ordem, um único fluxo de instruções frequentemente deixa algumas unidades funcionais ociosas enquanto espera a memória. No SMT, um único núcleo físico duplica apenas o estado arquitetural barato (registradores, PC, tabela de renomeação) para se apresentar ao sistema operacional como \textbf{dois núcleos lógicos}, alimentando as mesmas ALUs e caches simultaneamente com instruções de duas \emph{threads}. O ganho típico varia de $15\%$ a $30\%$ em cargas mistas --- não $100\%$, porque os recursos de execução continuam compartilhados.
+
+Mais recentemente, processadores adotaram arquiteturas \textbf{híbridas} combinando dois tipos de núcleos no mesmo silício:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item \textbf{Núcleos P (\emph{Performance}):} grandes, largos, com ROB gigantesco, preditores sofisticados e \emph{caches} generosos, otimizados para minimizar a latência de tarefas sequenciais pesadas.
+  \item \textbf{Núcleos E (\emph{Efficiency}):} menores, mais simples e muito mais econômicos em área e energia, ideais para tarefas em segundo plano ou trabalho paralelo de alta eficiência energética.
+\end{itemize}
+
+Leve essa ideia um passo adiante: e se, em vez de gastar $80\%$ da área de silício com preditores de desvio, renomeação de registradores, ROB e caches imensos para acelerar \emph{uma} instrução de cada vez, removêssemos quase toda essa lógica de controle e usássemos o silício para colocar \textbf{milhares} de ALUs simples rodando em paralelo? Essa é exatamente a filosofia de uma \textbf{GPU}, que exploraremos em profundidade a partir do Capítulo~\capnum{gpu-arquitetura}. Antes, porém, precisamos fechar a ponte entre o código que escrevemos e a máquina que acabamos de estudar.
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.25em]
+  \item CPUs modernas usam \textbf{Harvard modificada}: RAM unificada de instruções e dados (von Neumann), mas caches L1i e L1d separados.
+  \item Toda instrução percorre o ciclo \textbf{buscar--decodificar--executar--memória--escrever}, guiado pelo \code{PC}, registradores e \emph{flags}.
+  \item A \textbf{ISA} (x86-64 CISC \emph{vs.} ARM64/RISC-V RISC) é o contrato entre software e hardware; a \textbf{microarquitetura} é a implementação interna.
+  \item Núcleos modernos alcançam alto \textbf{IPC} combinando \emph{pipeline}, previsão de desvios, execução superescalar e execução fora de ordem (renomeação + ROB).
+  \item Por causa do \textbf{muro da memória}, a hierarquia de caches (L1/L2/L3 em SRAM, linhas de $64$ bytes, \emph{write-back}, coerência MESI e \emph{prefetching}) domina o desempenho real de programas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+CISC & \emph{Complex Instruction Set Computer} --- ISA com instruções complexas e tamanho variável (ex.: x86-64) \\
+CPU & \emph{Central Processing Unit} --- unidade central de processamento \\
+DRAM & \emph{Dynamic Random-Access Memory} --- memória principal densa (1 transistor + 1 capacitor por bit) \\
+GPR & \emph{General-Purpose Register} --- registrador de propósito geral \\
+ILP & \emph{Instruction-Level Parallelism} --- paralelismo extraído entre instruções de um mesmo fluxo \\
+IPC & \emph{Instructions Per Cycle} --- média de instruções concluídas por ciclo de relógio \\
+ISA & \emph{Instruction Set Architecture} --- contrato de instruções e registradores entre hardware e software \\
+MESI & \emph{Modified, Exclusive, Shared, Invalid} --- protocolo clássico de coerência de cache \\
+OoO & \emph{Out-of-Order Execution} --- execução de instruções fora da ordem do código com confirmação em ordem \\
+PC & \emph{Program Counter} --- registrador com o endereço da próxima instrução \\
+RISC & \emph{Reduced Instruction Set Computer} --- ISA regular de tamanho fixo e modelo \emph{load--store} (ex.: ARM64) \\
+ROB & \emph{Reorder Buffer} --- estrutura que garante confirmação em ordem na execução OoO \\
+SIMD & \emph{Single Instruction, Multiple Data} --- uma instrução operando em vários dados em paralelo \\
+SMT & \emph{Simultaneous Multithreading} --- múltiplas \emph{threads} lógicas compartilhando um núcleo físico \\
+SP & \emph{Stack Pointer} --- registrador que aponta para o topo da pilha de chamadas \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item \textbf{GHz \emph{vs.} IPC.} Um processador $A$ roda a $4{,}8\,\text{GHz}$ com $\text{IPC} = 1{,}6$ em um certo algoritmo; um processador $B$ roda a $3{,}4\,\text{GHz}$ com $\text{IPC} = 2{,}8$ executando o mesmo número de instruções. Qual termina primeiro e em que porcentagem é mais rápido?
+  \item \textbf{Custo de \emph{branch misprediction}.} Em uma CPU com penalidade de $15$ ciclos por erro de previsão, um laço executa $10$ milhões de iterações com $4$ instruções simples por iteração ($\text{IPC} = 2$ sem erros). Estime quantos ciclos o laço leva quando o \code{if} interno é $100\%$ previsível \emph{vs.} quando é $50\%$ aleatório.
+  \item \textbf{Decomposição de endereço no cache.} Considere um cache L1d de $32\,\text{KiB}$, $8$-way associativo por conjuntos, com linhas de $64$ bytes, em uma máquina com endereços de $64$ bits. Quantas linhas existem no cache? Quantos conjuntos? Quantos bits vão para \emph{offset}, \emph{index} e \emph{tag}?
+  \item \textbf{Linhas \emph{vs.} colunas na prática.} Escreva um programa em C que aloque uma matriz $4096 \times 4096$ de \code{int} e meça o tempo para somar todos os elementos percorrendo primeiro por linhas (\code{m[i][j]}) e depois por colunas (\code{m[j][i]}). Explique a diferença observada usando linhas de cache e \emph{prefetching}.
+  \item \textbf{Por que o ROB é obrigatório?} Explique com um exemplo de duas instruções o que aconteceria se uma CPU executasse instruções fora de ordem e escrevesse os resultados imediatamente nos registradores arquiteturais sem um \emph{Reorder Buffer}, caso a primeira instrução causasse um erro de memória (\emph{segmentation fault}).
+\end{exercicios}

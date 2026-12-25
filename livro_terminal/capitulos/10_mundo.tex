@@ -1,0 +1,176 @@
+\chapter{Pacotes, rede, e Linux contra macOS}
+\label{cap:mundo}
+
+O último capítulo sai da máquina: como instalar programas (cada sistema tem o seu gerenciador de pacotes), como falar com outras
+máquinas pela rede, as ferramentas modernas que substituem as clássicas, e a lista das diferenças entre macOS e Linux que este
+livreto foi encontrando.
+
+%=====================================================================
+\section{Gerenciadores de pacotes}
+%=====================================================================
+
+Em vez de baixar instaladores de sites, nos sistemas tipo Unix se instala por um \termo{gerenciador de pacotes}: um programa que
+sabe onde estão os pacotes, baixa a versão certa, instala as dependências e, depois, atualiza tudo de uma vez.
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Sistema} & \textbf{Gerenciador} & \textbf{Comandos} \\
+\midrule
+Debian, Ubuntu & \code{apt} & \code{sudo apt update}; \code{sudo apt install ripgrep}; \code{sudo apt upgrade} \\
+Fedora, Red Hat & \code{dnf} & \code{sudo dnf install ripgrep}; \code{sudo dnf upgrade} \\
+Arch & \code{pacman} & \code{sudo pacman -S ripgrep}; \code{sudo pacman -Syu} \\
+macOS & Homebrew (\code{brew}) & \code{brew install ripgrep}; \code{brew upgrade}; \code{brew list} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+No Linux, o gerenciador é parte do sistema e instala com \code{sudo}, para todos os usuários. No macOS, a Apple não tem um
+gerenciador de linha de comando; o Homebrew (2009) é um projeto independente, que instala em \code{/opt/homebrew} (nos Macs com
+Apple Silicon) e sem \code{sudo}:
+
+\transcricao{blocos/c10_pacotes.txt}
+
+O \code{brew info} mostra que a versão instalada (15.2.0) está atrás da disponível (16.0.0): \code{brew upgrade ripgrep} a
+atualizaria. (Os comandos do Linux da tabela não foram executados aqui.)
+
+\begin{nota}[Gerenciadores de linguagem]
+Além do gerenciador do sistema, cada linguagem tem o seu: \code{cargo install} (Rust), \code{pip} e \code{uv} (Python),
+\code{npm} (JavaScript). Eles instalam na pasta do usuário (\code{\textasciitilde/.cargo/bin}, por exemplo), que precisa estar no
+\code{PATH} (capítulo~\capnum{ambiente}). Para ferramentas de terminal, prefira o gerenciador do sistema; para bibliotecas de
+um projeto, o da linguagem, dentro do projeto.
+\end{nota}
+
+%=====================================================================
+\section{Ferramentas modernas}
+%=====================================================================
+
+Uma geração de ferramentas, muitas escritas em Rust, refaz as clássicas com padrões melhores e o mesmo comportamento no macOS e
+no Linux:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Clássica} & \textbf{Moderna} & \textbf{O que ganha} \\
+\midrule
+\code{grep -r} & \code{rg} (ripgrep) & mais rápida; ignora o que está no \code{.gitignore}; mesmas opções nos dois sistemas \\
+\code{find} & \code{fd} & sintaxe simples (\code{fd -e rs}); ignora o \code{.gitignore} \\
+\code{cat} & \code{bat} & cores de sintaxe, números de linha \\
+\code{ls} & \code{eza} & cores, ícones, estado do Git \\
+\code{top} & \code{htop}, \code{btop} & interativas, com barras por núcleo \\
+\code{cd} & \code{zoxide} (\code{z}) & aprende as pastas mais usadas: \code{z proj} \\
+\code{Ctrl-R} & \code{fzf} & busca difusa no histórico, em arquivos, em qualquer lista \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A transcrição mostrou \code{rg} e \code{fd}. As clássicas continuam valendo a pena aprender: elas estão em todo servidor, todo
+contêiner e toda máquina de CI, e as modernas não.
+
+%=====================================================================
+\section{A rede}
+%=====================================================================
+
+\transcricao{blocos/c10_rede.txt}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{ping} manda pacotes pequenos e mede o tempo de ida e volta: 10,5 ms, em média, até o servidor de DNS 1.1.1.1. É o primeiro
+        teste de ``a rede está funcionando?''.
+  \item \code{curl} faz requisições HTTP. \code{-I} pede só os cabeçalhos: o site do Rust responde 301 (``mudou de endereço'') e
+        manda para \code{rust-lang.org}, sem o \code{www}. \code{-s} silencia a barra de progresso; \code{-o arquivo} salva;
+        \code{-w} imprime informações da requisição (aqui, o código 200 e o tempo).
+  \item \code{curl} numa API devolve JSON: o repositório do Linux no GitHub, \code{torvalds/linux}, em C, criado lá em 2011 (o
+        Linux é de 1991; o Git, de 2005; o GitHub, de 2008, e o repositório oficial do \emph{kernel} continua no
+        \code{kernel.org}). Para JSON, o \code{jq} filtra e formata.
+\end{itemize}
+
+E as máquinas remotas:
+
+\begin{codigo}
+ssh maria@servidor.exemplo.org                 # um shell na outra máquina
+ssh-keygen -t ed25519                          # cria um par de chaves (uma vez)
+ssh-copy-id maria@servidor.exemplo.org         # instala a chave pública lá: sem senha daqui em diante
+scp relatorio.pdf maria@servidor.exemplo.org:  # copia um arquivo
+rsync -av dados/ maria@servidor.exemplo.org:dados/   # sincroniza uma pasta (só o que mudou)
+\end{codigo}
+
+(Esses comandos não foram executados: não há servidor de exemplo.) O \code{ssh} (\emph{Secure Shell}) é como se trabalha com
+servidores, clusters de HPC e máquinas na nuvem: um terminal noutra máquina, cifrado. Tudo o que este livreto ensinou funciona
+igual lá dentro, e é por isso que vale aprender o terminal: a maioria dos servidores do mundo não tem interface gráfica.
+
+%=====================================================================
+\section{macOS contra Linux: as diferenças que aparecem}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Assunto} & \textbf{macOS (BSD)} & \textbf{Linux (GNU)} \\
+\midrule
+shell padrão & zsh (bash 3.2 instalado) & bash recente (em geral) \\
+pastas pessoais & \code{/Users/nome} & \code{/home/nome} \\
+\code{ls --help} & não existe (capítulo~\capnum{primeiros}) & existe \\
+\code{sed -i} & exige argumento: \code{sed -i ''} & opcional: \code{sed -i} \\
+\code{stat} & \code{stat -f '\%z'} & \code{stat -c '\%s'} \\
+\code{date} & \code{date -v+1d} (amanhã) & \code{date -d tomorrow} \\
+\code{ps} ordenado & \code{ps -r} & \code{ps aux --sort=-\%cpu} \\
+\code{du} um nível & \code{du -d 1} & \code{du -d 1} ou \code{--max-depth=1} \\
+números dos sinais & \code{TSTP} 18, \code{STOP} 17, \code{CONT} 19 & 20, 19, 18 \\
+executáveis & Mach-O & ELF \\
+processo 1 & \code{launchd} & \code{systemd} (na maioria) \\
+serviços & \code{launchctl}, \code{brew services} & \code{systemctl}, \code{journalctl} \\
+pacotes & Homebrew (\code{brew}) & \code{apt}, \code{dnf}, \code{pacman} \\
+\code{/proc} & não existe & o \emph{kernel} como arquivos \\
+copiar para a área de transferência & \code{pbcopy}, \code{pbpaste} & \code{xclip}, \code{wl-copy} \\
+abrir com o programa padrão & \code{open arquivo} & \code{xdg-open arquivo} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+(A coluna do macOS foi conferida nesta máquina, nos capítulos anteriores ou com o \code{man}; a do Linux vem da documentação das
+ferramentas GNU e das distribuições, sem execução.)
+
+\begin{porque}[Como escrever um \emph{script} que roda nos dois]
+Ficar no que o POSIX garante (as opções documentadas no padrão, que os dois sistemas têm); usar \code{\#!/usr/bin/env bash} e não
+depender de recursos do bash 4 ou 5, porque o macOS tem o 3.2; evitar \code{sed -i} (escrever num arquivo novo e renomear) e
+\code{stat}; e testar nos dois. Ou instalar no macOS as versões GNU (\code{brew install coreutils gnu-sed}, que ficam com o
+prefixo \code{g}: \code{gsed}, \code{gstat}), quando se quer o comportamento do Linux. No CI (capítulo~\caprust{github} do
+livro principal), uma matriz com \code{ubuntu-latest} e \code{macos-latest} pega as diferenças antes dos usuários.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Pacotes: \code{apt}, \code{dnf}, \code{pacman} (com \code{sudo}); Homebrew no macOS (sem \code{sudo}).
+  \item Ferramentas modernas (\code{rg}, \code{fd}, \code{bat}, \code{fzf}); as clássicas continuam em toda parte.
+  \item \code{ping}, \code{curl}, \code{jq}; \code{ssh}, \code{ssh-keygen}, \code{scp}, \code{rsync}.
+  \item BSD contra GNU: \code{sed -i}, \code{stat}, \code{date}, \code{ps}; POSIX para \emph{scripts} portáveis.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{apt}, \code{dnf}, \code{pacman} & os gerenciadores de pacotes do Debian/Ubuntu, do Fedora e do Arch \\
+HTTP & \emph{Hypertext Transfer Protocol} \\
+JSON & \emph{JavaScript Object Notation} \\
+DNS & \emph{Domain Name System}: traduz nomes em endereços \\
+\code{ssh} & \emph{Secure Shell}: terminal remoto cifrado \\
+\code{scp}, \code{rsync} & \emph{secure copy}; \emph{remote sync} \\
+\code{curl} & \emph{client URL}: requisições de rede pela linha de comando \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Instale o \code{jq} e rode \code{curl -s https://api.github.com/repos/rust-lang/rust | jq '.stargazers\_count'}.
+  \item Com o \code{rg}, ache todas as linhas com \code{TODO} nos seus projetos, ignorando as pastas \code{target}.
+  \item Crie uma chave \code{ssh} com \code{ssh-keygen -t ed25519} e confira as permissões dos dois arquivos criados.
+  \item Escreva um \emph{script} que diga ``macOS'' ou ``Linux'' conforme o sistema (\code{uname -s}) e, em cada caso, mostre
+        o tamanho de um arquivo com o \code{stat} certo.
+\end{exercicios}

@@ -1,0 +1,30 @@
+\documentclass[11pt,twoside,openright]{book}
+\input{estilo_claro_darkcode.tex}
+
+% ---- Pílula para \code{...} (modo claro) ----
+\definecolor{pilulaFundo}{HTML}{EDF1F6}
+\definecolor{pilulaBorda}{HTML}{D4DCE7}
+\definecolor{pilulaTexto}{HTML}{1D354D}
+
+\newtcbox{\pilulacode}{
+  enhanced,
+  on line,
+  tcbox raise base,
+  arc=2.6pt,
+  boxrule=0.4pt,
+  colback=pilulaFundo,
+  colframe=pilulaBorda,
+  boxsep=0pt,
+  left=2.6pt,
+  right=2.6pt,
+  top=1.1pt,
+  bottom=0.9pt,
+  fontupper=\ttfamily\color{pilulaTexto}
+}
+\renewcommand{\code}[1]{\texorpdfstring{\pilulacode{#1}}{#1}}
+
+\begin{document}
+\mainmatter
+\setcounter{chapter}{25}
+\input{capitulos/26_flutuante.tex}
+\end{document}

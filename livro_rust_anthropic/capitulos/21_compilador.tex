@@ -1,0 +1,472 @@
+\chapter{Por dentro do compilador}
+\label{cap:compilador}
+
+Ao longo do livro, o compilador apareceu como um personagem: recusou empréstimos, inferiu tipos, avisou sobre variáveis
+não usadas, sugeriu correções. Este capítulo abre a caixa. Você vai ver as etapas por que passa um arquivo \code{.rs} até
+virar um executável e, em cada uma, o que dá para inspecionar com o compilador \emph{stable} que você já tem.
+
+Entender isso tem consequências práticas: explica por que um laço com iterador é tão rápido quanto um com índice, por que
+genéricos não custam nada ao rodar mas custam ao compilar, por que \code{--release} muda tanto o desempenho, e por que
+projetos Rust demoram para compilar (e o que fazer a respeito).
+
+%=====================================================================
+\section{A visão geral}
+%=====================================================================
+
+\begin{quadrotabela}
+\begin{tikzpicture}[
+  etapa/.style={draw=bordaSuave, line width=0.7pt, rounded corners=6.5pt, fill=superficie, minimum width=3.25cm, minimum height=0.78cm, font=\sffamily\small\bfseries, text=tinta, align=center},
+  etapaAcento/.style={draw=acentoBorda, line width=0.8pt, rounded corners=6.5pt, fill=acentoSuave, minimum width=3.25cm, minimum height=0.78cm, font=\sffamily\small\bfseries, text=acento, align=center},
+  nota/.style={font=\sffamily\footnotesize, text=pedra, align=left, text width=6.8cm},
+  seta/.style={-{Stealth[length=2mm]}, line width=0.85pt, terracota}]
+\node[etapa] (fonte) at (0,0)    {código-fonte {\ttfamily\footnotesize\color{codigoinline}.rs}};
+\node[etapa] (tok)   at (0,-1.2) {\emph{tokens}};
+\node[etapa] (ast)   at (0,-2.4) {AST};
+\node[etapaAcento] (hir)   at (0,-3.6) {HIR / THIR};
+\node[etapaAcento] (mir)   at (0,-4.8) {MIR};
+\node[etapa] (llvm)  at (0,-6.0) {LLVM IR};
+\node[etapa] (asm)   at (0,-7.2) {código de máquina {\ttfamily\footnotesize\color{codigoinline}.o}};
+\node[etapa] (exe)   at (0,-8.4) {executável};
+\foreach \a/\b in {fonte/tok, tok/ast, ast/hir, hir/mir, mir/llvm, llvm/asm, asm/exe} \draw[seta] (\a) -- (\b);
+\node[nota, anchor=west] at (2.0,-0.6) {análise léxica: texto vira palavras};
+\node[nota, anchor=west] at (2.0,-1.8) {análise sintática: palavras viram árvore};
+\node[nota, anchor=west] at (2.0,-3.0) {expansão de macros, resolução de nomes, ``açúcar'' removido};
+\node[nota, anchor=west] at (2.0,-4.2) {verificação de tipos e de \emph{traits}};
+\node[nota, anchor=west] at (2.0,-5.4) {\emph{borrow checker}, monomorfização; vira LLVM IR};
+\node[nota, anchor=west] at (2.0,-6.6) {otimizações do LLVM, seleção de instruções};
+\node[nota, anchor=west] at (2.0,-7.8) {ligação (\emph{linking}) com as dependências};
+\draw[decorate, decoration={brace, amplitude=5pt}, line width=0.8pt, acento] (-1.85,-5.2) -- (-1.85,0.2) node[midway, left=6pt, font=\sffamily\footnotesize\bfseries, text=acento, align=right] {\emph{front-end}\\({\ttfamily rustc})};
+\draw[decorate, decoration={brace, amplitude=5pt}, line width=0.8pt, azul] (-1.85,-8.8) -- (-1.85,-5.6) node[midway, left=6pt, font=\sffamily\footnotesize\bfseries, text=azul, align=right] {\emph{back-end}\\(LLVM)};
+\end{tikzpicture}
+\end{quadrotabela}
+
+O compilador se divide em duas metades. O \termo{front-end} (o \code{rustc} propriamente dito) entende Rust: faz toda a
+análise e todas as verificações que tornam a linguagem segura. O \termo{back-end} (o \termo{LLVM}, um projeto separado,
+usado também pelo compilador \code{clang} de C/C++, por Swift e por Julia) transforma uma representação intermediária em
+código de máquina otimizado para cada processador. Rust não precisou reinventar o otimizador: herdou décadas de trabalho
+do LLVM. (O nome era sigla de \emph{low level virtual machine}, mas o projeto abandonou o significado; hoje é só o nome.)
+
+Para todo o capítulo, um exemplo pequeno:
+
+\begin{codigo}
+#[unsafe(no_mangle)]
+pub fn soma_ate(n: u64) -> u64 {
+    let mut s = 0;
+    for i in 1..=n {
+        s += i;
+    }
+    s
+}
+\end{codigo}
+
+(O \code{\#[unsafe(no\_mangle)]} do capítulo~\capnum{unsafe} só mantém o nome legível na saída.)
+
+%=====================================================================
+\section{\emph{Front-end}: do texto à árvore}
+%=====================================================================
+
+\subsection{Análise léxica e sintática}
+
+A \termo{análise léxica} quebra o texto em \termo{tokens}: \code{pub}, \code{fn}, \code{soma\_ate}, \code{(}, \code{n},
+\code{:}, \code{u64}\ldots{} Espaços e comentários comuns somem aqui (os \code{///} viram atributos de documentação). Erros
+desta etapa são raros: um caractere inválido, uma \emph{string} sem fechar.
+
+A \termo{análise sintática} (\emph{parsing}) organiza os \emph{tokens} numa árvore, a \termo{AST} (\emph{abstract syntax
+tree}), que reflete a estrutura do código: ``uma função com um parâmetro, cujo corpo é um bloco com um \code{let}, um
+\code{for} e uma expressão final''. Um parêntese sem fechar ou um \code{;} faltando aparecem aqui. Foi a AST que a macro
+\code{derive} do capítulo~\capnum{macros} recebeu, pelo \code{syn}.
+
+\subsection{Expansão de macros e resolução de nomes}
+
+Com a AST pronta, o compilador expande as macros (\code{println!}, \code{vec!}, os \code{derive}), repetidamente, até não
+sobrar nenhuma; e resolve os nomes: a que item cada \code{use}, cada caminho \code{a::b::c} e cada variável se refere. Os
+erros de módulo do capítulo~\capnum{modulos} (``\code{cannot find function}'', ``\code{function is private}'') saem daqui.
+
+\subsection{HIR: removendo o açúcar}
+
+A AST é então transformada na \termo{HIR} (\emph{high-level intermediate representation}), uma versão mais simples, sem o
+\termo{açúcar sintático}: construções que existem para conforto de quem escreve, e que podem ser reescritas com outras mais
+básicas. Exemplos:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{for i in iter \{ ... \}} vira um \code{loop} que chama \code{IntoIterator::into\_iter} uma vez e
+        \code{Iterator::next} a cada volta, com um \code{match} sobre o \code{Option} (o capítulo~\capnum{iteradores} disse isso;
+        aqui vamos ver);
+  \item \code{x?} vira um \code{match} que devolve o erro convertido com \code{From} (capítulo~\capnum{erros});
+  \item \code{if let}, \code{while let} viram \code{match}.
+\end{itemize}
+
+\subsection{Verificação de tipos}
+
+Sobre a HIR roda a \termo{verificação de tipos}: inferência (o \code{let mut s = 0} descobre que \code{s} é \code{u64} porque
+é devolvido como \code{u64}), resolução de \emph{traits} (qual \code{impl Add} usar para \code{s += i}), verificação de que
+cada genérico satisfaz suas restrições. Os erros E0308 (\emph{mismatched types}) e E0277 (\emph{trait bound not satisfied})
+saem daqui. É a etapa mais pesada do \emph{front-end} e a que o \code{cargo check} executa (e por isso ele é tão mais
+rápido que um \code{cargo build}: para antes do \emph{back-end}).
+
+%=====================================================================
+\section{MIR: onde mora o \emph{borrow checker}}
+%=====================================================================
+
+A HIR, já com tipos, é traduzida para a \termo{MIR} (\emph{mid-level intermediate representation}). A MIR não tem mais
+expressões aninhadas nem laços: é uma lista de \termo{blocos básicos} (\code{bb0}, \code{bb1}\ldots), cada um com instruções
+simples e um salto no fim. É a forma ideal para analisar \emph{caminhos de execução}, que é exatamente o que o \emph{borrow
+checker} precisa: ``por algum caminho, este valor é usado depois de ser movido?''.
+
+O compilador \emph{stable} mostra a MIR com \code{--emit mir}:
+
+\begin{terminal}
+$ rustc --edition 2024 --crate-type=lib --emit mir -o soma.mir soma.rs
+\end{terminal}
+
+O começo do arquivo, com a primeira linha de aviso do próprio compilador:
+
+\begin{terminal}
+// WARNING: This output format is intended for human consumers only
+// and is subject to change without notice. Knock yourself out.
+fn soma_ate(_1: u64) -> u64 {
+    debug n => _1;
+    let mut _0: u64;
+    let mut _2: u64;
+    let mut _3: std::ops::RangeInclusive<u64>;
+    let mut _6: std::option::Option<u64>;
+    let mut _10: (u64, bool);
+    scope 1 {
+        debug s => _2;
+        ...
+    }
+
+    bb0: {
+        _2 = const 0_u64;
+        _4 = std::ops::RangeInclusive::<u64>::new(const 1_u64, copy _1) -> [return: bb1, ...];
+    }
+    bb1: {
+        _3 = <std::ops::RangeInclusive<u64> as IntoIterator>::into_iter(move _4) -> [return: bb2, ...];
+    }
+\end{terminal}
+
+E o laço:
+
+\begin{terminal}
+    bb3: {
+        _7 = &mut _5;
+        _6 = <std::ops::RangeInclusive<u64> as Iterator>::next(copy _7) -> [return: bb4, ...];
+    }
+    bb4: {
+        _8 = discriminant(_6);
+        switchInt(move _8) -> [0: bb7, 1: bb6, otherwise: bb5];
+    }
+    bb6: {
+        _9 = copy ((_6 as Some).0: u64);
+        _10 = AddWithOverflow(copy _2, copy _9);
+        assert(!move (_10.1: bool), "attempt to compute `{} + {}`, which would overflow", ...)
+            -> [success: bb8, ...];
+    }
+    bb7: {
+        _0 = copy _2;
+        return;
+    }
+    bb8: {
+        _2 = move (_10.0: u64);
+        goto -> bb3;
+    }
+\end{terminal}
+
+Tudo o que o livro afirmou está aí, literalmente:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item as variáveis viraram \code{\_1}, \code{\_2}\ldots{} (\code{debug s => \_2} guarda o nome original para o depurador);
+  \item o \code{for} virou \code{into\_iter} (\code{bb1}), depois \code{next} a cada volta (\code{bb3}), um teste do
+        discriminante do \code{Option} (\code{bb4}: 0 é \code{None}, vai para o fim; 1 é \code{Some}, vai para o corpo) e
+        um \code{goto} de volta (\code{bb8});
+  \item cada uso diz se é \code{copy} ou \code{move} (capítulo~\capnum{ownership}): \code{move \_4} entrega o intervalo ao
+        \code{into\_iter};
+  \item \code{s += i} virou \code{AddWithOverflow} seguido de \code{assert}: a verificação de estouro de inteiros do
+        capítulo~\capnum{fundamentos}, com a mensagem que aparece no \emph{panic}. Ela existe nesta MIR porque o padrão é
+        sem otimização; em \code{--release}, essas verificações são desligadas (e a soma ``dá a volta'').
+\end{itemize}
+
+O \emph{borrow checker} analisa essa forma: para cada empréstimo (\code{\_7 = \&mut \_5}), ele calcula em quais pontos do
+grafo de blocos o empréstimo está vivo, e se algum outro acesso ao mesmo valor cai nesses pontos. Como a análise é sobre o
+grafo e não sobre o texto, ela entende que um empréstimo ``acaba'' no último uso e não no fim do escopo (o que se chama
+\termo{NLL}, \emph{non-lexical lifetimes}, capítulo~\capnum{referencias}).
+
+\begin{nota}[A MIR também é otimizada]
+Antes de ir para o LLVM, o \code{rustc} faz otimizações próprias sobre a MIR (propagar constantes, remover cópias,
+expandir funções pequenas). São mais simples que as do LLVM, mas reduzem o trabalho dele, que é o mais caro.
+\end{nota}
+
+%=====================================================================
+\section{Monomorfização: o preço e o prêmio dos genéricos}
+%=====================================================================
+
+O capítulo~\capnum{traits} disse que funções genéricas ``são geradas uma vez para cada tipo usado'', e que por isso não têm
+custo ao rodar. Esse processo se chama \termo{monomorfização} (de ``uma forma'': cada cópia trabalha com um tipo só), e
+acontece na passagem da MIR para o LLVM. Para ver:
+
+\begin{codigo}
+use std::ops::Add;
+
+#[inline(never)]
+fn soma<T: Add<Output = T> + Copy + Default>(x: &[T]) -> T {
+    let mut s = T::default();
+    for &v in x {
+        s = s + v;
+    }
+    s
+}
+
+fn main() {
+    println!("{}", soma(std::hint::black_box(&[1.5_f64, 2.5])));
+    println!("{}", soma(std::hint::black_box(&[1_i32, 2, 3])));
+    println!("{}", soma(std::hint::black_box(&[1_u8, 2])));
+}
+\end{codigo}
+
+O programa \code{nm} lista as funções (os \termo{símbolos}) de um executável; \code{-C} traduz os nomes internos de Rust
+para a forma legível:
+
+\begin{terminal}
+$ nm -C mono | grep soma
+00000001000008c0 t mono::soma::<f64>
+000000010000093c t mono::soma::<u8>
+0000000100000a2c t mono::soma::<i32>
+\end{terminal}
+
+Uma função no código, três no executável, em endereços diferentes. A de \code{f64} usa instruções de ponto flutuante; a de
+\code{i32}, de inteiros; cada uma otimizada para o seu tipo, como se tivesse sido escrita à mão. (O \code{\#[inline(never)]}
+e o \code{black\_box} impedem que o compilador, vendo arrays constantes, calcule tudo na compilação e apague a função.)
+
+Com \code{dyn Trait} (capítulo~\capnum{traits}), o contrário: uma função que recebe \code{\&[Box<dyn Forma>]} aparece uma vez
+só no executável, e chama o método certo de cada forma pela tabela de funções (\emph{vtable}), ao rodar.
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X X}
+\toprule
+ & \cabtab{Genéricos (monomorfização)} & \cabtab{\code{dyn Trait}} \\
+\midrule
+Cópias no executável & uma por tipo usado & uma \\
+Chamada & direta, pode ser expandida (\emph{inlining}) & indireta, pela \emph{vtable} \\
+Otimização & completa para cada tipo & limitada: o compilador não sabe qual função será chamada \\
+Tempo de compilação & maior: cada cópia passa pelo LLVM & menor \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+É a troca central: genéricos compram velocidade de execução com tempo de compilação e tamanho de executável. Para código
+numérico, em que os laços internos importam, quase sempre vale a pena.
+
+%=====================================================================
+\section{\emph{Back-end}: LLVM}
+%=====================================================================
+
+\subsection{LLVM IR}
+
+A MIR monomorfizada é traduzida para a \termo{LLVM IR} (\emph{intermediate representation}), uma linguagem parecida com um
+\emph{assembly} genérico, independente de processador. O LLVM então aplica dezenas de \termo{passes} de otimização, cada
+um uma transformação: expandir funções pequenas no lugar da chamada (\emph{inlining}), propagar constantes, remover código
+morto, tirar cálculos de dentro de laços, vetorizar. Por fim, escolhe as instruções do processador alvo.
+
+O que o LLVM fez com \code{soma\_ate}, com \code{-C opt-level=3} (o nível do \code{--release}):
+
+\begin{terminal}
+$ rustc --edition 2024 --crate-type=lib -C opt-level=3 --emit llvm-ir -o soma.ll soma.rs
+
+define noundef i64 @soma_ate(i64 noundef %n) unnamed_addr #0 {
+start:
+  %_0.i.not.i7 = icmp eq i64 %n, 0
+  br i1 %_0.i.not.i7, label %bb5, label %bb4.preheader
+
+bb4.preheader:
+  %0 = shl i64 %n, 1
+  %1 = add i64 %n, -1
+  %2 = zext i64 %1 to i65
+  %3 = add i64 %n, -2
+  %4 = zext i64 %3 to i65
+  %5 = mul i65 %2, %4
+  %6 = lshr i65 %5, 1
+  %7 = trunc nuw i65 %6 to i64
+  %8 = add i64 %0, %7
+  %9 = add i64 %8, -1
+  br label %bb5
+
+bb5:
+  %s.sroa.0.0.lcssa = phi i64 [ 0, %start ], [ %9, %bb4.preheader ]
+  ret i64 %s.sroa.0.0.lcssa
+}
+\end{terminal}
+
+\textbf{O laço desapareceu.} Não há salto para trás em lugar nenhum. O LLVM reconheceu que $\sum_{i=1}^n i$ tem fórmula
+fechada e a calcula diretamente:
+\[
+  \frac{(n-1)(n-2)}{2} + 2n - 1 \;=\; \frac{n^2 - 3n + 2 + 4n - 2}{2} \;=\; \frac{n(n+1)}{2},
+\]
+a fórmula de Gauss, numa forma que não estoura no cálculo intermediário (por isso o tipo \code{i65}, um inteiro de 65 bits
+só para o produto). O \emph{iterador}, o \code{RangeInclusive}, o \code{Option}, o \code{next}: nada disso sobrou. É a
+\termo{abstração de custo zero} do capítulo~\capnum{iteradores}, vista de dentro: a abstração existe para quem escreve, e o
+compilador a remove por completo.
+
+\subsection{O \emph{assembly} final}
+
+\begin{terminal}
+$ rustc --edition 2024 --crate-type=lib -C opt-level=3 --emit asm -o soma_O3.s soma.rs
+_soma_ate:
+    cbz   x0, LBB0_2          ; se n == 0, devolve 0 (x0 já é 0)
+    sub   x8, x0, #1          ; n - 1
+    sub   x9, x0, #2          ; n - 2
+    mul   x10, x8, x9         ; produto, 64 bits de baixo
+    umulh x8, x8, x9          ; produto, 64 bits de cima
+    extr  x8, x8, x10, #1     ; (produto de 128 bits) / 2
+    add   x8, x8, x0, lsl #1  ; + 2n
+    sub   x0, x8, #1          ; - 1
+LBB0_2:
+    ret
+\end{terminal}
+
+Oito instruções, sem laço; a soma de 1 até um bilhão leva o mesmo tempo que a de 1 até 10. Sem otimização
+(\code{-C opt-level=0}, o padrão do \code{cargo build}), a mesma função tem 48 linhas de instruções, com o laço, as chamadas a
+\code{next} e as verificações de estouro. Essa é a razão de nunca medir desempenho sem \code{--release}
+(capítulo~\capnum{cargo}).
+
+\begin{atencao}[Não conte com isso]
+Trocar um laço por uma fórmula fechada é um truque que o LLVM sabe para casos simples (somas de polinômios em inteiros).
+Com \code{f64}, ele \emph{não} faz isso, pelo motivo do capítulo~\capnum{unsafe}: somas de ponto flutuante não são
+associativas, e a fórmula daria um resultado diferente. O que você pode contar é com a remoção das abstrações
+(iteradores, \code{Option}, \emph{closures}); as transformações matemáticas, faça você.
+\end{atencao}
+
+\subsection{Ferramentas para ver o que o compilador gerou}
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\cabtab{Ferramenta} & \cabtab{O que mostra} \\
+\midrule
+\code{rustc --emit mir} & a MIR (\code{cargo rustc --release -- --emit mir} num projeto) \\
+\code{rustc --emit llvm-ir} & a LLVM IR, num arquivo \code{.ll} \\
+\code{rustc --emit asm} & o \emph{assembly}, num arquivo \code{.s} \\
+\code{cargo asm} (\emph{crate} \code{cargo-show-asm}) & o \emph{assembly} de uma função específica, com o código-fonte intercalado \\
+\code{cargo expand} & o código depois da expansão das macros (capítulo~\capnum{macros}) \\
+\url{https://godbolt.org} & o \emph{Compiler Explorer}: cole código, veja o \emph{assembly} ao lado, no navegador \\
+\code{nm -C} & os símbolos (funções) de um executável \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+O Compiler Explorer, em especial, é a forma mais rápida de responder perguntas como ``isto vetoriza?'' ou ``este
+\code{clone} some?''. A Parte~IV usa essas ferramentas o tempo todo.
+
+%=====================================================================
+\section{Ligação}
+%=====================================================================
+
+Cada \emph{crate} vira um ou mais arquivos objeto (\code{.o}) com código de máquina. O \termo{linker} (ligador) junta todos,
+o seu e os de cada dependência e da biblioteca padrão, resolvendo as chamadas entre eles, num único executável. É também
+ele quem encontra as funções de C declaradas em \code{extern "C"} (capítulo~\capnum{unsafe}).
+
+Por padrão, Rust faz \termo{ligação estática} de todo o código Rust: o executável contém tudo o que precisa (exceto as
+bibliotecas do sistema, como a do C). Por isso um ``Olá, mundo'' de Rust tem centenas de kilobytes e funciona copiado
+para outra máquina com o mesmo sistema, sem instalar nada. O projeto Monte Carlo do capítulo~\capnum{concorrencia}, com
+\code{rayon} e \code{rand}: 1,4~MB em \emph{debug} (com informação de depuração), 607~KB em \emph{release}.
+
+%=====================================================================
+\section{Por que Rust demora para compilar, e o que fazer}
+%=====================================================================
+
+Compilar é lento em Rust, comparado com Go ou C. As causas, todas vistas neste capítulo:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Monomorfização}: cada genérico, em cada tipo, passa inteiro pelo LLVM. Bibliotecas muito genéricas
+        geram muito código.
+  \item \textbf{O LLVM}: as otimizações são caras, e \code{--release} liga todas.
+  \item \textbf{As verificações}: tipos, \emph{traits} e \emph{borrow checker} fazem um trabalho que em outras linguagens
+        não existe (ou fica para os testes).
+  \item \textbf{Macros procedurais}: são programas compilados e executados durante a compilação (o \code{syn} é uma
+        dependência grande).
+  \item \textbf{A unidade de compilação é a \emph{crate} inteira}, não o arquivo.
+\end{enumerate}
+
+Os números, para o projeto Monte Carlo (13 \emph{crates} contando as dependências):
+
+\begin{terminal}
+$ cargo clean && time cargo build            # do zero, debug
+real 2.62
+$ time cargo build --release                 # do zero, release
+real 2.98
+$ touch src/main.rs && time cargo build      # depois de mudar um arquivo
+real 0.13
+\end{terminal}
+
+A primeira compilação é a cara: todas as dependências. Depois, o Cargo recompila só o que mudou (\emph{crates} cujas
+fontes não mudaram são reaproveitadas), e o \code{rustc} tem \termo{compilação incremental}: guarda resultados
+intermediários em \code{target/} e refaz só as partes afetadas. Num projeto grande, a diferença é de minutos para segundos.
+(O preço: a pasta \code{target/} deste projeto pequeno já ocupa 66~MB.)
+
+O que fazer, na prática:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{cargo check} enquanto escreve (para no fim do \emph{front-end}); \code{cargo build} só para rodar. O
+        \emph{rust-analyzer} já faz isso continuamente no editor.
+  \item \code{cargo build --timings} gera um relatório HTML (\code{target/cargo-timings/cargo-timing.html}) com o tempo de cada
+        \emph{crate}: mostra qual dependência é a culpada.
+  \item Divida projetos grandes em várias \emph{crates} num \emph{workspace} (capítulo~\capnum{modulos}): o Cargo compila
+        \emph{crates} independentes em paralelo, e uma mudança numa só recompila ela e quem depende dela.
+  \item Desconfie de dependências: cada uma é código a compilar. Desligue as \emph{features} que não usa.
+  \item Para o \emph{release} final, o inverso: mais tempo de compilação por um programa mais rápido (\code{lto},
+        \code{codegen-units = 1}, capítulo~\capnum{desempenho}).
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Etapas: \emph{tokens} $\to$ AST $\to$ macros e nomes $\to$ HIR (sem açúcar) $\to$ tipos $\to$ MIR $\to$ LLVM IR $\to$
+        código de máquina $\to$ ligação.
+  \item O \emph{front-end} (\code{rustc}) verifica tudo; o \emph{back-end} (LLVM) otimiza. \code{cargo check} para entre os dois.
+  \item A MIR (\code{--emit mir}) mostra o \code{for} virando \code{into\_iter}/\code{next}, os \code{move}/\code{copy} e as
+        verificações de estouro; é onde o \emph{borrow checker} trabalha.
+  \item Monomorfização: uma cópia de cada genérico por tipo (\code{nm -C} mostra). Rápido ao rodar, caro ao compilar.
+  \item O LLVM trocou o laço de \code{soma\_ate} pela fórmula de Gauss: 8 instruções. As abstrações somem; as transformações
+        de ponto flutuante, não.
+  \item Compilação lenta: monomorfização, LLVM, verificações, macros. Use \code{check}, compilação incremental,
+        \code{--timings}, \emph{workspaces}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+AST & \emph{abstract syntax tree}: árvore sintática abstrata \\
+HIR & \emph{high-level intermediate representation}: representação intermediária de alto nível \\
+THIR & \emph{typed HIR}: HIR com tipos \\
+MIR & \emph{mid-level intermediate representation}: representação intermediária de nível médio \\
+IR & \emph{intermediate representation}: representação intermediária \\
+LLVM & nome do projeto do \emph{back-end} (originalmente \emph{low level virtual machine}) \\
+NLL & \emph{non-lexical lifetimes}: tempos de vida calculados pelo fluxo, não pelo escopo \\
+\emph{bb} & \emph{basic block}: bloco básico, instruções sem desvio no meio \\
+\emph{pass} & uma etapa de transformação do otimizador \\
+\emph{inlining} & expandir o corpo de uma função no lugar da chamada \\
+\emph{linker} & ligador: junta os arquivos objeto num executável \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Gere a MIR de uma função que usa \code{?} e encontre o \code{match} e a chamada a \code{From::from} em que ele se
+        transformou.
+  \item Troque \code{u64} por \code{f64} em \code{soma\_ate} (somando \code{i as f64}) e gere o \emph{assembly} com
+        \code{-C opt-level=3}. O laço continua? Por quê?
+  \item No Compiler Explorer, compare \code{for i in 0..v.len() \{ s += v[i] \}} e \code{v.iter().sum()} para
+        \code{v: \&[i64]}. As verificações de limite (\emph{bounds checks}) aparecem em alguma delas? E se o laço for
+        \code{for i in 0..n} com \code{n} vindo de fora?
+  \item Use \code{nm -C} no executável da biblioteca do algoritmo genético e conte quantas cópias de funções genéricas
+        aparecem. Quais tipos as geraram?
+  \item Rode \code{cargo build --release --timings} no projeto do algoritmo genético e abra o relatório. Qual \emph{crate}
+        mais demora?
+  \item \emph{(Para pensar.)} A monomorfização faz genéricos serem rápidos ao rodar. Python e Java fazem o oposto: uma
+        versão só, que funciona com qualquer tipo, decidindo ao rodar. Quais as vantagens de cada escolha para uma
+        biblioteca numérica?
+\end{exercicios}

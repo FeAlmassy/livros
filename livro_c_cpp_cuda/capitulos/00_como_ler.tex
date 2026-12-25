@@ -1,0 +1,112 @@
+\chapter*{Como ler este livro}
+\addcontentsline{toc}{chapter}{Como ler este livro}
+\markboth{Como ler este livro}{Como ler este livro}
+
+Este livro tem um objetivo ambicioso e direto: desmontar a caixa-preta do computador desde o transistor de silício até um
+\emph{kernel} de multiplicação de matrizes rodando em milhares de núcleos de uma GPU NVIDIA. No caminho, você vai entender
+por que a máquina funciona do jeito que funciona, como um arquivo de texto vira impulsos elétricos executados pelo
+processador, e como escrever código rápido, seguro e bem estruturado em \textbf{C}, \textbf{C++ moderno} e \textbf{CUDA}.
+
+A filosofia aqui é simples: \textbf{nada é ``porque sim''}. Toda regra da linguagem, todo erro do compilador, toda armadilha
+de memória e toda técnica de otimização tem uma causa física ou arquitetural. Quando você enxerga o hardware por baixo do
+código, ponteiros deixam de ser magia negra, RAII faz sentido imediato e a hierarquia de memória de uma GPU se torna tão
+natural quanto uma pilha de livros na sua mesa.
+
+\section*{As cinco partes}
+
+\begin{description}[leftmargin=1.5em]
+  \item[Parte I: Como funcionam computadores e o elo hardware--software.] Começa nos transistores, portas lógicas,
+        aritmética binária e IEEE~754; passa pela arquitetura interna da CPU (\emph{pipeline}, execução fora de ordem,
+        \emph{caches}) e fecha a ponte completa entre código-fonte, compilação, \emph{assembly}, código de máquina,
+        memória virtual, chamadas de sistema e comunicação com periféricos.
+  \item[Parte II: A linguagem C.] C como interface transparente para a máquina: tipos exatos, comportamento indefinido,
+        ponteiros, aritmética de endereços, mapa da memória de um processo, alocação dinâmica, alinhamento e \emph{padding}
+        de \code{struct}s, pré-processador, compilação separada, bibliotecas e ferramentas de depuração --- sempre com
+        paralelos em Rust.
+  \item[Parte III: C++23 moderno e HPC.] Somente a versão mais recente da linguagem (\textbf{C++23}, sem carregar bagagem
+        legada): referências, \code{constexpr}, \code{std::print}, \code{std::expected}, \code{std::span},
+        \code{std::mdspan}, RAII, semântica de movimento, ponteiros inteligentes, \emph{templates}, \emph{concepts},
+        \emph{ranges}, concorrência e um capítulo dedicado a HPC na CPU (Roofline, \emph{cache tiling}, SIMD, OpenMP e
+        BLAS) --- também com quadros comparativos em Rust.
+  \item[Parte IV: CUDA e computação em GPU.] A mudança de paradigma de latência para vazão: arquitetura de uma GPU
+        (SMs, \emph{warps}, execução SIMT), compilação heterogênea (\code{nvcc}, PTX, SASS), \emph{grids} e blocos,
+        hierarquia de memória da GPU (coalescência, \emph{bank conflicts}), sincronização, primitivos de \emph{warp},
+        reduções, \emph{streams} e um estudo de caso completo de GEMM do código ingênuo até o \emph{tiling} em registradores.
+  \item[Parte V: Python chamando nativo e bastidores de NumPy, pandas e scikit-learn.] Como Python executa código em C,
+        C++23 e Rust (CPython, GIL, \emph{Buffer Protocol}, DLPack, \code{ctypes}, C-API, Cython, \code{nanobind} e
+        \code{PyO3}), uma dissecação real dos repositórios do NumPy, pandas e scikit-learn, e um guia completo de como
+        projetar e construir sua própria biblioteca científica nesse estilo do zero.
+\end{description}
+
+\section*{As convenções}
+
+\textbf{Código-fonte} aparece em caixas com borda suave e rótulo da linguagem (\textbf{C}, \textbf{C++}, \textbf{CUDA},
+\textbf{Assembly} ou \textbf{Makefile / CMake}):
+
+\begin{codigoc}
+#include <stdio.h>
+
+int main(void) {
+    printf("Olá, silício!\n");
+    return 0;
+}
+\end{codigoc}
+
+\textbf{Comandos e saídas do terminal} aparecem em fundo escuro:
+
+\begin{terminal}
+$ clang -Wall -Wextra -O2 ola.c -o ola && ./ola
+Olá, silício!
+\end{terminal}
+
+\begin{nota}[Sobre a execução dos exemplos]
+Todos os exemplos em C e C++ foram projetados para compilar com \code{clang}/\code{clang++} ou \code{gcc}/\code{g++} em
+qualquer máquina moderna (Linux ou macOS, x86-64 ou ARM64). Os exemplos em CUDA exigem o \emph{CUDA Toolkit} (\code{nvcc})
+e uma GPU NVIDIA para execução real; onde mostramos saídas de \emph{benchmarks} ou medições de GPU, deixamos explícita a
+arquitetura de referência usada, para que você saiba exatamente o que esperar quando rodar na sua placa.
+\end{nota}
+
+\textbf{Errado $\times$ certo.} Ver o código que quebra uma regra (ou que compila, mas esconde um erro silencioso de
+memória) ao lado da versão correta fixa o conceito muito mais rápido do que um parágrafo abstrato:
+
+\begin{ladoalado}
+\begin{errado}{Comportamento indefinido}
+int x;
+printf("%d\n", x); // lixo da pilha!
+\end{errado}
+\begin{certo}{Inicializado}
+int x = 0;
+printf("%d\n", x); // sempre 0
+\end{certo}
+\end{ladoalado}
+
+\textbf{Siglas.} Toda sigla nova é expandida na primeira aparição, assim: \sigla{ALU}{Arithmetic Logic Unit}. No final de
+cada capítulo há um quadro reunindo as siglas e termos novos, e o Apêndice~A compila todos em ordem alfabética.
+
+\textbf{Caixas de apoio.} Quatro tipos de caixa interrompem o texto com papéis bem definidos:
+
+\begin{porque}
+Explica a razão de uma decisão de projeto do hardware ou da linguagem: que problema ela resolve e o que quebraria sem ela.
+\end{porque}
+
+\begin{atencao}
+Alerta sobre armadilhas clássicas, comportamento indefinido (\emph{undefined behavior}) ou mitos comuns de desempenho.
+\end{atencao}
+
+\begin{nota}
+Aprofundamento histórico, detalhe de arquitetura ou curiosidade técnica que enriquece o modelo mental.
+\end{nota}
+
+\begin{resumo}
+Síntese do que você deve levar do capítulo antes de avançar.
+\end{resumo}
+
+\begin{emrust}
+Sempre que um conceito de C ou C++23 aparece, esta caixa em laranja-ferrugem (ou um quadro lado a lado) mostra o
+equivalente direto em \textbf{Rust} --- destacando tanto o que é igual quanto as diferenças sutis que costumam gerar
+armadilhas para quem vem de Rust.
+\end{emrust}
+
+\textbf{Exercícios.} Cada capítulo termina com exercícios graduados, de experimentos curtos no terminal até pequenas
+implementações. Programação de sistemas se aprende medindo, inspecionando o \emph{assembly} gerado e quebrando código de
+propósito para ver o que o compilador e os \emph{sanitizers} dizem.

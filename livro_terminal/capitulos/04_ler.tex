@@ -1,0 +1,136 @@
+\chapter{Ler e procurar}
+\label{cap:ler}
+
+Antes de abrir um arquivo num editor, ou de escrever um programa para analisá-lo, quase sempre dá para responder a pergunta no
+terminal: quantas linhas tem, como começa, onde aparece tal palavra, quais arquivos foram mudados ontem, o que está ocupando
+o disco. Este capítulo apresenta as ferramentas para isso, usando o laboratório (um poema e o \code{heart.csv} do livro principal,
+com os 918 pacientes).
+
+%=====================================================================
+\section{Ver o conteúdo}
+%=====================================================================
+
+\transcricao{blocos/c04_ler.txt}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{cat} (de \emph{concatenate}: juntar vários arquivos na saída) mostra o arquivo inteiro; \code{-n} numera as
+        linhas. Para arquivos grandes, use \code{less}.
+  \item \code{head} e \code{tail} mostram o começo e o fim (10 linhas, ou as que \code{-n} pedir). \code{tail -f} fica
+        esperando e mostra as linhas novas à medida que são escritas, o jeito clássico de acompanhar um \emph{log}.
+  \item \code{wc} (\emph{word count}) conta linhas, palavras e bytes: o poema tem 4 linhas, 24 palavras e 122 bytes. O
+        \code{heart.csv} tem 919 linhas: o cabeçalho e os 918 pacientes.
+  \item \code{file} adivinha o tipo pelo conteúdo, não pela extensão: \code{CSV text}, \code{directory}, e, para o
+        \code{/bin/ls}, um ``binário universal'' com duas versões dentro, uma para Intel (\code{x86\_64}) e uma para Apple
+        Silicon (\code{arm64e}). No Linux, os executáveis são do formato ELF em vez de Mach-O.
+\end{itemize}
+
+\code{less} é o \termo{paginador}: mostra um arquivo uma tela por vez, sem carregá-lo inteiro, e é o que o \code{man} usa. As
+teclas: espaço (próxima página), \code{b} (anterior), \code{/texto} (procurar), \code{n} (próxima ocorrência), \code{g} e
+\code{G} (começo e fim), \code{q} (sair). O nome é uma piada: o paginador anterior se chamava \code{more} (``mais''), e
+\code{less} (``menos'') faz mais que ele.
+
+%=====================================================================
+\section{Procurar dentro dos arquivos: \code{grep}}
+%=====================================================================
+
+\code{grep} mostra as linhas que contêm um padrão. O nome vem do comando \code{g/re/p} do editor \code{ed}: \emph{global},
+\emph{regular expression}, \emph{print}.
+
+\transcricao{blocos/c04_grep.txt}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Opção} & \textbf{Efeito} \\
+\midrule
+\code{-i} & ignora maiúsculas e minúsculas (\code{terceira} acha \code{TERCEIRA}) \\
+\code{-n} & mostra o número de cada linha \\
+\code{-c} & só conta as linhas que combinam \\
+\code{-v} & inverte: as linhas que \emph{não} combinam (aqui, nenhuma: todas as linhas têm ``pedra'') \\
+\code{-o} & só o trecho que combinou, um por linha (para contar ocorrências, não linhas) \\
+\code{-r} & procura em todos os arquivos de uma pasta, recursivamente \\
+\code{-l} & só os nomes dos arquivos que têm o padrão \\
+\code{-w} & só palavras inteiras (\code{Up}, e não \code{Upgrade}) \\
+\code{-E} & expressões regulares estendidas: \code{|} (ou), \code{+}, \code{?}, \code{()} sem barras \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O padrão é uma \termo{expressão regular}: \code{\^{}} é o começo da linha, \code{\$} o fim, \code{.} um caractere qualquer,
+\code{*} ``zero ou mais do anterior'', \code{[0-9]} um dígito. \code{'\^{}(No|no) meio'} pega as linhas que começam com ``No
+meio'' ou ``no meio''. As aspas simples em volta do padrão são para o shell não interpretar \code{\^{}}, \code{|}, \code{*}
+e \code{\$} antes de o \code{grep} vê-los (o \code{*} do \code{grep} não é o curinga do shell, apesar de parecido).
+
+O último comando já é análise de dados: 395 pacientes têm o segmento ST ascendente (\code{Up}). É um \termo{pipe}, o assunto do
+próximo capítulo.
+
+\begin{nota}[\code{rg}: um \code{grep} moderno]
+O \code{ripgrep} (\code{rg}), escrito em Rust, faz o que o \code{grep -r} faz, mais depressa, ignorando sozinho o que está no
+\code{.gitignore}, e com as mesmas opções nos dois sistemas. O capítulo~\capnum{mundo} o mostra.
+\end{nota}
+
+%=====================================================================
+\section{Procurar arquivos: \code{find}}
+%=====================================================================
+
+\transcricao{blocos/c04_find.txt}
+
+\code{find} percorre uma árvore e testa cada arquivo com os critérios dados: \code{-name} (com curinga, entre aspas para o
+shell não expandi-lo antes), \code{-type f} ou \code{-type d} (arquivo ou pasta), \code{-size +10k} (maior que 10 KiB),
+\code{-newer} (mais novo que outro arquivo), \code{-mtime -1} (modificado no último dia). E \code{-exec} roda um comando com os
+arquivos encontrados: com \code{\{\} +} no fim, o \code{find} junta vários arquivos numa só chamada, como no \code{wc -l} acima,
+que somou as linhas de todos (933).
+
+\begin{atencao}[A ordem do \code{find} não é alfabética]
+\code{projeto/docs} saiu antes de \code{projeto/dados}: o \code{find} lista na ordem em que o sistema de arquivos guarda as
+entradas, que não é alfabética. Se a ordem importa, ordene com \code{sort} (capítulo~\capnum{pipes}).
+\end{atencao}
+
+%=====================================================================
+\section{Espaço em disco}
+%=====================================================================
+
+\code{du} (\emph{disk usage}) soma o espaço que uma pasta ocupa: \code{-s} dá só o total, \code{-h} usa K, M e G, e \code{-d 1}
+mostra um nível de subpastas, para achar onde está o peso. (No Linux, \code{-d 1} se escreve também \code{--max-depth=1}.)
+\code{df} (\emph{disk free}) mostra os discos e o espaço livre em cada um. O \code{du} conta o espaço \emph{ocupado no disco},
+em blocos de 4 KiB: o README de 34 bytes ocupa 4 KiB.
+
+\code{stat} mostra os metadados de um arquivo. Aqui, uma diferença séria entre os sistemas: no macOS (BSD), o formato se pede com
+\code{-f} e códigos como \code{\%z} (tamanho); no Linux (GNU), com \code{-c} e códigos diferentes (\code{\%s} para o tamanho).
+O mesmo comando, com a mesma intenção, não roda nos dois.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{cat}, \code{less} (o paginador), \code{head}, \code{tail} (\code{-f} para acompanhar), \code{wc}, \code{file}.
+  \item \code{grep} com \code{-i}, \code{-n}, \code{-c}, \code{-v}, \code{-r}, \code{-l}, \code{-w}, \code{-E}; o padrão é uma
+        expressão regular, entre aspas simples.
+  \item \code{find} com \code{-name}, \code{-type}, \code{-size}, \code{-newer}, \code{-exec \ldots{} \{\} +}.
+  \item \code{du -sh}, \code{du -h -d 1}, \code{df -h}; \code{stat} difere entre macOS e Linux.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{cat} & \emph{concatenate}: juntar arquivos na saída \\
+\code{wc} & \emph{word count} \\
+\code{grep} & \emph{global regular expression print} \\
+expressão regular & \emph{regex}: linguagem de padrões de texto \\
+\code{du}, \code{df} & \emph{disk usage}, \emph{disk free} \\
+ELF, Mach-O & os formatos de executável do Linux e do macOS \\
+\emph{log} & registro de eventos de um programa, um por linha \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Quantos pacientes do \code{heart.csv} têm angina no exercício (\code{ExerciseAngina} igual a \code{Y})? Use
+        \code{grep -c} com um padrão que não confunda com outras colunas.
+  \item Ache, na sua pasta pessoal, os arquivos maiores que 100 MB (\code{find \textasciitilde{} -type f -size +100M}).
+  \item Use \code{du -h -d 1 \textasciitilde{} | sort -h} (capítulo~\capnum{pipes}) para ver as pastas que mais ocupam espaço.
+  \item Abra o \code{heart.csv} com \code{less}, procure por \code{,603,} e descubra a idade do paciente com o maior colesterol.
+\end{exercicios}

@@ -1,0 +1,124 @@
+\chapter{Guia rápido de compilação, flags e ferramentas}
+\label{ap:referencia}
+
+Este apêndice reúne, em um único lugar, os comandos, \emph{flags} de compilação e ferramentas de diagnóstico usados ao longo
+do livro para C, C++ e CUDA.
+
+%=====================================================================
+\section{Compilando C e C++ (\code{clang} e \code{gcc})}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Flag} & \textbf{O que faz} \\
+\midrule
+\code{-std=c17} / \code{-std=c23} & Seleciona a versão do padrão C \\
+\code{-std=c++20} / \code{-std=c++23} & Seleciona a versão do padrão C++ \\
+\code{-Wall -Wextra -Wpedantic} & Ativa avisos rigorosos (use sempre) \\
+\code{-Werror} & Transforma qualquer aviso em erro de compilação \\
+\code{-O0} & Sem otimização; ideal para depurar linha a linha no GDB/LLDB \\
+\code{-O2} & Otimização padrão para produção (bom equilíbrio entre velocidade e tamanho) \\
+\code{-O3} & Otimização agressiva (\emph{inlining}, desenrolamento de laços, vetorização) \\
+\code{-march=native} & Gera instruções específicas da CPU desta máquina (AVX2, NEON, etc.) \\
+\code{-g} & Inclui símbolos de depuração (nomes de funções, linhas e variáveis) \\
+\code{-S} & Para na geração de \emph{assembly} (gera \code{.s}) \\
+\code{-c} & Compila até o arquivo objeto (\code{.o}), sem chamar o \emph{linker} \\
+\code{-fsanitize=address,undefined} & Ativa ASan (erros de memória) e UBSan (comportamento indefinido) \\
+\code{-fsanitize=thread} & Ativa TSan (detecta \emph{data races} em programas com \emph{threads}) \\
+\code{-pthread} & Liga o suporte a \emph{threads} POSIX no Linux \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Receitas prontas}
+
+\textbf{Desenvolvimento e depuração (C):}
+\begin{terminal}
+$ clang -std=c17 -Wall -Wextra -Wpedantic -g -O1 -fsanitize=address,undefined prog.c -o prog
+\end{terminal}
+
+\textbf{Produção e \emph{benchmarks} (C++20):}
+\begin{terminal}
+$ clang++ -std=c++20 -Wall -Wextra -O3 -march=native -DNDEBUG prog.cpp -o prog
+\end{terminal}
+
+\textbf{Inspecionar \emph{assembly} e binário:}
+\begin{terminal}
+$ clang -O2 -S -fno-asynchronous-unwind-tables prog.c -o prog.s
+$ objdump -d prog | less        # desmonta o executável
+$ nm -C prog | less             # lista símbolos (com demangling C++)
+$ size prog                     # mostra tamanhos de .text, .data e .bss
+\end{terminal}
+
+%=====================================================================
+\section{Compilando CUDA (\code{nvcc})}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Flag do \code{nvcc}} & \textbf{O que faz} \\
+\midrule
+\code{-arch=sm\_86} / \code{-arch=sm\_89} & Compila para uma arquitetura específica (ex.: Ampere 8.6, Ada 8.9, Hopper 9.0) \\
+\code{-O3} & Otimização máxima no código \emph{device} e \emph{host} \\
+\code{-G} & Modo debug de GPU (desliga otimizações do kernel; muito lento, use só para depurar) \\
+\code{-lineinfo} & Inclui números de linha no binário otimizado (essencial para o Nsight Compute) \\
+\code{--ptxas-options=-v} & Mostra quantos registradores, memória compartilhada e \emph{spills} cada kernel usa \\
+\code{-ptx} & Gera o arquivo \code{.ptx} (assembly virtual da GPU) \\
+\code{-Xcompiler "-Wall -Wextra"} & Repassa \emph{flags} ao compilador C++ do \emph{host} \\
+\code{-lcublas} / \code{-lcudart} & Liga com bibliotecas do CUDA Toolkit \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Compilação otimizada com relatório de registradores:}
+\begin{terminal}
+$ nvcc -O3 -std=c++20 -arch=sm_89 -lineinfo --ptxas-options=-v gemm.cu -o gemm
+\end{terminal}
+
+\textbf{Verificação de erros de memória na GPU e perfilamento:}
+\begin{terminal}
+$ compute-sanitizer --tool memcheck ./gemm      # equivalente ao ASan para GPU
+$ compute-sanitizer --tool racecheck ./gemm     # detecta corridas em __shared__
+$ nsys profile ./gemm                           # linha do tempo CPU + PCIe + GPU
+$ ncu --set full ./gemm                         # métricas detalhadas de SM e Roofline
+\end{terminal}
+
+%=====================================================================
+\section{Depuração rápida com LLDB e GDB}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Ação} & \textbf{GDB} & \textbf{LLDB} \\
+\midrule
+Colocar \emph{breakpoint} & \code{b main} / \code{b arq.c:42} & \code{b main} / \code{b -f arq.c -l 42} \\
+Executar & \code{run} & \code{run} \\
+Próxima linha (sem entrar) & \code{next} (\code{n}) & \code{next} (\code{n}) \\
+Entrar na função & \code{step} (\code{s}) & \code{step} (\code{s}) \\
+Ver pilha de chamadas & \code{backtrace} (\code{bt}) & \code{bt} \\
+Imprimir expressão & \code{p x} / \code{p/x x} & \code{p x} / \code{p/x x} \\
+Ler 16 bytes na memória & \code{x/16xb \&x} & \code{memory read -fx -s1 -c16 \&x} \\
+Ver registradores & \code{info registers} & \code{register read} \\
+Desmontar função atual & \code{disassemble} & \code{disassemble} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%=====================================================================
+\section{Compilando este livro}
+%=====================================================================
+
+O código-fonte LaTeX deste livro usa XeLaTeX via \code{tectonic}. Para recompilar as versões clara e escura a partir da
+pasta \code{livro\_c\_cpp\_cuda}:
+
+\begin{terminal}
+$ python3 ferramentas/gerar_glossario.py
+$ tectonic -X compile livro.tex
+$ tectonic -X compile livro_escuro.tex
+\end{terminal}

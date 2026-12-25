@@ -1,0 +1,38 @@
+\documentclass[11pt,twoside,openany]{book}
+\input{estilo.tex}
+
+\begin{document}
+
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{4cm}
+{\fontsize{34}{40}\selectfont\bfseries\color{acento} O terminal\par}
+\vspace{0.6cm}
+{\LARGE Linux e macOS: história, comandos\\ e como trabalhar com eles\par}
+\vspace{1cm}
+{\large Um complemento a \emph{Computação Científica do Zero}\par}
+\vfill
+{\large Dezembro de 2026\par}
+\end{titlepage}
+
+\tableofcontents
+
+\input{capitulos/00_antes.tex}
+
+\mainmatter
+\input{capitulos/01_historia.tex}
+\input{capitulos/02_primeiros.tex}
+\input{capitulos/03_arquivos.tex}
+\input{capitulos/04_ler.tex}
+\input{capitulos/05_pipes.tex}
+\input{capitulos/06_permissoes.tex}
+\input{capitulos/07_processos.tex}
+\input{capitulos/08_ambiente.tex}
+\input{capitulos/09_scripts.tex}
+\input{capitulos/10_mundo.tex}
+
+\appendix
+\input{capitulos/a1_glossario.tex}
+\input{capitulos/a2_referencia.tex}
+\end{document}

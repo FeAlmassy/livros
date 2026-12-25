@@ -1,0 +1,567 @@
+\chapter{Como Python chama C, C++23 e Rust por baixo dos panos}
+\label{cap:py-nativo}
+
+Quem trabalha com ciência de dados ou aprendizado de máquina convive com um paradoxo aparente: dizemos que Python é uma linguagem \termo{lenta}, mas treinamos redes neurais de bilhões de parâmetros e manipulamos tabelas com dezenas de milhões de linhas escrevendo código Python todos os dias. Como isso é possível?
+
+A resposta é direta: \textbf{Python não faz o cálculo pesado}. O papel do Python na computação científica moderna é o de \textbf{maestro} (uma linguagem de cola expressiva e ergonômica), enquanto a orquestra que realmente move bytes pela memória RAM, dispara instruções SIMD na CPU e lança milhares de threads na GPU é escrita em \textbf{C, C++, Cython, Fortran, CUDA e Rust}.
+
+Neste capítulo, vamos levantar o capô do interpretador CPython e ver, em nível de memória e chamadas de sistema operacional, o que realmente acontece quando você escreve \code{import numpy} ou chama uma função compilada. Depois, implementaremos o \textbf{mesmo cálculo numérico} — a distância euclidiana linha a linha entre duas matrizes $A$ e $B$ de dimensão $N \times D$ — pelos \textbf{cinco caminhos práticos} usados na indústria: \code{ctypes}, C-API direta do CPython, Cython, C++23 com \code{nanobind} e Rust com \code{PyO3}.
+
+%----------------------------------------------------------------
+\section{Por que Python é lento em laços numéricos e rápido para chamar código nativo}
+
+No Capítulo~\capnum{c-memoria}, vimos que um vetor de um milhão de números \code{double} em C ou C++ ocupa um bloco contínuo de exatamente $8\,000\,000$ bytes na memória. Quando o processador executa um laço sobre esse vetor, o \termo{prefetcher} traz linhas de cache de 64 bytes com antecedência, e instruções AVX2 ou NEON somam 4 ou 8 números em um único ciclo de relógio.
+
+No \textbf{CPython} (a implementação padrão do Python, escrita em C), a realidade física na memória é completamente diferente. Em Python, \textbf{tudo é um objeto alocado no \termo{heap}}, inclusive um simples inteiro ou um número de ponto flutuante \code{float}. Todo objeto começa com o cabeçalho C \code{PyObject}:
+
+\begin{codigoc}
+// Definicao conceitual simplificada do cabecalho de todo objeto no CPython
+typedef struct _object {
+    Py_ssize_t ob_refcnt;   // 8 bytes: contador de referencias (GC basico)
+    PyTypeObject *ob_type;  // 8 bytes: ponteiro para a tabela de metodos do tipo
+} PyObject;
+
+typedef struct {
+    PyObject ob_base;       // 16 bytes de cabecalho!
+    double ob_fval;         // 8 bytes do valor real (IEEE-754)
+} PyFloatObject;            // Total: 24 bytes no heap para UM unico float!
+\end{codigoc}
+
+Agora imagine uma \code{list[float]} em Python com um milhão de elementos e um laço \code{for i in range(n): total += a[i] * b[i]}. A cada única iteração desse laço, o interpretador CPython precisa:
+\begin{enumerate}[leftmargin=1.6em]
+  \item Decodificar instruções de \termo{bytecode} (\code{BINARY\_SUBSCR}, \code{BINARY\_OP}, \code{STORE\_FAST}) em um grande \code{switch} dentro do laço de avaliação (\code{ceval.c}).
+  \item Seguir um ponteiro na \code{list} (que é um array de \code{PyObject*}, não de \code{double}!) para alcançar o \code{PyFloatObject} espalhado no \termo{heap} — destruindo a localidade espacial de cache (\termo{pointer chasing}).
+  \item Inspecionar \code{ob\_type} de \code{a[i]} e \code{b[i]} dinamicamente para descobrir se são \code{float}, \code{int}, \code{str} ou uma classe com \code{\_\_mul\_\_} sobrescrito.
+  \item Desempacotar (\termo{unbox}) os \code{double}s, multiplicá-los, \textbf{alocar um novo \code{PyFloatObject} no \termo{heap}} para o resultado, atualizar contadores de referência (\code{ob\_refcnt}) e destruir o temporário da iteração anterior.
+\end{enumerate}
+
+O resultado dessa sobrecarga é brutal: um laço numérico puro em Python costuma ser \textbf{30 a 200 vezes mais lento} que o mesmo laço em C, C++23 ou Rust, além de consumir de 3 a 4 vezes mais memória RAM.
+
+Por outro lado, chamar uma função C compilada a partir do Python tem um custo fixo minúsculo — da ordem de \textbf{30 a 100 nanossegundos}. Se essa única chamada atravessa a fronteira Python $\to$ C e processa um milhão de elementos em um laço nativo vetorizado, os 50 nanossegundos da chamada tornam-se completamente irrelevantes diante dos milissegundos de cálculo puro.
+
+%----------------------------------------------------------------
+\subsection{O que acontece fisicamente em \code{import meu\_modulo}}
+
+Um módulo de extensão Python escrito em C, C++ ou Rust não é mágica nem um formato proprietário misterioso: ele é simplesmente uma \textbf{biblioteca dinâmica padrão do sistema operacional} — um arquivo \code{.so} (\termo{shared object}) no Linux e macOS, ou \code{.pyd} (que é uma DLL renomeada) no Windows.
+
+Quando você executa \code{import meu\_modulo}, o mecanismo de importação do CPython segue uma sequência concreta de passos no nível do sistema operacional (Figura~\ref{fig:import-nativo}):
+\begin{enumerate}[leftmargin=1.6em]
+  \item Procura em \code{sys.path} um arquivo compilado com a etiqueta de ABI daquela versão do Python, como \code{meu\_modulo.cpython-312-x86\_64-linux-gnu.so}.
+  \item Invoca a chamada de sistema \code{dlopen()} (em POSIX) ou \code{LoadLibraryExW()} (no Windows) para mapear o código de máquina da biblioteca dinâmica no espaço de endereçamento virtual do próprio processo Python.
+  \item Usa \code{dlsym()} (ou \code{GetProcAddress()}) para localizar um único símbolo C exportado com convenção \code{extern "C"}: \code{PyInit\_meu\_modulo}.
+  \item Executa \code{PyInit\_meu\_modulo()}, que devolve um \code{PyObject*} representando o módulo recém-criado e registra no dicionário do módulo uma tabela de ponteiros de função C (\code{PyMethodDef}).
+  \item A partir desse instante, toda chamada \code{meu\_modulo.funcao(x, y)} no Python salta diretamente para o endereço de máquina da função C/C++/Rust, no \textbf{mesmo processo} e compartilhando a \textbf{mesma memória virtual}, sem serialização, sem rede e sem cópia de processos.
+\end{enumerate}
+
+\begin{figure}[ht]
+\centering
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[
+  box/.style={draw=acento!80!fundopagina, fill=acento!7!fundopagina, thick, minimum height=1.05cm, minimum width=2.4cm, align=center, font=\scriptsize},
+  nat/.style={draw=verde!80!fundopagina, fill=verde!7!fundopagina, thick, minimum height=1.05cm, minimum width=2.5cm, align=center, font=\scriptsize},
+  mem/.style={draw=amarelo!85!fundopagina, fill=amarelo!9!fundopagina, thick, minimum height=0.95cm, minimum width=9.6cm, align=center, font=\scriptsize}
+]
+  \node[box] (py) at (0, 2.2) {\textbf{Script Python}\\ \texttt{import meu\_modulo}\\ \texttt{f(arr\_a, arr\_b)}};
+  \node[box] (dl) at (3.4, 2.2) {\textbf{SO / Loader}\\ \texttt{dlopen(.so)}\\ \texttt{dlsym(PyInit\_*)}};
+  \node[nat] (init) at (6.9, 2.2) {\textbf{Extensão Nativa}\\ C / C++23 / Rust\\ \texttt{PyMethodDef}};
+  \node[nat] (kern) at (10.5, 2.2) {\textbf{Núcleo Numérico}\\ SIMD / OpenMP\\ ou Kernel CUDA};
+
+  \draw[->, >=Stealth, thick, acento] (py) -- (dl) node[midway, above, font=\tiny] {1. carrega};
+  \draw[->, >=Stealth, thick, acento] (dl) -- (init) node[midway, above, font=\tiny] {2. registra};
+  \draw[->, >=Stealth, thick, verde] (init) -- (kern) node[midway, above, font=\tiny] {3. solta GIL};
+
+  \node[mem] (ram) at (5.25, 0.2) {\textbf{Memória Virtual Compartilhada do Mesmo Processo (Zero-Copy)}\\ Buffer contíguo \texttt{double*} alocado pelo NumPy (RAM) ou tensor DLPack (VRAM da GPU)};
+
+  \draw[<->, >=Stealth, thick, amarelo] (py.south) |- (ram.west) node[pos=0.25, left, font=\tiny] {\texttt{Py\_buffer}};
+  \draw[<->, >=Stealth, thick, amarelo] (kern.south) -- (10.5, 0.2) -- (ram.east);
+\end{tikzpicture}}
+\caption{Fluxo físico de carregamento e execução de uma extensão nativa no CPython: o arquivo \code{.so}/\code{.pyd} é mapeado no mesmo processo via \code{dlopen()}, exporta o ponto de entrada \code{PyInit\_*} e acessa diretamente os buffers de memória sem cópia.}
+\label{fig:import-nativo}
+\end{figure}
+
+%----------------------------------------------------------------
+\subsection{O GIL (\termo{Global Interpreter Lock}) e como liberá-lo}
+
+Como o CPython gerencia memória com contagem de referências (\code{ob\_refcnt}) em cada \code{PyObject}, se duas threads modificassem \code{ob\_refcnt} simultaneamente sem sincronização, ocorreria condição de corrida e corrupção de memória. Para evitar colocar um \code{mutex} em cada objeto individual (o que degradaria o desempenho \termo{single-thread}), o CPython historicamente adotou um único cadeado global: o \sigla{GIL}{Global Interpreter Lock}.
+
+Enquanto uma thread está executando bytecode Python, ela segura o GIL; nenhuma outra thread do mesmo processo consegue executar bytecode Python ao mesmo tempo. Isso explica por que o módulo \code{threading} do Python não acelera cálculos puramente em Python em múltiplos núcleos da CPU.
+
+Porém, há uma regra de ouro que muda tudo para quem escreve código nativo: \textbf{se a sua função em C, C++23 ou Rust já extraiu ponteiros crus (\code{const double*}) e não vai tocar em nenhum \code{PyObject} durante o cálculo, ela pode — e deve — liberar o GIL!}
+
+\begin{itemize}[leftmargin=1.6em]
+  \item Na \textbf{C-API}: envolve-se o trecho computacional com \code{Py\_BEGIN\_ALLOW\_THREADS} e \code{Py\_END\_ALLOW\_THREADS}.
+  \item Em \textbf{Cython}: usa-se o bloco \code{with nogil:} (ou \code{prange(..., nogil=True)} com OpenMP).
+  \item Em \textbf{C++23 com \code{nanobind}}: aplica-se \code{nb::call\_guard<nb::gil\_scoped\_release>()} ou instancia-se \code{nb::gil\_scoped\_release} via RAII.
+  \item Em \textbf{Rust com \code{PyO3}}: usa-se o fechamento \code{py.allow\_threads(|| \{ ... \})}.
+\end{itemize}
+
+Assim que o GIL é liberado, sua função nativa pode disparar todos os núcleos da CPU via OpenMP, \code{std::jthread} ou \code{rayon}, ou aguardar um kernel CUDA concluir, enquanto outras threads Python do processo continuam responsivas!
+
+\begin{nota}[Python 3.13+ \termo{free-threaded} (PEP 703)]
+A partir do Python 3.13, existe uma compilação experimental sem GIL (\termo{free-threaded}, executável \code{python3.13t}), proposta pela PEP~703, que substitui o cadeado global por contagem de referências enviesada (\termo{biased reference counting}) e travas finas por objeto. Mesmo nesse futuro sem GIL, o hábito de isolar cálculos numéricos sobre buffers puros continua sendo a arquitetura ideal — e bibliotecas modernas como \code{nanobind}, Cython~3.1+ e \code{PyO3} já suportam declarar extensões compatíveis com \termo{free-threading}.
+\end{nota}
+
+%----------------------------------------------------------------
+\section{O segredo da velocidade: compartilhamento \termo{zero-copy}}
+
+Escrever uma função em C++ ultrarrápida não adianta nada se você perder 50 milissegundos convertendo uma \code{list[float]} de 10 milhões de elementos para um \code{std::vector<double>} antes de chamá-la. Copiar e converter dados na fronteira entre Python e C é o erro número um de quem começa a escrever extensões.
+
+A solução que permitiu o nascimento de todo o ecossistema científico em Python chama-se \textbf{compartilhamento \termo{zero-copy}}: em vez de copiar os números, o Python entrega ao código nativo apenas um \textbf{descritor de memória} (algumas dezenas de bytes) contendo o endereço físico do primeiro elemento e as regras de indexação.
+
+%----------------------------------------------------------------
+\subsection{O Python Buffer Protocol (\code{Py\_buffer})}
+
+Definido na PEP~3118 e embutido no próprio CPython, o \textbf{Buffer Protocol} permite que objetos como \code{numpy.ndarray}, \code{memoryview}, \code{bytes}, \code{bytearray} e \code{array.array} exponham sua memória interna de maneira padronizada por meio da \code{struct Py\_buffer}:
+
+\begin{codigoc}
+typedef struct {
+    void       *buf;      // Ponteiro cru para o primeiro byte dos dados
+    PyObject   *obj;      // Objeto dono da memoria (mantido vivo via refcount)
+    Py_ssize_t  len;      // Tamanho total em bytes
+    Py_ssize_t  itemsize; // Tamanho de cada elemento (ex.: 8 para double)
+    int         readonly; // 1 se somente leitura, 0 se mutavel
+    int         ndim;     // Numero de dimensoes (1 = vetor, 2 = matriz...)
+    char       *format;   // Tipo no formato struct (ex.: "d" = double, "f" = float)
+    Py_ssize_t *shape;    // Vetor com o tamanho de cada eixo: [N, D]
+    Py_ssize_t *strides;  // Bytes a saltar para avancar 1 posicao em cada eixo!
+    Py_ssize_t *suboffsets;
+    void       *internal;
+} Py_buffer;
+\end{codigoc}
+
+Quando o código C chama \code{PyObject\_GetBuffer(obj, \&view, PyBUF\_STRIDES)}, o NumPy \textbf{não copia um único byte}: ele apenas preenche esses campos em tempo $O(1)$ (poucos nanossegundos) e incrementa a contagem de referências para garantir que o coletor de lixo não libere a memória enquanto o código nativo estiver trabalhando. O ponteiro \code{view.buf} aponta exatamente para o mesmo bloco de RAM!
+
+\begin{atencao}[Verifique sempre \termo{dtype} e contiguidade (\code{C-contiguous})]
+Um array NumPy fatiado (como \code{A[:, ::2]}) ou transposto (\code{A.T}) é válido no Buffer Protocol, mas \textbf{não é contíguo na memória}: seus \code{strides} têm saltos maiores que \code{itemsize}. Se o seu laço C++ assume acesso linear \code{ptr[i * D + j]}, você \textbf{precisa} exigir \code{PyBUF\_C\_CONTIGUOUS} (na C-API), \code{[:, ::1]} (em Cython) ou \code{nb::c\_contig} (no \code{nanobind}) — ou respeitar explicitamente os \code{strides} via \code{std::mdspan} com \code{std::layout\_stride}.
+\end{atencao}
+
+%----------------------------------------------------------------
+\subsection{DLPack: \termo{zero-copy} também na GPU}
+
+O Buffer Protocol foi projetado pensando na memória RAM da CPU. Mas e quando um tensor está na \textbf{VRAM da GPU}, alocado pelo PyTorch, CuPy, JAX ou por um kernel CUDA próprio? Se precisássemos baixar o tensor da GPU para a CPU só para passá-lo do PyTorch para uma função C++/CUDA nossa, o barramento PCIe destruiria o desempenho.
+
+Para resolver isso, a indústria convergiu no padrão aberto \textbf{DLPack}: uma \code{struct} C mínima (\code{DLManagedTensor}) que descreve o ponteiro de dados, \code{shape}, \code{strides}, \code{dtype} \textbf{e o dispositivo} (\code{kDLCPU}, \code{kDLCUDA}, \code{kDLROCM}, \code{kDLMetal}). Em Python, o protocolo é exposto pelos métodos mágicos \code{\_\_dlpack\_\_()} e \code{\_\_dlpack\_device\_\_()}.
+
+Com DLPack, um tensor criado com \code{torch.randn(10000, 128, device="cuda")} pode ser passado em \textbf{tempo $O(1)$ e zero bytes copiados} para uma função C++23/CUDA exposta via \code{nanobind}, que lê o ponteiro \code{float*} diretamente na VRAM e lança seu kernel CUDA sem nunca passar pela CPU!
+
+%----------------------------------------------------------------
+\section{Os cinco caminhos práticos: mesmo algoritmo, cinco implementações}
+
+Para comparar os cinco mecanismos de forma justa e concreta, vamos implementar em todos eles exatamente o mesmo problema: dadas duas matrizes \code{C-contiguous} $A$ e $B$ de forma $(N, D)$ em precisão dupla (\code{float64}), calcular o vetor de saída $r$ de tamanho $N$ contendo a \textbf{distância euclidiana linha a linha}:
+\[
+  r_i = \sqrt{\sum_{j=0}^{D-1} \left(A_{i,j} - B_{i,j}\right)^2}, \qquad i = 0, \dots, N-1
+\]
+
+%----------------------------------------------------------------
+\subsection{Caminho 1: \code{ctypes} — chamando uma biblioteca C pura}
+
+O módulo \code{ctypes} faz parte da biblioteca padrão do Python. Sua grande vantagem é que o código C \textbf{não precisa incluir \code{Python.h}} nem saber que o Python existe. Você compila uma biblioteca dinâmica C comum e a carrega em tempo de execução.
+
+Primeiro, escrevemos o arquivo \code{dist\_c.c}:
+
+\begin{codigoc}
+// dist_c.c -- Biblioteca C pura, sem nenhuma dependencia do Python
+#include <math.h>
+#include <stddef.h>
+
+void dist_euclidiana_linhas(const double * restrict A,
+                            const double * restrict B,
+                            double * restrict out,
+                            size_t N, size_t D) {
+    for (size_t i = 0; i < N; ++i) {
+        const double *row_a = A + i * D;
+        const double *row_b = B + i * D;
+        double soma = 0.0;
+        for (size_t j = 0; j < D; ++j) {
+            double diff = row_a[j] - row_b[j];
+            soma += diff * diff;
+        }
+        out[i] = sqrt(soma);
+    }
+}
+\end{codigoc}
+
+Compilamos como biblioteca compartilhada com código independente de posição (\code{-fPIC}):
+
+\begin{terminal}
+$ clang -O3 -march=native -shared -fPIC dist_c.c -o libdist.so -lm
+\end{terminal}
+
+Em Python, carregamos \code{libdist.so}, declaramos os tipos exatos dos argumentos (\code{argtypes}) e passamos os ponteiros internos dos arrays NumPy via \code{ctypes.data\_as}:
+
+\begin{codigopy}
+import ctypes
+import numpy as np
+
+lib = ctypes.CDLL("./libdist.so")
+c_double_p = ctypes.POINTER(ctypes.c_double)
+lib.dist_euclidiana_linhas.argtypes = [
+    c_double_p, c_double_p, c_double_p, ctypes.c_size_t, ctypes.c_size_t
+]
+lib.dist_euclidiana_linhas.restype = None
+
+def dist_ctypes(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    A = np.ascontiguousarray(A, dtype=np.float64)
+    B = np.ascontiguousarray(B, dtype=np.float64)
+    if A.shape != B.shape or A.ndim != 2:
+        raise ValueError("A e B devem ser matrizes 2D com a mesma forma.")
+    N, D = A.shape
+    out = np.empty(N, dtype=np.float64)
+    # ctypes libera o GIL automaticamente durante chamadas via CDLL!
+    lib.dist_euclidiana_linhas(
+        A.ctypes.data_as(c_double_p),
+        B.ctypes.data_as(c_double_p),
+        out.ctypes.data_as(c_double_p),
+        N, D,
+    )
+    return out
+\end{codigopy}
+
+\textbf{Prós e contras:} não exige ferramentas de build Python e libera o GIL automaticamente ao usar \code{CDLL}. Porém, tem maior sobrecarga de \termo{marshaling} por chamada (~500\,ns a 1\,$\mu$s via \code{libffi}), não consegue expor classes/templates C++, e qualquer divergência silenciosa entre \code{argtypes} no Python e a assinatura em C causa \termo{segmentation fault} imediato.
+
+%----------------------------------------------------------------
+\subsection{Caminho 2: Python C-API direta em C}
+
+Todos os outros caminhos (Cython, \code{nanobind}, \code{PyO3}) geram, por baixo dos panos, código que conversa com a \textbf{Python C-API}. Vale a pena ver uma implementação completa na raiz para entender o que essas ferramentas automatizam para você:
+
+\begin{codigoc}
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+#include <math.h>
+
+static PyObject *py_dist_linhas(PyObject *self, PyObject *args) {
+    PyObject *obj_a, *obj_b, *obj_out;
+    if (!PyArg_ParseTuple(args, "OOO", &obj_a, &obj_b, &obj_out))
+        return NULL;
+
+    Py_buffer va, vb, vout;
+    int flags = PyBUF_FORMAT | PyBUF_C_CONTIGUOUS | PyBUF_STRIDES;
+    if (PyObject_GetBuffer(obj_a, &va, flags) < 0) return NULL;
+    if (PyObject_GetBuffer(obj_b, &vb, flags) < 0) {
+        PyBuffer_Release(&va);
+        return NULL;
+    }
+    if (PyObject_GetBuffer(obj_out, &vout, flags | PyBUF_WRITABLE) < 0) {
+        PyBuffer_Release(&va);
+        PyBuffer_Release(&vb);
+        return NULL;
+    }
+
+    if (va.ndim != 2 || vb.ndim != 2 || vout.ndim != 1 ||
+        va.shape[0] != vb.shape[0] || va.shape[1] != vb.shape[1] ||
+        vout.shape[0] != va.shape[0] ||
+        strcmp(va.format, "d") != 0 || strcmp(vb.format, "d") != 0 ||
+        strcmp(vout.format, "d") != 0) {
+        PyBuffer_Release(&va);
+        PyBuffer_Release(&vb);
+        PyBuffer_Release(&vout);
+        PyErr_SetString(PyExc_ValueError, "Formas ou dtypes incompativeis.");
+        return NULL;
+    }
+
+    const double *A = (const double *)va.buf;
+    const double *B = (const double *)vb.buf;
+    double *out = (double *)vout.buf;
+    Py_ssize_t N = va.shape[0], D = va.shape[1];
+
+    // Libera o GIL durante o calculo numerico puro!
+    Py_BEGIN_ALLOW_THREADS
+    for (Py_ssize_t i = 0; i < N; ++i) {
+        double soma = 0.0;
+        for (Py_ssize_t j = 0; j < D; ++j) {
+            double diff = A[i * D + j] - B[i * D + j];
+            soma += diff * diff;
+        }
+        out[i] = sqrt(soma);
+    }
+    Py_END_ALLOW_THREADS
+
+    PyBuffer_Release(&va);
+    PyBuffer_Release(&vb);
+    PyBuffer_Release(&vout);
+    Py_RETURN_NONE; // Faz Py_INCREF(Py_None) e retorna
+}
+
+static PyMethodDef Metodos[] = {
+    {"dist_linhas", py_dist_linhas, METH_VARARGS, "Distancia euclidiana linha a linha."},
+    {NULL, NULL, 0, NULL}
+};
+
+static struct PyModuleDef modulo_def = {
+    PyModuleDef_HEAD_INIT, "dist_capi", NULL, -1, Metodos
+};
+
+PyMODINIT_FUNC PyInit_dist_capi(void) {
+    return PyModule_Create(&modulo_def);
+}
+\end{codigoc}
+
+Repare na quantidade de código repetitivo necessário apenas para não vazar memória nem errar um \code{PyBuffer\_Release} ou \code{Py\_INCREF}/\code{Py\_DECREF} em cada caminho de erro. A C-API direta dá controle absoluto e latência mínima, mas escrever extensões grandes à mão em C puro é propenso a vazamentos de referência. É exatamente por isso que existem Cython, \code{nanobind} e \code{PyO3}.
+
+%----------------------------------------------------------------
+\subsection{Caminho 3: Cython (\code{.pyx} / \code{.pxd})}
+
+O \textbf{Cython} é um compilador que traduz uma linguagem parecida com Python (enriquecida com tipos estáticos C/C++) para código C ou C++ que chama a Python C-API automaticamente. Ele é o pilar histórico de bibliotecas gigantescas como \textbf{pandas}, \textbf{scikit-learn} e \textbf{SciPy}.
+
+Veja como o mesmo algoritmo fica extremamente conciso e legível em \code{dist\_cy.pyx}, usando \termo{typed memoryviews} (\code{const double[:, ::1]} garante matriz 2D \code{C-contiguous} via Buffer Protocol), \code{nogil} e paralelismo OpenMP com \code{prange}:
+
+\begin{codigopy}
+# dist_cy.pyx -- Compilado para C/C++ pelo Cython
+# cython: language_level=3, boundscheck=False, wraparound=False, cdivision=True
+from cython.parallel import prange
+from libc.math cimport sqrt
+import numpy as np
+
+def dist_cython(const double[:, ::1] A, const double[:, ::1] B):
+    cdef Py_ssize_t N = A.shape[0]
+    cdef Py_ssize_t D = A.shape[1]
+    if B.shape[0] != N or B.shape[1] != D:
+        raise ValueError("A e B devem ter a mesma forma (N, D).")
+
+    out_np = np.empty(N, dtype=np.float64)
+    cdef double[::1] out = out_np
+    cdef Py_ssize_t i, j
+    cdef double soma, diff
+
+    # Executa em paralelo com OpenMP sem o GIL!
+    for i in prange(N, nogil=True, schedule="static"):
+        soma = 0.0
+        for j in range(D):
+            diff = A[i, j] - B[i, j]
+            soma += diff * diff
+        out[i] = sqrt(soma)
+
+    return out_np
+\end{codigopy}
+
+As diretivas \code{boundscheck=False} e \code{wraparound=False} removem checagens de índice negativo e limites dentro do laço quente, permitindo que o compilador C subjacente (\code{gcc}/\code{clang}) vetorize o laço interno com SIMD exatamente como no código C puro.
+
+%----------------------------------------------------------------
+\subsection{Caminho 4: C++23 com \code{nanobind} (o sucessor moderno do \code{pybind11})}
+
+Durante anos, \code{pybind11} foi o padrão ouro para expor C++ ao Python. Hoje, seu próprio criador (Wenzel Jakob) desenvolveu o \textbf{\code{nanobind}}, projetado especificamente para C++17/20/23 moderno e Python 3.8+. Em comparação com o \code{pybind11}, o \code{nanobind} produz binários \textbf{3 a 5 vezes menores}, compila até \textbf{4 vezes mais rápido}, tem sobrecarga de chamada até \textbf{10 vezes menor} e traz suporte nativo de primeira classe a \textbf{Buffer Protocol e DLPack} (incluindo arrays na GPU com \code{nb::device::cuda}!).
+
+Veja como combinamos um núcleo C++23 limpo (usando \code{std::expected} e \code{std::mdspan}) com uma ponte finíssima em \code{nanobind}:
+
+\begin{codigocpp}
+// dist_nb.cpp -- C++23 + nanobind (zero-copy + OpenMP + liberacao do GIL)
+#include <cmath>
+#include <cstddef>
+#include <expected>
+#include <mdspan>
+#include <stdexcept>
+#include <string>
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+
+namespace nb = nanobind;
+using MatConst = std::mdspan<const double, std::dextents<std::size_t, 2>>;
+
+// 1. Nucleo numerico puro em C++23 (zero dependencia de Python!)
+std::expected<void, std::string> dist_nucleo(MatConst A, MatConst B, double* out) {
+    if (A.extent(0) != B.extent(0) || A.extent(1) != B.extent(1)) {
+        return std::unexpected("A e B devem ter as mesmas dimensoes (N, D).");
+    }
+    const std::size_t N = A.extent(0);
+    const std::size_t D = A.extent(1);
+
+    #pragma omp parallel for schedule(static)
+    for (std::size_t i = 0; i < N; ++i) {
+        double soma = 0.0;
+        for (std::size_t j = 0; j < D; ++j) {
+            double diff = A[i, j] - B[i, j];
+            soma += diff * diff;
+        }
+        out[i] = std::sqrt(soma);
+    }
+    return {};
+}
+
+// 2. Ponte nanobind: recebe NumPy zero-copy e devolve NumPy zero-copy
+using Array2D = nb::ndarray<const double, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+using Array1D = nb::ndarray<nb::numpy, double, nb::ndim<1>>;
+
+Array1D dist_nanobind(Array2D a_arr, Array2D b_arr) {
+    const std::size_t N = a_arr.shape(0);
+    const std::size_t D = a_arr.shape(1);
+
+    // Aloca o buffer de saida e transfere posse para o NumPy via capsule (zero-copy!)
+    auto* dados = new double[N];
+    nb::capsule dono(dados, [](void* p) noexcept { delete[] static_cast<double*>(p); });
+
+    std::expected<void, std::string> res;
+    {
+        // RAII: libera o GIL agora e readquire automaticamente ao sair do escopo!
+        nb::gil_scoped_release sem_gil;
+        MatConst A(a_arr.data(), N, D);
+        MatConst B(b_arr.data(), b_arr.shape(0), b_arr.shape(1));
+        res = dist_nucleo(A, B, dados);
+    }
+
+    if (!res) {
+        throw nb::value_error(res.error().c_str());
+    }
+    return Array1D(dados, {N}, dono);
+}
+
+NB_MODULE(dist_nb, m) {
+    m.def("dist_linhas", &dist_nanobind, "Distancia euclidiana linha a linha (C++23).");
+}
+\end{codigocpp}
+
+Observe dois detalhes de engenharia primorosos nesse código:
+\begin{enumerate}[leftmargin=1.6em]
+  \item A conversão de retorno usa \code{nb::capsule}: alocamos o vetor \code{dados} em C++ e entregamos o ponteiro cru diretamente para o novo \code{numpy.ndarray}, registrando um destrutor (\code{delete[]}) que o NumPy chamará quando o objeto for coletado. \textbf{Zero cópias na entrada e zero cópias na saída!}
+  \item Se trocássemos \code{nb::device::cpu} por \code{nb::device::cuda}, o \code{nanobind} aceitaria automaticamente tensores CUDA do PyTorch, CuPy ou JAX via DLPack sem copiar um único byte para a CPU.
+\end{enumerate}
+
+%----------------------------------------------------------------
+\subsection{Caminho 5: Rust com \code{PyO3} + \code{rust-numpy} + \code{maturin}}
+
+E se você preferir escrever sua extensão nativa em **Rust**, aproveitando o \termo{borrow checker} para garantir ausência de corridas de dados em tempo de compilação? No nível do sistema operacional, \textbf{o resultado é idêntico ao de C e C++}: a ferramenta \code{maturin} compila seu crate Rust para um arquivo \code{.so}/\code{.pyd} que exporta exatamente o símbolo C \code{PyInit\_dist\_rs} usando a ABI de C!
+
+\begin{emrust}[Em Rust: \code{PyO3} + \code{rust-numpy} + \code{rayon}]
+A dupla \code{PyO3} (bindings para a Python C-API) e \code{rust-numpy} (acesso zero-copy a arrays NumPy via \code{ndarray}) combinada com \code{rayon} (paralelismo de dados livre de \termo{data races}) tornou-se a base de projetos modernos de altíssimo desempenho como \textbf{Polars}, \textbf{Ruff}, \textbf{Pydantic v2} e \textbf{tokenizers} (Hugging Face).
+\end{emrust}
+
+Veja o mesmo cálculo completo em \code{src/lib.rs}:
+
+\begin{codigorust}
+use numpy::{IntoPyArray, PyArray1, PyReadonlyArray2};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use rayon::prelude::*;
+
+#[pyfunction]
+fn dist_linhas<'py>(
+    py: Python<'py>,
+    a: PyReadonlyArray2<'py, f64>,
+    b: PyReadonlyArray2<'py, f64>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let a_view = a.as_array();
+    let b_view = b.as_array();
+
+    if a_view.shape() != b_view.shape() {
+        return Err(PyValueError::new_err(
+            "A e B devem ter as mesmas dimensoes (N, D).",
+        ));
+    }
+
+    // Libera o GIL e paraleliza as linhas com rayon sem risco de data race!
+    let resultado: Vec<f64> = py.allow_threads(|| {
+        a_view
+            .outer_iter()
+            .into_par_iter()
+            .zip(b_view.outer_iter().into_par_iter())
+            .map(|(row_a, row_b)| {
+                let soma: f64 = row_a
+                    .iter()
+                    .zip(row_b.iter())
+                    .map(|(&x, &y)| {
+                        let d = x - y;
+                        d * d
+                    })
+                    .sum();
+                soma.sqrt()
+            })
+            .collect()
+    });
+
+    // Transfere o Vec<f64> diretamente para um numpy.ndarray sem copiar!
+    Ok(resultado.into_pyarray(py))
+}
+
+#[pymodule]
+fn dist_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(dist_linhas, m)?)?;
+    Ok(())
+}
+\end{codigorust}
+
+Para compilar e instalar no seu ambiente virtual Python, basta um único comando:
+
+\begin{terminal}
+$ maturin develop --release
+\end{terminal}
+
+Observe a comparação direta entre as duas abordagens modernas de ponta:
+
+\begin{ladoalado}
+\begin{comparac}[C++23 + nanobind]
+// Libera GIL via RAII
+{
+  nb::gil_scoped_release sem_gil;
+  #pragma omp parallel for
+  for (size_t i = 0; i < N; ++i) {
+    // acesso direto via mdspan
+  }
+}
+// Transfere posse via capsule
+return Array1D(dados, {N}, dono);
+\end{comparac}
+\begin{compararust}[Rust + PyO3 + rayon]
+// Libera GIL via fechamento seguro
+let res: Vec<f64> = py.allow_threads(|| {
+  a_view.outer_iter().into_par_iter()
+    .zip(b_view.outer_iter())
+    .map(|(ra, rb)| /* ... */)
+    .collect()
+});
+// Transfere Vec sem copia
+Ok(res.into_pyarray(py))
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{Comparativo dos cinco caminhos: qual escolher?}
+
+Não existe uma única ferramenta certa para todos os cenários. A Tabela~\ref{tab:comparativo-nativo} resume os compromissos práticos de cada abordagem.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}l l l l X@{}}
+\toprule
+\textbf{Caminho} & \textbf{Overhead} & \textbf{Zero-Copy} & \textbf{C++23 / CUDA} & \textbf{Quando escolher / Quem usa} \\
+\midrule
+\code{ctypes} & Alto ($\sim 0{,}5\text{--}1\,\mu$s) & Ponteiro cru & Só ABI C & Chamar uma \code{.so}/\code{.dll} C já pronta sem compilar extensão Python. \\
+C-API direta & Mínimo ($\sim 30$\,ns) & \code{Py\_buffer} & Manual & Núcleos fundacionais como \textbf{NumPy} e o próprio CPython. \\
+Cython & Baixo ($\sim 50$\,ns) & Memoryviews & Bom (C/C++) & Código misto Python+C; base de \textbf{pandas}, \textbf{scikit-learn} e \textbf{SciPy}. \\
+\code{nanobind} & Muito baixo ($\sim 40$\,ns) & Buffer + DLPack & Excelente & Projetos novos em \textbf{C++20/23} e \textbf{CUDA} (PyTorch/CuPy/JAX); ex.: \textbf{Mitsuba}, \textbf{Dr.Jit}. \\
+\code{PyO3} & Muito baixo ($\sim 50$\,ns) & \code{rust-numpy} & Rust (CPU) & Segurança de memória + paralelismo fácil em CPU; ex.: \textbf{Polars}, \textbf{Ruff}, \textbf{Pydantic v2}. \\
+\bottomrule
+\end{tabularx}
+\caption{Comparativo dos cinco caminhos práticos para Python invocar código nativo compilado.}
+\label{tab:comparativo-nativo}
+\end{table}
+
+Como regra prática para projetos novos: se você precisa integrar código **C++23** existente ou escrever kernels **CUDA** com troca zero-copy via DLPack, escolha \textbf{\code{nanobind}} (com \code{scikit-build-core}, que construiremos no Capítulo~\capnum{biblioteca-zero}). Se o seu projeto é focado em CPU, manipulação de dados, parsers ou paralelismo sem risco de \termo{data races}, \textbf{Rust + \code{PyO3} + \code{maturin}} oferece uma experiência de desenvolvimento extraordinária.
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}
+  \item Laços numéricos em Python puro são lentos porque cada número é um \code{PyObject} no \termo{heap} com despacho dinâmico e alocação contínua; chamar código nativo custa apenas dezenas de nanossegundos.
+  \item Um módulo de extensão Python é uma biblioteca dinâmica padrão (\code{.so}/\code{.pyd}) carregada no mesmo processo via \code{dlopen()}/\code{LoadLibrary()}, cujo ponto de entrada é a função C \code{PyInit\_*}.
+  \item Código nativo que opera sobre buffers puros deve \textbf{liberar o GIL} (\code{Py\_BEGIN\_ALLOW\_THREADS}, \code{nogil}, \code{nb::gil\_scoped\_release}, \code{py.allow\_threads}) para escalar em múltiplos núcleos.
+  \item O desempenho real depende de \textbf{zero-copy}: o \textbf{Buffer Protocol} (\code{Py\_buffer}) compartilha memória RAM em $O(1)$ e o \textbf{DLPack} estende esse compartilhamento para tensores na VRAM da GPU.
+  \item Entre os cinco caminhos, \code{nanobind} lidera para C++23 e CUDA, \code{PyO3} lidera para Rust em CPU, e Cython continua essencial no ecossistema histórico de ciência de dados.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+ABI & \emph{Application Binary Interface} — convenção binária de chamadas e layout de memória \\
+GIL & \emph{Global Interpreter Lock} — trava global que protege o estado interno do CPython \\
+DLPack & Padrão aberto de memória \termo{zero-copy} para troca de tensores em CPU e GPU \\
+FFI & \emph{Foreign Function Interface} — mecanismo para uma linguagem chamar funções de outra \\
+PEP & \emph{Python Enhancement Proposal} — documento de especificação da linguagem Python \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Calcule aproximadamente quantos megabytes de memória RAM são necessários para armazenar 10 milhões de números em ponto flutuante (a) em uma \code{list[float]} do CPython (considere 8 bytes para o ponteiro na lista + 24 bytes por \code{PyFloatObject}) e (b) em um \code{numpy.ndarray} com \code{dtype=np.float64}.
+  \item Explique o que acontece se você liberar o GIL com \code{nb::gil\_scoped\_release} e, dentro desse escopo, chamar uma função que cria uma \code{nb::list} ou dispara uma exceção Python usando a C-API. Por que o código do exemplo \code{dist\_nb.cpp} retorna \code{std::expected} primeiro e só lança \code{nb::value\_error} \emph{depois} de fechar o bloco de \code{sem\_gil}?
+  \item Suponha que um usuário passe a transposta \code{A.T} de uma matriz $1000 \times 64$ para a versão em \code{ctypes} sem chamar \code{np.ascontiguousarray(A)}. O que acontecerá com o resultado numérico? Como \code{nanobind} e Cython evitam esse erro silencioso?
+  \item Por que o \textbf{Buffer Protocol} (\code{Py\_buffer}) não é suficiente para passar um tensor \code{torch.Tensor} residente na GPU para um kernel CUDA próprio sem cópias, e como o \textbf{DLPack} resolve esse problema?
+  \item Compile a versão \code{dist\_c.c} com \code{clang -O3 -shared -fPIC} (ou \code{gcc}) e meça o tempo de execução para matrizes $100\,000 \times 128$ comparando um laço puro em Python, \code{np.linalg.norm(A - B, axis=1)} no NumPy e sua chamada via \code{ctypes}.
+\end{exercicios}

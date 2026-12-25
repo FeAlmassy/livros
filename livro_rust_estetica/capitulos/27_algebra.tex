@@ -1,0 +1,562 @@
+\chapter{Álgebra linear do zero}
+\label{cap:algebra}
+
+Quase todo modelo matemático acaba num sistema linear: mínimos quadrados (capítulo seguinte), equações diferenciais
+implícitas, redes neurais (cada camada é uma multiplicação de matriz por vetor). Este capítulo constrói um tipo
+\code{Matriz} do zero, por dois motivos. O primeiro é aprender Rust aplicado: indexação com \emph{traits}, operadores, testes.
+O segundo é entender o que as bibliotecas profissionais fazem, medindo: a mesma multiplicação de matrizes vai de
+2~GFLOP/s a 120~GFLOP/s, e cada passo tem uma explicação.
+
+Ao final, a recomendação será usar uma biblioteca pronta (\code{faer} ou \code{nalgebra}) em código de verdade. Mas quem
+escreveu a sua própria decomposição LU sabe o que esperar delas, e o que significa quando uma diz que a matriz é
+``mal condicionada''.
+
+%=====================================================================
+\section{O tipo \code{Matriz}}
+%=====================================================================
+
+\subsection{Como guardar}
+
+Uma matriz $n \times m$ tem $nm$ números, e a memória é uma fila de bytes (capítulo~\capnum{memoria}). Há duas formas de
+pôr uma grade numa fila:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{por linhas} (\emph{row-major}, ordem de C, Rust, NumPy): $a_{00}, a_{01}, \ldots, a_{0,m-1}, a_{10}, \ldots$
+        O elemento $(i, j)$ fica na posição $i \cdot m + j$;
+  \item \textbf{por colunas} (\emph{column-major}, ordem de Fortran, MATLAB, Julia, R, e do \code{nalgebra} e do \code{faer}):
+        o elemento $(i, j)$ fica em $j \cdot n + i$.
+\end{itemize}
+
+A escolha não muda o resultado, mas muda o desempenho: percorrer na ordem em que os dados estão na memória foi 3 vezes mais
+rápido no capítulo~\capnum{hardware}. Aqui, por linhas, num único \code{Vec<f64>}:
+
+\begin{codigo}
+/// Matriz densa de f64, guardada por linhas num único Vec (row-major).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Matriz {
+    linhas: usize,
+    colunas: usize,
+    dados: Vec<f64>,
+}
+\end{codigo}
+
+\begin{ladoalado}
+\begin{errado}{Errado: \code{Vec<Vec<f64>>}}
+struct Matriz {
+    dados: Vec<Vec<f64>>,
+}
+// n + 1 alocações; cada linha num lugar
+// do heap; nada impede linhas de
+// tamanhos diferentes
+\end{errado}
+\begin{certo}{Certo: um \code{Vec} só}
+struct Matriz {
+    linhas: usize,
+    colunas: usize,
+    dados: Vec<f64>,   // linhas * colunas
+}
+// 1 alocação; tudo contíguo;
+// a forma é guardada uma vez
+\end{certo}
+\end{ladoalado}
+
+A versão da esquerda é a primeira que se escreve, e tem os três problemas que o capítulo~\capnum{desempenho} mediu (o
+\emph{layout} contíguo deu 1,4 vez de ganho no vizinho mais próximo). A \code{Matrix} da biblioteca do algoritmo genético
+segue a da direita. Os campos são privados (capítulo~\capnum{api}): \code{dados.len() == linhas * colunas} é uma regra que
+só os construtores podem garantir.
+
+\subsection{Construtores}
+
+\begin{codigo}
+impl Matriz {
+    /// Matriz de zeros.
+    pub fn zeros(linhas: usize, colunas: usize) -> Self {
+        Self { linhas, colunas, dados: vec![0.0; linhas * colunas] }
+    }
+
+    /// Matriz identidade n × n.
+    pub fn identidade(n: usize) -> Self {
+        let mut m = Self::zeros(n, n);
+        for i in 0..n {
+            m[(i, i)] = 1.0;
+        }
+        m
+    }
+
+    /// Monta a partir de uma função f(i, j).
+    pub fn de_funcao(linhas: usize, colunas: usize, f: impl Fn(usize, usize) -> f64) -> Self {
+        let mut m = Self::zeros(linhas, colunas);
+        for i in 0..linhas {
+            for j in 0..colunas {
+                m[(i, j)] = f(i, j);
+            }
+        }
+        m
+    }
+
+    /// Monta a partir de linhas. Entra em pânico se as linhas tiverem tamanhos diferentes.
+    pub fn de_linhas(linhas: &[&[f64]]) -> Self {
+        let colunas = linhas.first().map_or(0, |l| l.len());
+        assert!(linhas.iter().all(|l| l.len() == colunas), "linhas de tamanhos diferentes");
+        Self { linhas: linhas.len(), colunas, dados: linhas.concat() }
+    }
+
+    /// Uma linha como fatia (barato: as linhas são contíguas).
+    pub fn linha(&self, i: usize) -> &[f64] {
+        &self.dados[i * self.colunas..(i + 1) * self.colunas]
+    }
+}
+\end{codigo}
+
+\code{de\_funcao} recebe uma \emph{closure} (capítulo~\capnum{iteradores}): a matriz de Hilbert, usada adiante, é
+\code{Matriz::de\_funcao(n, n, |i, j| 1.0 / (i + j + 1) as f64)}. E \code{linha} devolve uma fatia sem copiar nada, porque com
+o armazenamento por linhas cada linha já é um pedaço contíguo do \code{Vec}. (Uma \emph{coluna}, não: seus elementos estão
+a \code{colunas} posições um do outro.)
+
+%=====================================================================
+\section{Indexação e operadores com \emph{traits}}
+%=====================================================================
+
+Para escrever \code{m[(i, j)]}, implementa-se o \emph{trait} \code{Index} com o tipo de índice \code{(usize, usize)}, e
+\code{IndexMut} para a versão que altera:
+
+\begin{codigo}
+use std::ops::{Add, Index, IndexMut, Mul};
+
+impl Index<(usize, usize)> for Matriz {
+    type Output = f64;
+    fn index(&self, (i, j): (usize, usize)) -> &f64 {
+        assert!(i < self.linhas && j < self.colunas, "índice ({i}, {j}) fora de {:?}", self.forma());
+        &self.dados[i * self.colunas + j]
+    }
+}
+
+impl IndexMut<(usize, usize)> for Matriz {
+    fn index_mut(&mut self, (i, j): (usize, usize)) -> &mut f64 {
+        assert!(i < self.linhas && j < self.colunas, "índice ({i}, {j}) fora de {:?}", self.forma());
+        &mut self.dados[i * self.colunas + j]
+    }
+}
+\end{codigo}
+
+\begin{porque}[Por que o \code{assert!}, se o \code{Vec} já verifica o índice?]
+O \code{Vec} verifica se $i \cdot m + j$ está dentro de \code{dados}, não se $j < m$. Numa matriz $3 \times 3$, \code{m[(0, 5)]}
+calcularia a posição 5, que existe: é o elemento $(1, 2)$. Sem o \code{assert!}, o erro passaria em silêncio, devolvendo o
+número errado. Com ele, o \emph{panic} diz exatamente qual índice e qual forma. O custo é uma comparação por acesso; nos
+laços que precisam de velocidade, o código usa as fatias diretamente (\code{linha}, \code{dados}), sem passar por aqui.
+\end{porque}
+
+Os operadores aritméticos são \emph{traits} de \code{std::ops} (\code{Add} para \code{+}, \code{Mul} para \code{*}). Uma
+decisão de API: implementá-los para \code{Matriz} (que consome os operandos) ou para \code{\&Matriz} (que os empresta)?
+
+\begin{codigo}
+impl Add for &Matriz {
+    type Output = Matriz;
+    fn add(self, outra: &Matriz) -> Matriz {
+        assert_eq!(self.forma(), outra.forma(), "formas diferentes na soma");
+        let dados = self.dados.iter().zip(&outra.dados).map(|(a, b)| a + b).collect();
+        Matriz { linhas: self.linhas, colunas: self.colunas, dados }
+    }
+}
+
+impl Mul for &Matriz {
+    type Output = Matriz;
+    fn mul(self, outra: &Matriz) -> Matriz {
+        mult_ikj(self, outra)
+    }
+}
+
+impl Mul<f64> for &Matriz {               // matriz vezes escalar
+    type Output = Matriz;
+    fn mul(self, k: f64) -> Matriz {
+        Matriz { linhas: self.linhas, colunas: self.colunas, dados: self.dados.iter().map(|v| v * k).collect() }
+    }
+}
+\end{codigo}
+
+Para referências: multiplicar duas matrizes não precisa destruí-las, e assim \code{\&a * \&b} deixa \code{a} e \code{b}
+disponíveis. Usar:
+
+\begin{codigo}
+let a = Matriz::de_linhas(&[&[1.0, 2.0], &[3.0, 4.0]]);
+let b = Matriz::identidade(2);
+let c = &(&a * &b) + &(&a * 2.0);
+println!("{c}");
+println!("c[(1, 0)] = {}", c[(1, 0)]);
+\end{codigo}
+
+\begin{terminal}
+[   3.0000    6.0000]
+[   9.0000   12.0000]
+
+c[(1, 0)] = 9
+\end{terminal}
+
+E sem os \code{\&}:
+
+\begin{terminal}
+error[E0369]: cannot multiply `Matriz` by `Matriz`
+ --> examples/op_erro.rs:5:15
+  |
+5 |     let d = a * b;
+  |             - ^ - Matriz
+  |             |
+  |             Matriz
+  |
+note: `Matriz` does not implement `Mul`
+\end{terminal}
+
+Os \code{\&} por toda parte são o preço de não copiar matrizes sem querer. As bibliotecas profissionais implementam as
+quatro combinações (\code{Matriz * Matriz}, \code{\&Matriz * Matriz}\ldots), normalmente com uma macro
+(capítulo~\capnum{macros}), para que as duas formas funcionem.
+
+%=====================================================================
+\section{Multiplicação de matrizes, medida}
+%=====================================================================
+
+$C = AB$, com $c_{ij} = \sum_k a_{ik} b_{kj}$. Para matrizes $n \times n$, são $n^3$ multiplicações e $n^3$ somas: $2n^3$
+operações. Com $n = 1024$, dois bilhões. A medida de desempenho é \termo{GFLOP/s} (bilhões de operações de ponto flutuante
+por segundo): $2n^3$ dividido pelo tempo.
+
+\subsection{Versão 1: a definição}
+
+\begin{codigo}
+/// Multiplicação ingênua, na ordem da definição: c_ij = Σ_k a_ik b_kj.
+pub fn mult_ijk(a: &Matriz, b: &Matriz) -> Matriz {
+    let (n, m, p) = (a.linhas, a.colunas, b.colunas);
+    let mut c = Matriz::zeros(n, p);
+    for i in 0..n {
+        for j in 0..p {
+            let mut s = 0.0;
+            for k in 0..m {
+                s += a.dados[i * m + k] * b.dados[k * p + j]; // b percorrido por coluna: saltos de p
+            }
+            c.dados[i * p + j] = s;
+        }
+    }
+    c
+}
+\end{codigo}
+
+\subsection{Versão 2: trocar a ordem dos laços}
+
+No laço de dentro da versão 1, \code{k} avança e \code{b.dados[k * p + j]} pula \code{p} posições a cada passo: percorre
+uma \emph{coluna} de $B$, um elemento por linha de cache. Trocando a ordem para $i, k, j$, o laço de dentro percorre uma
+linha de $B$ e uma linha de $C$, contíguas:
+
+\begin{codigo}
+/// Mesma conta com os laços em outra ordem: o laço de dentro percorre linhas de b e c.
+pub fn mult_ikj(a: &Matriz, b: &Matriz) -> Matriz {
+    let (n, m, p) = (a.linhas, a.colunas, b.colunas);
+    let mut c = Matriz::zeros(n, p);
+    for i in 0..n {
+        let linha_c = &mut c.dados[i * p..(i + 1) * p];
+        for k in 0..m {
+            let aik = a.dados[i * m + k];
+            let linha_b = &b.dados[k * p..(k + 1) * p];
+            for (cij, bkj) in linha_c.iter_mut().zip(linha_b) {
+                *cij += aik * bkj;
+            }
+        }
+    }
+    c
+}
+\end{codigo}
+
+Há um segundo ganho, menos óbvio: o laço de dentro agora é ``some \code{aik} vezes uma linha a outra linha'', em que cada
+elemento de \code{linha\_c} é independente dos outros. Não há uma soma acumulada em fila (o problema do capítulo~\capnum{unsafe}),
+e o compilador vetoriza. As fatias com \code{zip} eliminam as verificações de índice.
+
+\subsection{Versão 3: blocos}
+
+A ideia clássica para matrizes grandes: dividir em blocos de $t \times t$ que caibam no cache, e fazer todas as contas de um
+bloco antes de passar ao seguinte (o código está em \code{mult\_blocos}, no repositório do livro).
+
+\subsection{Os números, e as bibliotecas}
+
+As três versões, mais \code{nalgebra} e \code{faer} (adicionadas como \code{dev-dependencies}, só para a comparação):
+
+\begin{terminal}
+n = 256
+  ijk (definição)                 10.5 ms    3.20 GFLOP/s
+  ikj (ordem dos laços)            2.0 ms   16.39 GFLOP/s
+  ikj em blocos de 64              2.3 ms   14.40 GFLOP/s
+  nalgebra                         0.7 ms   45.86 GFLOP/s
+  faer (todos os núcleos)          0.3 ms   96.79 GFLOP/s
+  faer (1 núcleo)                  0.7 ms   49.26 GFLOP/s
+n = 1024
+  ijk (definição)               1007.4 ms    2.13 GFLOP/s
+  ikj (ordem dos laços)          165.2 ms   13.00 GFLOP/s
+  ikj em blocos de 64            236.8 ms    9.07 GFLOP/s
+  nalgebra                        47.6 ms   45.14 GFLOP/s
+  faer (todos os núcleos)         17.9 ms  119.91 GFLOP/s
+  faer (1 núcleo)                 50.2 ms   42.80 GFLOP/s
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Trocar dois laços de lugar deu 6 vezes} (2,1 $\to$ 13~GFLOP/s com $n = 1024$). Mesma conta, mesmo resultado,
+        mesmo número de operações. É o efeito do cache e da vetorização, e é a otimização mais barata deste livro.
+  \item \textbf{Os blocos pioraram.} O resultado contraria o que se lê em muitos textos, e tem explicação nesta máquina: a
+        matriz $B$ inteira de $n = 1024$ tem 8~MiB e cabe no cache L2 de 16~MiB (capítulo~\capnum{hardware}). A versão
+        \code{ikj} já percorre a memória em sequência; os blocos só encurtam o laço de dentro (de 1024 para 64 elementos),
+        e o custo de controle aparece. Num processador com cache menor, ou com $n$ maior, os blocos voltam a valer. A lição
+        de sempre: meça na máquina que importa.
+  \item \textbf{As bibliotecas são 3,5 vezes mais rápidas num núcleo só} (\code{nalgebra} e \code{faer} com 1 núcleo, cerca de
+        45~GFLOP/s). O truque não é a ordem dos laços: é um \termo{micro-kernel} que calcula um pequeno bloco de $C$ (por
+        exemplo, $4 \times 8$) inteiramente em registradores, carregando cada número de $A$ e $B$ uma vez e reusando-o várias
+        vezes, mais o \termo{empacotamento} (\emph{packing}) dos blocos numa ordem que o \emph{kernel} lê em sequência. É o
+        mesmo \emph{kernel} $4 \times 8$ da biblioteca do algoritmo genético, e o assunto central da Parte~IV.
+  \item \textbf{\code{faer} usa todos os núcleos por padrão}: 120~GFLOP/s, 56 vezes a versão da definição. Para uma
+        comparação justa entre algoritmos, compare com o mesmo número de núcleos.
+\end{itemize}
+
+E as três versões dão o mesmo resultado: o teste \code{tres\_multiplicacoes\_iguais} confere elemento a elemento, com
+tolerância de $10^{-12}$ (as somas acontecem em ordens diferentes, capítulo~\capnum{flutuante}).
+
+%=====================================================================
+\section{Resolvendo sistemas lineares}
+%=====================================================================
+
+Resolver $Ax = b$ é a operação central da álgebra linear numérica. O método é a eliminação de Gauss, organizada como uma
+\termo{decomposição LU}: escrever $A = LU$, com $L$ triangular inferior (uns na diagonal) e $U$ triangular superior. Com
+$A = LU$, resolver $Ax = b$ vira resolver dois sistemas triangulares, cada um em $n^2$ operações:
+\[
+  Ly = b \quad\text{(de cima para baixo)}, \qquad Ux = y \quad\text{(de baixo para cima)}.
+\]
+
+\subsection{Por que pivotear}
+
+A eliminação de Gauss da escola zera a coluna $k$ abaixo da diagonal subtraindo múltiplos da linha $k$, com o fator
+$a_{ik}/a_{kk}$. Se $a_{kk}$ for zero, divide por zero. Se for apenas \emph{pequeno}, o fator é enorme, e o resultado, um
+desastre. O sistema
+\[
+  10^{-20} x + y = 1, \qquad x + y = 2
+\]
+tem solução $x \approx 1$, $y \approx 1$. A eliminação sem trocar linhas (\code{gauss\_sem\_pivo} no exemplo
+\code{pivoteamento.rs}) e a com pivoteamento:
+
+\begin{terminal}
+sem pivô: [0.0, 1.0]
+com pivô: [1.0, 1.0]
+\end{terminal}
+
+Sem pivô, $x = 0$: completamente errado, sem aviso. O fator é $1/10^{-20} = 10^{20}$; a segunda equação vira
+$(1 - 10^{20}) y = 2 - 10^{20}$, e em \code{f64} os dois lados arredondam para $-10^{20}$ (o 1 e o 2 somem, como o
+$+1$ em $2^{53}$ do capítulo~\capnum{flutuante}). Daí $y = 1$ exato, e $x = (1 - y)/10^{-20} = 0$. O
+\termo{pivoteamento parcial} troca as linhas para que o pivô seja, em cada coluna, o elemento de maior valor absoluto. Os
+fatores ficam todos com $|f| \le 1$, e os erros não são ampliados.
+
+\subsection{A implementação}
+
+\begin{codigo}
+/// Decomposição PA = LU com pivoteamento parcial. L e U ficam juntas numa matriz só.
+#[derive(Debug, Clone)]
+pub struct Lu {
+    lu: Matriz,
+    perm: Vec<usize>,
+    trocas: usize,
+}
+
+impl Lu {
+    /// Fatora `a`. Custo: (2/3) n³ operações.
+    pub fn new(a: &Matriz) -> Result<Self, ErroLu> {
+        let n = a.linhas;
+        if a.linhas != a.colunas {
+            return Err(ErroLu::NaoQuadrada(a.forma()));
+        }
+        let mut lu = a.clone();
+        let mut perm: Vec<usize> = (0..n).collect();
+        let mut trocas = 0;
+        for k in 0..n {
+            // pivoteamento parcial: a linha com o maior |a_ik| na coluna k
+            let p = (k..n).max_by(|&i, &j| lu[(i, k)].abs().total_cmp(&lu[(j, k)].abs())).unwrap();
+            if lu[(p, k)] == 0.0 {
+                return Err(ErroLu::Singular { coluna: k });
+            }
+            if p != k {
+                for j in 0..n {
+                    lu.dados.swap(k * n + j, p * n + j);
+                }
+                perm.swap(k, p);
+                trocas += 1;
+            }
+            for i in k + 1..n {
+                let fator = lu[(i, k)] / lu[(k, k)];
+                lu[(i, k)] = fator; // guarda L abaixo da diagonal
+                for j in k + 1..n {
+                    lu[(i, j)] -= fator * lu[(k, j)];
+                }
+            }
+        }
+        Ok(Self { lu, perm, trocas })
+    }
+
+    /// Resolve A x = b. Custo: 2 n² operações (por isso vale fatorar uma vez e resolver várias).
+    pub fn resolver(&self, b: &[f64]) -> Vec<f64> {
+        let n = self.lu.linhas;
+        // L y = P b (substituição para a frente)
+        let mut x: Vec<f64> = self.perm.iter().map(|&i| b[i]).collect();
+        for i in 0..n {
+            for j in 0..i {
+                x[i] -= self.lu[(i, j)] * x[j];
+            }
+        }
+        // U x = y (substituição para trás)
+        for i in (0..n).rev() {
+            for j in i + 1..n {
+                x[i] -= self.lu[(i, j)] * x[j];
+            }
+            x[i] /= self.lu[(i, i)];
+        }
+        x
+    }
+
+    /// Determinante: produto da diagonal de U, com o sinal das trocas.
+    pub fn determinante(&self) -> f64 {
+        let n = self.lu.linhas;
+        let d: f64 = (0..n).map(|i| self.lu[(i, i)]).product();
+        if self.trocas % 2 == 0 { d } else { -d }
+    }
+}
+\end{codigo}
+
+Detalhes de projeto que vêm de capítulos anteriores:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{Lu} é um tipo} (capítulo~\capnum{api}): fatorar custa $\frac{2}{3} n^3$; resolver, $2n^2$. Com
+        $n = 1000$, a fatoração custa 300 resoluções. Quem precisa resolver o mesmo sistema para vários $b$ fatora uma vez.
+  \item \textbf{$L$ e $U$ dividem a mesma matriz}: os fatores ficam abaixo da diagonal (a diagonal de $L$, toda de uns, não
+        precisa ser guardada) e $U$ na diagonal e acima. Nenhuma memória extra.
+  \item \textbf{\code{total\_cmp}} na escolha do pivô (capítulo~\capnum{flutuante}): um \code{NaN} nos dados não causa
+        \emph{panic}.
+  \item \textbf{Os erros são variantes} (\code{NaoQuadrada}, \code{Singular \{ coluna \}}): uma matriz singular é um
+        resultado legítimo, não um \emph{bug}, e quem chama decide o que fazer.
+\end{itemize}
+
+Os testes conferem um sistema com resposta conhecida ($x = 2, y = 3, z = -1$), o determinante e a inversa de uma $2 \times 2$
+($AA^{-1} = I$) e a detecção de uma matriz singular:
+
+\begin{codigo}
+#[test]
+fn singular_e_detectada() {
+    let a = Matriz::de_linhas(&[&[1.0, 2.0], &[2.0, 4.0]]);
+    assert_eq!(Lu::new(&a).unwrap_err(), ErroLu::Singular { coluna: 1 });
+}
+\end{codigo}
+
+%=====================================================================
+\section{Condicionamento: quando o problema é o problema}
+%=====================================================================
+
+O pivoteamento torna o \emph{algoritmo} estável. Mas alguns \emph{problemas} são sensíveis por natureza: uma pequena mudança
+nos dados muda muito a resposta, e nenhum algoritmo resolve isso. A medida é o \termo{número de condição}
+\[
+  \kappa(A) = \|A\| \, \|A^{-1}\|,
+\]
+e a regra prática é: \textbf{espere perder $\log_{10} \kappa$ dígitos}. Com $\kappa = 10^{10}$, dos 16 dígitos do \code{f64}
+sobram uns 6.
+
+O exemplo clássico de matriz mal condicionada é a de Hilbert, $h_{ij} = 1/(i + j + 1)$, que aparece ao ajustar polinômios por
+mínimos quadrados (capítulo seguinte). Resolvendo $Hx = H \cdot \mathbf{1}$, cuja resposta exata é o vetor de uns:
+
+\begin{codigo}
+for n in [4, 6, 8, 10, 12, 14] {
+    let h = Matriz::de_funcao(n, n, |i, j| 1.0 / (i + j + 1) as f64);
+    let uns = vec![1.0; n];
+    let b = h.vezes_vetor(&uns);
+    let x = Lu::new(&h).unwrap().resolver(&b);
+    let erro = x.iter().map(|v| (v - 1.0).abs()).fold(0.0, f64::max);
+    println!("{n:>3}   {:>12.3e}   {erro:>12.3e}", condicao(&h).unwrap());
+}
+\end{codigo}
+
+\begin{terminal}
+  n   condição κ∞        maior erro em x
+  4        2.837e4      6.114e-13
+  6        2.907e7      5.260e-10
+  8       3.387e10       4.188e-7
+ 10       3.535e13       3.184e-4
+ 12       3.832e16       3.561e-1
+ 14       1.409e19        9.081e1
+\end{terminal}
+
+A regra funciona quase exatamente: $\kappa = 3 \times 10^{10}$, erro de $4 \times 10^{-7}$ (16 dígitos menos 10 = 6). Com
+$n = 12$, $\kappa \approx 4 \times 10^{16}$, mais que $1/\epsilon$: o erro é de 36\%, e a resposta não tem nenhum dígito
+correto. Com $n = 14$, o ``resultado'' tem erro de 90 numa resposta que deveria ser 1. E o \code{Lu::new} \textbf{não
+reclamou}: a matriz não é singular, só mal condicionada. (O próprio $\kappa$ calculado para $n = 14$ é pouco confiável, pela
+mesma razão: ele usa a inversa calculada.)
+
+\begin{atencao}[Sempre desconfie de uma resposta de sistema linear]
+Uma decomposição bem-sucedida não garante uma resposta boa. Em código de modelagem: calcule ou estime $\kappa$ (as
+bibliotecas oferecem estimativas baratas), confira o resíduo $\|Ax - b\|$, e quando $\kappa$ for grande, mude o
+\emph{problema}, não o algoritmo: reescalar as variáveis, usar outra base (o capítulo seguinte troca $1, x, x^2, \ldots$ por
+algo melhor), ou regularizar.
+\end{atencao}
+
+%=====================================================================
+\section{As bibliotecas de verdade}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{\emph{Crate}} & \textbf{Para quê} & \textbf{Observação} \\
+\midrule
+\code{faer} & álgebra linear densa de alto desempenho: LU, QR, Cholesky, SVD, autovalores & a mais rápida em Rust (120~GFLOP/s aqui), paralela por padrão, Rust puro \\
+\code{nalgebra} & álgebra linear geral, matrizes pequenas de tamanho fixo (\code{Matrix3}, \code{Vector3}), geometria & muito usada em robótica, física, gráficos; matrizes fixas na pilha, sem alocação \\
+\code{ndarray} & arrays $n$-dimensionais no estilo NumPy, fatias, \emph{broadcasting} & a escolha para ciência de dados (Parte~V); álgebra linear avançada pela \emph{crate} \code{ndarray-linalg} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A recomendação: \code{nalgebra} para geometria e matrizes pequenas de tamanho conhecido ($3 \times 3$ de rotação, vetores de
+posição); \code{faer} para sistemas grandes e decomposições; \code{ndarray} para dados tabulares e operações elemento a
+elemento. E a sua própria \code{Matriz}, para aprender e para entender o que elas fazem.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Matriz densa: um \code{Vec<f64>} por linhas, com a forma ao lado, campos privados. \code{Index<(usize, usize)>} com
+        verificação de $j < m$; operadores para \code{\&Matriz}.
+  \item Multiplicação: trocar \code{ijk} por \code{ikj} deu 6$\times$; blocos simples pioraram nesta máquina (cache L2
+        grande); \code{nalgebra}/\code{faer} 3,5$\times$ num núcleo (micro-\emph{kernels}), \code{faer} 120~GFLOP/s com todos.
+  \item LU com pivoteamento parcial: sem pivô, $x = 0$ em vez de 1. Fatorar uma vez ($\frac{2}{3}n^3$), resolver muitas
+        ($2n^2$).
+  \item Condicionamento: perde-se $\log_{10}\kappa$ dígitos. Hilbert $12 \times 12$: nenhum dígito certo, sem aviso.
+  \item Em produção: \code{faer} (sistemas grandes), \code{nalgebra} (geometria, tamanho fixo), \code{ndarray} (dados).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{row-major}/\emph{column-major} & guardar por linhas / por colunas \\
+GFLOP/s & bilhões de operações de ponto flutuante por segundo \\
+LU & decomposição em \emph{lower} (triangular inferior) e \emph{upper} (triangular superior) \\
+$\kappa(A)$ & número de condição: o quanto erros nos dados são ampliados \\
+\emph{pivot} & pivô: o elemento pelo qual se divide em cada etapa da eliminação \\
+\emph{micro-kernel} & núcleo de cálculo que trabalha num bloco pequeno dentro dos registradores \\
+\emph{packing} & empacotamento: copiar blocos para uma ordem que o \emph{kernel} lê em sequência \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Implemente as quatro combinações de \code{Mul} (\code{Matriz}/\code{\&Matriz} dos dois lados) com uma macro
+        \code{macro\_rules!}.
+  \item Meça \code{mult\_ijk} contra uma versão que transpõe $B$ antes e então faz o produto de linhas por linhas. Quanto custa a
+        transposição, comparada ao ganho?
+  \item Varie o tamanho do bloco em \code{mult\_blocos} (16, 32, 128, 256) e o tamanho da matriz (até 4096). Existe algum caso
+        em que os blocos ganham da \code{ikj} nesta máquina?
+  \item Paralelize \code{mult\_ikj} com \code{rayon}, dividindo as linhas de $C$ entre as \emph{threads} com
+        \code{par\_chunks\_mut}, uma linha de $C$ por pedaço. Que fração do \code{faer} você alcança?
+  \item Implemente a decomposição de Cholesky ($A = LL^T$, para matrizes simétricas positivas definidas), que custa metade da
+        LU. Teste com $A = B^T B + I$.
+  \item Calcule o resíduo $\|Hx - b\|_\infty$ para a matriz de Hilbert com $n = 14$. Ele é pequeno ou grande? O que isso diz
+        sobre usar o resíduo para avaliar a resposta?
+  \item \emph{(Para pensar.)} O \code{Lu::new} devolve \code{Singular} só quando um pivô é \emph{exatamente} zero. Deveria usar
+        uma tolerância? Como a Hilbert $14 \times 14$ mostra, que critério seria razoável?
+\end{exercicios}

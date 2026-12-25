@@ -1,0 +1,17 @@
+$ cd projeto
+$ echo *
+dados docs README.md src
+$ echo src/*.rs
+src/lib.rs src/main.rs
+$ echo */*
+dados/heart.csv docs/notas.txt src/lib.rs src/main.rs
+$ echo src/[lm]*.rs
+src/lib.rs src/main.rs
+$ ls *.txt
+zsh: no matches found: *.txt
+$ echo .*
+.gitignore
+$ echo "*"
+*
+$ echo '$HOME' "$HOME"
+$HOME /Users/almassy

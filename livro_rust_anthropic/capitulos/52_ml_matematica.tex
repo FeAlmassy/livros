@@ -1,0 +1,149 @@
+\chapter{A matemática necessária, do zero}
+\label{cap:ml-matematica}
+
+O capítulo anterior calculou a inclinação do erro do jeito mais simples: medir o erro um pouco à direita e um pouco à esquerda.
+Funciona, mas custa duas avaliações do erro \emph{por parâmetro}: para 100 mil parâmetros, 200 mil avaliações a cada passo, e com
+os problemas de precisão do capítulo~\capnum{integracao}. Este capítulo apresenta as três ideias de cálculo que permitem obter
+todas as inclinações de uma vez, exatas: a derivada, a regra da cadeia e o gradiente. Só o que vai ser usado, com intuição, e
+cada fórmula conferida numericamente.
+
+%=====================================================================
+\section{A derivada: a inclinação num ponto}
+%=====================================================================
+
+A \termo{derivada} de uma função $f$ num ponto $x$, escrita $f'(x)$ ou $\frac{df}{dx}$, é a inclinação da curva ali: quanto $f$
+muda, por unidade de mudança em $x$, para mudanças muito pequenas. Para funções comuns, há regras prontas:
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{l l l}
+\toprule
+\cabtab{Função} & \cabtab{Derivada} & \cabtab{Usada em} \\
+\midrule
+$c$ (constante) & $0$ & \\
+$x^n$ & $n x^{n-1}$ & perdas quadráticas \\
+$e^x$ & $e^x$ & sigmoide, \emph{softmax} \\
+$\ln x$ & $1/x$ & entropia cruzada \\
+$\sin x$, $\cos x$ & $\cos x$, $-\sin x$ & \\
+$\max(0, x)$ & $0$ se $x < 0$, $1$ se $x > 0$ & ReLU \\
+$a f(x) + b\,g(x)$ & $a f'(x) + b\,g'(x)$ & tudo (a derivada é linear) \\
+$f(x)\,g(x)$ & $f'(x)\,g(x) + f(x)\,g'(x)$ & multiplicações \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+A primeira conferência: $\frac{d}{dx} x^2 = 2x$, que em $x = 3$ dá 6:
+
+\begin{codigo}
+fn numerica(f: impl Fn(f64) -> f64, x: f64) -> f64 {
+    let h = 1e-5;
+    (f(x + h) - f(x - h)) / (2.0 * h)
+}
+
+println!("d/dx x² em 3:       analítica {:.6}   numérica {:.6}", 6.0, numerica(|x| x * x, 3.0));
+\end{codigo}
+
+\begin{terminal}
+d/dx x² em 3:       analítica 6.000000   numérica 6.000000
+\end{terminal}
+
+%=====================================================================
+\section{A regra da cadeia: derivar uma composição}
+%=====================================================================
+
+Um modelo é uma função dentro de outra, dentro de outra. A \termo{regra da cadeia} diz como derivar isso: se $y = f(u)$ e
+$u = g(x)$, então
+\[
+  \frac{dy}{dx} = \frac{dy}{du} \cdot \frac{du}{dx},
+\]
+ou seja, \textbf{as inclinações se multiplicam ao longo da cadeia}. A intuição: se $u$ muda 3 vezes mais rápido que $x$, e $y$
+muda 2 vezes mais rápido que $u$, então $y$ muda 6 vezes mais rápido que $x$.
+
+Para $y = \sin(x^2)$: a função de fora é $\sin u$ (derivada $\cos u$), a de dentro é $u = x^2$ (derivada $2x$), então
+$y' = \cos(x^2) \cdot 2x$. E com três funções, $h(x) = e^{\sin(x^2)}$, três fatores:
+$h' = e^{\sin(x^2)} \cdot \cos(x^2) \cdot 2x$. Conferindo em $x = 1{,}3$:
+
+\begin{terminal}
+d/dx sen(x²) em 1.3: analítica -0.309196   numérica -0.309196
+d/dx exp(sen(x²)):   analítica -0.834539   numérica -0.834539
+\end{terminal}
+
+\begin{porque}[Por que a regra da cadeia é o coração das redes neurais]
+Uma rede neural é uma cadeia longa: a entrada passa pela camada 1, o resultado pela camada 2, e assim por diante, até a perda. A
+inclinação da perda em relação a um parâmetro da camada 1 é o produto das inclinações de todos os elos até o fim. E há um jeito de
+calcular essas inclinações para \emph{todos} os parâmetros com o custo de mais ou menos \emph{uma} avaliação a mais: começar do fim
+(da perda) e ir multiplicando de trás para frente, reaproveitando os produtos parciais. É a \termo{retropropagação}
+(\emph{backpropagation}), que o capítulo~\capnum{autograd} implementa. O resto da Parte~VI é engenharia em torno dessa ideia.
+\end{porque}
+
+%=====================================================================
+\section{Várias variáveis: o gradiente}
+%=====================================================================
+
+Com vários parâmetros, cada um tem a sua inclinação: a \termo{derivada parcial}, $\frac{\partial f}{\partial a}$, é a derivada em
+relação a $a$ fingindo que os outros são constantes. O vetor com todas elas é o \termo{gradiente}, $\nabla f$, que aponta na
+direção em que $f$ sobe mais depressa; o gradiente descendente anda no sentido oposto (capítulo~\capnum{otimizacao}).
+
+Para $f(a, b) = (ab - 1)^2 + a^2$, pela regra da cadeia e pela regra do produto:
+\[
+  \frac{\partial f}{\partial a} = 2(ab - 1)\,b + 2a, \qquad \frac{\partial f}{\partial b} = 2(ab - 1)\,a .
+\]
+
+\begin{terminal}
+gradiente em (0.7, -1.2): analítico (5.816000, -2.576000)   numérico (5.816000, -2.576000)
+\end{terminal}
+
+Esse teste, comparar o gradiente calculado com o numérico, se chama \termo{verificação de gradiente} (\emph{gradient check}), e
+vai ser o teste principal da biblioteca: se a derivada automática do capítulo~\capnum{autograd} discordar das diferenças finitas,
+há um \emph{bug}.
+
+%=====================================================================
+\section{Vetores, matrizes e o neurônio, em uma conta}
+%=====================================================================
+
+O último ingrediente é notação. Com muitos dados e muitos parâmetros, escreve-se tudo como vetores e matrizes (capítulo~\capnum{algebra}).
+Um modelo linear com $d$ variáveis de entrada $x_1, \ldots, x_d$ e pesos $w_1, \ldots, w_d$ calcula
+\[
+  z = w_1 x_1 + \cdots + w_d x_d + b = w \cdot x + b,
+\]
+um produto escalar mais um número $b$ (o \termo{viés}). Para $n$ exemplos de uma vez, empilhados como linhas de uma matriz $X$
+($n \times d$), os $n$ resultados são $z = Xw + b$: uma multiplicação de matriz por vetor. Com várias saídas (vários neurônios),
+$W$ vira uma matriz, e $Z = XW + b$ é uma GEMM (capítulo~\capnum{gemm}). É por isso que as redes neurais são, no fundo,
+multiplicações de matrizes, e por isso a Parte~IV vai importar.
+
+As derivadas dessas operações seguem das regras escalares: se $z = w \cdot x + b$, então $\frac{\partial z}{\partial w_i} = x_i$
+(cada peso influencia o resultado na medida da entrada que multiplica) e $\frac{\partial z}{\partial b} = 1$.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Derivada: a inclinação num ponto; regras prontas para potências, exponencial, logaritmo, ReLU, soma e produto.
+  \item Regra da cadeia: as inclinações se multiplicam ao longo de uma composição. Retropropagação é aplicá-la de trás para frente.
+  \item Gradiente: o vetor das derivadas parciais. Verificação de gradiente: comparar com diferenças finitas (concordaram em 6 casas).
+  \item Modelo linear: $z = w \cdot x + b$; para muitos exemplos, $Z = XW + b$, uma multiplicação de matrizes.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+$f'(x)$, $\frac{df}{dx}$ & derivada de $f$ em relação a $x$ \\
+$\frac{\partial f}{\partial a}$ & derivada parcial: em relação a $a$, com as outras variáveis fixas \\
+$\nabla f$ & gradiente: o vetor das derivadas parciais \\
+\emph{backpropagation} & retropropagação: a regra da cadeia aplicada do fim para o começo \\
+viés & \emph{bias}: o termo constante $b$ de um modelo linear \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Derive $\sigma(x) = 1/(1 + e^{-x})$ (a sigmoide do capítulo~\capnum{neuronio}) e mostre que $\sigma'(x) = \sigma(x)(1 - \sigma(x))$.
+        Confira numericamente em três pontos.
+  \item Calcule o gradiente do erro quadrático médio do capítulo anterior em relação a $a$ analiticamente, e compare com a
+        inclinação numérica impressa no passo 0 ($-9086{,}5$).
+  \item Para $f(x) = \max(0, x)$, o que a derivada numérica dá em $x = 0$? E a regra da tabela? Qual valor faz sentido usar?
+  \item \emph{(Para pensar.)} Por que calcular o gradiente por diferenças finitas custa duas avaliações por parâmetro, e a
+        retropropagação custa, ao todo, umas duas ou três avaliações para todos? De onde vem a economia?
+\end{exercicios}

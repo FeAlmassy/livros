@@ -1,0 +1,16 @@
+$ find projeto -name "*.rs" | xargs wc -l
+       3 projeto/src/lib.rs
+       3 projeto/src/main.rs
+       6 total
+$ find projeto -name "*.rs" -print0 | xargs -0 grep -l main
+projeto/src/main.rs
+$ echo poema.txt | xargs -I{} cp {} {}.bak
+$ ls *.bak
+poema.txt.bak
+$ rm poema.txt.bak
+$ ls projeto/src | tee lista.txt | wc -l
+       2
+$ cat lista.txt
+lib.rs
+main.rs
+$ rm lista.txt

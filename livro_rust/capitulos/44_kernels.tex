@@ -1,0 +1,223 @@
+\chapter{Os \emph{kernels} da computação científica}
+\label{cap:kernels}
+
+Por baixo da enorme variedade de modelos, poucos padrões de cálculo se repetem. Uma lista famosa de Berkeley, os ``sete anões''
+de Phil Colella (2004), mostra que quase toda simulação científica é feita de: álgebra linear densa, álgebra linear esparsa,
+métodos espectrais (FFT), métodos de $N$ corpos, grades estruturadas (estênceis), grades não estruturadas e Monte Carlo. Os
+capítulos anteriores trataram da densa (a GEMM) e de Monte Carlo. Este mede três outros \emph{kernels}, cada um num ponto
+diferente do \emph{roofline}: o \textbf{estêncil} (a equação do calor), a \textbf{matriz esparsa vezes vetor} e a \textbf{soma
+de prefixos}. Dois dos resultados contrariam a intuição.
+
+%=====================================================================
+\section{Estêncil: a equação do calor}
+%=====================================================================
+
+A equação do calor em 2D, $\partial u/\partial t = \kappa \nabla^2 u$, discretizada numa grade com diferenças finitas
+(capítulo~\capnum{integracao}), vira uma regra local: cada ponto é atualizado a partir de si mesmo e dos 4 vizinhos.
+\[
+  u^{\text{novo}}_{i,j} = u_{i,j} + \alpha\,(u_{i-1,j} + u_{i+1,j} + u_{i,j-1} + u_{i,j+1} - 4 u_{i,j}),
+\]
+com $\alpha = \kappa \Delta t / \Delta x^2$, que precisa ser $\le 1/4$ para o método ser estável. Esse padrão (um ponto depende de
+uma vizinhança fixa) se chama \termo{estêncil}, e aparece em fluidos, ondas, eletromagnetismo, processamento de imagens.
+
+\begin{codigo}
+/// Um passo de Jacobi da equação do calor em 2D. `u` e `novo` são grades n × n por linhas; a borda fica fixa.
+pub fn calor_passo(u: &[f64], novo: &mut [f64], n: usize, alfa: f64) {
+    novo[..n].copy_from_slice(&u[..n]);
+    novo[(n - 1) * n..].copy_from_slice(&u[(n - 1) * n..]);
+    for i in 1..n - 1 {
+        let (cima, meio, baixo) = (&u[(i - 1) * n..i * n], &u[i * n..(i + 1) * n], &u[(i + 1) * n..(i + 2) * n]);
+        let saida = &mut novo[i * n..(i + 1) * n];
+        saida[0] = meio[0];
+        saida[n - 1] = meio[n - 1];
+        for j in 1..n - 1 {
+            saida[j] = meio[j] + alfa * (cima[j] + baixo[j] + meio[j - 1] + meio[j + 1] - 4.0 * meio[j]);
+        }
+    }
+}
+\end{codigo}
+
+Duas decisões de projeto: \textbf{duas grades} (\code{u} e \code{novo}, trocadas a cada passo com \code{std::mem::swap}, que só
+troca os ponteiros), porque atualizar no lugar misturaria valores velhos e novos; e \textbf{três fatias por linha}
+(\code{cima}, \code{meio}, \code{baixo}), que dão ao compilador acessos contíguos e com limites conhecidos (capítulo~\capnum{simd}).
+A versão paralela divide as linhas de \code{novo} com \code{par\_chunks\_mut}.
+
+Primeiro, a física: uma grade de $64 \times 64$ com a borda de cima a temperatura 1 e as outras a 0, depois de 5000 passos. A
+temperatura na coluna do meio, descendo:
+
+\begin{terminal}
+temperatura no centro da coluna do meio, linhas 1, 16, 32, 62: 0.968 0.532 0.241 0.005
+\end{terminal}
+
+Cai de 0,97 junto à borda quente até 0,005 junto à borda fria, como se espera do calor se espalhando. Agora o desempenho:
+
+\begin{terminal}
+calor 512×512 (   2 MiB por grade): 1 thread   0.19 ms ( 11.1 GFLOP/s,  22.1 GB/s)   6 threads   0.11 ms (1.78x)
+calor 4096×4096 ( 128 MiB por grade): 1 thread  10.82 ms ( 12.4 GFLOP/s,  24.8 GB/s)   6 threads   7.34 ms (1.47x)
+\end{terminal}
+
+O estêncil faz cerca de 8 FLOPs por ponto e precisa trazer pelo menos 16 bytes (ler o ponto, escrever o novo; os vizinhos vêm
+de linhas que já estão no \emph{cache}): intensidade de 0,5 FLOP/byte, à esquerda do ponto crítico (capítulo~\capnum{hpc-mapa}).
+Com uma \emph{thread}, 25~GB/s de tráfego mínimo; com 6, 36~GB/s, e o ganho de paralelizar é só 1,47 vez na grade grande.
+O tráfego real é maior que o mínimo: para escrever numa linha de \emph{cache} que não está lá, o processador primeiro a
+\emph{lê} da memória (\termo{write-allocate}), e cada ponto custa 24 bytes, não 16. Com essa conta, as 6 \emph{threads} movem
+cerca de 54~GB/s: a banda da RAM. Paralelizar levou o estêncil até o teto da memória, e dali ele não passa.
+
+\begin{nota}[Como os estênceis chegam mais longe]
+A técnica que vai além do teto da memória é o \termo{bloqueio temporal} (\emph{temporal blocking}): em vez de fazer um passo de
+tempo na grade inteira, fazer vários passos num pedaço que cabe no \emph{cache} (com uma margem que cresce a cada passo, porque o
+valor de um ponto depende de vizinhos cada vez mais distantes). A intensidade aritmética se multiplica pelo número de passos
+fundidos. É a fusão de laços do capítulo~\capnum{hpc-memoria} aplicada ao tempo, e é o que códigos de fluidos e de
+eletromagnetismo de alto desempenho fazem.
+\end{nota}
+
+%=====================================================================
+\section{Matriz esparsa vezes vetor}
+%=====================================================================
+
+A equação do calor \emph{implícita} (estável para qualquer passo de tempo) exige resolver um sistema linear $Au = b$ a cada passo,
+com $A$ o \termo{laplaciano} discreto: para uma grade de $2048 \times 2048$, uma matriz de $4{,}2 \text{ milhões} \times 4{,}2
+\text{ milhões}$. Densa, ocuparia 131\,072~GiB. Mas cada linha tem só 5 não zeros (o ponto e seus 4 vizinhos). Guarda-se só eles,
+no formato \termo{CSR} (\emph{compressed sparse row}):
+
+\begin{codigo}
+/// Matriz esparsa no formato CSR (compressed sparse row): só os não zeros, linha a linha.
+pub struct Csr {
+    pub n: usize,
+    /// `inicio[i]..inicio[i+1]` são as posições dos não zeros da linha i.
+    pub inicio: Vec<usize>,
+    pub coluna: Vec<usize>,
+    pub valor: Vec<f64>,
+}
+
+impl Csr {
+    /// y = A x.
+    pub fn vezes(&self, x: &[f64], y: &mut [f64]) {
+        for (i, yi) in y.iter_mut().enumerate() {
+            let faixa = self.inicio[i]..self.inicio[i + 1];
+            *yi = self.coluna[faixa.clone()].iter().zip(&self.valor[faixa]).map(|(&c, v)| v * x[c]).sum();
+        }
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+SpMV laplaciano 2048²: 20963328 não zeros, 15.27 ms, 2.74 GFLOP/s; densa teria 131072 GiB
+  A·1 no interior: 0 (deveria ser 0); num canto: 2 (deveria ser 2)
+\end{terminal}
+
+A conferência usa uma propriedade do laplaciano: cada linha interior soma $4 - 1 - 1 - 1 - 1 = 0$, então $A \cdot \mathbf{1} = 0$
+longe das bordas (num canto, faltam dois vizinhos, e a soma dá 2). O produto (SpMV, \emph{sparse matrix-vector}) inteiro levou
+15~ms para 21 milhões de não zeros.
+
+O SpMV é o caso extremo de \emph{kernel} limitado pela memória: cada não zero exige ler o valor (8 bytes) e o índice da coluna
+(8 bytes) para 2 FLOPs, intensidade de $2/16 = 0{,}125$. O teto, com 55~GB/s, é $55 \times 0{,}125 \approx 6{,}9$~GFLOP/s; a
+medição deu 2,74, 40\% do teto. A diferença vem das linhas curtas: 5 elementos por linha não dão para vetorizar nem para esconder
+a latência de cada soma, e o acesso indireto \code{x[c]} impede o compilador de prever o padrão. As saídas conhecidas são índices
+de 32 bits (\code{u32} em vez de \code{usize}: 12 bytes por não zero em vez de 16), formatos em blocos para matrizes com estrutura
+(como o laplaciano, que é uma matriz de 5 diagonais e poderia ser guardado como tal), e, principalmente, reaproveitar a matriz:
+os métodos iterativos (gradiente conjugado, GMRES) fazem muitos SpMV com a mesma matriz, e o que se otimiza é o método todo. As
+\emph{crates} \code{sprs} e \code{faer} (que tem um módulo esparso) implementam esses formatos.
+
+%=====================================================================
+\section{Soma de prefixos: quando o algoritmo paralelo perde}
+%=====================================================================
+
+A soma de prefixos (\termo{scan}), $s_i = x_0 + x_1 + \cdots + x_i$, aparece em lugares inesperados: a função de distribuição
+acumulada, a alocação de posições em paralelo (quantos elementos cada \emph{thread} vai escrever, e a partir de onde), a
+compactação de vetores. Serialmente, é uma cadeia de dependência:
+
+\begin{codigo}
+/// Soma de prefixos: s[i] = x[0] + … + x[i]. Serial: uma cadeia de dependência.
+pub fn prefixos(x: &[f64], s: &mut [f64]) {
+    let mut acc = 0.0;
+    for (si, xi) in s.iter_mut().zip(x) {
+        acc += xi;
+        *si = acc;
+    }
+}
+\end{codigo}
+
+Parece impossível de paralelizar (cada saída depende da anterior), mas existe um algoritmo em duas passadas: cada bloco calcula
+os seus prefixos \emph{localmente}; depois, com o total de cada bloco, calcula-se quanto somar a cada bloco (o prefixo dos
+totais, que são poucos), e soma-se esse deslocamento ao bloco inteiro, de novo em paralelo:
+
+\begin{codigo}
+pub fn prefixos_par(x: &[f64], s: &mut [f64], bloco: usize) {
+    s.par_chunks_mut(bloco).zip(x.par_chunks(bloco)).for_each(|(sb, xb)| prefixos(xb, sb));
+    let totais: Vec<f64> = s.chunks(bloco).map(|b| *b.last().unwrap()).collect();
+    let mut desloc = vec![0.0; totais.len()];
+    for k in 1..totais.len() {
+        desloc[k] = desloc[k - 1] + totais[k - 1];
+    }
+    s.par_chunks_mut(bloco).zip(desloc).for_each(|(sb, d)| sb.iter_mut().for_each(|v| *v += d));
+}
+\end{codigo}
+
+(Com os valores inteiros $0, 1, 2$ deste teste, as somas são exatas em \code{f64}, e o resultado paralelo deu idêntico ao serial,
+diferença 0. Com valores quaisquer, a ordem diferente das somas muda os últimos dígitos, como no capítulo~\capnum{paralelo}.)
+
+\begin{terminal}
+     4 MiB por vetor: serial   0.283 ms (0.54 ns/elem), paralelo   0.141 ms  (2.01x)
+   256 MiB por vetor: serial  19.041 ms (0.57 ns/elem), paralelo  28.240 ms  (0.67x)
+\end{terminal}
+
+\textbf{Com os dados no L2, o paralelo ganha 2 vezes; com os dados na RAM, ele perde: 0,67 vez.} Três números explicam:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item o serial leva 0,54~ns por elemento, \emph{exatamente} a latência de uma soma medida no capítulo~\capnum{processador}
+        (0,53~ns). Ele é limitado pela cadeia de dependência, não pela memória, e por isso dividir em blocos independentes ajuda;
+  \item o algoritmo paralelo passa \emph{duas vezes} pelos dados: a primeira lê \code{x} e escreve \code{s}; a segunda lê e
+        escreve \code{s} de novo. No L2, isso é barato. Na RAM, o dobro de tráfego de um código que já estava perto do teto da
+        memória (cerca de 24 bytes por elemento em 0,57~ns, uns 42~GB/s) é mais tempo, não menos;
+  \item os núcleos extras não trazem banda de memória extra nesta máquina (capítulo~\capnum{hpc-mapa}).
+\end{itemize}
+
+\begin{porque}[A lição dos três \emph{kernels}]
+Um algoritmo paralelo costuma fazer \emph{mais} trabalho ou mais acessos que o serial, em troca de independência. Quando o
+gargalo é a cadeia de dependências (o serial do \emph{scan} no L2), a troca compensa. Quando o gargalo é a memória (o \emph{scan}
+na RAM, o estêncil com muitas \emph{threads}, o SpMV), mais passadas pelos dados pioram, e o caminho é o oposto: menos passadas,
+menos bytes, fusão. O \emph{roofline} diz de antemão de que lado cada \emph{kernel} está.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Os ``sete anões'': densa, esparsa, espectral, $N$ corpos, grades estruturadas e não estruturadas, Monte Carlo.
+  \item Estêncil do calor (física conferida): 0,5 FLOP/byte; 6 \emph{threads} chegam a uns 54~GB/s contando o
+        \emph{write-allocate}, o teto da RAM. Além disso, só bloqueio temporal.
+  \item SpMV em CSR: a matriz densa teria 131\,072~GiB; 2,74~GFLOP/s, 40\% do teto de 6,9; linhas curtas e acesso indireto.
+  \item \emph{Scan} paralelo em duas passadas: 2 vezes mais rápido no L2, 0,67 vez na RAM. Mais passadas só compensam quando o
+        gargalo não é a memória.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+estêncil & atualização de um ponto a partir de uma vizinhança fixa numa grade \\
+Jacobi & método que calcula a grade nova inteira a partir da velha \\
+laplaciano & o operador $\nabla^2$; na grade, ``4 vezes o ponto menos os 4 vizinhos'' \\
+CSR & \emph{compressed sparse row}: matriz esparsa guardada linha a linha, só os não zeros \\
+SpMV & \emph{sparse matrix-vector multiply}: matriz esparsa vezes vetor \\
+\emph{scan} & soma de prefixos (ou qualquer operação acumulada) \\
+\emph{write-allocate} & ler uma linha de \emph{cache} da memória antes de escrever nela \\
+bloqueio temporal & fundir vários passos de tempo num pedaço da grade que cabe no \emph{cache} \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Simule a equação do calor numa grade de $256 \times 256$ até o regime estacionário (quando o passo não muda mais nada
+        além de $10^{-10}$). Quantos passos são precisos? Compare com a solução exata da equação de Laplace para essa borda.
+  \item Teste o estêncil com $\alpha = 0{,}3$. O que acontece, e por quê?
+  \item Troque os índices de \code{Csr} por \code{u32} e meça o SpMV. O ganho é o que a conta de bytes prevê?
+  \item Implemente o gradiente conjugado com o SpMV do capítulo e resolva $Au = b$ para o laplaciano $256 \times 256$. Quantas
+        iterações para um resíduo de $10^{-8}$?
+  \item Escreva o \emph{scan} paralelo em uma passada e meia: primeiro só os totais dos blocos (lendo \code{x}, sem escrever),
+        depois os prefixos de cada bloco já com o deslocamento certo. Ele ganha do serial na RAM?
+  \item \emph{(Para pensar.)} Por que o bloqueio temporal funciona para o estêncil mas não ajudaria o SpMV de um método
+        iterativo? (Dica: o que cada iteração do gradiente conjugado precisa da anterior?)
+\end{exercicios}

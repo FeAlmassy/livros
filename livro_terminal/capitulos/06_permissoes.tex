@@ -1,0 +1,134 @@
+\chapter{Usuários e permissões}
+\label{cap:permissoes}
+
+O Unix nasceu numa máquina compartilhada por muita gente, e por isso todo arquivo tem dono e regras de quem pode fazer o quê.
+Este capítulo explica as dez letras do começo de cada linha do \code{ls -l}, como mudá-las, e o que o \code{sudo} faz.
+
+%=====================================================================
+\section{Usuários e grupos}
+%=====================================================================
+
+\transcricao{blocos/c06_perm.txt}
+
+Comecemos pelo \code{id}: o usuário \code{almassy} tem o número 501 (o \code{uid}, \emph{user id}) e pertence ao grupo principal
+\code{staff} (número 20) e a vários outros. O sistema identifica usuários e grupos pelos números; os nomes são só para nós. No
+macOS, o primeiro usuário criado recebe o 501; no Linux, em geral o 1000. Repare no grupo \code{admin}: é ele que dá o direito
+de usar o \code{sudo} no macOS (no Linux, costuma ser o grupo \code{sudo} ou \code{wheel}).
+
+%=====================================================================
+\section{As dez letras}
+%=====================================================================
+
+\begin{center}
+\begin{tikzpicture}[x=0.55cm,y=1cm,
+  c/.style={font=\ttfamily\small,minimum width=0.5cm,minimum height=0.55cm,inner sep=0pt,draw=gray!50!fundopagina},
+  r/.style={font=\scriptsize,align=center}]
+  \node[c,fill=gray!15!fundopagina] at (0,0) {-};
+  \foreach \l/\x in {r/1,w/2,x/3} { \node[c,fill=acento!12!fundopagina] at (\x,0) {\l}; }
+  \foreach \l/\x in {r/4,-/5,x/6} { \node[c,fill=azul!12!fundopagina] at (\x,0) {\l}; }
+  \foreach \l/\x in {-/7,-/8,-/9} { \node[c,fill=verde!12!fundopagina] at (\x,0) {\l}; }
+  \node[r] at (0,-0.75) {tipo};
+  \node[r] at (2,-0.75) {dono (\emph{user})};
+  \node[r] at (5,-0.75) {grupo (\emph{group})};
+  \node[r] at (8,-0.75) {outros (\emph{others})};
+\end{tikzpicture}
+\end{center}
+
+O primeiro caractere é o tipo: \code{-} arquivo comum, \code{d} diretório, \code{l} atalho (capítulo~\capnum{arquivos}). Os nove
+seguintes são três grupos de três: o que o \textbf{dono} pode, o que os membros do \textbf{grupo} do arquivo podem, e o que
+\textbf{todos os outros} podem. Em cada grupo, \code{r} (\emph{read}: ler), \code{w} (\emph{write}: alterar) e \code{x}
+(\emph{execute}: executar), ou \code{-} quando a permissão falta.
+
+Para pastas, as letras mudam de sentido: \code{r} é listar o conteúdo, \code{w} é criar e apagar arquivos dentro dela, \code{x}
+é entrar nela (\code{cd}) e acessar o que tem dentro. Por isso as pastas aparecem com \code{drwxr-xr-x}: todos podem entrar e
+listar, só o dono pode criar e apagar.
+
+Na transcrição, \code{ola.sh} nasceu \code{-rw-r--r--}: o dono lê e escreve; grupo e outros só leem. Ninguém pode executá-lo, e o
+shell recusou (\code{permission denied}). \code{chmod +x} acrescentou o \code{x} para os três, e o programa rodou.
+
+%=====================================================================
+\section{\code{chmod}: as duas notações}
+%=====================================================================
+
+\code{chmod} (\emph{change mode}) aceita dois jeitos de dizer as permissões:
+
+\begin{description}[leftmargin=1.5em]
+  \item[Simbólico.] Quem (\code{u} dono, \code{g} grupo, \code{o} outros, \code{a} todos), a operação (\code{+} acrescenta,
+        \code{-} tira, \code{=} define exatamente) e as letras. \code{chmod +x} (todos podem executar), \code{chmod go-w} (grupo e
+        outros não podem alterar), \code{chmod u=rwx,g=rx,o=} (como na transcrição: \code{-rwxr-x---}).
+  \item[Octal.] Cada grupo de três vira um dígito, somando $r = 4$, $w = 2$, $x = 1$: \code{rwx} $= 7$, \code{rw-} $= 6$,
+        \code{r-x} $= 5$, \code{r--} $= 4$. \code{chmod 600} é \code{rw-------} (só o dono lê e escreve: o certo para uma chave
+        privada); \code{chmod 755} é \code{rwxr-xr-x} (um programa ou uma pasta pública); \code{644} é \code{rw-r--r--}.
+\end{description}
+
+As permissões com que os arquivos \emph{nascem} vêm da \code{umask}: uma máscara do que tirar. \code{022} tira o \code{w} do
+grupo e dos outros: arquivos nascem \code{644}, pastas \code{755}.
+
+%=====================================================================
+\section{\code{root} e \code{sudo}}
+%=====================================================================
+
+O usuário \code{root} (número 0) pode tudo: ler qualquer arquivo, mudar qualquer permissão, apagar o sistema. As regras de
+permissão não se aplicam a ele. Por isso ninguém trabalha como \code{root}: trabalha-se como usuário comum, e pede-se o poder só
+para um comando, com \code{sudo} (\emph{superuser do}):
+
+\begin{codigo}
+sudo cat /etc/sudoers      # pede a SUA senha, e roda o cat como root
+\end{codigo}
+
+(O comando acima não está numa transcrição: o \code{sudo} pede a senha, e a ferramenta não a digita.) O arquivo
+\code{/etc/sudoers}, que define quem pode usar o \code{sudo}, é ele mesmo protegido: \code{-r--r-----}, dono \code{root}, grupo
+\code{wheel}. O usuário comum não consegue nem lê-lo, como a transcrição mostrou. E o próprio programa \code{sudo} tem uma
+permissão especial, o \code{s} em \code{-r-s--x--x}: o bit \termo{setuid}, que faz o programa rodar com os poderes do
+\emph{dono} do arquivo (\code{root}), e não de quem o executou. É assim que um usuário comum consegue virar \code{root} por um
+instante: o \code{sudo} começa como \code{root}, confere a senha e a lista do \code{sudoers}, e só então executa o pedido.
+
+\begin{atencao}[\code{sudo} não é para quando algo falha]
+``Deu \code{permission denied}, coloca \code{sudo}'' é o caminho mais curto para estragar um sistema. Antes, pergunte por que a
+permissão falta. Instalar pacotes do Python ou do Node com \code{sudo}, por exemplo, mistura arquivos seus com os do sistema e
+causa problemas de permissão depois. No macOS, o Homebrew foi projetado para nunca precisar de \code{sudo}.
+\end{atencao}
+
+\code{chown} (\emph{change owner}) muda o dono e o grupo (\code{chown maria:staff arquivo}), e exige \code{sudo} para dar um
+arquivo a outro usuário.
+
+\begin{nota}[As permissões não são tudo, no macOS]
+O macOS acrescenta camadas por cima das permissões Unix: a SIP (\emph{System Integrity Protection}) impede até o \code{root} de
+alterar o sistema (\code{/System}, \code{/usr}, exceto \code{/usr/local}), e o TCC (\emph{Transparency, Consent, and Control})
+pede autorização para um programa ler a pasta Documentos ou a Área de Trabalho. O \code{@} em \code{lrwxr-xr-x@}
+(capítulo~\capnum{arquivos}) indica atributos estendidos, metadados extras que \code{ls -l@} mostra.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{id}: usuário e grupos, por número. Tipo + três grupos de \code{rwx} (dono, grupo, outros).
+  \item \code{chmod +x}, \code{chmod u=rwx,g=rx,o=}, \code{chmod 755}/\code{644}/\code{600}; \code{umask 022}.
+  \item \code{root} pode tudo; \code{sudo} empresta esse poder a um comando; \code{setuid} é o mecanismo.
+  \item \code{sudo} não conserta erros de permissão: entenda-os primeiro.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{uid}, \code{gid} & \emph{user id}, \emph{group id}: os números de usuário e de grupo \\
+\code{chmod}, \code{chown} & \emph{change mode}, \emph{change owner} \\
+\code{sudo} & \emph{superuser do}: executar um comando como \code{root} \\
+\code{setuid} & \emph{set user id}: o programa roda com os poderes do dono do arquivo \\
+\code{umask} & \emph{user mask}: as permissões tiradas dos arquivos novos \\
+SIP & \emph{System Integrity Protection} (macOS) \\
+TCC & \emph{Transparency, Consent, and Control} (macOS) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Converta para octal: \code{rwxr-----}, \code{rw-rw-r--}, \code{r-x------}.
+  \item Crie uma pasta, tire dela o \code{x} (\code{chmod -x}) e tente entrar com \code{cd}. E listar com \code{ls}?
+  \item Rode \code{ls -l \textasciitilde/.ssh} (se existir). Que permissões têm as chaves privadas? Por que o \code{ssh}
+        recusa uma chave privada com permissão \code{644}?
+  \item Rode \code{find /usr/bin -perm -4000} para listar os programas com \code{setuid}. Quantos são?
+\end{exercicios}

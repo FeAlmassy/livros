@@ -1,0 +1,245 @@
+% Estilo do livro (compilar com tectonic / XeLaTeX)
+\usepackage{fontspec}
+\usepackage[brazil]{babel}
+% o babel em português transforma " num atalho ("| , "- ...), que comia aspas dentro de \code{"..."}
+\AtBeginDocument{\shorthandoff{"}}
+\usepackage[a4paper,top=2.6cm,bottom=2.6cm,inner=2.8cm,outer=2.4cm]{geometry}
+\usepackage{lmodern}
+% fonte monoespaçada com caracteres de desenho de caixas (cargo tree), ≈, ∑, √...
+\setmonofont{DejaVuSansMono.ttf}[Scale=MatchLowercase,BoldFont=DejaVuSansMono-Bold.ttf,ItalicFont=DejaVuSansMono-Oblique.ttf,BoldItalicFont=DejaVuSansMono-BoldOblique.ttf]
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx,longtable,multirow}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{fvextra}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable,listings,raster}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,decorations.pathreplacing}
+\tikzset{every node/.append style={rounded corners=2pt}}  % cantos arredondados nos diagramas
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\setlength{\emergencystretch}{3em}
+\raggedbottom   % não esticar espaços verticais para encher a página (o book twoside faz isso)
+\linespread{1.06}
+
+%---------------------------------------------------------------- cores
+\definecolor{acento}{HTML}{B7410E}     % laranja ferrugem (rust)
+\definecolor{azul}{HTML}{2F5F8A}
+\definecolor{verde}{HTML}{1A7F37}
+\definecolor{vermelho}{HTML}{C62828}
+\definecolor{amarelo}{HTML}{9A6700}
+\definecolor{fundocodigo}{HTML}{F6F8FA}
+\definecolor{bordacodigo}{HTML}{D0D7DE}
+\definecolor{fundoterminal}{HTML}{1F2328}
+\definecolor{palavrachave}{HTML}{8250DF}
+\definecolor{tipo}{HTML}{B7410E}
+\definecolor{texto}{HTML}{0A3069}
+\definecolor{comentario}{HTML}{6E7781}
+\definecolor{textoterminal}{HTML}{FFFFFF}
+\definecolor{tituloterminal}{HTML}{B3B3B3}
+\definecolor{fundotituloterminal}{HTML}{414448}
+\definecolor{fundopagina}{HTML}{FFFFFF}
+\definecolor{corpotexto}{HTML}{000000}
+\definecolor{textotitulo}{HTML}{FFFFFF}   % título das caixas coloridas
+
+% versão para ler à noite: compile livro_escuro.tex, que define \modoescuro antes de carregar o livro.
+% Redefinir white e black faz o trabalho pesado: toda mistura do xcolor (azul!8!fundopagina = 8% de azul + 92% de
+% white) e todo fill=fundopagina das figuras passam a usar o fundo escuro, sem mexer em nenhum capítulo.
+\ifdefined\modoescuro
+  \definecolor{black}{HTML}{E6EDF3}
+  \definecolor{gray}{HTML}{8B949E}
+  \definecolor{acento}{HTML}{F0883E}
+  \definecolor{azul}{HTML}{79C0FF}
+  \definecolor{verde}{HTML}{56D364}
+  \definecolor{vermelho}{HTML}{FF7B72}
+  \definecolor{amarelo}{HTML}{E3B341}
+  \definecolor{fundocodigo}{HTML}{161B22}
+  \definecolor{bordacodigo}{HTML}{30363D}
+  \definecolor{fundoterminal}{HTML}{010409}
+  \definecolor{palavrachave}{HTML}{D2A8FF}
+  \definecolor{tipo}{HTML}{FFA657}
+  \definecolor{texto}{HTML}{A5D6FF}
+  \definecolor{comentario}{HTML}{8B949E}
+  \definecolor{textoterminal}{HTML}{E6EDF3}
+  \definecolor{tituloterminal}{HTML}{8B949E}
+  \definecolor{fundotituloterminal}{HTML}{21262D}
+  \definecolor{fundopagina}{HTML}{0D1117}
+  \definecolor{corpotexto}{HTML}{E6EDF3}
+  \definecolor{textotitulo}{HTML}{0D1117}
+  \pagecolor{fundopagina}
+  \AtBeginDocument{\color{corpotexto}}
+\fi
+
+% raio dos cantos arredondados de todas as caixas
+\newcommand{\raio}{6pt}
+
+%---------------------------------------------------------------- títulos
+\titleformat{\part}[display]{\centering\Huge\bfseries\color{azul}}{Parte \thepart}{1em}{\Huge}
+\titleformat{\chapter}[display]{\bfseries\color{acento}}{\Large \chaptertitlename\ \thechapter}{0.4em}{\Huge}
+\titlespacing*{\chapter}{0pt}{0pt}{2.2em}
+\titleformat{\section}{\Large\bfseries\color{acento}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.8em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{}{0em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small\color{corpotexto}\nouppercase{\leftmark}}
+\fancyhead[RO]{\small\color{corpotexto}\nouppercase{\rightmark}}
+\fancyfoot[C]{\color{corpotexto}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{{\color{corpotexto}\hrule height\headrulewidth width\headwidth}}
+
+%---------------------------------------------------------------- código
+\lstdefinelanguage{Rust}{
+  sensitive=true,
+  morekeywords={as,break,const,continue,crate,else,enum,extern,false,fn,for,if,impl,in,let,loop,match,mod,move,mut,pub,ref,return,self,Self,static,struct,super,trait,true,type,unsafe,use,where,while,dyn,async,await},
+  morekeywords=[2]{bool,char,f32,f64,i8,i16,i32,i64,i128,isize,str,u8,u16,u32,u64,u128,usize,String,Vec,Option,Some,None,Result,Ok,Err,Box},
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+}
+
+\newcommand{\acentos}{%
+  \lstset{literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {ã}{{\~a}}1 {õ}{{\~o}}1 {ç}{{\c{c}}}1 {â}{{\^a}}1 {ê}{{\^e}}1 {ô}{{\^o}}1
+           {à}{{\`a}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ç}{{\c{C}}}1 {Ó}{{\'O}}1
+           {·}{{$\cdot$}}1 {×}{{$\times$}}1}}
+
+\lstdefinestyle{base}{
+  basicstyle=\ttfamily\small\color{corpotexto},
+  keywordstyle=\color{palavrachave}\bfseries,
+  keywordstyle=[2]\color{tipo},
+  commentstyle=\color{comentario}\itshape,
+  stringstyle=\color{texto},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  tabsize=4,
+  upquote=true,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {ã}{{\~a}}1 {õ}{{\~o}}1 {ç}{{\c{c}}}1 {â}{{\^a}}1 {ê}{{\^e}}1 {ô}{{\^o}}1
+           {à}{{\`a}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ç}{{\c{C}}}1 {Ó}{{\'O}}1
+           {·}{{$\cdot$}}1 {×}{{$\times$}}1
+           {°}{{$^\circ$}}1 {²}{{$^2$}}1 {ê}{{\^e}}1
+           {³}{{\char"00B3}}1 {Ã}{{\char"00C3}}1 {¹}{{\char"00B9}}1 {Ê}{{\char"00CA}}1 {ª}{{\char"00AA}}1 {Ú}{{\char"00DA}}1 ,
+}
+
+% listings não processa caracteres acima de 255: eles saíam fora de ordem (``[θ'' virava ``θ['').
+% Este gancho os torna ativos dentro das listagens e os trata como letras comuns.
+\makeatletter
+\def\lstUnicodeLetra#1{%
+  \lst@AddToHook{SelectCharTable}{%
+    \catcode`#1=\active
+    \begingroup\lccode`\~=`#1\lowercase{\endgroup\def~}{\lst@ProcessLetter #1}}}
+\def\lstUnicodeLetras#1{\ifx#1\relax\else\lstUnicodeLetra#1\expandafter\lstUnicodeLetras\fi}
+\makeatother
+\lstUnicodeLetras ±ΓΔΘΛΞΠΣΦΨΩαβγδεζηθικλμνξοπρστυφχψωᵀ–—‖•…⁰⁴⁵⁶⁷⁸⁹ⁿ₀₁₂₃₄₅₆₇₈₉←↑→↓↔⇒∂∇∈∉∏∑∓√∛∞∩∪∫≈≠≤≥⊂─│┌┐└┘├┬┴┼\relax
+
+\lstdefinestyle{rust}{style=base,language=Rust}
+\lstdefinestyle{c}{style=base,language=C}
+\lstdefinestyle{python}{style=base,language=Python,morekeywords={self,None,True,False}}
+\lstdefinestyle{toml}{style=base,morecomment=[l]{\#},morestring=[b]"}
+\lstdefinestyle{saida}{style=base,keywordstyle=\color{textoterminal},commentstyle=\color{textoterminal},
+  stringstyle=\color{textoterminal},basicstyle=\ttfamily\small\color{textoterminal}}
+\lstset{style=rust}
+
+% código comum
+% cores padrão de todas as caixas (o padrão do tcolorbox é preto e branco fixos)
+\tcbset{colupper=corpotexto,collower=corpotexto,coltitle=textotitulo}
+
+\newtcblisting{codigo}{enhanced,breakable,listing only,colback=fundocodigo,colframe=bordacodigo,
+  boxrule=0.5pt,arc=\raio,left=4pt,right=4pt,top=2pt,bottom=2pt,listing options={style=rust}}
+\newtcblisting{codigopy}{enhanced,breakable,listing only,colback=fundocodigo,colframe=bordacodigo,
+  boxrule=0.5pt,arc=\raio,left=4pt,right=4pt,top=2pt,bottom=2pt,listing options={style=python},
+  title={Python},fonttitle=\small\bfseries,coltitle=black,colbacktitle=bordacodigo}
+\newtcblisting{codigoc}{enhanced,breakable,listing only,colback=fundocodigo,colframe=bordacodigo,
+  boxrule=0.5pt,arc=\raio,left=4pt,right=4pt,top=2pt,bottom=2pt,listing options={style=c},
+  title={C},fonttitle=\small\bfseries,coltitle=black,colbacktitle=bordacodigo}
+\newtcblisting{codigotoml}{enhanced,breakable,listing only,colback=fundocodigo,colframe=bordacodigo,
+  boxrule=0.5pt,arc=\raio,left=4pt,right=4pt,top=2pt,bottom=2pt,listing options={style=toml}}
+
+% terminal: comandos e saídas reais. Usa fvextra (verbatim) e não listings: o listings desloca
+% caracteres Unicode de 3 bytes no início da linha (└── do cargo tree), e o terminal não precisa de cores.
+% Não é breakable: uma caixa breakable que começa no pé da página deixa um fragmento vazio, e no XeTeX
+% isso corrompia a pilha de cores (o texto seguinte ficava branco).
+\newenvironment{terminal}{\VerbatimEnvironment\begin{tcolorbox}[enhanced,colback=fundoterminal,
+  colframe=fundoterminal,boxrule=0pt,arc=\raio,left=5pt,right=5pt,top=3pt,bottom=3pt,
+  title={Terminal},fonttitle=\scriptsize\bfseries\sffamily,coltitle=tituloterminal,colbacktitle=fundotituloterminal,
+  colupper=textoterminal]%  a cor fica presa na caixa (formatcom=\color{white} vazava após linhas quebradas)
+  \begin{Verbatim}[fontsize=\small,breaklines=true,breakanywhere=true,tabsize=4]}%
+  {\end{Verbatim}\end{tcolorbox}}
+
+% errado × certo, lado a lado; o título é obrigatório: \begin{errado}{Não compila}
+% (um argumento opcional quebraria código que começa com #, como #[derive])
+\newtcblisting{errado}[1]{enhanced,listing only,colback=vermelho!4!fundopagina,colframe=vermelho!75!fundopagina,
+  boxrule=0.6pt,arc=\raio,left=3pt,right=3pt,listing options={style=rust,basicstyle=\ttfamily\footnotesize},
+  title={\ding{55}\ #1},fonttitle=\small\bfseries}
+\newtcblisting{certo}[1]{enhanced,listing only,colback=verde!4!fundopagina,colframe=verde!75!fundopagina,
+  boxrule=0.6pt,arc=\raio,left=3pt,right=3pt,listing options={style=rust,basicstyle=\ttfamily\footnotesize},
+  title={\ding{51}\ #1},fonttitle=\small\bfseries}
+\newenvironment{ladoalado}{\begin{tcbraster}[raster columns=2,raster equal height,raster column skip=8pt]}{\end{tcbraster}}
+\usepackage{pifont}
+
+%---------------------------------------------------------------- caixas de texto
+\newtcolorbox{porque}[1][Por quê?]{enhanced,breakable,colback=azul!4!fundopagina,colframe=azul!70!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{atencao}[1][Atenção]{enhanced,breakable,colback=amarelo!6!fundopagina,colframe=amarelo!80!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{nota}[1][Nota]{enhanced,breakable,colback=acento!4!fundopagina,colframe=acento!70!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{resumo}[1][Resumo do capítulo]{enhanced,breakable,colback=verde!3!fundopagina,colframe=verde!60!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{siglas}[1][Siglas e nomes novos deste capítulo]{enhanced,breakable,colback=fundopagina,colframe=azul!50!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+
+\newenvironment{exercicios}{\section*{Exercícios}\addcontentsline{toc}{section}{Exercícios}\begin{enumerate}[label=\textbf{\thechapter.\arabic*},leftmargin=2.4em,itemsep=0.5em]}{\end{enumerate}}
+
+%---------------------------------------------------------------- comandos
+\newcommand{\code}[1]{\texttt{#1}}
+% figura com cantos arredondados (largura do texto)
+% no modo escuro, usa a versão de figuras/escuro/ (gerada por ferramentas/figura_escura.swift)
+\ifdefined\modoescuro
+  \newcommand{\figura}[1]{\tcbincludegraphics[arc=\raio,boxrule=0pt,colframe=fundopagina,colback=fundopagina,boxsep=0pt,left=0pt,right=0pt,top=0pt,bottom=0pt]{\figuraescura#1}}
+  \def\figuraescura figuras/#1{figuras/escuro/#1}
+\else
+  \newcommand{\figura}[1]{\tcbincludegraphics[arc=\raio,boxrule=0pt,colframe=fundopagina,colback=fundopagina,boxsep=0pt,left=0pt,right=0pt,top=0pt,bottom=0pt]{#1}}
+\fi
+% \sigla{LLVM}{Low Level Virtual Machine}: primeira aparição de uma sigla
+\newcommand{\sigla}[2]{\textbf{#1} (\emph{#2})}
+\newcommand{\termo}[1]{\emph{#1}}
+
+%---------------------------------------------------------------- referências a capítulos
+% \capnum{modulos}: número do capítulo. Usa o \label{cap:modulos} quando o capítulo já existe;
+% senão, o número planejado no sumário (sumario.tex). Assim o texto nunca mostra "??".
+\makeatletter
+\newcommand{\capplanejado}[2]{\@namedef{capplan@#1}{#2}}
+\newcommand{\capnum}[1]{\@ifundefined{r@cap:#1}{\@ifundefined{capplan@#1}{??}{\@nameuse{capplan@#1}}}{\ref{cap:#1}}}
+\makeatother
+\capplanejado{por-que-rust}{1}  \capplanejado{memoria}{3}  \capplanejado{cargo}{2}       \capplanejado{fundamentos}{5}
+\capplanejado{ownership}{6}     \capplanejado{referencias}{7}  \capplanejado{structs}{8}
+\capplanejado{enums}{9}         \capplanejado{colecoes}{10}     \capplanejado{erros}{11}
+\capplanejado{traits}{12}       \capplanejado{iteradores}{13}  \capplanejado{modulos}{14}
+\capplanejado{testes}{15}       \capplanejado{documentacao}{16} \capplanejado{ponteiros}{17}
+\capplanejado{concorrencia}{18} \capplanejado{macros}{19}      \capplanejado{unsafe}{20}
+\capplanejado{desempenho}{22}   \capplanejado{api}{23}         \capplanejado{github}{24}
+\capplanejado{pyo3}{25}
+\capplanejado{compilador}{21}
+\capplanejado{hardware}{4}
+\capplanejado{flutuante}{26} \capplanejado{algebra}{27} \capplanejado{mmq}{28} \capplanejado{integracao}{29}
+\capplanejado{edo}{30} \capplanejado{otimizacao}{31} \capplanejado{probabilidade}{32}
+\capplanejado{hpc-mapa}{33} \capplanejado{processador}{34} \capplanejado{medir}{35} \capplanejado{hpc-memoria}{36}
+\capplanejado{simd}{37} \capplanejado{paralelo}{38} \capplanejado{gemm}{39} \capplanejado{kernels}{40}
+\capplanejado{bibliotecas-hpc}{41} \capplanejado{compilando}{42} \capplanejado{gpu}{43} \capplanejado{distribuida}{44}
+\capplanejado{checklist}{45}
+\capplanejado{dados-io}{46} \capplanejado{estatistica}{47} \capplanejado{polars}{48} \capplanejado{graficos}{49}
+\capplanejado{projeto-dados}{50} \capplanejado{ml-intro}{51} \capplanejado{ml-matematica}{52} \capplanejado{ml-regressao}{53}
+\capplanejado{neuronio}{54} \capplanejado{tensor}{55} \capplanejado{autograd}{56} \capplanejado{camadas}{57}
+\capplanejado{otimizadores}{58} \capplanejado{treino}{59} \capplanejado{mnist}{60} \capplanejado{ml-rapido}{61} \capplanejado{publicar}{62}

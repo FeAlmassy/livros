@@ -1,0 +1,399 @@
+\chapter{Equações diferenciais}
+\label{cap:edo}
+
+Quase toda lei da física, da biologia e da economia é uma equação diferencial: diz como algo \emph{muda}, não o que ele
+\emph{é}. A segunda lei de Newton dá a aceleração; o modelo SIR, a velocidade com que uma epidemia cresce; o de Lotka--Volterra,
+como coelhos e raposas se afetam. Saber a taxa de mudança e o estado de agora, simular é dar passos no tempo. Este capítulo
+escreve uma pequena biblioteca \code{edo} com três métodos (Euler, Runge--Kutta de 4.ª ordem e Dormand--Prince com passo
+adaptativo) e um \emph{trait} que transforma qualquer modelo num sistema simulável. E mostra, medindo, por que o método mais
+simples pode inventar energia do nada.
+
+%=====================================================================
+\section{O problema e um \emph{trait} para ele}
+%=====================================================================
+
+Uma equação diferencial ordinária (\termo{EDO}) de primeira ordem tem a forma
+\[
+  y'(t) = f(t, y), \qquad y(t_0) = y_0,
+\]
+em que $y$ pode ser um vetor: as posições e velocidades de um pêndulo, as populações de duas espécies. Equações de ordem mais
+alta viram sistemas de primeira ordem: o pêndulo, $\theta'' = -(g/L)\sin\theta$, é o sistema $\theta' = \omega$,
+$\omega' = -(g/L)\sin\theta$, com estado $y = (\theta, \omega)$.
+
+Em Rust, um ``sistema dinâmico'' é qualquer coisa que, dado $t$ e $y$, devolve $y'$. Isso é um \emph{trait}:
+
+\begin{codigo}
+/// Um sistema dinâmico: dado o tempo e o estado, devolve a derivada do estado.
+pub trait Sistema<const N: usize> {
+    /// Calcula y' = f(t, y).
+    fn derivada(&self, t: f64, y: &[f64; N]) -> [f64; N];
+}
+
+/// Qualquer closure Fn(f64, &[f64; N]) -> [f64; N] também é um sistema.
+impl<const N: usize, F: Fn(f64, &[f64; N]) -> [f64; N]> Sistema<N> for F {
+    fn derivada(&self, t: f64, y: &[f64; N]) -> [f64; N] {
+        self(t, y)
+    }
+}
+\end{codigo}
+
+Duas ideias novas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{const N: usize}} é um \termo{genérico constante}: o \emph{trait} é parametrizado por um \emph{número}, o
+        tamanho do estado. O estado é um \code{[f64; N]}, um array de tamanho fixo que mora na pilha, sem alocação: o pêndulo
+        é \code{Sistema<2>}, o SIR é \code{Sistema<3>}, e misturar os dois é erro de compilação. Para sistemas pequenos (até
+        algumas dezenas de componentes), é o mais rápido possível.
+  \item \textbf{A implementação genérica para \code{F: Fn(\ldots)}} (\emph{blanket implementation}) faz toda \emph{closure} com a
+        assinatura certa ser um \code{Sistema}. Modelos simples se escrevem numa linha; modelos com parâmetros e métodos
+        próprios (energia, invariantes) viram \emph{structs}. As duas formas usam os mesmos integradores.
+\end{itemize}
+
+%=====================================================================
+\section{Euler e Runge--Kutta}
+%=====================================================================
+
+\subsection{Euler: uma reta por passo}
+
+A ideia mais simples: num passo pequeno $h$, a derivada quase não muda, então
+\[
+  y(t + h) \approx y(t) + h\, f(t, y(t)).
+\]
+
+\begin{codigo}
+/// y + k·d, componente a componente.
+fn mais<const N: usize>(y: &[f64; N], k: f64, d: &[f64; N]) -> [f64; N] {
+    std::array::from_fn(|i| y[i] + k * d[i])
+}
+
+/// Um passo de Euler: y(t+h) ≈ y + h f(t, y). Ordem 1.
+pub fn passo_euler<const N: usize>(s: &impl Sistema<N>, t: f64, y: &[f64; N], h: f64) -> [f64; N] {
+    mais(y, h, &s.derivada(t, y))
+}
+\end{codigo}
+
+\code{std::array::from\_fn(|i| \ldots)} monta um array de tamanho \code{N} chamando a \emph{closure} para cada índice: o jeito
+de criar arrays de tamanho genérico sem laços nem \code{unsafe}.
+
+\subsection{Runge--Kutta de 4.ª ordem}
+
+Euler usa a inclinação do começo do passo para o passo inteiro. O método de Runge--Kutta clássico (RK4) prova a inclinação
+em quatro lugares (começo, duas vezes no meio, fim) e faz uma média ponderada, como o Simpson faz com as áreas
+(capítulo~\capnum{integracao}):
+
+\begin{codigo}
+/// Um passo de Runge–Kutta clássico de 4ª ordem.
+pub fn passo_rk4<const N: usize>(s: &impl Sistema<N>, t: f64, y: &[f64; N], h: f64) -> [f64; N] {
+    let k1 = s.derivada(t, y);
+    let k2 = s.derivada(t + h / 2.0, &mais(y, h / 2.0, &k1));
+    let k3 = s.derivada(t + h / 2.0, &mais(y, h / 2.0, &k2));
+    let k4 = s.derivada(t + h, &mais(y, h, &k3));
+    std::array::from_fn(|i| y[i] + h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]))
+}
+\end{codigo}
+
+E um integrador que dá $n$ passos iguais, com o método escolhido por um \emph{enum} (capítulo~\capnum{api}):
+
+\begin{codigo}
+/// Método de passo fixo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metodo {
+    /// Euler explícito, ordem 1.
+    Euler,
+    /// Runge–Kutta clássico, ordem 4.
+    Rk4,
+}
+
+/// Integra de t0 a t1 com `n` passos iguais, guardando todos os pontos.
+pub fn integrar<const N: usize>(
+    s: &impl Sistema<N>,
+    metodo: Metodo,
+    y0: [f64; N],
+    t0: f64,
+    t1: f64,
+    n: usize,
+) -> Vec<(f64, [f64; N])> {
+    let h = (t1 - t0) / n as f64;
+    let mut trajetoria = Vec::with_capacity(n + 1);
+    let mut y = y0;
+    trajetoria.push((t0, y));
+    for i in 0..n {
+        let t = t0 + i as f64 * h;
+        y = match metodo {
+            Metodo::Euler => passo_euler(s, t, &y, h),
+            Metodo::Rk4 => passo_rk4(s, t, &y, h),
+        };
+        trajetoria.push((t + h, y));
+    }
+    trajetoria
+}
+\end{codigo}
+
+(O tempo é calculado como \code{t0 + i * h}, e não somando \code{h} a cada passo: somar $h = 0{,}01$ dez mil vezes acumularia
+o erro do capítulo~\capnum{flutuante}.)
+
+\subsection{A ordem, medida}
+
+O teste clássico: $y' = -y$, $y(0) = 1$, cuja solução é $e^{-t}$. Uma \emph{closure} basta:
+
+\begin{codigo}
+let decaimento = |_t: f64, y: &[f64; 1]| [-y[0]];
+let exato = (-1.0_f64).exp();
+// para n = 10, 20, 40, 80, 160: erro em t = 1 com cada método
+\end{codigo}
+
+\begin{terminal}
+   passos   erro Euler    erro RK4
+       10     1.920e-2     3.332e-7
+       20     9.394e-3     1.998e-8   ordens 1.03 4.06
+       40     4.647e-3     1.223e-9   ordens 1.02 4.03
+       80     2.311e-3    7.563e-11   ordens 1.01 4.02
+      160     1.153e-3    4.702e-12   ordens 1.00 4.01
+\end{terminal}
+
+Euler tem ordem 1; RK4, ordem 4. Com 10 passos (40 avaliações de $f$), o RK4 erra $3 \times 10^{-7}$; para o mesmo erro,
+Euler (erro $\approx 0{,}19/n$, pela tabela) precisaria de uns $600\,000$ passos.
+
+%=====================================================================
+\section{O pêndulo: Euler inventa energia}
+%=====================================================================
+
+Para modelos com estado e grandezas derivadas, uma \emph{struct}:
+
+\begin{codigo}
+/// Estado: [θ, ω] (ângulo e velocidade angular).
+struct Pendulo {
+    g_sobre_l: f64,
+}
+
+impl Sistema<2> for Pendulo {
+    fn derivada(&self, _t: f64, y: &[f64; 2]) -> [f64; 2] {
+        [y[1], -self.g_sobre_l * y[0].sin()]
+    }
+}
+
+impl Pendulo {
+    /// Energia por unidade de massa e de L²: ω²/2 + (g/L)(1 - cos θ).
+    fn energia(&self, y: &[f64; 2]) -> f64 {
+        0.5 * y[1] * y[1] + self.g_sobre_l * (1.0 - y[0].cos())
+    }
+}
+\end{codigo}
+
+Sem atrito, a energia é constante. Soltando o pêndulo de 1 radiano (57°), parado, por 100 segundos (cerca de 50
+oscilações), com passo de 0,01~s:
+
+\begin{terminal}
+Euler: energia relativa em t =   10: 2.133634   50: 6.661686  100: 11.893253   θ máx no fim: 499.939 rad
+Rk4: energia relativa em t =   10: 1.000000   50: 1.000000  100: 1.000000   θ máx no fim: 1.000 rad
+\end{terminal}
+
+\textbf{Com Euler, a energia dobrou em 10 segundos e se multiplicou por 12 em 100.} No fim, o ângulo chega a 500 radianos:
+o pêndulo simulado ganhou tanta energia que passou a dar voltas completas, 80 delas. Um pêndulo real, sem motor, nunca faria
+isso. O RK4 mantém a energia em 1,000000 e a amplitude em 1~rad.
+
+\begin{porque}[Por que Euler cria energia]
+Num movimento oscilatório, a trajetória é uma curva fechada no plano $(\theta, \omega)$. Euler segue a \emph{tangente} à
+curva no ponto atual, e a tangente de uma curva fechada e convexa sempre aponta para fora dela. A cada passo, o estado sai um
+pouco para fora, para uma órbita de energia maior, e o erro não se cancela: se acumula sempre no mesmo sentido. Um erro
+\emph{sistemático} desse tipo é pior que um erro maior mas aleatório: muda a física do sistema. Para simulações longas de
+sistemas que conservam energia (órbitas, moléculas), existem os métodos \termo{simpléticos} (o de Störmer--Verlet, por
+exemplo), que preservam essa estrutura; o RK4 erra pouco, mas também deriva em simulações muito longas.
+\end{porque}
+
+%=====================================================================
+\section{Dois modelos clássicos}
+%=====================================================================
+
+\subsection{Predador e presa}
+
+O modelo de Lotka--Volterra (1925--1926): coelhos ($x$) se reproduzem e são comidos; raposas ($y$) comem coelhos e morrem.
+\[
+  x' = \alpha x - \beta xy, \qquad y' = \delta xy - \gamma y .
+\]
+
+\begin{codigo}
+/// Coelhos (x) e raposas (y): x' = αx - βxy, y' = δxy - γy.
+struct LotkaVolterra {
+    alfa: f64,
+    beta: f64,
+    delta: f64,
+    gama: f64,
+}
+
+impl Sistema<2> for LotkaVolterra {
+    fn derivada(&self, _t: f64, p: &[f64; 2]) -> [f64; 2] {
+        let [x, y] = *p;
+        [self.alfa * x - self.beta * x * y, self.delta * x * y - self.gama * y]
+    }
+}
+\end{codigo}
+
+(\code{let [x, y] = *p;} desestrutura o array em duas variáveis com nome: o código fica igual à equação.)
+
+\begin{terminal}
+Lotka–Volterra (coelhos, raposas):
+  t =   0.0   coelhos   10.00   raposas   5.00
+  t =   2.5   coelhos   40.59   raposas  10.21
+  t =   5.0   coelhos    8.29   raposas   7.42
+  t =   7.5   coelhos   35.67   raposas   5.18
+  t =  10.0   coelhos    8.01   raposas  11.42
+  ...
+  invariante: início -3.8133155519, fim -3.8133155515
+\end{terminal}
+
+As populações oscilam, com as raposas atrasadas em relação aos coelhos: muitos coelhos alimentam mais raposas, que reduzem os
+coelhos, o que reduz as raposas, e o ciclo recomeça. O modelo tem uma grandeza conservada,
+$V = \delta x - \gamma \ln x + \beta y - \alpha \ln y$, e ela é o melhor teste de uma simulação: depois de 30 unidades de tempo
+e 3000 passos de RK4, $V$ mudou na 10.ª casa.
+
+\subsection{Uma epidemia}
+
+O modelo SIR (Kermack e McKendrick, 1927) divide a população em suscetíveis ($s$), infectados ($i$) e recuperados ($r$), como
+frações:
+\[
+  s' = -\beta s i, \qquad i' = \beta s i - \gamma i, \qquad r' = \gamma i .
+\]
+$\beta$ é a taxa de contágio, $\gamma$ a de recuperação, e $R_0 = \beta/\gamma$ é o número básico de reprodução: quantas
+pessoas um infectado contagia numa população toda suscetível.
+
+\begin{codigo}
+/// Suscetíveis, infectados, recuperados (frações da população).
+struct Sir {
+    beta: f64,  // taxa de contágio
+    gama: f64,  // taxa de recuperação
+}
+
+impl Sistema<3> for Sir {
+    fn derivada(&self, _t: f64, e: &[f64; 3]) -> [f64; 3] {
+        let [s, i, _r] = *e;
+        [-self.beta * s * i, self.beta * s * i - self.gama * i, self.gama * i]
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+SIR R0 = 2,5: pico de 23.4% infectados no dia 49; ao final, 89.3% foram infectados
+SIR R0 = 1,5: pico de 6.4% infectados no dia 114; ao final, 58.3% foram infectados
+\end{terminal}
+
+Reduzir $R_0$ de 2,5 para 1,5 (com distanciamento, por exemplo) baixa o pico de 23\% para 6\% da população e o adia em dois
+meses: é o ``achatar a curva''. Os totais finais conferem com a teoria: no SIR, a fração final $r_\infty$ satisfaz
+$r_\infty = 1 - e^{-R_0 r_\infty}$, cujas soluções são 0,893 e 0,583. Uma conferência independente, que o modelo passou.
+
+Os testes da biblioteca usam as mesmas ideias: a ordem do RK4 (razão 16 ao dobrar os passos) e a conservação da população no
+SIR ($s + i + r = 1$ a cada passo, com tolerância de $10^{-12}$).
+
+%=====================================================================
+\section{Passo adaptativo}
+%=====================================================================
+
+Um passo fixo é um desperdício quando a dinâmica muda de ritmo. Numa órbita muito excêntrica (excentricidade 0,9, como a de
+um cometa), o corpo passa rápido perto do Sol e devagar longe dele: perto, um passo grande erra muito; longe, um passo pequeno
+gasta à toa.
+
+O método de \termo{Dormand--Prince} (1980) calcula, com as mesmas 7 avaliações de $f$, duas estimativas do passo: uma de
+ordem 5 e outra de ordem 4. A diferença entre elas estima o erro da de ordem 4, e controla o tamanho do passo:
+
+\begin{codigo}
+let y5: [f64; N] = std::array::from_fn(|i| y[i] + h * (0..7).map(|j| B5[j] * k[j][i]).sum::<f64>());
+let y4: [f64; N] = std::array::from_fn(|i| y[i] + h * (0..7).map(|j| B4[j] * k[j][i]).sum::<f64>());
+// erro relativo-misto, como nas bibliotecas
+let erro = (0..N)
+    .map(|i| ((y5[i] - y4[i]) / (tol * (1.0 + y[i].abs().max(y5[i].abs())))).powi(2))
+    .sum::<f64>()
+    .sqrt()
+    / (N as f64).sqrt();
+if erro <= 1.0 {
+    t += h;
+    y = y5;
+    trajetoria.push((t, y));
+    contagem.aceitos += 1;
+} else {
+    contagem.rejeitados += 1;
+}
+// o erro de um passo de ordem 5 cresce como h⁵: escolhe o próximo h para erro ≈ 1, com margem
+let fator = if erro == 0.0 { 5.0 } else { (0.9 * erro.powf(-0.2)).clamp(0.2, 5.0) };
+h *= fator;
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Os coeficientes \code{A}, \code{B5}, \code{B4}, \code{C} são constantes do método, publicadas por Dormand e Prince
+        (no código completo). É o mesmo método do \code{ode45} do MATLAB e do \code{solve\_ivp} padrão do SciPy.
+  \item O erro é medido em relação a \code{tol * (1 + |y|)}: absoluto quando $y$ é pequeno, relativo quando é grande
+        (o mesmo raciocínio do \code{quase\_igual} do capítulo~\capnum{testes}).
+  \item O próximo passo sai da ordem: se o erro é $\propto h^5$, multiplicar $h$ por $\text{erro}^{-1/5}$ leva o erro para 1. O
+        0,9 é uma margem de segurança, e o \code{clamp(0.2, 5.0)} impede mudanças bruscas.
+  \item Um passo rejeitado não avança o tempo: é refeito com $h$ menor.
+\end{itemize}
+
+Uma volta completa na órbita, comparando o ponto final com o inicial:
+
+\begin{terminal}
+RK4, passo fixo,   1000 passos: erro na volta 1.77e-2
+RK4, passo fixo,  10000 passos: erro na volta 1.09e-6
+RK4, passo fixo, 100000 passos: erro na volta 1.03e-10
+Dormand–Prince, tol 1e-6:    49 passos (24 rejeitados), erro 1.54e-3, passo de 1.3e-3 a 5.9e-1
+Dormand–Prince, tol 1e-9:   175 passos (3 rejeitados), erro 8.46e-7, passo de 5.4e-4 a 1.5e-1
+Dormand–Prince, tol 1e-12:   698 passos (4 rejeitados), erro 4.10e-10, passo de 6.0e-5 a 3.8e-2
+\end{terminal}
+
+Com tolerância $10^{-9}$, Dormand--Prince fez 178 passos (cerca de 1250 avaliações de $f$) e errou $8 \times 10^{-7}$. O RK4
+de passo fixo precisou de 10\,000 passos (40\,000 avaliações) para o mesmo erro: \textbf{32 vezes mais trabalho}. A última
+coluna mostra o porquê: o passo variou por um fator de 300 entre o periélio (perto do Sol) e o afélio. Note também que o erro
+final é maior que a tolerância: a tolerância controla o erro de \emph{cada passo}, e os erros dos passos se acumulam ao longo
+da volta.
+
+\begin{nota}[As bibliotecas de verdade]
+Para problemas reais, há \emph{crates} prontas: \code{diffsol} e \code{ode\_solvers} oferecem Dormand--Prince e métodos para
+sistemas \termo{rígidos} (\emph{stiff}), em que escalas de tempo muito diferentes convivem (reações químicas rápidas e lentas)
+e os métodos explícitos deste capítulo precisariam de passos minúsculos. Para esses, usam-se métodos implícitos, que resolvem
+um sistema linear a cada passo (com a LU do capítulo~\capnum{algebra}).
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{trait Sistema<const N: usize>} com estado \code{[f64; N]} (na pilha, tamanho verificado na compilação); toda
+        \emph{closure} \code{Fn(f64, \&[f64; N]) -> [f64; N]} é um sistema por implementação genérica.
+  \item Euler (ordem 1) e RK4 (ordem 4), medidos. \code{std::array::from\_fn} monta arrays genéricos.
+  \item Euler multiplicou por 12 a energia do pêndulo em 100~s; RK4 a manteve em 1,000000.
+  \item Teste modelos com grandezas conservadas: invariante de Lotka--Volterra, $s + i + r = 1$, tamanho final do SIR.
+  \item Dormand--Prince 5(4): passo adaptativo pelo erro estimado; 32 vezes menos trabalho na órbita excêntrica.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+EDO & equação diferencial ordinária (uma variável independente, o tempo) \\
+RK4 & Runge--Kutta de 4.ª ordem (Carl Runge e Martin Kutta, c. 1900) \\
+SIR & suscetíveis, infectados, recuperados \\
+$R_0$ & número básico de reprodução de uma epidemia \\
+\code{const N: usize} & genérico constante: um parâmetro de tipo que é um número \\
+\emph{blanket impl} & implementação de um \emph{trait} para todos os tipos que satisfazem uma condição \\
+simplético & método que preserva a estrutura geométrica (e a energia, em média) de sistemas mecânicos \\
+\emph{stiff} & rígido: sistema com escalas de tempo muito diferentes \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Implemente o método de Störmer--Verlet para o pêndulo ($\omega_{n+1/2} = \omega_n + \frac{h}{2}\alpha(\theta_n)$,
+        $\theta_{n+1} = \theta_n + h\,\omega_{n+1/2}$, $\omega_{n+1} = \omega_{n+1/2} + \frac{h}{2}\alpha(\theta_{n+1})$) e
+        compare a energia após $10^6$ passos com o RK4. Qual deriva menos? Qual é mais preciso a cada passo?
+  \item Acrescente atrito ao pêndulo ($\omega' = -(g/L)\sin\theta - c\,\omega$) e confirme que a energia agora só diminui.
+  \item Modelo SEIR: acrescente os expostos ($e$, infectados que ainda não transmitem, saindo com taxa $\sigma$). Como o pico
+        muda com $\sigma = 1/5$ dia$^{-1}$?
+  \item Simule a queda de um objeto com resistência do ar ($v' = g - kv^2$) e compare com a velocidade terminal exata,
+        $\sqrt{g/k}$.
+  \item Use o integrador adaptativo no Lotka--Volterra e compare o número de passos com o RK4 de passo fixo para o mesmo erro
+        no invariante.
+  \item Faça \code{integrar\_adaptativo} aceitar um \emph{callback} \code{FnMut(f64, \&[f64; N]) -> bool} que pode interromper
+        a simulação (por exemplo, quando a bola toca o chão). Que mudança de API isso exige?
+  \item \emph{(Para pensar.)} O teste \code{adaptativo\_chega\_exatamente\_ao\_fim} compara \code{t == 2.0} com \code{==}. Por que
+        isso funciona aqui, se o capítulo~\capnum{flutuante} desaconselha \code{==} com \code{f64}? (Dica: veja como o último
+        passo é escolhido.)
+\end{exercicios}

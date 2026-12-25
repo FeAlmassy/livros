@@ -1,0 +1,34 @@
+$ find projeto -name "*.rs"
+projeto/src/lib.rs
+projeto/src/main.rs
+$ find projeto -type d
+projeto
+projeto/docs
+projeto/dados
+projeto/src
+$ find projeto -type f -size +10k
+projeto/dados/heart.csv
+$ touch novo.txt
+$ find . -name "*.txt" -newer projeto/README.md
+./novo.txt
+$ rm novo.txt
+$ find projeto -type f -exec wc -l {} +
+       4 projeto/docs/notas.txt
+       3 projeto/README.md
+       1 projeto/.gitignore
+     919 projeto/dados/heart.csv
+       3 projeto/src/lib.rs
+       3 projeto/src/main.rs
+     933 total
+$ du -sh projeto
+ 56K    projeto
+$ du -h -d 1 projeto
+4,0K    projeto/docs
+ 36K    projeto/dados
+8,0K    projeto/src
+ 56K    projeto
+$ df -h / | head -2
+Filesystem        Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s1s1   228Gi    12Gi    88Gi    12%    459k  920M    0%   /
+$ stat -f "%N: %z bytes, modificado em %Sm" poema.txt
+poema.txt: 122 bytes, modificado em Dec 24 09:00:00 2026

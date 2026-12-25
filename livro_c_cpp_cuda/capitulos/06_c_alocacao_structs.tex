@@ -1,0 +1,507 @@
+\chapter{Alocação dinâmica, structs, alinhamento e ABI}
+\label{cap:c-memoria}
+
+Até agora, todas as variáveis que criamos tinham tamanho conhecido em tempo de compilação e viviam na pilha ou em seções
+estáticas. No mundo real, porém, você raramente sabe de antemão quantas linhas tem um arquivo CSV, quantos pixels tem uma
+imagem ou qual é a dimensão de uma matriz que o usuário vai carregar. Além disso, dados reais não são inteiros soltos: são
+registros compostos — partículas, pixels, pacotes de rede, tensores.
+
+Neste capítulo você vai dominar a alocação dinâmica no \emph{heap}, aprender a evitar os cinco erros clássicos de memória
+usando o AddressSanitizer, estruturar dados com \code{struct} e \code{union}, entender por que o alinhamento de memória e o
+\emph{padding} têm impacto direto na \emph{cache} da CPU, e ver como a ABI de C define o contrato binário das chamadas de
+função no silício.
+
+%----------------------------------------------------------------
+\section{Pilha \emph{vs.} \emph{heap}}
+
+Antes de chamar \code{malloc}, vale perguntar: quando usar a pilha e quando usar o \emph{heap}?
+
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Use a pilha} sempre que o dado for pequeno (de poucos bytes a alguns kilobytes), tiver tamanho conhecido em
+        tempo de compilação e não precisar sobreviver ao retorno da função. Alocar na pilha custa \textbf{1 instrução}
+        (subtrair de \code{SP}), nunca falha por fragmentação e os dados ficam quentes na \emph{cache} L1.
+  \item \textbf{Use o \emph{heap}} quando o tamanho só é conhecido em tempo de execução, quando o bloco é grande (megabytes
+        ou gigabytes — lembre-se de que a pilha costuma ter limite de $\approx 8$~MiB no Linux/macOS), ou quando o tempo de
+        vida do dado precisa ultrapassar a função que o criou.
+\end{itemize}
+
+\begin{emrust}[Em Rust: pilha por padrão, \code{Box<T>} e \code{Vec<T>} no \emph{heap}]
+A regra de decisão entre pilha e \emph{heap} em Rust é exatamente a mesma de C: valores comuns e \emph{arrays} de tamanho
+fixo \code{[f64; 16]} vivem na pilha; para colocar um valor único no \emph{heap} usa-se \code{Box::new(valor)}, e para
+blocos contíguos de tamanho dinâmico usa-se \code{Vec::with\_capacity(n)}. Por baixo dos panos, ambos chamam o alocador de
+sistema (\code{malloc}/\code{realloc}/\code{free} da \code{libc} por padrão, trocável via \code{\#[global\_allocator]}).
+\end{emrust}
+
+%----------------------------------------------------------------
+\section{\code{malloc}, \code{calloc}, \code{realloc} e \code{free}}
+
+A biblioteca padrão \code{<stdlib.h>} oferece quatro funções para gerenciar memória no \emph{heap}:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \code{void *malloc(size\_t bytes)}: reserva um bloco contíguo de pelo menos \code{bytes} bytes. \textbf{O conteúdo
+        não é zerado} — contém lixo de usos anteriores. Retorna \code{NULL} se a alocação falhar.
+  \item \code{void *calloc(size\_t n, size\_t tam)}: reserva espaço para \code{n} elementos de \code{tam} bytes e
+        \textbf{inicializa todos os bits com zero}. Além disso, protege contra \emph{overflow} na multiplicação
+        \code{n * tam}.
+  \item \code{void *realloc(void *ptr, size\_t novo\_tam)}: redimensiona um bloco previamente alocado. Se houver espaço
+        livre logo após o bloco atual, estende no lugar; caso contrário, aloca um novo bloco, copia os dados antigos e
+        libera o bloco velho. Se falhar, retorna \code{NULL} e \textbf{mantém o bloco antigo intacto}.
+  \item \code{void free(void *ptr)}: devolve o bloco ao alocador. Chamar \code{free(NULL)} é garantidamente seguro (não
+        faz nada).
+\end{enumerate}
+
+\begin{porque}[O que \code{malloc} realmente faz por baixo dos panos?]
+Cada chamada a \code{malloc} \textbf{não} faz uma chamada de sistema (\emph{syscall}) ao kernel — isso seria lento demais
+(centenas ou milhares de ciclos). Em vez disso, a \code{libc} mantém um \textbf{alocador de espaço de usuário} (como
+\code{ptmalloc} no glibc, \code{jemalloc} ou \code{mimalloc}). O alocador pede grandes regiões de páginas ao sistema
+operacional via \code{brk}/\code{sbrk} ou \code{mmap}, divide-as em blocos de vários tamanhos e mantém listas livres
+(\emph{free lists}) com pequenos cabeçalhos de metadados antes de cada bloco (guardando o tamanho e se está livre). Quando
+você chama \code{free(p)}, o alocador lê esse metadado oculto logo antes de \code{p} para saber quantos bytes devolver à
+lista livre! É por isso que escrever 1~byte antes ou depois de um bloco alocado pode corromper o próprio alocador.
+\end{porque}
+
+\subsection{Padrões seguros de alocação}
+
+Adote três hábitos inegociáveis ao escrever código com alocação dinâmica em C:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Use \code{sizeof(*p)} em vez de repetir o nome do tipo:} \code{double *v = malloc(n * sizeof(*v));}. Se
+        amanhã você mudar \code{double} para \code{float}, o \code{sizeof(*v)} atualiza automaticamente, evitando um erro
+        silencioso de alocação pela metade.
+  \item \textbf{Sempre verifique se o retorno é \code{NULL}:} especialmente ao alocar grandes buffers numéricos.
+  \item \textbf{Em \code{realloc}, sempre use um ponteiro temporário:} se você escrever \code{p = realloc(p, novo);} e a
+        alocação falhar, \code{realloc} devolve \code{NULL} e sobrescreve o único ponteiro que você tinha para o bloco
+        antigo — causando vazamento de memória imediato!
+\end{enumerate}
+
+\begin{codigoc}
+#include <stdlib.h>
+#include <stdio.h>
+
+double *crescer_vetor(double *v, size_t nova_cap) {
+    double *tmp = realloc(v, nova_cap * sizeof(*tmp));
+    if (tmp == NULL) {
+        // v ainda é válido aqui; o chamador pode tratar o erro e liberar v
+        return NULL;
+    }
+    return tmp;
+}
+\end{codigoc}
+
+\begin{ladoalado}
+\begin{comparac}[Em C (\texttt{malloc}/\texttt{realloc}/\texttt{free})]
+size_t n = 100;
+double *v = calloc(n, sizeof(*v));
+if (!v) return 1;
+
+v[0] = 3.14;
+double *tmp = realloc(v, 2 * n * sizeof(*v));
+if (!tmp) { free(v); return 1; }
+v = tmp;
+
+// Você PRECISA lembrar de liberar:
+free(v);
+\end{comparac}
+\begin{compararust}[Em Rust (\texttt{Vec<T>}, \texttt{Box<T>} e \texttt{Drop})]
+let mut v: Vec<f64> = vec![0.0; 100];
+v[0] = 3.14;
+v.resize(200, 0.0); // realoca com segurança
+
+let unico: Box<f64> = Box::new(2.71);
+let _x = *unico;
+
+// Ao sair do escopo, Drop chama free()
+// automaticamente (zero GC, determinístico)!
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{Os cinco erros clássicos de memória dinâmica}
+
+Quase todas as falhas graves de segurança em software C/C++ (cerca de 70\% das vulnerabilidades críticas de sistemas
+operacionais e navegadores) pertencem a cinco categorias de erros de memória:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Vazamento de memória (\emph{memory leak}):} alocar com \code{malloc} e perder o ponteiro sem chamar
+        \code{free}. Em programas curtos o SO recupera a memória ao encerrar, mas em servidores ou laços longos a RAM se
+        esgota.
+  \item \textbf{Uso após liberação (\emph{use-after-free}):} ler ou escrever em um endereço depois de chamar
+        \code{free(p)}.
+  \item \textbf{Liberação dupla (\emph{double-free}):} chamar \code{free(p)} duas vezes no mesmo bloco, corrompendo as
+        listas livres do alocador.
+  \item \textbf{Estouro de buffer no \emph{heap} (\emph{heap buffer overflow}):} escrever além dos limites alocados (por
+        exemplo, \code{v[n]} em um vetor de \code{n} elementos).
+  \item \textbf{Ponteiro não inicializado ou leitura de memória não inicializada:} usar o conteúdo de \code{malloc} sem
+        gravar antes.
+\end{enumerate}
+
+\begin{ladoalado}
+\begin{errado}{\emph{Use-after-free} e \emph{double-free}}
+int *v = malloc(4 * sizeof(*v));
+if (!v) return 1;
+v[0] = 10;
+free(v);
+
+printf("%d\n", v[0]); // UB: já liberado!
+free(v);              // UB: double-free!
+\end{errado}
+\begin{certo}{Liberar uma vez e anular ponteiro}
+int *v = malloc(4 * sizeof(*v));
+if (!v) return 1;
+v[0] = 10;
+printf("%d\n", v[0]);
+
+free(v);
+v = NULL; // evita reuso ou double-free
+\end{certo}
+\end{ladoalado}
+
+O pior desses erros é que, sem ferramentas, o programa frequentemente ``parece funcionar'' durante os testes e só explode em
+produção semanas depois. É aqui que o \textbf{AddressSanitizer} (\code{-fsanitize=address}) brilha: ele envolve cada bloco
+alocado em zonas venenosas (\emph{redzones}) e coloca blocos liberados em quarentena. Veja a saída real ao rodar o código
+com \emph{use-after-free} compilado com ASan:
+
+\begin{terminal}
+$ clang -std=c17 -Wall -Wextra -g -fsanitize=address cap06_asan.c -o cap06_asan
+$ ./cap06_asan
+=================================================================
+==65609==ERROR: AddressSanitizer: heap-use-after-free on address 0x6020000000d0
+READ of size 4 at 0x6020000000d0 thread T0
+    #0 0x000100d788d4 in main cap06_asan.c:9
+
+0x6020000000d0 is located 0 bytes inside of 16-byte region [0x6020000000d0,0x6020000000e0)
+freed by thread T0 here:
+    #0 0x0001015bd258 in free
+    #1 0x000100d78888 in main cap06_asan.c:8
+
+previously allocated by thread T0 here:
+    #0 0x0001015bd164 in malloc
+    #1 0x000100d78804 in main cap06_asan.c:5
+\end{terminal}
+
+Ele aponta com precisão cirúrgica a linha exata onde o bloco foi alocado (linha~5), onde foi liberado (linha~8) e onde foi
+lido indevidamente (linha~9). Na Parte~III, você verá como C++ elimina quase todos esses erros estruturalmente com RAII.
+
+\begin{emrust}[Em Rust: \emph{ownership} + \emph{bounds checking} eliminam 4 dos 5 erros]
+Compare os cinco erros clássicos de C com o modelo de Rust seguro:
+\begin{itemize}[leftmargin=1.2em,itemsep=2pt]
+  \item \textbf{\emph{Use-after-free} e \emph{double-free}:} impossíveis em compilação — cada alocação tem um único dono,
+        \code{drop(v)} consome o valor por \emph{move} e o \emph{borrow checker} impede referências vivas após a liberação.
+  \item \textbf{\emph{Heap buffer overflow}:} \code{v[i]} verifica os limites em execução e dispara \code{panic!} em vez de
+        corromper a memória vizinha (com iteradores, o LLVM quase sempre elimina o teste no laço).
+  \item \textbf{Leitura não inicializada:} o compilador recusa ler qualquer variável antes de inicializá-la.
+  \item \textbf{Vazamento de memória:} \code{Drop} automático evita vazamentos acidentais, embora vazamentos ainda sejam
+        possíveis (ex.: ciclos de \code{Rc}/\code{Arc} ou \code{std::mem::forget}) — em Rust, vazar memória não é UB.
+\end{itemize}
+\end{emrust}
+
+%----------------------------------------------------------------
+\section{\code{struct}, \code{union} e \emph{bitfields}}
+
+Uma \code{struct} agrupa variáveis de tipos possivelmente diferentes em um único bloco contíguo de memória. Com
+\code{typedef}, evitamos repetir a palavra \code{struct} a cada uso. O operador ponto (\code{s.campo}) acessa campos de uma
+\code{struct}, enquanto a seta (\code{p->campo}) é açúcar sintático para \code{(*p).campo} quando temos um ponteiro para a
+\code{struct}.
+
+\begin{codigoc}
+#include <stdint.h>
+
+typedef struct {
+    double x, y, z;
+    double massa;
+} Particula;
+
+void aplicar_impulso(Particula *p, double dx) {
+    p->x += dx; // equivalente a (*p).x += dx
+}
+\end{codigoc}
+
+\subsection{\code{union} e \emph{tagged unions}}
+
+Enquanto uma \code{struct} coloca seus campos \textbf{um depois do outro}, uma \code{union} coloca todos os seus campos
+\textbf{no mesmo endereço de memória} — sobrepostos! O tamanho de uma \code{union} é o tamanho do seu maior campo (mais
+eventual alinhamento). Ela serve para representar um valor que pode assumir um entre vários tipos mutuamente exclusivos,
+economizando memória.
+
+Para saber qual campo está ativo no momento, quase sempre combinamos a \code{union} com um \code{enum} de etiqueta — um
+padrão chamado \termo{tagged union} (união etiquetada):
+
+\begin{codigoc}
+typedef enum { VALOR_INT, VALOR_DOUBLE } TipoValor;
+
+typedef struct {
+    TipoValor tipo;
+    union {
+        int64_t inteiro;
+        double  real;
+    } dado;
+} Valor;
+\end{codigoc}
+
+\begin{ladoalado}
+\begin{comparac}[Em C (\emph{tagged union} manual)]
+Valor v = {
+    .tipo = VALOR_INT,
+    .dado = { .inteiro = 42 }
+};
+// Nada impede ler v.dado.real por engano!
+if (v.tipo == VALOR_INT) {
+    printf("%lld\n", (long long)v.dado.inteiro);
+}
+\end{comparac}
+\begin{compararust}[Em Rust (\texttt{enum} algébrico)]
+enum Valor {
+    Inteiro(i64),
+    Real(f64),
+}
+let v = Valor::Inteiro(42);
+// Impossível ler o campo errado!
+match v {
+    Valor::Inteiro(n) => println!("{n}"),
+    Valor::Real(x)    => println!("{x}"),
+}
+// E p/ bits de float: f32::to_bits(f) (seguro)
+\end{compararust}
+\end{ladoalado}
+
+\begin{atencao}[\emph{Type punning}, \emph{strict aliasing} e \code{memcpy}]
+Você às vezes precisa inspecionar os bits brutos de um \code{float} como se fosse um \code{uint32\_t} (por exemplo, para
+examinar expoente e mantissa IEEE~754). Nunca faça \code{*(uint32\_t *)\&f}! Isso viola a regra de \termo{strict aliasing}
+de C (que permite ao compilador assumir que ponteiros de tipos incompatíveis não apontam para o mesmo endereço) e causa
+comportamento indefinido. A forma 100\% portável e válida tanto em C quanto em C++ é usar \code{memcpy}:
+\begin{codigoc}
+uint32_t bits_do_float(float f) {
+    uint32_t bits;
+    memcpy(&bits, &f, sizeof(bits));
+    return bits;
+}
+\end{codigoc}
+Com \code{-O2}, \code{clang} e \code{gcc} reconhecem esse idioma e eliminam totalmente a chamada a \code{memcpy}, gerando
+uma única instrução de transferência entre registrador de ponto flutuante e registrador inteiro (\code{movd} em x86-64 ou
+\code{fmov} em ARM64) — zero custo!
+\end{atencao}
+
+\subsection{\emph{Bitfields}}
+
+C também permite especificar a largura em \textbf{bits} de campos inteiros dentro de uma \code{struct} — os chamados
+\termo{bitfields}:
+
+\begin{codigoc}
+typedef struct {
+    uint32_t valido    : 1;  // 1 bit
+    uint32_t sujo      : 1;  // 1 bit
+    uint32_t privileg  : 2;  // 2 bits
+    uint32_t reservado : 28; // 28 bits -> total = 32 bits
+} FlagsPagina;
+\end{codigoc}
+
+Eles são úteis para compactar \emph{flags} em memória, mas tome cuidado: a ordem exata dos bits (do mais significativo ao
+menos significativo ou vice-versa) varia entre arquiteturas e compiladores. Para protocolos de rede ou formatos de arquivo
+portáteis, prefira máscaras explícitas com \code{\&}, \code{|} e \code{<<}.
+
+%----------------------------------------------------------------
+\section{Alinhamento de memória e \emph{padding}}
+
+Quanto vale \code{sizeof(struct Ruim)} abaixo?
+
+\begin{codigoc}
+#include <stdio.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct Ruim {
+    uint8_t a;  // 1 byte
+    double  b;  // 8 bytes
+    uint8_t c;  // 1 byte
+};
+
+struct Bom {
+    double  b;  // 8 bytes
+    uint8_t a;  // 1 byte
+    uint8_t c;  // 1 byte
+};
+\end{codigoc}
+
+Um iniciante somaria $1 + 8 + 1 = 10$~bytes. Mas veja o que o compilador realmente produz ao executarmos esse programa:
+
+\begin{terminal}
+$ clang -std=c17 -Wall -Wextra cap06_padding.c -o cap06_padding && ./cap06_padding
+struct Ruim: sizeof = 24 (a=0, b=8, c=16)
+struct Bom:  sizeof = 16 (b=0, a=8, c=9)
+\end{terminal}
+
+\textbf{24~bytes contra 16~bytes} — exatamente os mesmos campos, apenas reordenados! Uma economia de \textbf{33\% de RAM e
+largura de banda de \emph{cache}} sem mudar uma única linha de lógica. Por que isso acontece?
+
+\begin{porque}[Por que o hardware exige alinhamento?]
+Lembre-se do Capítulo~\capnum{cpu}: o barramento de memória e as linhas de \emph{cache} (64~bytes) transferem palavras
+alinhadas. Um \code{double} de 8~bytes alinhado em um endereço múltiplo de 8 é lido pela CPU em \textbf{um único acesso}.
+Se ele estivesse no endereço \code{0x...01} (desalinhado), poderia cruzar a fronteira entre duas palavras — ou pior, entre
+duas linhas de \emph{cache} de 64~bytes — exigindo dois acessos e deslocamentos de bytes extras (e em algumas arquiteturas
+RISC antigas, disparando uma exceção de hardware!). Por isso, todo tipo primitivo tem um \termo{alinhamento natural}
+igual ao seu tamanho (consultável com \code{\_Alignof(T)} em C11): \code{uint8\_t} alinha em 1, \code{int32\_t} em 4,
+\code{double} e ponteiros em 8.
+\end{porque}
+
+Para respeitar o alinhamento de cada campo, o compilador insere bytes invisíveis chamados de \termo{padding}
+(preenchimento):
+\begin{enumerate}[leftmargin=1.6em]
+  \item Cada campo começa em um deslocamento (\code{offsetof}) múltiplo do seu próprio alinhamento.
+  \item O tamanho total da \code{struct} é arredondado para cima até ser múltiplo do \textbf{maior alinhamento} entre seus
+        campos (para que, em um vetor \code{struct Ruim v[100]}, o elemento \code{v[1]} também comece devidamente alinhado!).
+\end{enumerate}
+
+O diagrama abaixo mostra cada byte das duas \code{struct}s lado a lado:
+
+\begin{center}
+\begin{tikzpicture}[
+  font=\footnotesize,
+  byte/.style={draw=azul!70!corpotexto, minimum height=0.68cm, inner sep=1pt, align=center},
+  pad/.style={byte, fill=amarelo!12!fundopagina, dashed, text=amarelo},
+  fldA/.style={byte, fill=verde!10!fundopagina},
+  fldB/.style={byte, fill=acento!12!fundopagina},
+  fldC/.style={byte, fill=azul!10!fundopagina}
+]
+  % struct Ruim (24 bytes = 12cm -> 0.5cm por byte)
+  \node[anchor=west, font=\small\bfseries] at (0, 1.55) {\code{struct Ruim} — 24 bytes (14 bytes desperdiçados em \emph{padding})};
+  \node[fldA, minimum width=0.5cm, anchor=west] (ra) at (0, 0.95) {\code{a}};
+  \node[pad,  minimum width=3.5cm, anchor=west] (rp1) at (0.5, 0.95) {\emph{padding} (7 B)};
+  \node[fldB, minimum width=4.0cm, anchor=west] (rb) at (4.0, 0.95) {\code{b} (\code{double}, 8 B)};
+  \node[fldC, minimum width=0.5cm, anchor=west] (rc) at (8.0, 0.95) {\code{c}};
+  \node[pad,  minimum width=3.5cm, anchor=west] (rp2) at (8.5, 0.95) {\emph{padding} (7 B)};
+  \foreach \x/\lbl in {0/0, 0.5/1, 4.0/8, 8.0/16, 8.5/17, 12.0/24} {
+    \node[font=\ttfamily\scriptsize, text=comentario] at (\x, 0.42) {\lbl};
+  }
+
+  % struct Bom (16 bytes = 8cm)
+  \node[anchor=west, font=\small\bfseries] at (0, -0.35) {\code{struct Bom} — 16 bytes (apenas 6 bytes de \emph{padding} final)};
+  \node[fldB, minimum width=4.0cm, anchor=west] (bb) at (0, -0.95) {\code{b} (\code{double}, 8 B)};
+  \node[fldA, minimum width=0.5cm, anchor=west] (ba) at (4.0, -0.95) {\code{a}};
+  \node[fldC, minimum width=0.5cm, anchor=west] (bc) at (4.5, -0.95) {\code{c}};
+  \node[pad,  minimum width=3.0cm, anchor=west] (bp) at (5.0, -0.95) {\emph{padding} (6 B)};
+  \foreach \x/\lbl in {0/0, 4.0/8, 4.5/9, 5.0/10, 8.0/16} {
+    \node[font=\ttfamily\scriptsize, text=comentario] at (\x, -1.48) {\lbl};
+  }
+\end{tikzpicture}
+\end{center}
+
+\textbf{Regra prática de ouro:} sempre declare os campos de uma \code{struct} em ordem \textbf{decrescente de alinhamento}
+(primeiro \code{double}, ponteiros e \code{int64\_t}; depois \code{int32\_t} e \code{float}; depois \code{int16\_t}; por
+último \code{uint8\_t}, \code{char} e \code{bool}). Em um vetor com 100 milhões de registros, essa simples reordenação
+economiza 800~MB de RAM e coloca 50\% mais elementos por linha de \emph{cache} L1!
+
+\begin{emrust}[Em Rust: reordenação automática \emph{vs.} \code{\#[repr(C)]}]
+Em C, o compilador é \textbf{obrigado} a manter os campos na ordem exata em que você os declarou — por isso \code{struct
+Ruim} ocupa 24~bytes. Já em Rust, o layout padrão (\code{\#[repr(Rust)]}) autoriza o \code{rustc} a \textbf{reordenar os
+campos automaticamente} para minimizar o \emph{padding}: a mesma \code{struct Ruim \{ a: u8, b: f64, c: u8 \}} já ocupa
+apenas \textbf{16~bytes} em Rust! Porém, sempre que uma \code{struct} Rust precisar cruzar a fronteira FFI para C, C++ ou
+CUDA, você \textbf{deve} anotá-la com \code{\#[repr(C)]} — o que desliga a reordenação e garante exatamente o mesmo
+layout e \emph{padding} de C (e aí a regra de ordenar os campos do maior para o menor volta a valer).
+\end{emrust}
+
+%----------------------------------------------------------------
+\section{Convenções de chamada e a ABI de C}
+
+Quando uma função \code{f} compilada no arquivo \code{a.c} chama uma função \code{g} compilada em uma biblioteca externa
+\code{libm.so}, como o código de máquina de \code{f} sabe em quais registradores colocar os argumentos, onde buscar o valor
+de retorno e quais registradores \code{g} tem permissão de sobrescrever?
+
+Quem define esse contrato binário é a \sigla{ABI}{Application Binary Interface} da plataforma. Em sistemas Unix de 64~bits,
+duas ABIs dominam o mercado hoje:
+
+\begin{center}
+\footnotesize
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.2cm} X}
+\toprule
+\textbf{Aspecto} & \textbf{System V AMD64 (x86-64)} & \textbf{AAPCS64 (ARM64)} & \textbf{Papel} \\
+\midrule
+Args inteiros/ponteiros & \code{rdi, rsi, rdx, rcx, r8, r9} & \code{x0} a \code{x7} & Primeiros 6 (ou 8) argumentos vão direto em registradores \\
+Args ponto flutuante    & \code{xmm0} a \code{xmm7} & \code{d0/s0} a \code{d7/s7} & Passados em registradores vetoriais/FP \\
+Args excedentes         & Pilha (\code{rsp}) & Pilha (\code{sp}) & Passados na pilha quando acabam os registradores \\
+Valor de retorno        & \code{rax} (e \code{rdx}); \code{xmm0} & \code{x0} (e \code{x1}); \code{d0/s0} & Inteiros/ponteiros ou \code{float}/\code{double} \\
+\emph{Callee-saved}     & \code{rbx, rbp, r12--r15} & \code{x19--x28, x29, x30} & A função chamada deve preservar se usar \\
+Alinhamento da pilha    & 16 bytes antes do \code{call} & 16 bytes sempre & Exigido por instruções SIMD de 128~bits \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Observe duas consequências diretas dessa tabela:
+\begin{enumerate}[leftmargin=1.6em]
+  \item Passar até 6 argumentos inteiros (em x86-64) ou 8 (em ARM64) \textbf{nem sequer toca na pilha} — vai tudo via
+        registradores da CPU!
+  \item A ABI de C é tão simples, estável e sem decoração de nomes (\emph{name mangling}) que todas as outras linguagens a
+        adotaram como padrão de interoperabilidade: \code{extern "C"} em C++ e Rust, \code{ctypes}/\code{cffi} em Python,
+        \code{cgo} em Go e as próprias APIs de \emph{runtime} de CUDA (\code{cudaMalloc}, \code{cudaMemcpy}).
+\end{enumerate}
+
+\begin{ladoalado}
+\begin{comparac}[Em C (ABI nativa)]
+// Símbolo exportado: "somar_vetores"
+// Args em rdi, rsi, rdx (x86-64)
+// ou x0, x1, x2 (ARM64)
+double somar_vetores(
+    const double *a,
+    const double *b,
+    size_t n
+);
+\end{comparac}
+\begin{compararust}[Em Rust (\texttt{extern "C"} e \texttt{no\_mangle})]
+// Chamar função C a partir de Rust:
+unsafe extern "C" {
+    fn somar_vetores(
+        a: *const f64, b: *const f64, n: usize
+    ) -> f64;
+}
+// Exportar função Rust com ABI de C:
+#[unsafe(no_mangle)] // #[no_mangle] < Ed.2024
+pub extern "C" fn dobro_c(x: i32) -> i32 {
+    x * 2
+}
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Use a pilha para dados pequenos e locais; use o \emph{heap} (\code{malloc}/\code{calloc}/\code{realloc}/\code{free})
+        para blocos grandes, dinâmicos ou que sobrevivem ao retorno da função.
+  \item Use o idioma \code{sizeof(*p)}, cheque \code{NULL}, use ponteiro temporário no \code{realloc} e rode seus testes
+        com \code{-fsanitize=address} para pegar vazamentos, \emph{use-after-free}, \emph{double-free} e estouros de
+        buffer.
+  \item \code{struct} organiza campos em sequência; \code{union} sobrepõe campos no mesmo endereço (use \emph{tagged
+        unions}). Para reinterpretar bits sem violar \emph{strict aliasing}, use \code{memcpy}.
+  \item O compilador insere \emph{padding} para respeitar o alinhamento natural dos tipos. Ordenar campos do maior para o
+        menor alinhamento reduz o tamanho da \code{struct} e melhora o aproveitamento da \emph{cache}.
+  \item A ABI de C (System V AMD64, AAPCS64) define exatamente quais registradores carregam argumentos e retornos, servindo
+        de ponte universal entre linguagens e bibliotecas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+AAPCS64 & \emph{Procedure Call Standard for the Arm 64-bit Architecture} — ABI padrão de ARM64 \\
+ABI     & \emph{Application Binary Interface} — contrato binário entre funções e bibliotecas compiladas \\
+FIFO/LIFO & Políticas de fila e pilha usadas em estruturas de dados e alocadores \\
+MMAP    & \code{mmap} — chamada de sistema que mapeia páginas de memória ou arquivos no espaço virtual \\
+RAII    & \emph{Resource Acquisition Is Initialization} — gerenciamento automático de recursos (Parte~III) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Implemente um vetor dinâmico simples em C (\code{typedef struct \{ double *dados; size\_t tam; size\_t cap; \} Vetor;})
+        com as funções \code{vetor\_criar}, \code{vetor\_empurrar} (dobrando a capacidade com \code{realloc} seguro quando
+        \code{tam == cap}) e \code{vetor\_destruir}. Teste inserindo 100\,000 elementos sob \code{-fsanitize=address}.
+  \item Escreva deliberadamente um pequeno programa com cada um dos quatro erros de \emph{heap} (vazamento,
+        \emph{use-after-free}, \emph{double-free}, estouro de 1~byte no final) e compile com \code{-g -fsanitize=address}.
+        Leia o relatório completo do ASan para cada caso.
+  \item Crie uma \code{struct} com cinco campos: \code{char a}, \code{int64\_t b}, \code{uint16\_t c}, \code{double d} e
+        \code{uint8\_t e}. Meça \code{sizeof} e \code{offsetof} nessa ordem e depois reordene os campos para minimizar o
+        tamanho total. Quantos bytes foram economizados?
+  \item Escreva uma função \code{void inspecionar\_float(float f)} usando \code{memcpy} para extrair os bits de \code{f} em
+        um \code{uint32\_t} e imprimir separadamente o bit de sinal, os 8~bits de expoente e os 23~bits de mantissa
+        (conectando com o Capítulo~\capnum{silicio}).
+  \item Compile uma função \code{int64\_t soma6(int64\_t a, int64\_t b, int64\_t c, int64\_t d, int64\_t e, int64\_t f)}
+        com \code{clang -O2 -S} e verifique no \emph{assembly} quais registradores recebem os 6 argumentos e qual
+        registrador devolve o resultado na sua arquitetura.
+\end{exercicios}

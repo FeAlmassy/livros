@@ -1,0 +1,19 @@
+$ mkdir -p "minha pasta"
+$ arquivo="minha pasta"
+$ ls -d $arquivo
+minha pasta
+$ bash -c 'arquivo="minha pasta"; ls -d $arquivo'
+ls: minha: No such file or directory
+ls: pasta: No such file or directory
+$ bash -c 'arquivo="minha pasta"; ls -d "$arquivo"'
+minha pasta
+$ rmdir "minha pasta"
+$ PASTA=""
+$ echo rm -rf "$PASTA"/*
+rm -rf /Applications /bin /cores /dev /etc /home /Library /opt /private /sbin /System /tmp /Users /usr /var /Volumes
+$ echo rm -rf "${PASTA:?}"/*
+zsh: PASTA: parameter not set
+$ echo $?
+1
+$ bash -c 'set -u; echo "$NAO_DEFINIDA"'
+bash: NAO_DEFINIDA: unbound variable

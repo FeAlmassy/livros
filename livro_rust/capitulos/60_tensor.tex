@@ -1,0 +1,136 @@
+\chapter{O seu \emph{Tensor}}
+\label{cap:tensor}
+
+Daqui até o fim do livro, todo o código é uma biblioteca só, a sua: \code{aprendiz} (em \code{codigo/aprendiz}). Ela tem cinco
+módulos, um por capítulo: \code{tensor} (este), \code{autograd} (o próximo), \code{camadas}, \code{otimizadores} e \code{dados}.
+Nada vem de fora além da \emph{crate} \code{rand} (para sortear os pesos iniciais e embaralhar os dados) e, no
+capítulo~\capnum{ml-rapido}, \code{rayon}. Este capítulo constrói a estrutura de dados que tudo usa: o \code{Tensor}.
+
+%=====================================================================
+\section{O que é um tensor, aqui}
+%=====================================================================
+
+Em matemática, ``tensor'' tem uma definição longa. Nas bibliotecas de redes neurais, a palavra significa simplesmente
+\textbf{um vetor de números com uma forma}: um número sozinho, um vetor, uma matriz, ou um bloco com mais dimensões (uma imagem
+colorida é altura $\times$ largura $\times$ 3). Uma rede densa só precisa de duas dimensões: \textbf{um lote de exemplos é uma
+matriz}, com um exemplo por linha. Um lote de 64 imagens do MNIST (cada uma com $28 \times 28 = 784$ pixels) é um tensor
+$64 \times 784$; os pesos de uma camada que transforma 784 números em 128, um $784 \times 128$. Por isso o \code{Tensor} da
+\code{aprendiz} é 2D: é a \code{Matriz} do capítulo~\capnum{algebra}, em \code{f32}.
+
+\begin{codigo}
+/// Tensor 2D de f32, guardado por linhas (o capítulo de álgebra linear, em f32).
+#[derive(Clone, PartialEq)]
+pub struct Tensor {
+    linhas: usize,
+    colunas: usize,
+    dados: Vec<f32>,
+}
+\end{codigo}
+
+\begin{porque}[Por que \code{f32}, se o livro inteiro recomendou \code{f64}?]
+Porque redes neurais são a exceção que o capítulo~\capnum{flutuante} previu. O treino é um processo ruidoso (cada minilote dá
+uma estimativa imperfeita do gradiente), e 7 dígitos sobram: as redes modernas treinam até em 16 bits. Em troca, \code{f32}
+ocupa metade da memória e dobra o número de valores por registrador SIMD (capítulo~\capnum{simd}). A regra do
+capítulo~\capnum{flutuante} continua valendo onde importa: as somas de perda são acumuladas em \code{f32}, e o teste de gradiente
+usa uma tolerância compatível com essa precisão.
+\end{porque}
+
+%=====================================================================
+\section{As operações}
+%=====================================================================
+
+A rede precisa de poucas operações, todas conhecidas:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Operação} & \textbf{O que faz} & \textbf{Na rede} \\
+\midrule
+\code{matmul} & produto de matrizes (ordem $ikj$, capítulo~\capnum{algebra}) & a camada densa, $XW$ \\
+\code{matmul\_nt}, \code{matmul\_tn} & $A B^T$ e $A^T B$ sem montar a transposta & o gradiente da camada densa \\
+\code{mais\_linha} & soma um vetor-linha a cada linha & o viés, $XW + b$ \\
+\code{soma\_linhas} & soma as linhas: $(n \times m) \to (1 \times m)$ & o gradiente do viés \\
+\code{map}, \code{zip} & aplica uma função a cada elemento (de um ou de dois tensores) & ativações e suas derivadas \\
+\code{argmax\_linhas} & o índice do maior valor de cada linha & a classe prevista \\
+\code{linhas\_de} & copia as linhas escolhidas & montar um minilote \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Duas delas, para mostrar o estilo:
+
+\begin{codigo}
+/// Soma cada linha de self com o vetor-linha `v` (1 × colunas): o viés de uma camada.
+pub fn mais_linha(&self, v: &Tensor) -> Tensor {
+    assert_eq!((1, self.colunas), v.forma(), "mais_linha: {:?} + {:?}", self.forma(), v.forma());
+    let mut r = self.clone();
+    for linha in r.dados.chunks_exact_mut(self.colunas) {
+        for (a, b) in linha.iter_mut().zip(&v.dados) { *a += b; }
+    }
+    r
+}
+
+/// Índice do maior valor de cada linha: a classe prevista.
+pub fn argmax_linhas(&self) -> Vec<usize> {
+    self.dados.chunks_exact(self.colunas)
+        .map(|l| l.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| i).unwrap())
+        .collect()
+}
+\end{codigo}
+
+As decisões de projeto vêm de capítulos anteriores: \code{chunks\_exact} percorre as linhas como fatias, sem índices
+(capítulo~\capnum{simd}); \code{total\_cmp} é à prova de \code{NaN} (capítulo~\capnum{flutuante}); e \textbf{toda operação confere
+as formas} com \code{assert\_eq!} e uma mensagem que diz as formas recebidas. Em redes neurais, o erro mais comum de longe é
+multiplicar matrizes de formas incompatíveis; um \emph{panic} com ``\code{matmul: (64, 784) × (128, 10)}'' economiza horas.
+
+\subsection{A multiplicação, e um detalhe que importa no MNIST}
+
+\begin{codigo}
+pub fn matmul(&self, b: &Tensor) -> Tensor {
+    assert_eq!(self.colunas, b.linhas, "matmul: {:?} × {:?}", self.forma(), b.forma());
+    let (m, p) = (self.colunas, b.colunas);
+    let mut c = Tensor::zeros(self.linhas, p);
+    c.dados.par_chunks_mut(p).enumerate().with_min_len(4).for_each(|(i, ci)| {
+        for k in 0..m {
+            let aik = self.dados[i * m + k];
+            if aik == 0.0 { continue; }
+            for (cij, bkj) in ci.iter_mut().zip(&b.dados[k * p..(k + 1) * p]) {
+                *cij += aik * bkj;
+            }
+        }
+    });
+    c
+}
+\end{codigo}
+
+É a ordem $ikj$ do capítulo~\capnum{algebra}, com as linhas de $C$ divididas entre as \emph{threads} (o \code{par\_chunks\_mut}
+chegou no capítulo~\capnum{ml-rapido}; a primeira versão era serial). E tem uma linha que não estava lá:
+\code{if aik == 0.0 \{ continue; \}}. Medido (exemplo \code{esparsidade}): nas imagens de treino do MNIST, \textbf{80,9\% dos pixels são zero} (o fundo preto), e
+depois da primeira ReLU, 50,3\% das ativações são zero antes do treino e 46,5\% depois de uma época. Pular a linha inteira de $B$
+quando o fator é zero evita essa fração das multiplicações da camada. As bibliotecas genéricas de matrizes (BLAS) não fazem esse
+teste, porque em matrizes densas quaisquer ele só custaria; aqui, com dados que se conhecem, compensa (o mesmo princípio do vetor
+indexado do capítulo~\capnum{polars}).
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{Tensor}: 2D, \code{f32}, por linhas. Um lote é uma matriz com um exemplo por linha.
+  \item Poucas operações: \code{matmul} (e as versões com transposta), \code{mais\_linha}, \code{soma\_linhas}, \code{map},
+        \code{zip}, \code{argmax\_linhas}, \code{linhas\_de}; todas conferem as formas.
+  \item \code{f32} porque o treino é ruidoso e a memória importa; pular os zeros na multiplicação aproveita a esparsidade das
+        imagens e das ReLUs.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Acrescente ao \code{Tensor} uma operação \code{mais\_coluna} (somar um vetor-coluna a cada coluna) e escreva um teste.
+  \item Meça, numa imagem do MNIST, a fração de pixels iguais a zero. E, depois de treinada a rede, a fração de ativações zero
+        depois da primeira ReLU.
+  \item Generalize o \code{Tensor} para $N$ dimensões (forma e passos, \emph{strides}, como no NumPy). Que operações ficam mais
+        difíceis?
+  \item \emph{(Para pensar.)} O \code{if aik == 0.0} ajuda nas imagens. Em que tipo de dado ele atrapalharia, e quanto?
+\end{exercicios}

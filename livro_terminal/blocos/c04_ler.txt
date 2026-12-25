@@ -1,0 +1,28 @@
+$ cat poema.txt
+No meio do caminho tinha uma pedra
+tinha uma pedra no meio do caminho
+tinha uma pedra
+no meio do caminho tinha uma pedra.
+$ cat -n poema.txt
+     1  No meio do caminho tinha uma pedra
+     2  tinha uma pedra no meio do caminho
+     3  tinha uma pedra
+     4  no meio do caminho tinha uma pedra.
+$ head -3 projeto/dados/heart.csv
+Age,Sex,ChestPainType,RestingBP,Cholesterol,FastingBS,RestingECG,MaxHR,ExerciseAngina,Oldpeak,ST_Slope,HeartDisease
+40,M,ATA,140,289,0,Normal,172,N,0,Up,0
+49,F,NAP,160,180,0,Normal,156,N,1,Flat,1
+$ tail -2 projeto/dados/heart.csv
+57,F,ATA,130,236,0,LVH,174,N,0,Flat,1
+38,M,NAP,138,175,0,Normal,173,N,0,Up,0
+$ wc poema.txt
+       4      24     122 poema.txt
+$ wc -l projeto/dados/heart.csv
+     919 projeto/dados/heart.csv
+$ file poema.txt projeto/dados/heart.csv projeto/src /bin/ls
+poema.txt:               ASCII text
+projeto/dados/heart.csv: CSV text
+projeto/src:             directory
+/bin/ls:                 Mach-O universal binary with 2 architectures: [x86_64:Mach-O 64-bit executable x86_64] [arm64e:Mach-O 64-bit executable arm64e]
+/bin/ls (for architecture x86_64):      Mach-O 64-bit executable x86_64
+/bin/ls (for architecture arm64e):      Mach-O 64-bit executable arm64e

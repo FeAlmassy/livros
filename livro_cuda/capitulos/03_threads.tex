@@ -1,0 +1,219 @@
+\chapter{Threads, blocos, grades e warps}
+\label{cap:threads}
+
+O primeiro programa lançou um milhão de threads com uma linha. Este capítulo explica como elas se organizam: em blocos, que
+formam uma grade; como cada thread descobre a sua posição, em uma, duas ou três dimensões; como escrever um \emph{kernel} que
+funciona para qualquer tamanho; e o que acontece de verdade no hardware, em warps, incluindo o maior inimigo do desempenho
+dentro de um warp: a divergência.
+
+%=====================================================================
+\section{A hierarquia: grade, bloco, thread}
+%=====================================================================
+
+Um lançamento cria uma \termo{grade} (\emph{grid}) de \termo{blocos}, e cada bloco tem o mesmo número de threads:
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,
+  bloco/.style={draw=azul!70!fundopagina,fill=azul!8!fundopagina,minimum width=2.1cm,minimum height=1.1cm,font=\scriptsize,align=center},
+  thr/.style={draw=acento!70!fundopagina,fill=acento!10!fundopagina,minimum width=0.42cm,minimum height=0.42cm,inner sep=0pt,font=\tiny}]
+  \node[font=\small\bfseries] at (3.5,2.6) {grade (\code{gridDim.x} = 4 blocos)};
+  \foreach \b in {0,1,2,3} { \node[bloco] at (\b*2.35,1.6) {bloco \b\\\code{blockIdx.x} = \b}; }
+  \node[font=\small\bfseries] at (3.5,0.4) {bloco 2 por dentro (\code{blockDim.x} = 8 threads)};
+  \foreach \t in {0,...,7} { \node[thr] at (1.6+\t*0.55,-0.3) {\t}; }
+  \node[font=\scriptsize] at (3.5,-0.95) {\code{threadIdx.x} = 0\ldots7; índice global = $2 \times 8 + $ \code{threadIdx.x} = 16\ldots23};
+  \draw[-{Stealth},gray] (4.7,1.05) -- (3.5,0.65);
+\end{tikzpicture}
+\end{center}
+
+Por que dois níveis, e não simplesmente ``um milhão de threads''? Porque eles correspondem ao hardware:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Um bloco roda inteiro num SM só}, do começo ao fim. Por isso as threads de um bloco podem cooperar: compartilham
+        a memória compartilhada do SM e podem se sincronizar (\code{\_\_syncthreads()}, capítulo~\capnum{sincronizacao}).
+  \item \textbf{Blocos diferentes são independentes}: rodam em qualquer ordem, em qualquer SM, ao mesmo tempo ou um depois do outro.
+        Não há como sincronizar blocos dentro de um \emph{kernel} comum. Essa independência é o que permite ao mesmo programa
+        rodar numa placa de 20 SMs ou de 132: a GPU maior só roda mais blocos ao mesmo tempo.
+\end{itemize}
+
+Os limites, iguais em todas as gerações atuais: até \textbf{1024 threads por bloco}; dimensões de bloco de até
+$1024 \times 1024 \times 64$ (com o produto $\leq 1024$); grade de até $2^{31} - 1$ blocos em \code{x} e 65\,535 em \code{y} e
+\code{z}.
+
+%=====================================================================
+\section{Uma, duas ou três dimensões}
+%=====================================================================
+
+Grade e bloco podem ter até três dimensões, com o tipo \code{dim3}. Para uma imagem, duas dimensões são naturais: uma thread por
+pixel.
+
+\begin{codigo}
+// Duas dimensões: uma thread por pixel de uma imagem largura × altura, guardada por linhas.
+__global__ void clarear(unsigned char* img, int largura, int altura, int delta) {
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int lin = blockIdx.y * blockDim.y + threadIdx.y;
+    if (col < largura && lin < altura) {
+        int v = img[lin * largura + col] + delta;
+        img[lin * largura + col] = v > 255 ? 255 : v;
+    }
+}
+\end{codigo}
+
+\begin{codigo}
+dim3 bloco(16, 16);                                            // 256 threads por bloco
+dim3 grade((largura + 15) / 16, (altura + 15) / 16);           // 120 × 68 blocos
+clarear<<<grade, bloco>>>(img, largura, altura, 40);
+\end{codigo}
+
+Para $1920 \times 1080$: $\lceil 1920 / 16 \rceil = 120$ e $\lceil 1080/16 \rceil = 68$ (1080 não é múltiplo de 16: a última
+linha de blocos tem 8 linhas de threads a mais, que o \code{if} descarta). As dimensões são só uma conveniência de numeração: o
+hardware vê 256 threads por bloco, numeradas com \code{x} variando mais rápido (\code{threadIdx.x} de 0 a 15 são as 16 primeiras).
+Isso vai importar para a memória: threads vizinhas em \code{x} devem acessar endereços vizinhos (capítulo~\capnum{memoria}), e por
+isso \code{x} é a coluna, e não a linha.
+
+\begin{atencao}[A ordem dos índices]
+\code{img[lin * largura + col]} com \code{col} vindo de \code{threadIdx.x}: threads vizinhas leem bytes vizinhos. Trocar os papéis
+(\code{x} para a linha) dá o mesmo resultado e um desempenho muito pior, porque cada thread vizinha salta uma linha inteira da
+imagem. É o percurso por colunas do capítulo~\caprust{memoria} do livro principal, em escala de GPU.
+\end{atencao}
+
+%=====================================================================
+\section{O laço com passo da grade}
+%=====================================================================
+
+``Uma thread por elemento'' exige uma grade do tamanho dos dados. A alternativa, mais flexível, é a \termo{grade com passo}
+(\emph{grid-stride loop}): cada thread trata vários elementos, separados pelo número total de threads.
+
+\begin{ladoalado}
+\begin{errado}{Exige grade do tamanho de n}
+__global__ void escala(float* x, float a, int n) {
+    int i = blockIdx.x * blockDim.x
+          + threadIdx.x;
+    if (i < n) x[i] *= a;
+}
+// escala<<<(n + 255) / 256, 256>>>
+\end{errado}
+\begin{certo}{Qualquer grade cobre qualquer n}
+__global__ void escala_passo(float* x, float a, int n) {
+    int total = gridDim.x * blockDim.x;
+    for (int i = blockIdx.x * blockDim.x
+                 + threadIdx.x; i < n; i += total)
+        x[i] *= a;
+}
+// escala_passo<<<1024, 256>>>
+\end{certo}
+\end{ladoalado}
+
+(O da esquerda não está errado: está preso a uma grade. Para $n = 10^7$, são 39\,063 blocos.) Com o passo, 1024 blocos de 256
+cobrem qualquer \code{n}: a thread 0 trata os elementos $0, 262\,144, 524\,288, \ldots$. As vantagens: o mesmo \emph{kernel} funciona
+com qualquer configuração, inclusive com um bloco só (útil para depurar); a grade pode ser escolhida pelo tamanho da GPU (alguns
+blocos por SM), e não pelo dos dados; e o custo de criar cada thread é amortizado por vários elementos. A desvantagem é um laço a
+mais; para \emph{kernels} muito simples, a versão de uma thread por elemento às vezes é mais rápida. Na dúvida, meça.
+
+E por que os acessos continuam bons? Na primeira volta do laço, as 32 threads de um warp tratam 32 elementos vizinhos; na segunda,
+outros 32 vizinhos, $262\,144$ posições adiante. Dentro de cada volta, o padrão é o mesmo da versão simples.
+
+%=====================================================================
+\section{Warps: o que o hardware faz de verdade}
+%=====================================================================
+
+O SM divide cada bloco em warps de 32 threads consecutivas (threads 0--31, 32--63, \ldots) e executa cada warp como uma unidade:
+uma instrução por vez, para as 32 threads juntas. Daí três regras práticas.
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{O tamanho do bloco deve ser múltiplo de 32.} Um bloco de 100 threads ocupa 4 warps (128 faixas), e 28 ficam
+        sempre paradas. Valores comuns: 128, 256, 512.
+  \item \textbf{Blocos grandes demais limitam a ocupação}; pequenos demais, também (capítulo~\capnum{memoria}). 128 a 256 é o
+        ponto de partida usual.
+  \item \textbf{Threads de um warp devem seguir o mesmo caminho}, o que leva à seção seguinte.
+\end{enumerate}
+
+\subsection{Divergência}
+
+Se threads do mesmo warp tomam caminhos diferentes num \code{if}, o warp executa \emph{os dois caminhos}, um depois do outro,
+desligando em cada um as threads que não pertencem a ele. O tempo é a soma dos dois.
+
+\begin{codigo}
+// Pares e ímpares vizinhos: todo warp tem metade de cada, e paga os dois laços.
+__global__ void diverge(float* x, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    if (i % 2 == 0) x[i] = caro_a(x[i]);
+    else            x[i] = caro_b(x[i]);
+}
+
+// Mesma divisão de trabalho, mas por warp inteiro: cada warp toma um caminho só.
+__global__ void por_warp(float* x, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    if ((i / warpSize) % 2 == 0) x[i] = caro_a(x[i]);
+    else                         x[i] = caro_b(x[i]);
+}
+\end{codigo}
+
+Os dois fazem o mesmo número de chamadas a \code{caro\_a} e \code{caro\_b} (cada uma, um laço de 100 iterações). No primeiro,
+todo warp tem 16 threads pares e 16 ímpares: executa os dois laços, com metade das faixas desligadas em cada um, e leva o dobro
+do tempo. No segundo, cada warp inteiro é par ou ímpar, e executa um laço só. A expectativa, por esse raciocínio, é que o primeiro
+leve perto de duas vezes o tempo do segundo; o exercício~3 pede para medir.
+
+O PTX mostra a diferença na condição. No primeiro, \code{i \% 2} vira um \code{and} com 1 (o bit mais baixo de \code{i}):
+
+\begin{ptx}
+    and.b32  %r6, %r1, 1;
+    setp.ne.b32  %p2, %r6, 0;
+\end{ptx}
+
+No segundo, \code{i / warpSize} vira deslocamentos. E aparece um detalhe que vale para qualquer C++, na CPU ou na GPU:
+
+\begin{ptx}
+    shr.s32  %r6, %r1, 31;
+    shr.u32  %r7, %r6, 27;
+    ...
+    shr.u32  %r9, %r8, 5;
+    and.b32  %r10, %r9, 1;
+\end{ptx}
+
+Dividir por 32 seria um deslocamento de 5 bits (\code{shr ... 5}), mas \code{i} é \code{int}, com sinal, e em C++ a divisão de
+um negativo arredonda em direção ao zero ($-1 / 32 = 0$), enquanto o deslocamento arredonda para baixo ($-1 \gg 5 = -1$). As duas
+instruções antes corrigem isso: somam 31 a \code{i} quando ele é negativo. Um índice nunca é negativo, mas o compilador não sabe.
+Com \code{unsigned}, a correção some.
+
+\begin{porque}[Divergência não é proibida]
+Todo \code{if (i < n)} diverge no último warp, e não há problema: o custo é pago uma vez. A divergência cara é a que acontece
+\emph{em todo warp}, dentro de um laço quente, com caminhos longos dos dois lados. A pergunta a fazer é: as threads de um warp
+(32 consecutivas) tendem a decidir igual? Se a decisão depende de dados (``se este pixel é borda''), a resposta é com frequência
+``não'', e às vezes vale reorganizar os dados para agrupar os casos parecidos.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Grade de blocos, blocos de threads. Um bloco roda num SM só e pode cooperar; blocos são independentes entre si.
+  \item Até 1024 threads por bloco; \code{dim3} para duas e três dimensões; \code{x} varia mais rápido, e deve indexar a dimensão
+        contígua da memória.
+  \item Grade com passo: \code{for (i = global; i < n; i += gridDim.x * blockDim.x)}; qualquer grade cobre qualquer \code{n}.
+  \item O hardware executa warps de 32. Blocos múltiplos de 32; divergência dentro de um warp executa os dois caminhos.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+grade & \emph{grid}: o conjunto de blocos de um lançamento \\
+bloco & \emph{thread block}: grupo de threads que roda num mesmo SM e pode cooperar \\
+\code{dim3} & tipo com três dimensões (\code{x}, \code{y}, \code{z}) para grades e blocos \\
+grade com passo & \emph{grid-stride loop}: laço em que cada thread avança pelo número total de threads \\
+divergência & threads de um mesmo warp tomando caminhos diferentes num desvio \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva um \emph{kernel} 3D que soma 1 a cada elemento de um volume $n_x \times n_y \times n_z$, com blocos de
+        $8 \times 8 \times 8$. Quantas threads por bloco? Está dentro do limite?
+  \item Reescreva \code{clarear} com grade com passo em duas dimensões (um laço em \code{lin} e outro em \code{col}).
+  \item Numa GPU, meça \code{diverge} e \code{por\_warp} (com os eventos do capítulo~\capnum{host}). A razão chega perto de 2?
+  \item Troque \code{int i} por \code{unsigned i} em \code{por\_warp} e gere o PTX (\code{nvcc -ptx}). As duas instruções de
+        correção do sinal somem?
+\end{exercicios}

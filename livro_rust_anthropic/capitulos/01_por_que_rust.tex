@@ -1,0 +1,1028 @@
+\chapter{Por que Rust e como instalar}
+\label{cap:por-que-rust}
+
+Antes de escrever a primeira linha de Rust, vale entender que problema a linguagem resolve. Sem isso,
+muitas das regras que aparecem nos próximos capítulos parecem burocracia; com isso, cada uma delas passa a
+fazer sentido. Este capítulo responde a três perguntas:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item Qual é o problema que Rust resolve, e como as outras linguagens lidam com ele?
+  \item O que significa Rust ser uma linguagem \emph{compilada}, e quanto isso importa na prática?
+  \item Como instalar tudo, criar o primeiro projeto e ler as mensagens do compilador?
+\end{enumerate}
+
+%=====================================================================
+\section{O problema: quem cuida da memória?}
+%=====================================================================
+
+\subsection{O que é ``memória'' para um programa}
+
+Tudo o que um programa manipula (números, textos, listas, matrizes) fica guardado na memória RAM
+(\emph{Random Access Memory}, memória de acesso aleatório). Para o programa, a memória é uma
+sequência enorme de \emph{bytes}, cada um com um número de posição, o \termo{endereço}. Um número
+\code{f64} (ponto flutuante de 64 bits) ocupa 8 bytes consecutivos; uma lista de 1000 desses números
+ocupa 8000 bytes.
+
+Quando o programa precisa guardar algo cujo tamanho só é conhecido durante a execução (uma lista que
+cresce, um arquivo lido do disco), ele pede um pedaço de memória ao sistema operacional. Isso se chama
+\termo{alocar}. Quando não precisa mais, deve devolver esse pedaço: \termo{liberar}. Toda linguagem tem
+de responder à pergunta: \textbf{quem decide quando liberar?} Existem três respostas, e cada uma tem um
+custo.
+
+\subsection{Resposta 1: o programador (C e C++)}
+
+Em C, o programador pede memória com \code{malloc} (de \emph{memory allocation}) e devolve com
+\code{free}. Veja o programa abaixo: ele aloca espaço para três notas, guarda 7,5 na primeira, libera a
+memória e depois tenta ler a nota.
+
+\begin{codigoc}
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    double *notas = malloc(3 * sizeof(double));
+    notas[0] = 7.5;
+    free(notas);                       /* a memória volta para o sistema */
+    printf("%f\n", notas[0]);          /* ...mas ainda usamos o ponteiro */
+    return 0;
+}
+\end{codigoc}
+
+O erro é óbvio quando o programa tem dez linhas. O que acontece ao compilar e rodar, com todos os avisos
+do compilador ligados (\code{-Wall -Wextra})?
+
+\begin{terminal}
+$ clang -Wall -Wextra -o c_uaf c_use_after_free.c
+$ ./c_uaf
+0.000000
+\end{terminal}
+
+Nenhum aviso. O programa roda e imprime \code{0.000000}, não \code{7.5}. Ele não travou nem avisou: só
+deu a resposta errada. Esse erro se chama \termo{uso após liberação} (\emph{use-after-free}). Em C, ler
+memória já liberada é \termo{comportamento indefinido} (\emph{undefined behavior}): a linguagem não
+promete nada sobre o que acontece. Pode imprimir o valor antigo, lixo ou zero, e pode mudar de uma execução
+para outra ou de um computador para outro.
+
+Existem ferramentas que encontram o erro, mas só \emph{durante a execução}, e só se aquele caminho do
+código for executado. O \emph{AddressSanitizer} do Clang, por exemplo:
+
+\begin{terminal}
+$ clang -fsanitize=address -g -o c_uaf_asan c_use_after_free.c
+$ ./c_uaf_asan
+==75855==ERROR: AddressSanitizer: heap-use-after-free on address 0x603000001c60
+READ of size 8 at 0x603000001c60 thread T0
+    #0 0x0001049a0870 in main c_use_after_free.c:8
+\end{terminal}
+
+Num programa de 100\,000 linhas, o \code{free} e o uso indevido podem estar em arquivos diferentes,
+escritos por pessoas diferentes, e o erro pode aparecer só com uma entrada rara. Erros de memória desse tipo
+estão por trás da maior parte das falhas de segurança graves: a Microsoft (2019) e o projeto Chromium
+(2020) relataram, cada um, que cerca de 70\% das vulnerabilidades sérias que corrigiram eram problemas de
+segurança de memória.
+
+\begin{porque}[Por que C deixa isso acontecer?]
+Verificar cada acesso durante a execução custaria tempo, e C foi projetado para não pagar nenhum custo
+escondido. Verificar na compilação exigiria que o compilador soubesse, para cada ponteiro, se a memória
+para a qual ele aponta ainda existe. Com as regras de C, isso é impossível em geral: qualquer ponteiro pode
+ser copiado para qualquer lugar a qualquer momento.
+\end{porque}
+
+\subsection{Resposta 2: o ambiente de execução (Python, Java, JavaScript, Go)}
+
+Em Python, o programador nunca chama \code{free}. Cada objeto guarda um \termo{contador de referências}:
+quantas variáveis (ou listas, ou outros objetos) apontam para ele. Quando o contador chega a zero, o objeto
+é liberado. Um \termo{coletor de lixo} (\emph{garbage collector}, GC) roda de tempos em tempos para
+liberar grupos de objetos que apontam uns para os outros (ciclos), que o contador sozinho não resolve.
+
+Dá para ver o contador:
+
+\begin{codigopy}
+import sys
+notas = [7.5, 8.0]
+print(sys.getrefcount(notas))   # 2
+outra = notas
+print(sys.getrefcount(notas))   # 3
+outra.append(9.5)
+print(notas)                    # [7.5, 8.0, 9.5]
+\end{codigopy}
+
+(\code{getrefcount} conta também a referência temporária criada para passar \code{notas} à função, por
+isso mostra uma a mais.) A linha \code{outra = notas} não copiou a lista: criou um segundo nome para o
+\emph{mesmo} objeto, e o contador subiu. Por isso \code{outra.append(9.5)} mudou \code{notas}.
+
+Esse modelo é seguro (não existe uso após liberação em Python puro), mas tem três custos:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Tempo}: cada atribuição atualiza contadores; o coletor de ciclos para o programa de vez em
+        quando para fazer seu trabalho.
+  \item \textbf{Memória}: cada objeto carrega o contador, o tipo e outros dados junto do valor. Um
+        \code{float} do Python ocupa 24 bytes para guardar 8 bytes de número; uma lista guarda
+        \emph{ponteiros} para objetos espalhados na memória, não os números lado a lado.
+  \item \textbf{Previsibilidade}: não se sabe exatamente quando a memória volta ao sistema.
+\end{enumerate}
+
+\begin{terminal}
+$ python soma_quadrados.py        (trecho da saída)
+um float do Python ocupa 24 bytes
+uma lista de 1000 floats ocupa ~32856 bytes
+um array NumPy de 1000 float64 ocupa 8000 bytes de dados
+\end{terminal}
+
+\subsection{Resposta 3: o compilador (Rust)}
+
+Rust escolhe um terceiro caminho: \textbf{as regras da linguagem permitem ao compilador saber, para cada
+valor, quando ele deixa de ser usado}. O compilador insere a liberação nesse ponto, e recusa programas em
+que algum acesso poderia ocorrer depois dela. Não há \code{free} manual, contador de referências nem
+coletor de lixo.
+
+O mesmo programa das notas, em Rust:
+
+\begin{codigo}
+fn main() {
+    let notas = vec![7.5, 8.0, 9.5];
+    drop(notas); // libera a memória
+    println!("{}", notas[0]);
+}
+\end{codigo}
+
+E o que o compilador responde:
+
+\begin{terminal}
+$ rustc uso_apos_liberar.rs
+error[E0382]: borrow of moved value: `notas`
+ --> uso_apos_liberar.rs:4:20
+  |
+2 |     let notas = vec![7.5, 8.0, 9.5];
+  |         ----- move occurs because `notas` has type `Vec<f64>`, which does not
+  |               implement the `Copy` trait
+3 |     drop(notas); // libera a memória
+  |          ----- value moved here
+4 |     println!("{}", notas[0]);
+  |                    ^^^^^ value borrowed here after move
+\end{terminal}
+
+O programa \textbf{não compila}. O compilador aponta as três linhas envolvidas: onde \code{notas} nasceu,
+onde ela foi entregue a \code{drop} (que a liberou) e onde se tentou usá-la depois. O erro que em C
+aparecia (com sorte) durante a execução, aqui aparece antes de o programa existir.
+
+Ainda não é hora de entender cada palavra da mensagem: ``\emph{moved}'', ``\emph{borrow}'' e
+``\emph{Copy}'' são assuntos dos capítulos~\capnum{ownership} e~\capnum{referencias}. A ideia central já dá para adiantar: \textbf{todo valor
+em Rust tem exatamente um dono}. Quando \code{notas} foi passada para \code{drop}, o dono passou a ser
+\code{drop}, que liberou a memória. A variável \code{notas} não é mais dona de nada, e o compilador não
+deixa usá-la.
+
+\begin{porque}[Por que o compilador de Rust consegue o que o de C não consegue?]
+Porque Rust restringe o que se pode fazer com referências: uma referência nunca pode viver mais que o
+valor para o qual aponta, e não pode haver, ao mesmo tempo, uma referência que altera um valor e outra que o
+lê. Com essas regras, a pergunta ``esse acesso é válido?'' passa a ter resposta na compilação. O preço é
+que alguns programas corretos também são recusados, e o programador precisa reorganizá-los. Boa parte da
+Parte I deste livro ensina a trabalhar com essas regras em vez de brigar com elas.
+\end{porque}
+
+\subsection{As três respostas lado a lado}
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\leavevmode\sffamily\bfseries\color{pedra}}p{3.1cm} >{\raggedright}X >{\raggedright}X >{\raggedright\arraybackslash}X}
+\toprule
+& \leavevmode{\sffamily\bfseries\color{tinta}C / C++} & \leavevmode{\sffamily\bfseries\color{azul}Python} & \leavevmode{\sffamily\bfseries\color{acento}Rust} \\
+\midrule
+Quem libera & o programador (\code{free}) & contador + coletor de lixo & o compilador insere a liberação \\
+Uso após liberação & possível, silencioso & impossível & impossível (não compila) \\
+Erro detectado quando & em execução, se detectado & --- & na compilação \\
+Custo em execução & nenhum & contadores, coletor, objetos grandes & nenhum \\
+Custo para o programador & disciplina total & quase nenhum & aprender as regras de posse \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+É isso que se quer dizer com o lema da linguagem: \textbf{segurança de memória sem coletor de lixo}.
+
+%=====================================================================
+\section{Compilado $\times$ interpretado}
+%=====================================================================
+
+A segunda grande diferença em relação ao Python não tem a ver com memória, e sim com \emph{como} o código
+vira algo que o processador executa.
+
+\subsection{Como o Python executa uma função}
+
+O processador só entende \termo{código de máquina}: instruções muito simples (``some estes dois
+registradores'', ``leia 8 bytes deste endereço''), codificadas em binário e específicas de cada família de
+processador. Quando você roda um script Python, o interpretador CPython:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item traduz o texto para \termo{bytecode}, instruções de uma máquina imaginária, a máquina virtual do
+        Python;
+  \item executa esse \emph{bytecode} instrução por instrução, com um programa em C (o interpretador)
+        que, para cada uma, decide o que fazer.
+\end{enumerate}
+
+O módulo \code{dis} mostra o \emph{bytecode} de uma função:
+
+\begin{codigopy}
+import dis
+
+def quadrado(x):
+    return x * x
+
+dis.dis(quadrado)
+\end{codigopy}
+
+\begin{terminal}
+$ python3 dis_exemplo.py
+  3           RESUME                   0
+
+  4           LOAD_FAST_BORROW_LOAD_FAST_BORROW 0 (x, x)
+              BINARY_OP                5 (*)
+              RETURN_VALUE
+\end{terminal}
+
+A instrução \code{BINARY\_OP (*)} parece uma multiplicação, mas o interpretador não sabe o que \code{x} é:
+pode ser um inteiro, um \code{float}, uma \emph{string} (\code{"ab" * "ab"} dá erro, \code{"ab" * 2}
+não), uma matriz NumPy ou um objeto qualquer com o método \code{\_\_mul\_\_}. A cada execução ele precisa
+olhar o tipo de \code{x}, procurar a operação certa, criar um objeto novo para o resultado (com seus 24
+bytes e seu contador) e só então multiplicar. A multiplicação em si é uma fração pequena do trabalho.
+
+\subsection{Como o Rust executa a mesma função}
+
+Rust é uma linguagem \termo{compilada antecipadamente}, AOT (\emph{ahead-of-time}): antes de o programa
+rodar, o compilador \code{rustc} traduz todo o código para código de máquina e grava o resultado num
+arquivo executável. Quando você roda o programa, não há interpretador; o processador executa diretamente o
+que o compilador gerou.
+
+\begin{codigo}
+pub fn quadrado(x: f64) -> f64 {
+    x * x
+}
+\end{codigo}
+
+Aqui o tipo de \code{x} é declarado: \code{f64}. O compilador sabe, antes de rodar, exatamente que
+operação é essa. Pedindo ao \code{rustc} para mostrar o código de máquina gerado (em \termo{assembly},
+a forma textual do código de máquina), num processador ARM (Apple M ou A):
+
+\begin{terminal}
+$ rustc -O --crate-type=lib --emit=asm quadrado.rs
+_quadrado:
+    fmul    d0, d0, d0
+    ret
+\end{terminal}
+
+Duas instruções: \code{fmul d0, d0, d0} multiplica o registrador \code{d0} (onde chega o argumento) por ele
+mesmo e guarda o resultado no próprio \code{d0} (onde a função devolve o resultado); \code{ret} retorna.
+Sem verificação de tipo, sem objeto novo, sem contador.
+
+\begin{atencao}[Isso não quer dizer que todo código Python é lento]
+Funções do NumPy, do pandas e de muitas outras bibliotecas são escritas em C, C++, Fortran ou Rust, e
+rodam como código de máquina. Quando você chama \code{np.dot(x, x)}, o laço de verdade roda fora do
+interpretador. O Python é lento quando o \emph{seu} laço roda no interpretador, número por número. Rust
+elimina essa distinção: o laço que você escreve já é o laço rápido.
+\end{atencao}
+
+\subsection{O caminho do código até a máquina}
+
+O \code{rustc} trabalha em etapas. Não é preciso conhecê-las para programar, mas os nomes aparecem em
+mensagens de erro, em artigos e na documentação, e entendê-las ajuda a saber por que Rust é rápido.
+
+\begin{quadrotabela}
+\centering
+\begin{tikzpicture}[
+  node distance=0.5cm,
+  caixa/.style={
+    draw=acentoBorda,
+    line width=0.75pt,
+    fill=acentoSuave,
+    rounded corners=7.5pt,
+    minimum width=2.05cm,
+    minimum height=1.02cm,
+    align=center,
+    font=\sffamily\small\bfseries,
+    text=tinta
+  },
+  caixaDestaque/.style={
+    draw=terracota,
+    line width=0.95pt,
+    fill=acentoSuave,
+    rounded corners=7.5pt,
+    minimum width=2.05cm,
+    minimum height=1.02cm,
+    align=center,
+    font=\sffamily\small\bfseries,
+    text=acento
+  },
+  etiqueta/.style={
+    fill=superficie,
+    draw=bordaSuave,
+    line width=0.45pt,
+    rounded corners=4.5pt,
+    inner xsep=5pt,
+    inner ysep=2.2pt,
+    font=\sffamily\scriptsize,
+    text=pedra,
+    align=center
+  },
+  seta/.style={-{Stealth[length=2.2mm,width=1.8mm]},line width=0.95pt,terracota}]
+\node[caixa] (src) {Código\\{\ttfamily\footnotesize\color{codigoinline}.rs}};
+\node[caixa,right=of src] (hir) {HIR};
+\node[caixaDestaque,right=of hir] (mir) {MIR};
+\node[caixa,right=of mir] (llvm) {LLVM IR};
+\node[caixa,right=of llvm] (asm) {Código de\\máquina};
+\draw[seta] (src) -- (hir);
+\draw[seta] (hir) -- (mir);
+\draw[seta] (mir) -- (llvm);
+\draw[seta] (llvm) -- (asm);
+\node[etiqueta,below=0.28cm of hir] {tipos verificados};
+\node[etiqueta,draw=acentoBorda,text=acento,below=0.28cm of mir] {\emph{borrow checker}};
+\node[etiqueta,below=0.28cm of llvm] {otimizações};
+\end{tikzpicture}
+\end{quadrotabela}
+
+\begin{description}[leftmargin=1.5em]
+  \item[HIR] (\emph{High-level Intermediate Representation}, representação intermediária de alto nível):
+        o código depois de expandir as macros e resolver os nomes. Aqui os tipos são inferidos e verificados.
+  \item[MIR] (\emph{Mid-level Intermediate Representation}): uma forma simplificada, como um fluxograma.
+        É aqui que o \emph{borrow checker} (o ``verificador de empréstimos'', capítulo~\capnum{referencias}) confere as regras
+        de posse e de referências, como a que recusou o programa das notas.
+  \item[LLVM IR] (\emph{LLVM Intermediate Representation}): o código é entregue ao LLVM, um projeto de
+        compilador usado também pelo Clang (C/C++), Swift e Julia. O nome vinha de \emph{Low Level Virtual
+        Machine}, mas hoje é só um nome. O LLVM aplica centenas de otimizações e gera código de máquina
+        para o processador escolhido.
+\end{description}
+
+Como o LLVM é o mesmo que compila C com o Clang, o código de máquina que Rust gera é, em geral, da mesma
+qualidade que o de C. O desempenho de Rust vem daí: não de alguma mágica própria, mas de não ter
+interpretador nem coletor de lixo no caminho e de dar ao LLVM informações precisas sobre tipos e
+referências.
+
+\subsection{Quanto isso vale, medido}
+
+Teoria à parte, uma medição. A tarefa: somar os quadrados de $0, 1, \dots, 9\,999\,999$, em ponto
+flutuante. Em Python, de duas formas: com um laço comum e com NumPy.
+
+\begin{codigopy}
+import time
+import numpy as np
+
+N = 10_000_000
+
+inicio = time.perf_counter()
+total = 0.0
+for i in range(N):
+    total += i * i
+tempo_laco = time.perf_counter() - inicio
+
+inicio = time.perf_counter()
+x = np.arange(N, dtype=np.float64)
+total_np = float(np.dot(x, x))
+tempo_numpy = time.perf_counter() - inicio
+\end{codigopy}
+
+Em Rust, com o laço escrito do jeito mais direto (o capítulo~\capnum{fundamentos} explica cada linha):
+
+\begin{codigo}
+use std::time::Instant;
+
+const N: u64 = 10_000_000;
+
+fn main() {
+    let inicio = Instant::now();
+    let mut total = 0.0;
+    for i in 0..N {
+        let x = i as f64;
+        total += x * x;
+    }
+    let tempo = inicio.elapsed().as_secs_f64();
+    println!("Rust: {tempo:.3} s  (total = {total:.6e})");
+}
+\end{codigo}
+
+Os resultados, num Apple A18 Pro:
+
+\begin{terminal}
+$ python soma_quadrados.py
+laço Python: 0.625 s  (total = 3.333333e+20)
+NumPy:       0.012 s  (total = 3.333333e+20)
+
+$ cargo run              # modo de desenvolvimento (sem otimizações)
+Rust: 0.084 s  (total = 3.333333e20)
+
+$ cargo run --release    # modo otimizado
+Rust: 0.014 s  (total = 3.333333e20)
+\end{terminal}
+
+Esses números ensinam quatro coisas, e é importante não tirar conclusões além delas:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item O laço em Python puro é cerca de \textbf{45 vezes mais lento} que o mesmo laço em Rust otimizado:
+        é o custo do interpretador, número a número.
+  \item O NumPy e o Rust otimizado ficam \textbf{praticamente empatados}. Faz sentido: o NumPy também roda
+        código de máquina. A vantagem do Rust aqui não é velocidade bruta, e sim que \emph{qualquer} laço que
+        você escrever será rápido, não só os que já existem prontos numa biblioteca.
+  \item O Rust sem otimizações (\code{cargo run}) é \textbf{6 vezes mais lento} que o otimizado
+        (\code{cargo run --release}). O modo padrão compila rápido e facilita a depuração, mas \textbf{nunca}
+        deve ser usado para medir desempenho. O capítulo~\capnum{cargo} explica os dois modos.
+  \item Medições de um único programa pequeno não dizem quanto um projeto inteiro vai ganhar. O livro volta
+        ao assunto com muito mais cuidado nos capítulos de desempenho (Parte~IV).
+\end{enumerate}
+
+\subsection{O que Rust custa}
+
+Seria desonesto parar nas vantagens. Rust tem custos reais:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Curva de aprendizado}: as regras de posse e empréstimo (capítulos~\capnum{ownership} e~\capnum{referencias}) não existem em
+        outras linguagens populares, e nas primeiras semanas o compilador recusa muita coisa que parece
+        correta.
+  \item \textbf{Tempo de compilação}: compilar leva segundos ou minutos, enquanto o Python começa a rodar
+        na hora. Para explorar dados interativamente, um \emph{notebook} Python continua mais prático.
+  \item \textbf{Menos bibliotecas científicas maduras} que Python ou Julia, embora isso mude rápido
+        (Polars, \code{faer}, \code{nalgebra}, \code{ndarray}, \code{burn}, \code{candle}\ldots).
+  \item \textbf{Mais código} para tarefas simples: tipos explícitos e tratamento de erros obrigatório.
+\end{itemize}
+
+Em troca, um programa Rust que compila já passou por uma verificação que, em outras linguagens, dependeria
+de testes, de revisão de código ou de sorte. Para bibliotecas, que outras pessoas vão usar de formas que
+você não previu, essa troca costuma valer muito.
+
+%=====================================================================
+\section{Um pouco de história e como Rust evolui}
+%=====================================================================
+
+Rust começou em 2006 como um projeto pessoal de Graydon Hoare, então programador da Mozilla, a fundação
+do navegador Firefox. A Mozilla passou a patrocinar o projeto em 2009, porque precisava de uma linguagem
+para escrever partes do navegador que fossem ao mesmo tempo rápidas, seguras e paralelas. A versão 1.0 saiu
+em 15 de maio de 2015. Desde 2021 a linguagem é mantida pela \emph{Rust Foundation}, que reúne empresas como
+AWS (\emph{Amazon Web Services}), Google, Huawei, Microsoft e Mozilla, e por equipes de voluntários.
+
+Três ideias organizam a evolução da linguagem, e você vai esbarrar nelas logo:
+
+\begin{description}[leftmargin=1.5em]
+  \item[Uma versão nova a cada seis semanas.] Cada versão estável (1.80, 1.81\ldots) traz melhorias
+        pequenas. Atualizar é rotina, não evento.
+  \item[Três canais.] \emph{Stable} (estável, o que você deve usar), \emph{beta} (a próxima estável, em
+        teste) e \emph{nightly} (``noturna'', gerada todo dia, com funcionalidades experimentais que podem
+        mudar ou sumir). Algumas funcionalidades de alto desempenho, como o SIMD portátil
+        (\code{std::simd}, Parte~IV), ainda só existem no \emph{nightly}.
+  \item[Edições.] A cada três anos, uma \termo{edição} (2015, 2018, 2021, 2024) agrupa mudanças que
+        quebrariam código antigo, como novas palavras reservadas. Cada projeto declara sua edição, e
+        projetos de edições diferentes funcionam juntos. Por isso Rust consegue evoluir sem obrigar
+        ninguém a reescrever código. Este livro usa a edição 2024.
+\end{description}
+
+\begin{porque}[Por que não lançar uma versão grande por ano?]
+Versões grandes acumulam mudanças e tornam a atualização arriscada; versões pequenas e frequentes são fáceis
+de testar e de adotar. A promessa de estabilidade de Rust é que código que compila numa versão estável
+continua compilando nas seguintes (com raras exceções, como correções de falhas de segurança). As mudanças
+que quebrariam código ficam reservadas às edições, que são opcionais.
+\end{porque}
+
+%=====================================================================
+\section{Instalando}
+%=====================================================================
+
+\subsection{\code{rustup}: o gerenciador de versões}
+
+A forma oficial de instalar Rust é o \code{rustup}, um programa que instala, atualiza e alterna entre
+versões do compilador. Não instale Rust pelo gerenciador de pacotes do sistema (\code{apt}, \code{brew}):
+essas versões costumam ser antigas e não vêm com o \code{rustup}, que você vai querer para trocar de
+versão ou instalar componentes.
+
+\textbf{macOS e Linux}: no terminal,
+
+\begin{terminal}
+$ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+\end{terminal}
+
+O comando baixa o instalador (\code{curl}), exigindo conexão segura (\code{--proto '=https' --tlsv1.2},
+onde TLS é \emph{Transport Layer Security}, o protocolo de criptografia do HTTPS), e o executa
+(\code{| sh}). Aceite as opções padrão. No macOS, se o sistema pedir, instale também as ferramentas de
+linha de comando do Xcode (\code{xcode-select --install}): elas trazem o \termo{ligador} (\emph{linker}),
+o programa que junta as partes compiladas num executável.
+
+\textbf{Windows}: baixe e execute \code{rustup-init.exe} de \url{https://rustup.rs}. O instalador pede as
+\emph{Build Tools} do Visual Studio (o ligador da Microsoft, MSVC, \emph{Microsoft Visual C++}); aceite.
+
+Ao terminar, feche e abra o terminal, para que ele encontre os programas novos.
+
+\subsection{O que foi instalado}
+
+O \code{rustup} instala os programas em \code{\textasciitilde/.cargo/bin} (no Windows,
+\code{\%USERPROFILE\%\textbackslash.cargo\textbackslash bin}) e acrescenta essa pasta ao
+\code{PATH}, a lista de pastas onde o terminal procura programas. Os componentes:
+
+\begin{terminal}
+$ rustup component list --installed
+cargo-aarch64-apple-darwin
+clippy-aarch64-apple-darwin
+rust-docs-aarch64-apple-darwin
+rust-src
+rust-std-aarch64-apple-darwin
+rustc-aarch64-apple-darwin
+rustfmt-aarch64-apple-darwin
+\end{terminal}
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\leavevmode{\sffamily\bfseries\color{pedra}Componente} & \leavevmode{\sffamily\bfseries\color{pedra}O que é} \\
+\midrule
+\code{rustc} & o compilador (\emph{rust compiler}) \\
+\code{cargo} & o gerenciador de projetos: cria, compila, testa, baixa dependências (capítulo~\capnum{cargo}) \\
+\code{rust-std} & a biblioteca padrão (\code{std}, de \emph{standard}) já compilada para o seu sistema \\
+\code{rust-src} & o código-fonte da biblioteca padrão (usado pelo editor para navegar até as definições) \\
+\code{rust-docs} & a documentação oficial, inclusive o livro \emph{The Rust Programming Language}, para ler sem internet \\
+\code{rustfmt} & o formatador oficial (\emph{rust format}): arruma espaços, quebras de linha e indentação \\
+\code{clippy} & o \emph{linter}: centenas de verificações de estilo, desempenho e erros comuns \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+O sufixo \code{aarch64-apple-darwin} é o \termo{alvo} (\emph{target triple}), a combinação de
+\textbf{arquitetura}--\textbf{fabricante}--\textbf{sistema} para a qual o código é gerado: \code{aarch64}
+(ARM de 64 bits), \code{apple}, \code{darwin} (o núcleo do macOS). Num PC com Linux seria
+\code{x86\_64-unknown-linux-gnu}; com Windows, \code{x86\_64-pc-windows-msvc}. O \code{rustc} sabe gerar
+código para centenas de alvos (\code{rustc --print target-list} lista 332 nesta versão), o que permite
+compilar no seu computador um programa para outro sistema.
+
+\subsection{Conferindo a instalação}
+
+\begin{terminal}
+$ rustc --version --verbose
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: aarch64-apple-darwin
+release: 1.100.1
+LLVM version: 23.1.5
+
+$ cargo --version
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+\end{terminal}
+
+A primeira linha é a versão; \code{host} é o alvo da sua máquina; \code{LLVM version} é a versão do LLVM
+embutida no compilador. Se os comandos não forem encontrados, o terminal não foi reaberto ou o
+\code{PATH} não foi atualizado.
+
+\subsection{Comandos do \code{rustup} que você vai usar}
+
+\begin{terminal}
+$ rustup update                      # atualiza para a última versão estável
+$ rustup doc --book                  # abre o livro oficial no navegador, sem internet
+$ rustup toolchain list              # versões instaladas
+stable-aarch64-apple-darwin (active, default)
+$ rustup toolchain install nightly   # instala o canal nightly
+$ cargo +nightly build               # usa o nightly só neste comando
+$ rustup override set nightly        # usa o nightly sempre nesta pasta
+$ rustup self uninstall              # remove tudo
+\end{terminal}
+
+Um \termo{toolchain} (``conjunto de ferramentas'') é uma versão completa de \code{rustc}, \code{cargo} e
+companhia. O \code{+nightly} é um atalho que o \code{rustup} entende: ``rode este comando com o
+\emph{toolchain} \emph{nightly}''.
+
+%=====================================================================
+\section{O editor}
+%=====================================================================
+
+Dá para escrever Rust em qualquer editor de texto, mas um editor com suporte à linguagem muda muito a
+experiência, porque mostra os erros enquanto você digita, os tipos que o compilador inferiu e a
+documentação de cada função. A recomendação é o \textbf{VS Code} (\emph{Visual Studio Code}) com a
+extensão \textbf{rust-analyzer}.
+
+O \code{rust-analyzer} é um \termo{servidor de linguagem}: um programa que roda em segundo plano,
+analisa o projeto e conversa com o editor por meio do LSP (\emph{Language Server Protocol}, protocolo de
+servidor de linguagem), um padrão que vários editores entendem. Por isso a mesma extensão serve ao VS
+Code, Zed, Neovim, Helix e outros. Ele oferece:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{dicas de tipo} (\emph{inlay hints}): escreve, em cinza, o tipo que o compilador inferiu
+        para cada variável. Para quem está aprendendo, é a função mais útil de todas;
+  \item erros e avisos sublinhados enquanto você digita;
+  \item ir para a definição, encontrar usos, renomear com segurança;
+  \item completar código e mostrar a documentação ao passar o mouse.
+\end{itemize}
+
+Instalação no VS Code: abra a aba de extensões (\code{Cmd+Shift+X} no Mac, \code{Ctrl+Shift+X} no
+Windows/Linux), procure \emph{rust-analyzer} e instale a extensão publicada por \emph{The Rust Programming
+Language}. Para depurar (executar o programa passo a passo), instale também \emph{CodeLLDB}, que usa o
+LLDB, o depurador do projeto LLVM.
+
+Uma configuração que vale fazer desde já: pedir ao \code{rust-analyzer} para usar o \code{clippy} ao
+verificar o código, o que mostra mais avisos úteis. No arquivo de configurações do VS Code
+(\code{settings.json}):
+
+\begin{codigotoml}
+"rust-analyzer.check.command": "clippy"
+\end{codigotoml}
+
+Outras opções: \textbf{RustRover} (da JetBrains, gratuito para uso não comercial) e \textbf{Zed} (editor
+escrito em Rust).
+
+%=====================================================================
+\section{O primeiro programa}
+%=====================================================================
+
+\subsection{Criando o projeto}
+
+Em Rust, quase nunca se chama o \code{rustc} diretamente. Usa-se o \code{cargo}, que chama o
+\code{rustc} com as opções certas. Para criar um projeto:
+
+\begin{terminal}
+$ cargo new ola_mundo
+    Creating binary (application) `ola_mundo` package
+note: see more `Cargo.toml` keys and their definitions at
+https://doc.rust-lang.org/cargo/reference/manifest.html
+$ cd ola_mundo
+\end{terminal}
+
+O \code{cargo} criou uma pasta com esta estrutura:
+
+\begin{terminal}
+ola_mundo/
+├── .git/            repositório git vazio
+├── .gitignore       arquivos que o git deve ignorar
+├── Cargo.toml       descrição do projeto
+└── src/
+    └── main.rs      o código
+\end{terminal}
+
+Cada arquivo tem um motivo:
+
+\textbf{\code{Cargo.toml}} é o \termo{manifesto} do projeto, no formato TOML (\emph{Tom's Obvious
+Minimal Language}, um formato de configuração simples, criado por Tom Preston-Werner):
+
+\begin{codigotoml}
+[package]
+name = "ola_mundo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+\end{codigotoml}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{[package]} é uma \emph{seção}: tudo abaixo dela descreve o pacote;
+  \item \code{name}: o nome do pacote (e do executável gerado);
+  \item \code{version}: a versão, no formato SemVer (\emph{Semantic Versioning}, versionamento semântico)
+        \code{maior.menor.correção}, explicado no capítulo~\capnum{cargo};
+  \item \code{edition}: a edição da linguagem (seção anterior);
+  \item \code{[dependencies]}: as bibliotecas de que o projeto depende. Por enquanto, nenhuma.
+\end{itemize}
+
+\textbf{\code{src/main.rs}}: o código. \code{src} vem de \emph{source} (fonte). O nome \code{main.rs} não
+é escolha sua: é a convenção que diz ao \code{cargo} ``este pacote é um programa executável, e ele começa
+aqui''. Uma biblioteca começaria em \code{src/lib.rs} (capítulos~\capnum{cargo} e~\capnum{modulos}).
+
+\textbf{\code{.git/}} e \textbf{\code{.gitignore}}: o \code{cargo} já inicializa um repositório git
+(se a pasta não estiver dentro de outro). O \code{.gitignore} contém uma linha só, \code{/target}: a pasta
+onde ficam os arquivos compilados, que nunca devem ir para o repositório (são grandes, específicos da sua
+máquina e podem ser recriados a qualquer momento).
+
+\subsection{O código, linha por linha}
+
+O \code{cargo} já escreveu um programa:
+
+\begin{codigo}
+fn main() {
+    println!("Hello, world!");
+}
+\end{codigo}
+
+\begin{description}[leftmargin=1.5em]
+  \item[\code{fn}] (de \emph{function}, função) declara uma função. Rust escolheu uma palavra curta porque
+        ela aparece o tempo todo.
+  \item[\code{main}] é o nome da função. Num executável, \code{main} é especial: é onde o programa começa.
+        Se não existir, o programa não compila.
+  \item[\code{()}] são os parâmetros, nenhum neste caso. Como não há \code{->} depois, a função não devolve
+        nada (na verdade, devolve o ``tipo vazio'' \code{()}, assunto do capítulo~\capnum{fundamentos}).
+  \item[\code{\{ \}}] delimitam o corpo da função. Em Python, o corpo é definido pela indentação; em Rust,
+        pelas chaves. A indentação de 4 espaços é só convenção (o \code{rustfmt} a aplica sozinho).
+  \item[\code{println!}] imprime uma linha (\emph{print line}). O ponto de exclamação indica que
+        \code{println!} não é uma função, e sim uma \termo{macro}: código que gera código durante a
+        compilação.
+  \item[\code{"Hello, world!"}] é um texto literal, entre aspas duplas.
+  \item[\code{;}] termina a instrução.
+\end{description}
+
+\begin{porque}[Por que \code{println!} é uma macro e não uma função?]
+Por dois motivos. Primeiro, uma função em Rust tem um número fixo de parâmetros, com tipos fixos, mas
+\code{println!} aceita qualquer quantidade de valores de qualquer tipo:
+\code{println!("\{\} tem \{\} anos", nome, idade)}. Segundo, a macro lê o texto de formatação
+\emph{durante a compilação} e confere que ele bate com os valores passados. Se você escrever dois
+\code{\{\}} e passar um valor só, o programa não compila. Em Python, o erro equivalente
+(\code{"\{\} \{\}".format(1)}) só aparece quando a linha roda.
+\end{porque}
+
+\subsection{Compilando e executando}
+
+\begin{terminal}
+$ cargo run
+   Compiling ola_mundo v0.1.0 (/Users/.../ola_mundo)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.66s
+     Running `target/debug/ola_mundo`
+Hello, world!
+\end{terminal}
+
+\code{cargo run} fez três coisas, uma por linha:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Compiling}: chamou o \code{rustc} para compilar o pacote;
+  \item \textbf{Finished}: terminou, usando o perfil \code{dev} (de \emph{development},
+        desenvolvimento), que é \emph{unoptimized} (sem otimizações, para compilar rápido) e tem
+        \emph{debuginfo} (informações para o depurador ligar o código de máquina às linhas do fonte);
+  \item \textbf{Running}: executou o arquivo gerado, \code{target/debug/ola\_mundo}, que imprimiu
+        \code{Hello, world!}.
+\end{enumerate}
+
+Rodando de novo, sem mudar nada, o \code{cargo} percebe que não há o que recompilar e só executa. Isso é
+\termo{compilação incremental}: só o que mudou é recompilado.
+
+Três comandos parecidos, para situações diferentes:
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\leavevmode{\sffamily\bfseries\color{pedra}Comando} & \leavevmode{\sffamily\bfseries\color{pedra}Para quê} \\
+\midrule
+\code{cargo check} & só verifica se compila, sem gerar o executável. É o mais rápido; use enquanto escreve. \\
+\code{cargo build} & compila e gera o executável em \code{target/debug/}, sem executar. \\
+\code{cargo run} & compila (se preciso) e executa. \\
+\code{cargo build --release} & compila \emph{com} otimizações, em \code{target/release/}. Mais lento para compilar, muito mais rápido para rodar. Use para medir desempenho e para entregar. \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+\begin{terminal}
+$ cargo check
+    Checking ola_mundo v0.1.0 (/Users/.../ola_mundo)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.30s
+$ cargo build --release
+    Finished `release` profile [optimized] target(s) in 0.14s
+$ ./target/release/ola_mundo
+Hello, world!
+\end{terminal}
+
+O executável em \code{target/release/} é um arquivo autônomo: pode ser copiado para outro computador com o
+mesmo sistema e processador e roda sem precisar de Rust instalado. É uma diferença grande em relação a
+Python, em que quem roda o programa precisa do interpretador e das bibliotecas na versão certa.
+
+\subsection{Modificando o programa}
+
+Troque o conteúdo de \code{src/main.rs} por:
+
+\begin{codigo}
+fn main() {
+    let nome = "Ferris";
+    let idade = 11;
+    println!("Olá, {nome}! Você tem {idade} anos.");
+    println!("Daqui a 5 anos: {}", idade + 5);
+}
+\end{codigo}
+
+\begin{terminal}
+$ cargo run -q
+Olá, Ferris! Você tem 11 anos.
+Daqui a 5 anos: 16
+\end{terminal}
+
+(Ferris é o caranguejo mascote de Rust; a opção \code{-q}, de \emph{quiet}, esconde as linhas do
+\code{cargo}.)
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{let} cria uma variável. O tipo não foi escrito: o compilador \termo{inferiu} que
+        \code{nome} é um texto e \code{idade} um inteiro. Com o \code{rust-analyzer}, o editor mostra os
+        tipos inferidos (\code{\&str} e \code{i32}); o capítulo~\capnum{fundamentos} explica cada um.
+  \item \code{\{nome\}} dentro do texto é substituído pelo valor da variável \code{nome}, como uma
+        \emph{f-string} do Python (\code{f"Olá, \{nome\}!"}).
+  \item \code{\{\}} vazio é substituído pelo próximo valor passado depois do texto, aqui \code{idade + 5}.
+        Dentro das chaves só podem ir nomes de variáveis, não expressões: \code{\{idade + 5\}} não compila.
+\end{itemize}
+
+A formatação tem opções que você vai usar muito em cálculo numérico:
+
+\begin{codigo}
+let pi = 3.14159265358979;
+println!("{pi:.2}");        // 3.14       duas casas decimais
+println!("{pi:10.3}");      //      3.142 largura 10, três casas
+println!("{pi:e}");         // 3.14159265358979e0  notação científica
+let v = vec![1.5, 2.0, 3.25];
+println!("{v:?}");          // [1.5, 2.0, 3.25]   formato de depuração
+\end{codigo}
+
+O \code{:?} pede o formato de depuração (\emph{Debug}), que serve para listas, estruturas e quase tudo da
+biblioteca padrão. Por que listas não têm um formato ``normal''? Porque não existe um jeito único e óbvio
+de mostrar uma lista ao usuário final (com colchetes? separada por vírgulas? uma por linha?), e Rust
+prefere não adivinhar. O capítulo~\capnum{traits} mostra como definir os dois formatos para os seus próprios tipos.
+
+%=====================================================================
+\section{Lendo as mensagens do compilador}
+%=====================================================================
+
+Nas primeiras semanas, você vai passar mais tempo lendo mensagens do compilador do que escrevendo código.
+Isso é normal, e as mensagens de Rust estão entre as mais didáticas de qualquer linguagem. Vale aprender a
+lê-las com método.
+
+\subsection{Anatomia de uma mensagem}
+
+\begin{terminal}
+error[E0423]: cannot find function `println` in this scope
+ --> sem_exclamacao.rs:2:5
+  |
+2 |     println("Olá, mundo!");
+  |     ^^^^^^^ not found in this scope
+  |
+  = note: a macro named `println` exists in another namespace
+help: use `!` to invoke the macro
+  |
+2 |     println!("Olá, mundo!");
+  |            +
+\end{terminal}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{\code{error[E0423]}}: o tipo da mensagem (\code{error} impede a compilação;
+        \code{warning} não impede) e o código do erro. Cada código tem uma explicação longa, com
+        exemplos: \code{rustc --explain E0423}.
+  \item \textbf{A frase}: o resumo do problema. Aqui: ``não encontrei uma função chamada \code{println}''.
+  \item \textbf{\code{-->} arquivo:linha:coluna}: onde está o problema (linha 2, coluna 5).
+  \item \textbf{O trecho do código}, com \code{\^{}\^{}\^{}} embaixo do ponto exato e uma explicação
+        curta.
+  \item \textbf{\code{note}}: informação adicional. Aqui, que existe uma \emph{macro} com esse nome.
+  \item \textbf{\code{help}}: uma sugestão de correção, às vezes com o código já corrigido e um
+        \code{+} mostrando o que acrescentar.
+\end{enumerate}
+
+\begin{atencao}[Leia sempre o primeiro erro primeiro]
+Um único erro pode provocar outros em cascata: se uma variável não foi declarada direito, todos os seus
+usos dão erro. Corrija o primeiro erro da lista, compile de novo e só então olhe os seguintes. E leia a
+mensagem inteira, inclusive \code{note} e \code{help}: muitas vezes a solução está escrita ali.
+\end{atencao}
+
+\subsection{Três erros clássicos}
+
+\textbf{1. Esquecer o ponto de exclamação.} O erro acima:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0423}
+fn main() {
+    println("Olá, mundo!");
+}
+\end{errado}
+\begin{certo}{Certo}
+fn main() {
+    println!("Olá, mundo!");
+}
+\end{certo}
+\end{ladoalado}
+
+Sem o \code{!}, o compilador procura uma \emph{função} \code{println}, que não existe. Macros e funções
+vivem em ``espaços de nomes'' (\emph{namespaces}) separados; por isso a nota diz que a macro existe ``em
+outro \emph{namespace}''.
+
+\textbf{2. Esquecer o ponto e vírgula.}
+
+\begin{ladoalado}
+\begin{errado}{Não compila}
+fn main() {
+    let x = 5
+    println!("{x}");
+}
+\end{errado}
+\begin{certo}{Certo}
+fn main() {
+    let x = 5;
+    println!("{x}");
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error: expected `;`, found `println`
+ --> sem_ponto_virgula.rs:2:14
+  |
+2 |     let x = 5
+  |              ^ help: add `;` here
+3 |     println!("{x}");
+  |     ------- unexpected token
+\end{terminal}
+
+Note que o compilador aponta o fim da linha 2 (onde falta o \code{;}), não a linha 3 (onde ele percebeu o
+problema). Esse erro não tem código \code{E}: é um erro de \termo{sintaxe}, encontrado antes de qualquer
+análise de significado.
+
+\begin{porque}[Por que Rust exige ponto e vírgula e o Python não?]
+Em Python, o fim da linha termina a instrução. Em Rust, o ponto e vírgula tem um papel a mais: ele
+transforma uma \emph{expressão} (que produz um valor) numa \emph{instrução} (que não produz). Isso
+permite, por exemplo, que a última linha de uma função, \emph{sem} ponto e vírgula, seja o valor devolvido.
+O capítulo~\capnum{fundamentos} mostra isso em detalhe; por enquanto, basta saber que o ponto e vírgula tem significado e não
+é decoração.
+\end{porque}
+
+\textbf{3. Tipo errado.}
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308}
+fn main() {
+    let idade: i32 = "vinte";
+    println!("{idade}");
+}
+\end{errado}
+\begin{certo}{Certo}
+fn main() {
+    let idade: i32 = 20;
+    println!("{idade}");
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0308]: mismatched types
+ --> tipo_errado.rs:2:22
+  |
+2 |     let idade: i32 = "vinte";
+  |                ---   ^^^^^^^ expected `i32`, found `&str`
+  |                |
+  |                expected due to this
+\end{terminal}
+
+Aqui o tipo foi escrito explicitamente (\code{: i32}, um inteiro de 32 bits) e o valor é um texto
+(\code{\&str}). A mensagem mostra as duas pontas do conflito: o que era esperado e por quê (``\emph{expected
+due to this}'', apontando para o \code{i32}) e o que foi encontrado. Em Python, \code{idade = "vinte"}
+seguido de \code{idade + 5} só falharia quando essa linha rodasse, talvez dias depois, com um usuário.
+
+\begin{nota}[O compilador como professor]
+Em muitas linguagens, a primeira reação a um erro de compilação é frustração. Em Rust, vale mudar a
+postura: o compilador está mostrando um problema que existiria de qualquer jeito, só que \emph{agora}, com
+a linha exata e muitas vezes com a correção, e não em produção. A comunidade costuma dizer ``se compila,
+provavelmente funciona''. Não é verdade para erros de lógica (somar em vez de subtrair continua sendo
+possível), mas é surpreendentemente verdade para toda uma classe de erros que, em outras linguagens,
+consomem horas de depuração.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Toda linguagem precisa decidir quem libera a memória. C deixa com o programador (rápido, mas
+        perigoso); Python deixa com o ambiente de execução (seguro, mas com custo de tempo e memória); Rust
+        deixa com o compilador, que insere a liberação e recusa programas que usariam memória inválida.
+  \item Rust é compilado antecipadamente para código de máquina, via LLVM. Sem interpretador, um laço
+        escrito à mão roda na velocidade de C. O modo \code{--release} é o que deve ser medido.
+  \item Rust tem custos: curva de aprendizado, tempo de compilação, mais código explícito.
+  \item Instale com \code{rustup}; use \code{cargo} para criar (\code{new}), verificar (\code{check}),
+        compilar (\code{build}) e rodar (\code{run}) projetos; use VS Code com \code{rust-analyzer}.
+  \item Leia as mensagens do compilador com método: código do erro, local, trecho, \code{note},
+        \code{help}; corrija sempre o primeiro erro primeiro.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{fn} & \emph{function}: função \\
+\code{std} & \emph{standard}: a biblioteca padrão \\
+\code{rustc} & \emph{rust compiler}: o compilador \\
+\code{src} & \emph{source}: pasta do código-fonte \\
+\code{dev} & \emph{development}: perfil de desenvolvimento (sem otimizações) \\
+AOT & \emph{ahead-of-time}: compilação antecipada, antes da execução \\
+AWS & \emph{Amazon Web Services} \\
+GC & \emph{garbage collector}: coletor de lixo \\
+HIR & \emph{High-level Intermediate Representation} \\
+LLVM & originalmente \emph{Low Level Virtual Machine}; hoje, o nome do projeto de compilador \\
+LLDB & o depurador (\emph{debugger}) do projeto LLVM \\
+LSP & \emph{Language Server Protocol}: protocolo entre editor e servidor de linguagem \\
+MIR & \emph{Mid-level Intermediate Representation} \\
+MSVC & \emph{Microsoft Visual C++}: o compilador e ligador da Microsoft \\
+RAM & \emph{Random Access Memory}: memória de acesso aleatório \\
+SemVer & \emph{Semantic Versioning}: versionamento semântico \\
+TLS & \emph{Transport Layer Security}: criptografia das conexões HTTPS \\
+TOML & \emph{Tom's Obvious Minimal Language}: formato do \code{Cargo.toml} \\
+VS Code & \emph{Visual Studio Code} \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Instale Rust com o \code{rustup}, rode \code{rustc --version --verbose} e identifique na saída: a
+        versão, o alvo da sua máquina e a versão do LLVM. Qual seria o alvo de um colega com Windows num
+        processador Intel?
+  \item Crie um projeto com \code{cargo new}, rode-o com \code{cargo run} e depois com
+        \code{cargo run --release}. Em que pastas ficaram os dois executáveis? Rode cada um diretamente,
+        sem o \code{cargo}.
+  \item Modifique o programa para imprimir o seu nome, a sua idade e a sua idade em meses. Use as duas
+        formas de formatação: \code{\{variavel\}} e \code{\{\}} com o valor depois do texto.
+  \item Provoque, de propósito, cada um dos três erros clássicos deste capítulo. Para cada um, leia a
+        mensagem inteira, rode \code{rustc --explain} com o código do erro (quando houver) e anote a
+        explicação com suas palavras.
+  \item Escreva \code{println!("\{\} e \{\}", 1);} (dois \code{\{\}} e um valor só). O programa compila?
+        Leia o erro e explique por que ele aparece na compilação, e não na execução, ao contrário do que
+        aconteceria com \code{"\{\} e \{\}".format(1)} em Python.
+  \item Repita a medição da soma dos quadrados na sua máquina, em Python (laço e NumPy) e em Rust
+        (\code{run} e \code{run --release}). As razões entre os tempos são parecidas com as deste
+        capítulo? Troque \code{N} por 100 milhões: o que muda?
+  \item \emph{(Para pensar.)} O programa em C deste capítulo imprimiu \code{0.000000}. Explique, com as
+        suas palavras, por que é \emph{pior} um programa imprimir um valor errado do que travar.
+\end{exercicios}

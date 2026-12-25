@@ -1,0 +1,517 @@
+\chapter{Testes}
+\label{cap:testes}
+
+O compilador de Rust elimina uma classe inteira de erros: memória inválida, tipos trocados, valores ausentes não
+tratados. O que ele não pode verificar é se o programa calcula a coisa certa. Uma média que soma em vez de dividir
+compila perfeitamente. Para isso existem os testes, e em Rust eles fazem parte da linguagem e do Cargo: não é
+preciso instalar nada para começar.
+
+Este capítulo mostra os três tipos de teste (de unidade, de integração e de documentação), os cuidados específicos
+com números de ponto flutuante e os \termo{testes de propriedade}, que geram milhares de entradas aleatórias. Eles
+vão encontrar, neste capítulo, dois \emph{bugs} reais numa função de média que parecia correta.
+
+%=====================================================================
+\section{Testes de unidade}
+%=====================================================================
+
+Um \termo{teste de unidade} verifica uma função isolada. Fica no mesmo arquivo da função, num módulo marcado com
+\code{\#[cfg(test)]}:
+
+\begin{codigo}
+//! Estatística descritiva, com testes.
+
+/// Média aritmética. Devolve `None` para uma fatia vazia.
+pub fn media(x: &[f64]) -> Option<f64> {
+    if x.is_empty() {
+        return None;
+    }
+    Some(x.iter().sum::<f64>() / x.len() as f64)
+}
+
+/// Variância amostral (divide por n - 1). Precisa de pelo menos 2 valores.
+pub fn variancia(x: &[f64]) -> Option<f64> {
+    if x.len() < 2 {
+        return None;
+    }
+    let m = media(x)?;
+    Some(x.iter().map(|xi| (xi - m).powi(2)).sum::<f64>() / (x.len() - 1) as f64)
+}
+
+/// Normaliza para o intervalo [0, 1]. Entra em pânico se todos os valores forem iguais.
+pub fn normalizar(x: &mut [f64]) {
+    let min = x.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!(max > min, "não dá para normalizar valores todos iguais");
+    for xi in x.iter_mut() {
+        *xi = (*xi - min) / (max - min);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_simples() {
+        assert_eq!(media(&[2.0, 4.0]), Some(3.0));
+    }
+
+    #[test]
+    fn media_vazia() {
+        assert_eq!(media(&[]), None);
+    }
+
+    #[test]
+    fn variancia_conhecida() {
+        // 2, 4, 4, 4, 5, 5, 7, 9: variância amostral = 32/7
+        let v = variancia(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]).unwrap();
+        assert!((v - 32.0 / 7.0).abs() < 1e-12, "variância = {v}");
+    }
+
+    #[test]
+    fn soma_de_decimos() {
+        let soma: f64 = [0.1; 10].iter().sum();
+        assert_eq!(soma, 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "todos iguais")]
+    fn normalizar_constantes_entra_em_panico() {
+        let mut x = [3.0, 3.0, 3.0];
+        normalizar(&mut x);
+    }
+
+    #[test]
+    fn normalizar_extremos() -> Result<(), String> {
+        let mut x = [10.0, 20.0, 15.0];
+        normalizar(&mut x);
+        if x != [0.0, 1.0, 0.5] {
+            return Err(format!("resultado inesperado: {x:?}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "lento: roda só com cargo test -- --ignored"]
+    fn media_de_cem_milhoes() {
+        let x = vec![1.0; 100_000_000];
+        assert_eq!(media(&x), Some(1.0));
+    }
+}
+\end{codigo}
+
+As peças:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\#[cfg(test)]}: o módulo só é compilado em \code{cargo test}; não entra no programa final.
+  \item \code{use super::*}: os testes ficam num submódulo, então importam tudo do módulo de cima, \emph{inclusive
+        os itens privados}. Testes de unidade podem testar funções internas.
+  \item \code{\#[test]}: marca uma função de teste. Ela passa se terminar normalmente e falha se entrar em pânico.
+  \item \code{assert\_eq!(a, b)}, \code{assert\_ne!(a, b)}, \code{assert!(condição)}: entram em pânico se falharem.
+        Todos aceitam uma mensagem formatada no fim, como \code{"variância = \{v\}"}, que aparece na falha.
+  \item \code{\#[should\_panic(expected = "...")]}: o teste passa se a função \emph{entrar em pânico}, com uma mensagem
+        que contenha o texto dado. Serve para verificar que entradas inválidas são recusadas.
+  \item Um teste pode devolver \code{Result<(), E>}: \code{Err} conta como falha. Permite usar \code{?} dentro do teste.
+  \item \code{\#[ignore]}: o teste existe, mas só roda quando pedido. Para testes lentos.
+\end{itemize}
+
+\begin{terminal}
+$ cargo test
+   Compiling estat v0.1.0 (/Users/.../estat)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+     Running unittests src/lib.rs (...)
+
+running 7 tests
+test tests::media_de_cem_milhoes ... ignored, lento: roda só com cargo test -- --ignored
+test tests::media_simples ... ok
+test tests::media_vazia ... ok
+test tests::normalizar_extremos ... ok
+test tests::variancia_conhecida ... ok
+test tests::normalizar_constantes_entra_em_panico - should panic ... ok
+test tests::soma_de_decimos ... FAILED
+
+failures:
+
+---- tests::soma_de_decimos stdout ----
+
+thread 'tests::soma_de_decimos' (11065302) panicked at src/lib.rs:63:9:
+assertion `left == right` failed
+  left: 0.9999999999999999
+ right: 1.0
+
+
+failures:
+    tests::soma_de_decimos
+
+test result: FAILED. 5 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+\end{terminal}
+
+Os testes rodam \textbf{em paralelo}, em \emph{threads} diferentes (por isso a ordem de saída varia), e um que falha
+não impede os outros. A falha mostra os dois lados da comparação: somar $0{,}1$ dez vezes dá
+$0{,}9999999999999999$, não $1$.
+
+\section{Comparando números de ponto flutuante}
+
+O teste \code{soma\_de\_decimos} está errado, não a soma: ele usa \code{==} em resultados de contas, o que o
+capítulo~\capnum{fundamentos} já desaconselhou. A forma certa é comparar com uma \termo{tolerância}:
+
+\begin{ladoalado}
+\begin{errado}{Errado: igualdade exata}
+let soma: f64 = [0.1; 10].iter().sum();
+assert_eq!(soma, 1.0);
+\end{errado}
+\begin{certo}{Certo: com tolerância}
+let soma: f64 = [0.1; 10].iter().sum();
+assert!((soma - 1.0).abs() < 1e-12,
+        "soma = {soma}");
+\end{certo}
+\end{ladoalado}
+
+Qual tolerância? Depende da conta, e há dois tipos:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{absoluta}, $|a - b| < \epsilon$: boa quando os valores esperados têm ordem de grandeza conhecida,
+        perto de 1;
+  \item \textbf{relativa}, $|a - b| < \epsilon \cdot \max(|a|, |b|)$: necessária quando os valores podem ser muito
+        grandes ou muito pequenos. Uma tolerância absoluta de $10^{-12}$ é impossível de atingir para um resultado de
+        $10^{10}$ (o espaço entre \code{f64} vizinhos ali é de $2 \times 10^{-6}$, capítulo~\capnum{memoria}) e inútil
+        para um resultado de $10^{-15}$.
+\end{itemize}
+
+Uma função auxiliar que combina as duas, usada nos testes deste capítulo:
+
+\begin{codigo}
+/// Compara dois f64 com tolerância relativa (e absoluta perto de zero).
+pub fn quase_igual(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol * a.abs().max(b.abs()).max(1.0)
+}
+\end{codigo}
+
+(A \emph{crate} \code{approx} oferece macros prontas com essa ideia: \code{assert\_relative\_eq!(a, b, epsilon = 1e-10)}.)
+E a tolerância deve ser justificada pela conta: um resultado de 10 operações pode ter erro de algumas vezes o
+\code{f64::EPSILON}; uma integral numérica com 1000 intervalos erra muito mais, pela própria aproximação
+(capítulo~\capnum{modulos}). Uma tolerância folgada demais esconde \emph{bugs}; apertada demais, falha por
+arredondamento.
+
+%=====================================================================
+\section{Rodando só alguns testes}
+%=====================================================================
+
+\begin{terminal}
+$ cargo test media                 # só os testes cujo nome contém "media"
+running 3 tests
+test tests::media_de_cem_milhoes ... ignored, lento: roda só com cargo test -- --ignored
+test tests::media_simples ... ok
+test tests::media_vazia ... ok
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 4 filtered out
+
+$ cargo test --release -- --ignored   # só os ignorados, no modo otimizado
+test tests::media_de_cem_milhoes ... ok
+\end{terminal}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Comando} & \textbf{Para quê} \\
+\midrule
+\code{cargo test nome} & só os testes cujo nome contém \code{nome} \\
+\code{cargo test --lib} / \code{--test arquivo} / \code{--doc} & só os de unidade / um arquivo de \code{tests/} / os de documentação \\
+\code{cargo test -- --ignored} & só os marcados com \code{\#[ignore]} (\code{--include-ignored}: todos) \\
+\code{cargo test -- --nocapture} & mostra os \code{println!} dos testes (normalmente escondidos quando passam) \\
+\code{cargo test -- --test-threads=1} & roda um de cada vez (para testes que disputam um arquivo, por exemplo) \\
+\code{cargo test --release} & no modo otimizado (testes numéricos pesados) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O que vem depois de \code{--} vai para o programa de testes, não para o Cargo, como no \code{cargo run} do
+capítulo~\capnum{cargo}.
+
+%=====================================================================
+\section{Testes de integração}
+%=====================================================================
+
+Arquivos na pasta \code{tests/} (capítulo~\capnum{modulos}) são \termo{testes de integração}: cada um é uma
+\emph{crate} separada, que usa a biblioteca como um usuário usaria. Só enxergam o que é \code{pub}, e verificam se as
+partes funcionam juntas pela interface pública.
+
+Para compartilhar funções auxiliares entre vários arquivos de teste, a convenção é uma pasta com \code{mod.rs}:
+
+\begin{terminal}
+estat/
+├── src/lib.rs
+└── tests/
+    ├── comum/
+    │   └── mod.rs          funções auxiliares (quase_igual...)
+    └── propriedades.rs     começa com: mod comum;
+\end{terminal}
+
+Por que \code{tests/comum/mod.rs} e não \code{tests/comum.rs}? Porque o Cargo trata \emph{todo} arquivo \code{.rs}
+direto em \code{tests/} como uma \emph{crate} de teste separada; um \code{comum.rs} apareceria na saída como ``0 testes''.
+Arquivos em subpastas não são tratados assim. É um dos poucos lugares em que o estilo \code{mod.rs} ainda é o
+recomendado.
+
+%=====================================================================
+\section{Testes de documentação}
+%=====================================================================
+
+Exemplos nos comentários \code{///} também são testes:
+
+\begin{codigo}
+/// Média aritmética. Devolve `None` para uma fatia vazia.
+///
+/// # Examples
+///
+/// ```
+/// use estat::media;
+///
+/// assert_eq!(media(&[1.0, 2.0, 6.0]), Some(3.0));
+/// assert_eq!(media(&[]), None);
+/// ```
+pub fn media(x: &[f64]) -> Option<f64> { /* ... */ }
+\end{codigo}
+
+\begin{terminal}
+   Doc-tests estat
+running 1 test
+test src/lib.rs - media (line 7) ... ok
+\end{terminal}
+
+O \code{cargo test} compila e executa cada bloco de código da documentação como um pequeno programa que usa a
+biblioteca de fora. A consequência é a melhor parte: \textbf{a documentação nunca fica desatualizada}. Se você mudar a
+função e esquecer o exemplo, o teste falha. Em Python, o equivalente (\code{doctest}) existe, mas é opcional e pouco
+usado; em Rust, roda sempre. O capítulo~\capnum{documentacao} mostra como escrever boa documentação.
+
+%=====================================================================
+\section{Testes de propriedade}
+%=====================================================================
+
+Os testes até aqui verificam casos escolhidos à mão. O problema é que você escolhe os casos que imaginou, e os
+\emph{bugs} costumam estar nos que não imaginou. Um \termo{teste de propriedade} inverte a lógica: em vez de ``para
+\code{[2, 4]}, a média é 3'', você escreve uma \emph{propriedade} que deve valer para \emph{qualquer} entrada (``a
+média fica entre o menor e o maior valor'') e uma biblioteca gera centenas ou milhares de entradas aleatórias,
+procurando uma que a quebre.
+
+\begin{terminal}
+$ cargo add --dev proptest
+\end{terminal}
+
+(\code{--dev}: é uma \code{dev-dependency}, só para testes, capítulo~\capnum{cargo}.)
+
+\begin{codigo}
+// tests/propriedades.rs
+mod comum;
+
+use estat::{media, variancia};
+use proptest::prelude::*;
+
+proptest! {
+    /// A média fica sempre entre o menor e o maior valor.
+    #[test]
+    fn media_entre_min_e_max(
+        x in prop::collection::vec(any::<f64>().prop_filter("finito", |v| v.is_finite()), 1..50)
+    ) {
+        let m = media(&x).unwrap();
+        let min = x.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        prop_assert!(min <= m && m <= max, "média {m} fora de [{min}, {max}]");
+    }
+
+    /// A variância nunca é negativa.
+    #[test]
+    fn variancia_nao_negativa(x in prop::collection::vec(-1e6..1e6f64, 2..50)) {
+        prop_assert!(variancia(&x).unwrap() >= 0.0);
+    }
+
+    /// Somar uma constante não muda a variância.
+    #[test]
+    fn variancia_invariante_por_translacao(
+        x in prop::collection::vec(-1e3..1e3f64, 2..50), c in -1e3..1e3f64
+    ) {
+        let deslocado: Vec<f64> = x.iter().map(|xi| xi + c).collect();
+        let (v1, v2) = (variancia(&x).unwrap(), variancia(&deslocado).unwrap());
+        prop_assert!(comum::quase_igual(v1, v2, 1e-9), "{v1} != {v2}");
+    }
+}
+\end{codigo}
+
+\code{x in prop::collection::vec(..., 1..50)} quer dizer ``\code{x} é um vetor de 1 a 49 elementos'', e
+\code{any::<f64>()} gera qualquer \code{f64} (aqui filtrado para os finitos). O \code{proptest} roda cada propriedade
+256 vezes por padrão:
+
+\begin{terminal}
+running 3 tests
+test variancia_nao_negativa ... ok
+test variancia_invariante_por_translacao ... ok
+test media_entre_min_e_max ... ok
+\end{terminal}
+
+Tudo passa. Mas 256 casos é pouco para uma propriedade sobre qualquer \code{f64}. Com 20\,000 (variável de ambiente
+\code{PROPTEST\_CASES}):
+
+\begin{terminal}
+$ PROPTEST_CASES=20000 cargo test --test propriedades media_entre
+media_entre_min_e_max --- FAILED
+proptest: Saving this and future failures in .../tests/propriedades.proptest-regressions
+thread 'media_entre_min_e_max' panicked at tests/propriedades.rs:6:1:
+Test failed: média inf fora de [10213784146221228000000000...0, 17697777215918304000000000...0]
+minimal failing input: x = [
+    1.0213784146221228e307,
+    1.7697777215918304e308,
+]
+	successes: 457
+\end{terminal}
+
+\textbf{Um \emph{bug} real.} Com dois números perto do maior \code{f64} possível ($1{,}8 \times 10^{308}$), a soma passa
+do máximo e vira infinito, e a média também. Três coisas notáveis na saída:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item o \code{proptest} encontrou a falha depois de 457 sucessos e então \termo{encolheu} a entrada (\emph{shrinking}):
+        tentou versões menores e mais simples que ainda falham, até chegar ao caso mínimo de dois elementos. Em vez de um
+        vetor aleatório de 40 números, você recebe exatamente o que causa o problema;
+  \item o caso foi salvo em \code{tests/propriedades.proptest-regressions}, e será testado primeiro em todas as execuções
+        seguintes. Esse arquivo vai para o git;
+  \item nenhum teste escrito à mão tinha esse caso. É exatamente o tipo de entrada em que ninguém pensa.
+\end{itemize}
+
+\subsection{A primeira correção, e um segundo \emph{bug}}
+
+A correção natural é não somar tudo antes de dividir, e sim atualizar a média a cada elemento:
+$m_k = m_{k-1} + (x_k - m_{k-1})/k$. Com ela, as 20\,000 entradas aleatórias passam. Mas pensando nos casos extremos
+de propósito (o que os testes de propriedade ensinam a fazer), aparece outro: valores de sinais opostos perto do
+máximo. Um teste de unidade direcionado:
+
+\begin{codigo}
+#[test]
+fn media_sinais_opostos_perto_do_maximo() {
+    let m = media(&[-1.7e308, 1.7e308]).unwrap();
+    assert!(m.is_finite() && m.abs() < 1e300, "média = {m}");
+}
+\end{codigo}
+
+\begin{terminal}
+thread 'tests::media_sinais_opostos_perto_do_maximo' panicked at src/lib.rs:57:9:
+média = inf
+\end{terminal}
+
+Depois do primeiro elemento, $m = -1{,}7 \times 10^{308}$; no segundo, $x - m = 3{,}4 \times 10^{308}$, que estoura. A
+fórmula que nunca estoura reescreve a mesma conta de outro jeito:
+$m_k = m_{k-1} \cdot \frac{k-1}{k} + \frac{x_k}{k}$. As duas parcelas são, em módulo, no máximo o maior $|x|$, e a soma
+delas também:
+
+\begin{codigo}
+pub fn media(x: &[f64]) -> Option<f64> {
+    if x.is_empty() {
+        return None;
+    }
+    // média incremental: m_k = m_{k-1} · (k-1)/k + x_k / k. As duas parcelas nunca passam
+    // do maior |x| em módulo, então o cálculo não estoura para infinito perto de f64::MAX.
+    let mut m = 0.0;
+    for (k, &xi) in x.iter().enumerate() {
+        let n = (k + 1) as f64;
+        m = m * (k as f64 / n) + xi / n;
+    }
+    Some(m)
+}
+\end{codigo}
+
+\begin{terminal}
+$ PROPTEST_CASES=20000 cargo test
+test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out   (unidade)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out   (propriedades)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out   (documentação)
+\end{terminal}
+
+\begin{nota}[A lição: os dois tipos de teste se completam]
+O teste de propriedade encontrou o primeiro \emph{bug} sozinho, num caso em que ninguém tinha pensado. O segundo ele não
+encontrou em 20\,000 tentativas (dois números aleatórios de sinais opostos, ambos perto do máximo, é uma combinação rara),
+mas o hábito de pensar em extremos que ele ensina levou ao teste de unidade que o encontrou. Use os dois: propriedades
+para explorar, casos escolhidos para os extremos que você conhece. (E vale perguntar se o caso importa: dados reais
+perto de $10^{308}$ são raros, mas uma biblioteca não sabe com que dados vai ser usada.)
+\end{nota}
+
+%=====================================================================
+\section{Testando contra valores de referência}
+%=====================================================================
+
+Em computação científica, um tipo de teste vale ouro: comparar com resultados conhecidos, calculados de outra forma.
+Fontes de referência, da mais simples à mais forte:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{casos com resposta exata}: $\int_0^1 x^2\,dx = 1/3$; a variância de $\{2,4,4,4,5,5,7,9\}$ é $32/7$; a regra
+        do trapézio integra uma reta exatamente (o teste do capítulo~\capnum{modulos});
+  \item \textbf{identidades matemáticas}: $\sin^2 x + \cos^2 x = 1$; a variância não muda ao somar uma constante (a
+        terceira propriedade acima);
+  \item \textbf{outra implementação}: os testes de paridade da biblioteca do algoritmo genético
+        (\code{tests/test\_python\_parity.rs}) leem populações, \emph{fitness} e predições calculados pela versão
+        \emph{Python} e verificam que a versão Rust dá os mesmos números, com tolerância de $10^{-12}$. Uma mudança no
+        Rust que quebre a equivalência é detectada na hora;
+  \item \textbf{convergência}: para um método numérico de ordem $p$, o erro deve cair por $10^p$ quando o passo cai 10
+        vezes. Testar a \emph{ordem} detecta \emph{bugs} que um único valor não detectaria (um trapézio com um erro de
+        índice pode ainda dar um número razoável, mas converge com a ordem errada).
+\end{itemize}
+
+%=====================================================================
+\section{O que testar}
+%=====================================================================
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Os casos de borda}: vazio, um elemento, todos iguais, valores negativos, zero, \code{NaN}, valores enormes.
+  \item \textbf{Os erros}: que entradas inválidas devolvem o \code{Err} certo (ou entram em pânico com
+        \code{should\_panic}, se esse for o contrato).
+  \item \textbf{Cada \emph{bug} corrigido}: ao corrigir um \emph{bug}, escreva primeiro um teste que o reproduz e falha;
+        depois corrija. O teste impede que ele volte (\termo{teste de regressão}).
+  \item \textbf{A interface pública} em \code{tests/}, os detalhes internos em \code{mod tests}.
+\end{itemize}
+
+E rode os testes sempre: localmente a cada mudança e, num projeto no GitHub, automaticamente a cada \emph{commit}, com
+integração contínua (capítulo~\capnum{github}). Para saber quais linhas os testes executam, existe a ferramenta
+\code{cargo-llvm-cov}, que mede a \termo{cobertura}.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Testes de unidade ficam em \code{\#[cfg(test)] mod tests} no mesmo arquivo, enxergam itens privados e usam
+        \code{\#[test]}, \code{assert!}, \code{assert\_eq!}, \code{\#[should\_panic]} e \code{\#[ignore]}.
+  \item Testes de integração ficam em \code{tests/}, usam só a interface pública; auxiliares em \code{tests/comum/mod.rs}.
+  \item Exemplos em \code{///} são testes de documentação: a documentação não fica desatualizada.
+  \item Nunca \code{==} entre \code{f64} calculados: use tolerância, relativa quando a escala varia.
+  \item Testes de propriedade (\code{proptest}) geram milhares de entradas e encolhem a falha até o caso mínimo;
+        encontraram um estouro real na média. Complete com casos extremos escolhidos à mão.
+  \item Em ciência: teste contra respostas exatas, identidades, outra implementação e ordem de convergência.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{\#[cfg(test)]} & \emph{configuration test}: compilar só nos testes \\
+\code{assert\_eq!} / \code{assert\_ne!} & afirma que são iguais (\emph{equal}) / diferentes (\emph{not equal}) \\
+\code{should\_panic} & ``deveria entrar em pânico'' \\
+\emph{property-based testing} & teste de propriedade: verificar uma regra com entradas geradas \\
+\emph{shrinking} & encolher: simplificar uma entrada que falha até o caso mínimo \\
+\emph{regression test} & teste de regressão: impede que um \emph{bug} corrigido volte \\
+\code{--dev} & dependência só para desenvolvimento (testes, exemplos) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva testes de unidade para a \code{mediana} do capítulo~\capnum{colecoes}: tamanho par, ímpar, um elemento,
+        vazio, com valores repetidos.
+  \item Escreva uma propriedade para \code{normalizar}: depois dela, o menor valor é 0, o maior é 1 e a ordem dos elementos
+        se mantém. Rode com 20\,000 casos. Ela encontra algum problema? (Pense em vetores em que todos os valores são iguais e
+        em valores enormes.)
+  \item Escreva um teste que verifica que a regra do trapézio (capítulo~\capnum{modulos}) é de segunda ordem: o erro para
+        $n = 1000$ dividido pelo erro para $n = 10\,000$ deve estar perto de 100.
+  \item Introduza de propósito um erro de índice no trapézio (\code{(0..n)} no lugar de \code{(1..n)}) e veja quais dos seus
+        testes o detectam.
+  \item Escreva uma propriedade para o produto escalar: $a \cdot b = b \cdot a$ e $(\lambda a) \cdot b = \lambda (a \cdot b)$,
+        com tolerância relativa. Por que a segunda precisa de tolerância e a primeira, em princípio, não?
+  \item \emph{(Para pensar.)} A primeira versão da média passava em todos os testes escritos à mão e era usada em
+        milhares de programas (é a fórmula dos livros). Ela estava ``errada''? Em que situações você aceitaria a versão
+        simples numa biblioteca, e como documentaria a limitação?
+\end{exercicios}

@@ -1,0 +1,24 @@
+$ brew --version | head -1
+Homebrew 7.0.22
+$ brew list --formula | head -8
+abseil
+ada-url
+aws-c-auth
+aws-c-cal
+aws-c-common
+aws-c-compression
+aws-c-event-stream
+aws-c-http
+$ brew info ripgrep | head -3
+==> ripgrep: 15.2.0 → stable 16.0.0 (bottled), HEAD (Formula)
+Search tool like grep and The Silver Searcher
+https://github.com/BurntSushi/ripgrep
+$ rg --version | head -1
+ripgrep 15.2.0
+$ rg -c pedra poema.txt
+4
+$ fd --version
+fd 10.5.0
+$ fd -e rs
+projeto/src/lib.rs
+projeto/src/main.rs

@@ -1,0 +1,672 @@
+\chapter{Referências e empréstimos}
+\label{cap:referencias}
+
+O capítulo anterior terminou com um problema: calcular a média de um vetor não deveria tirar o vetor de quem
+o tem. A solução é \termo{emprestar} (\emph{borrow}): dar a uma função acesso a um valor sem transferir a
+posse. Em Rust, empresta-se com \termo{referências}. Elas são a ferramenta mais usada da linguagem, e as duas
+regras que as governam (vários leitores \textbf{ou} um único escritor; nenhuma referência vive mais que o
+valor) são as que o \emph{borrow checker} verifica.
+
+Este capítulo explica as duas regras e mostra o problema concreto que cada uma evita, com o vetor
+realocando na memória diante dos seus olhos. Também apresenta as \termo{fatias} (\emph{slices}), que são
+a forma normal de passar dados numéricos para funções.
+
+%=====================================================================
+\section{O que é uma referência}
+%=====================================================================
+
+Uma referência é um endereço: aponta para um valor que pertence a outra variável.
+
+\begin{codigo}
+fn main() {
+    let x: f64 = 2.5;
+    let r: &f64 = &x;
+    println!("x = {x}, *r = {}, r = {r}", *r);
+    println!("endereço de x: {:p}, valor guardado em r: {:p}", &x, r);
+    println!("tamanho de &f64: {} bytes", std::mem::size_of::<&f64>());
+}
+\end{codigo}
+
+\begin{terminal}
+x = 2.5, *r = 2.5, r = 2.5
+endereço de x: 0x16d156e38, valor guardado em r: 0x16d156e38
+tamanho de &f64: 8 bytes
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\&x} cria uma referência a \code{x}. O tipo é \code{\&f64}: ``referência a um \code{f64}''.
+  \item Por dentro, \code{r} guarda o endereço de \code{x} (os dois \code{\{:p\}} são iguais) e ocupa 8 bytes,
+        o tamanho de um endereço (capítulo~\capnum{memoria}).
+  \item \code{*r} \termo{desreferencia}: segue o endereço e lê o valor. Na maior parte dos casos o \code{*}
+        pode ser omitido, porque Rust desreferencia sozinho em chamadas de método e em \code{println!}; por
+        isso \code{\{r\}} também mostra \code{2.5}.
+\end{itemize}
+
+A diferença para um ponteiro de C é que \textbf{uma referência é sempre válida}: nunca é nula, nunca aponta
+para memória liberada, e o compilador garante isso. Para que essa garantia seja possível, as referências
+seguem regras.
+
+%=====================================================================
+\section{Referências imutáveis: \code{\&T}}
+%=====================================================================
+
+Uma referência \code{\&T} permite \textbf{ler} o valor, não alterá-lo. A versão da média que não consome o
+vetor:
+
+\begin{codigo}
+fn media(valores: &[f64]) -> f64 {
+    let soma: f64 = valores.iter().sum();
+    soma / valores.len() as f64
+}
+
+let notas = vec![7.5, 8.0, 9.5];
+let m = media(&notas);     // empresta; notas continua sendo de main
+\end{codigo}
+
+(\code{\&[f64]} é uma fatia, explicada na seção~\ref{sec:fatias}; por enquanto, leia como ``referência a uma
+sequência de \code{f64}''.) Tentar alterar através de uma referência imutável não compila:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0596}
+fn acrescentar(v: &Vec<f64>) {
+    v.push(0.0);
+}
+\end{errado}
+\begin{certo}{Certo: referência mutável}
+fn acrescentar(v: &mut Vec<f64>) {
+    v.push(0.0);
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0596]: cannot borrow `*v` as mutable, as it is behind a `&` reference
+ --> ref_nao_muda.rs:2:5
+  |
+2 |     v.push(0.0);
+  |     ^ `v` is a `&` reference, so it cannot be borrowed as mutable
+  |
+help: consider changing this to be a mutable reference
+  |
+1 | fn acrescentar(v: &mut Vec<f64>) {
+  |                    +++
+\end{terminal}
+
+Pode haver \textbf{quantas referências imutáveis se quiser} ao mesmo tempo: ler não atrapalha ninguém.
+
+%=====================================================================
+\section{Referências mutáveis: \code{\&mut T}}
+%=====================================================================
+
+\code{\&mut T} permite ler e alterar. Quem cria a referência precisa ser dono de um valor \code{mut}, e
+escreve \code{\&mut} também na chamada, para ficar visível que a função vai mexer no valor:
+
+\begin{codigo}
+fn acrescentar_media(v: &mut Vec<f64>) {
+    let m = v.iter().sum::<f64>() / v.len() as f64;
+    v.push(m);
+}
+
+fn zerar(x: &mut f64) {
+    *x = 0.0;            // escreve no valor apontado
+}
+
+fn main() {
+    let mut notas = vec![7.0, 8.0, 9.0];
+    acrescentar_media(&mut notas);
+    println!("{notas:?}");       // [7.0, 8.0, 9.0, 8.0]
+    let mut t = 3.5;
+    zerar(&mut t);
+    println!("{t}");             // 0
+}
+\end{codigo}
+
+Em \code{zerar}, o \code{*x = 0.0} é obrigatório: \code{x} é o endereço, e \code{*x} é o valor lá. Já
+\code{v.push(m)} dispensa o \code{*}, porque chamadas de método desreferenciam sozinhas.
+
+\begin{nota}[Comparação: Python]
+Em Python, toda função que recebe uma lista pode alterá-la (\code{lista.append(...)}), e nada na assinatura
+avisa. Em Rust, \code{fn f(v: \&Vec<f64>)} \emph{garante} que \code{f} não muda o vetor, e
+\code{f(\&mut notas)} na chamada avisa quem lê que \code{notas} pode sair diferente.
+\end{nota}
+
+%=====================================================================
+\section{A regra: vários leitores ou um escritor}
+%=====================================================================
+
+Num dado momento, para um mesmo valor, pode existir:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{qualquer número de referências imutáveis} (\code{\&T}), \textbf{ou}
+  \item \textbf{exatamente uma referência mutável} (\code{\&mut T}),
+\end{itemize}
+
+nunca as duas coisas ao mesmo tempo. Duas violações, com as mensagens:
+
+\begin{codigo}
+let mut v = vec![1.0, 2.0];
+let a = &mut v;
+let b = &mut v;        // segunda referência mutável
+a.push(3.0);
+b.push(4.0);
+\end{codigo}
+
+\begin{terminal}
+error[E0499]: cannot borrow `v` as mutable more than once at a time
+ --> dois_mut.rs:4:13
+  |
+3 |     let a = &mut v;
+  |             ------ first mutable borrow occurs here
+4 |     let b = &mut v;
+  |             ^^^^^^ second mutable borrow occurs here
+5 |     a.push(3.0);
+  |     - first borrow later used here
+\end{terminal}
+
+\begin{codigo}
+let mut v = vec![1.0, 2.0, 3.0];
+let primeiro = &v[0];  // leitor
+v.push(4.0);           // escritor, enquanto o leitor ainda existe
+println!("{primeiro}");
+\end{codigo}
+
+\begin{terminal}
+error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immutable
+ --> mut_e_imut.rs:4:5
+  |
+3 |     let primeiro = &v[0];
+  |                     - immutable borrow occurs here
+4 |     v.push(4.0);
+  |     ^^^^^^^^^^^ mutable borrow occurs here
+5 |     println!("{primeiro}");
+  |                -------- immutable borrow later used here
+\end{terminal}
+
+O segundo exemplo parece inofensivo: guardar uma referência ao primeiro elemento e acrescentar um elemento
+no fim. Por que Rust recusa? Porque \textbf{ele é um erro de memória real}, e dá para ver por quê.
+
+\subsection{O que acontece quando um \code{Vec} cresce}
+
+Um \code{Vec} guarda os elementos num bloco do \emph{heap} com uma certa capacidade (capítulo~\capnum{ownership}).
+Quando um \code{push} não cabe, o \code{Vec} aloca um bloco maior, copia os elementos para lá e libera o
+antigo. Observando o endereço dos dados a cada mudança:
+
+\begin{codigo}
+let mut v: Vec<f64> = Vec::new();
+let mut ultimo = std::ptr::null();
+for i in 0..20 {
+    v.push(i as f64);
+    if v.as_ptr() != ultimo {
+        println!("len {:>2}  cap {:>2}  dados em {:p}", v.len(), v.capacity(), v.as_ptr());
+        ultimo = v.as_ptr();
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+len  1  cap  4  dados em 0x101589960
+len  5  cap  8  dados em 0x10158a4e0
+len  9  cap 16  dados em 0x10158a520
+len 17  cap 32  dados em 0x10158a5a0
+\end{terminal}
+
+A cada vez que a capacidade estoura, ela dobra (4, 8, 16, 32) e \textbf{os dados mudam de endereço}. Uma
+referência \code{\&v[0]} guarda o endereço antigo. Depois do \code{push} que realoca, ela apontaria para um
+bloco já devolvido ao alocador: exatamente o \emph{use-after-free} do programa em C do capítulo~1.
+
+\begin{quadrotabela}
+\begin{tikzpicture}[
+  heap/.style={draw=bordaSuave,line width=0.55pt,rounded corners=3pt,fill=superficie,minimum width=0.82cm,minimum height=0.52cm,font=\scriptsize\ttfamily},
+  velho/.style={heap,fill=superficie,text=pedraClara},
+  novo/.style={heap,draw=acentoBorda,fill=acentoSuave,text=acento}]
+\node[font=\small\ttfamily,text=vermelho,anchor=east] (p) at (-0.3,0.6) {primeiro};
+\node[velho] (o0) at (1.2,0.6) {1.0};
+\node[velho,right=2pt of o0] (o1) {2.0};
+\node[velho,right=2pt of o1] (o2) {3.0};
+\node[font=\sffamily\scriptsize,text=pedra,right=5pt of o2] {bloco antigo, já liberado};
+\node[novo] (n0) at (1.2,-0.55) {1.0};
+\node[novo,right=2pt of n0] (n1) {2.0};
+\node[novo,right=2pt of n1] (n2) {3.0};
+\node[novo,right=2pt of n2] (n3) {4.0};
+\node[heap,right=2pt of n3] (n4) {};
+\node[heap,right=2pt of n4] (n5) {};
+\node[heap,right=2pt of n5] (n6) {};
+\node[heap,right=2pt of n6] (n7) {};
+\node[font=\sffamily\scriptsize,text=pedra,right=5pt of n7] {bloco novo (cap 8), depois do \code{push}};
+\draw[-{Stealth[length=2.1mm]},line width=0.9pt,vermelho] (p.east) -- (o0.west);
+\node[font=\small\ttfamily\bfseries,text=tinta,anchor=east] at (-0.3,-0.55) {v};
+\draw[-{Stealth[length=2.1mm]},line width=0.9pt,terracota] (-0.25,-0.55) -- (n0.west);
+\end{tikzpicture}
+\end{quadrotabela}
+
+O compilador não sabe se aquele \code{push} específico vai realocar (depende da capacidade, que só se conhece
+ao rodar), mas sabe que \emph{pode}. A regra ``nenhum leitor enquanto houver um escritor'' fecha a porta para
+esse erro inteiro, sem precisar saber.
+
+\begin{porque}[A regra protege mais do que a realocação]
+O caso do \code{Vec} é o mais visível, mas a regra cobre toda uma família de erros em que alguém lê um valor
+enquanto outro o altera por baixo:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{alterar uma coleção enquanto ela é percorrida} (em Python, \code{RuntimeError: dictionary
+        changed size during iteration}; em Java, \code{ConcurrentModificationException}; em C++,
+        comportamento indefinido);
+  \item \textbf{corridas de dados} entre \emph{threads}: uma lendo, outra escrevendo, ao mesmo tempo
+        (capítulo~\capnum{concorrencia}). Com a mesma regra valendo entre \emph{threads}, elas se tornam
+        impossíveis;
+  \item \textbf{funções que recebem duas referências para o mesmo dado} e, ao escrever numa, mudam a outra sem
+        saber.
+\end{itemize}
+\end{porque}
+
+O primeiro caso, em Rust:
+
+\begin{codigo}
+let mut v = vec![1, 2, 3];
+for x in &v {
+    if *x == 2 {
+        v.push(20);
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immutable
+ --> iterar_e_mudar.rs:5:13
+  |
+3 |       for x in &v {
+  |       -        --
+  |       |        |
+  |       |        immutable borrow occurs here
+  |  _____|        immutable borrow later used here
+  | |
+4 | |         if *x == 2 {
+5 | |             v.push(20);
+  | |             ^^^^^^^^^^ mutable borrow occurs here
+6 | |         }
+7 | |     }
+  | |_____- this for loop borrows `v` immutably, preventing mutation within its body
+  |
+  = help: consider using an index-based loop instead, or collecting modifications into a separate
+    collection
+\end{terminal}
+
+O \code{help} sugere a solução usual: juntar as mudanças num vetor separado e aplicá-las depois do laço.
+
+\subsection{O empréstimo termina no último uso}
+
+O empréstimo não dura até o fim do bloco, e sim até o \textbf{último uso} da referência. O compilador calcula
+isso (o recurso se chama NLL, \emph{non-lexical lifetimes}, ``tempos de vida não léxicos''). Basta reordenar
+o exemplo recusado:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0502}
+let mut v = vec![1.0, 2.0, 3.0];
+let primeiro = &v[0];
+v.push(4.0);
+println!("{primeiro}");
+\end{errado}
+\begin{certo}{Certo: uso antes da escrita}
+let mut v = vec![1.0, 2.0, 3.0];
+let primeiro = &v[0];
+println!("{primeiro}"); // último uso
+v.push(4.0);            // ok
+\end{certo}
+\end{ladoalado}
+
+Do lado direito, \code{primeiro} não é usada depois do \code{push}, então o empréstimo já acabou quando o
+escritor chega. Na prática, muitos erros de empréstimo se resolvem assim: terminando de ler antes de começar a
+escrever.
+
+%=====================================================================
+\section{Referências pendentes}
+%=====================================================================
+
+A segunda regra: \textbf{uma referência não pode viver mais que o valor ao qual aponta}. O caso clássico é
+devolver uma referência a uma variável local, que é liberada quando a função termina:
+
+\begin{codigo}
+fn criar() -> &'static Vec<f64> {
+    let v = vec![1.0, 5.0, 3.0];
+    &v
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0515]: cannot return reference to local variable `v`
+ --> pendente2.rs:3:5
+  |
+3 |     &v
+  |     ^^ returns a reference to data owned by the current function
+\end{terminal}
+
+Sem o \code{'static} (um \termo{tempo de vida}, assunto do capítulo~\capnum{traits}), o compilador recusa
+antes, porque não há de onde a referência devolvida poderia estar emprestando:
+
+\begin{terminal}
+error[E0106]: missing lifetime specifier
+ --> pendente.rs:1:15
+  |
+1 | fn maior() -> &f64 {
+  |               ^ expected named lifetime parameter
+  |
+  = help: this function's return type contains a borrowed value, but there is no value for it to be
+    borrowed from
+help: instead, you are more likely to want to return an owned value
+  |
+1 - fn maior() -> &f64 {
+1 + fn maior() -> f64 {
+\end{terminal}
+
+E a sugestão final é a correta: \textbf{devolva o valor, não uma referência}. Uma função que cria algo deve
+devolver a posse (\code{-> Vec<f64>}, \code{-> f64}); referências servem para olhar dados que já existem em
+outro lugar.
+
+%=====================================================================
+\section{Fatias}
+\label{sec:fatias}
+%=====================================================================
+
+Uma \termo{fatia} (\emph{slice}) é uma referência a uma sequência contígua de elementos: um pedaço de um
+\code{Vec}, de um array ou de outra fatia. O tipo é \code{\&[T]} (imutável) ou \code{\&mut [T]} (mutável).
+
+\begin{codigo}
+fn soma(v: &[f64]) -> f64 {
+    let mut s = 0.0;
+    for x in v {
+        s += x;
+    }
+    s
+}
+
+let vetor = vec![1.0, 2.0, 3.0, 4.0, 5.0];
+let array = [10.0, 20.0];
+println!("{}", soma(&vetor));         // 15  o vetor inteiro
+println!("{}", soma(&array));         // 30  um array
+println!("{}", soma(&vetor[1..4]));   // 9   elementos 1, 2 e 3
+println!("{}", soma(&vetor[..2]));    // 3   do início até o 1
+println!("{}", soma(&vetor[3..]));    // 9   do 3 até o fim
+\end{codigo}
+
+Os intervalos funcionam como em \code{for}: \code{1..4} inclui o 1 e exclui o 4. Uma fatia não copia nada.
+Ela é um \termo{ponteiro largo} (\emph{fat pointer}): o endereço do primeiro elemento \textbf{mais} o
+comprimento, 16 bytes ao todo.
+
+\begin{terminal}
+&[f64]: 16 bytes, &Vec<f64>: 8 bytes, &f64: 8 bytes
+fatia começa em 0x104f560f8, vetor[1] está em 0x104f560f8, len 3
+\end{terminal}
+
+\code{\&vetor[1..4]} aponta para o mesmo endereço de \code{vetor[1]} e diz ``3 elementos a partir daqui''.
+Uma fatia fora dos limites é detectada:
+
+\begin{terminal}
+thread 'main' panicked at fatia_fora.rs:4:24:
+range end index 5 out of range for slice of length 3
+\end{terminal}
+
+\subsection{Por que \code{\&[f64]} e não \code{\&Vec<f64>} nos parâmetros}
+
+\begin{ladoalado}
+\begin{errado}{Restritivo}
+fn soma(v: &Vec<f64>) -> f64 {
+    v.iter().sum()
+}
+// soma(&array)      não compila
+// soma(&v[1..4])    não compila
+\end{errado}
+\begin{certo}{Certo: aceita qualquer sequência}
+fn soma(v: &[f64]) -> f64 {
+    v.iter().sum()
+}
+// soma(&vetor), soma(&array),
+// soma(&vetor[1..4]): tudo funciona
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0308]: mismatched types
+ --> fatia_vec_param.rs:6:25
+  |
+6 |     println!("{}", soma(&array));
+  |                    ---- ^^^^^^ expected `&Vec<f64>`, found `&[{float}; 2]`
+\end{terminal}
+
+Uma função que só lê os números não precisa saber se eles estão num \code{Vec}, num array ou num pedaço de
+outro vetor. Com \code{\&[f64]}, ela aceita tudo: \code{\&vetor} (um \code{\&Vec<f64>}) é convertido em fatia
+automaticamente, pela \termo{coerção de desreferência} (\emph{deref coercion}, capítulo~\capnum{ponteiros}).
+A regra prática, que o \code{clippy} também verifica: \textbf{em parâmetros, prefira \code{\&[T]} a
+\code{\&Vec<T>} e \code{\&str} a \code{\&String}}.
+
+\subsection{Fatias mutáveis}
+
+Com \code{\&mut [f64]}, a função altera os elementos no lugar, sem poder mudar o tamanho (não há \code{push}
+numa fatia):
+
+\begin{codigo}
+fn dobrar(x: &mut [f64]) {
+    for xi in x.iter_mut() {
+        *xi *= 2.0;
+    }
+}
+\end{codigo}
+
+\code{iter\_mut()} percorre a fatia dando uma referência mutável a cada elemento (\code{xi: \&mut f64}), e
+\code{*xi} é o elemento.
+
+A regra de um único escritor tem uma consequência curiosa com fatias: duas fatias mutáveis do mesmo vetor
+não compilam, \emph{mesmo que não se sobreponham}:
+
+\begin{codigo}
+let mut v = vec![1.0, 2.0, 3.0, 4.0];
+let esquerda = &mut v[..2];
+let direita = &mut v[2..];
+esquerda[0] = 10.0;
+direita[0] = 30.0;
+\end{codigo}
+
+\begin{terminal}
+error[E0499]: cannot borrow `v` as mutable more than once at a time
+ --> dois_mut_metades.rs:4:24
+  |
+3 |     let esquerda = &mut v[..2];
+  |                         - first mutable borrow occurs here
+4 |     let direita = &mut v[2..];
+  |                        ^ second mutable borrow occurs here
+5 |     esquerda[0] = 10.0;
+  |     ----------- first borrow later used here
+  |
+  = help: use `.split_at_mut(position)` to obtain two mutable non-overlapping sub-slices
+\end{terminal}
+
+O compilador não analisa os intervalos (em geral eles dependem de valores calculados ao rodar); para ele,
+são dois empréstimos mutáveis de \code{v}. A biblioteca padrão oferece a função que garante a separação, e a
+mensagem a indica:
+
+\begin{codigo}
+let mut v = vec![1.0, 2.0, 3.0, 4.0];
+let (esquerda, direita) = v.split_at_mut(2);
+esquerda[0] = 10.0;
+direita[0] = 30.0;
+println!("{v:?}");   // [10.0, 2.0, 30.0, 4.0]
+\end{codigo}
+
+\code{split\_at\_mut} divide a fatia em duas metades que \emph{garantidamente} não se sobrepõem. É assim que
+algoritmos numéricos trabalham em duas partes de um vetor ao mesmo tempo, e é a base do paralelismo da
+Parte~IV: cada \emph{thread} recebe a sua metade.
+
+%=====================================================================
+\section{\code{String} e \code{\&str}}
+%=====================================================================
+
+Para texto, o par é o mesmo de \code{Vec<T>} e \code{\&[T]}:
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{l l l}
+\toprule
+& \cabtab{Dono (no \emph{heap})} & \cabtab{Emprestado (fatia)} \\
+\midrule
+números & \code{Vec<f64>} (24 bytes) & \code{\&[f64]} (16 bytes) \\
+texto & \code{String} (24 bytes) & \code{\&str} (16 bytes) \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+\begin{codigo}
+fn saudacao(nome: &str) -> String {
+    format!("Olá, {nome}!")
+}
+
+let literal: &str = "Ferris";              // texto fixo, dentro do executável
+let dono: String = String::from("Ada");    // texto no heap, que pode crescer
+println!("{}", saudacao(literal));          // Olá, Ferris!
+println!("{}", saudacao(&dono));            // Olá, Ada!
+println!("{}", saudacao(&dono[0..2]));      // Olá, Ad!
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Um texto literal (\code{"Ferris"}) é um \code{\&str}: uma fatia de bytes que ficam nos dados estáticos
+        do executável (capítulo~\capnum{memoria}). Por isso o tipo completo é \code{\&'static str}: vive o
+        programa todo.
+  \item \code{String} é dona do texto no \emph{heap} e pode crescer (\code{push\_str}, \code{format!}).
+  \item \code{format!} funciona como \code{println!}, mas devolve uma \code{String} em vez de imprimir.
+\end{itemize}
+
+Fatias de texto usam índices em \textbf{bytes}, e o fim tem de cair entre dois caracteres. Em UTF-8, \code{á}
+ocupa 2 bytes, então cortar no meio dele é um erro:
+
+\begin{terminal}
+thread 'main' panicked at str_fatia_meio.rs:4:22:
+end byte index 3 is not a char boundary; it is inside 'á' (bytes 2..4 of string)
+\end{terminal}
+
+(Em \code{"Olá"}, \code{O} é o byte 0, \code{l} o 1 e \code{á} os bytes 2 e 3.) O capítulo~\capnum{colecoes}
+mostra como percorrer texto por caracteres com segurança.
+
+%=====================================================================
+\section{Por que isso também deixa o código mais rápido}
+%=====================================================================
+
+As regras de empréstimo existem por segurança, mas têm um efeito colateral bom para o desempenho. Quando uma
+função recebe \code{x: \&mut [f64]} e \code{y: \&[f64]}, o compilador \textbf{sabe} que \code{x} e \code{y}
+não apontam para a mesma memória (se apontassem, haveria um leitor e um escritor do mesmo dado, o que a regra
+proíbe). Em C, duas variáveis \code{double *x, double *y} podem apontar para o mesmo lugar, e o compilador
+precisa supor que escrever em \code{x[i]} pode mudar \code{y[j]}, o que impede várias otimizações
+(guardar valores em registradores, vetorizar laços com SIMD). Em C, o programador pode prometer que não há
+sobreposição com a palavra \code{restrict}; em Rust, a promessa é automática e verificada. A Parte~IV volta ao
+assunto.
+
+%=====================================================================
+\section{Projeto: estatística descritiva com fatias}
+%=====================================================================
+
+Três funções que leem uma fatia e uma que altera no lugar, com os tipos dizendo exatamente quem faz o quê:
+
+\begin{codigo}
+/// Média aritmética.
+fn media(x: &[f64]) -> f64 {
+    x.iter().sum::<f64>() / x.len() as f64
+}
+
+/// Variância amostral (divide por n - 1).
+fn variancia(x: &[f64]) -> f64 {
+    let m = media(x);
+    x.iter().map(|xi| (xi - m).powi(2)).sum::<f64>() / (x.len() - 1) as f64
+}
+
+/// Transforma cada valor no seu z-score, no lugar: (x - média) / desvio padrão.
+fn padronizar(x: &mut [f64]) {
+    let m = media(x);
+    let s = variancia(x).sqrt();
+    for xi in x.iter_mut() {
+        *xi = (*xi - m) / s;
+    }
+}
+
+fn main() {
+    let mut alturas = vec![1.62, 1.75, 1.80, 1.68, 1.71, 1.90, 1.58];
+    println!("média = {:.4}, desvio padrão = {:.4}", media(&alturas), variancia(&alturas).sqrt());
+    println!("média das 3 primeiras = {:.4}", media(&alturas[..3]));
+    padronizar(&mut alturas);
+    println!("z-scores: {:.3?}", alturas);
+    println!("depois: média = {:.1e}, desvio padrão = {:.4}", media(&alturas), variancia(&alturas).sqrt());
+}
+\end{codigo}
+
+\begin{terminal}
+média = 1.7200, desvio padrão = 0.1088
+média das 3 primeiras = 1.7233
+z-scores: [-0.919, 0.276, 0.735, -0.368, -0.092, 1.655, -1.287]
+depois: média = 3.2e-16, desvio padrão = 1.0000
+\end{terminal}
+
+Detalhes que valem atenção:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Dentro de \code{padronizar}, \code{x} é \code{\&mut [f64]}, mas \code{media(x)} espera \code{\&[f64]}.
+        Funciona porque uma referência mutável pode ser emprestada como imutável temporariamente (o
+        compilador faz a conversão), desde que ninguém escreva enquanto a leitura durar. Aqui, \code{media}
+        e \code{variancia} terminam antes do laço que escreve.
+  \item \code{media(\&alturas[..3])}: a mesma função calcula a média de um pedaço, sem copiar.
+  \item Depois da padronização, a média é $3 \times 10^{-16}$, não zero exato: erro de arredondamento
+        (capítulo~\capnum{memoria}). O desvio padrão dá 1, como esperado.
+  \item \code{\{:.3?\}} aplica as 3 casas decimais a cada elemento do vetor.
+  \item \code{|xi| (xi - m).powi(2)} é uma \emph{closure}, uma função anônima (capítulo~\capnum{iteradores}).
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Uma referência (\code{\&x}) é um endereço sempre válido; \code{*r} lê o valor apontado.
+  \item \code{\&T} só lê, e pode haver muitas; \code{\&mut T} lê e altera, e só pode haver uma, sem nenhuma
+        \code{\&T} ao mesmo tempo. A regra evita usar memória realocada, alterar coleções durante a
+        iteração e corridas de dados.
+  \item O empréstimo vai até o último uso da referência (NLL): terminar de ler antes de escrever resolve
+        muitos erros.
+  \item Uma referência não vive mais que o valor: funções que criam dados devolvem a posse, não referências.
+  \item Fatias (\code{\&[T]}, \code{\&mut [T]}, \code{\&str}) são endereço + comprimento, sem cópia. Em
+        parâmetros, prefira \code{\&[T]} e \code{\&str}. \code{split\_at\_mut} dá duas fatias mutáveis
+        disjuntas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{\&} & referência (empréstimo imutável) \\
+\code{\&mut} & referência mutável (empréstimo exclusivo) \\
+\code{*} & desreferência: o valor no endereço \\
+\emph{borrow} & empréstimo \\
+\emph{slice} & fatia: referência a uma sequência contígua \\
+\emph{fat pointer} & ponteiro largo: endereço mais comprimento \\
+\code{str} & \emph{string slice}: fatia de texto UTF-8 \\
+NLL & \emph{non-lexical lifetimes}: o empréstimo termina no último uso, não no fim do bloco \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva \code{fn maximo(x: \&[f64]) -> f64} e teste com um \code{Vec}, um array e uma fatia do meio
+        de um vetor.
+  \item Escreva \code{fn normalizar(x: \&mut [f64])}, que divide todos os elementos pelo maior. Compare com a
+        versão do capítulo~\capnum{ownership}, que recebia e devolvia um \code{Vec}. Qual assinatura é mais
+        útil, e por quê?
+  \item O programa abaixo não compila. Antes de rodar, diga qual erro aparece e por quê. Depois, corrija sem
+        usar \code{clone}.
+\begin{codigo}
+let mut medidas = vec![2.0, 4.0, 6.0];
+let maior = &medidas[2];
+medidas.clear();
+println!("{maior}");
+\end{codigo}
+  \item Mude o programa da realocação para começar com \code{Vec::with\_capacity(20)}. Quantas vezes o
+        endereço muda agora? Por que \code{with\_capacity} é útil quando se sabe o tamanho final?
+  \item Escreva uma função que recebe \code{\&mut [f64]} e troca a primeira metade com a segunda metade (para
+        tamanho par), usando \code{split\_at\_mut} e um laço.
+  \item Escreva \code{fn iniciais(nome\_completo: \&str) -> String}, que devolve as iniciais de cada palavra
+        (``Ada King Lovelace'' $\to$ ``AKL''). Dica: \code{split\_whitespace()} e \code{chars().next()}.
+  \item \emph{(Para pensar.)} Explique por que a regra ``vários leitores ou um escritor'' é a mesma regra de um
+        \emph{lock} de leitura e escrita em bancos de dados, só que verificada na compilação.
+\end{exercicios}

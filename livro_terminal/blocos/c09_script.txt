@@ -1,0 +1,33 @@
+$ ./contar_v1.sh poema.txt
+./contar_v1.sh:7: read-only variable: status
+$ cat contar.sh
+#!/bin/zsh
+# contar.sh: diz quantas linhas e palavras tem cada arquivo pedido.
+if [[ $# -eq 0 ]]; then
+    echo "uso: $0 ARQUIVO..." >&2
+    exit 2
+fi
+falhas=0
+for arquivo in "$@"; do
+    if [[ ! -f $arquivo ]]; then
+        echo "$arquivo: não existe" >&2
+        falhas=1
+        continue
+    fi
+    linhas=$(wc -l < "$arquivo")
+    palavras=$(wc -w < "$arquivo")
+    printf '%-28s %6d linhas %7d palavras\n' "$arquivo" $linhas $palavras
+done
+exit $falhas
+$ ./contar.sh projeto/dados/heart.csv poema.txt
+projeto/dados/heart.csv         919 linhas     919 palavras
+poema.txt                         4 linhas      24 palavras
+$ ./contar.sh poema.txt nao_existe.txt
+poema.txt                         4 linhas      24 palavras
+nao_existe.txt: não existe
+$ echo $?
+1
+$ ./contar.sh
+uso: ./contar.sh ARQUIVO...
+$ echo $?
+2

@@ -1,0 +1,358 @@
+\chapter{Documentação e qualidade}
+\label{cap:documentacao}
+
+Uma biblioteca que só o autor sabe usar não serve para muita coisa. E código que ninguém consegue ler (nem o autor,
+seis meses depois) não serve para muito mais. Este capítulo trata das ferramentas que Rust oferece para os dois
+problemas: o \code{rustdoc}, que transforma comentários em documentação navegável, e o trio \code{rustfmt},
+\code{clippy} e \emph{lints}, que mantêm o código uniforme e encontram problemas que o compilador aceita.
+
+A boa notícia é que, como os testes, tudo isso já vem instalado e funciona do mesmo jeito em todos os projetos Rust.
+Aprender uma vez vale para sempre.
+
+%=====================================================================
+\section{Comentários de documentação}
+%=====================================================================
+
+Dois tipos de comentário viram documentação:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{///} documenta o item que vem \emph{depois} (função, \emph{struct}, \emph{enum}, campo, variante, constante);
+  \item \code{//!} documenta o item onde ele está, normalmente o módulo ou a \emph{crate} inteira, no topo do arquivo.
+\end{itemize}
+
+Ambos aceitam Markdown: títulos com \code{\#}, \code{`código`}, listas, \emph{links}, blocos de código e até fórmulas, se
+configuradas. Um exemplo completo, no formato que a comunidade segue:
+
+\begin{codigo}
+//! # doc_exemplo
+//!
+//! Raízes de funções reais. A função principal é [`bissecao`].
+#![warn(missing_docs)]
+
+/// Encontra uma raiz de `f` no intervalo `[a, b]` pelo método da bisseção.
+///
+/// `f(a)` e `f(b)` precisam ter sinais opostos. Cada passo divide o intervalo ao meio,
+/// então o erro cai pela metade a cada iteração.
+///
+/// # Errors
+///
+/// Devolve [`ErroRaiz::SemTrocaDeSinal`] se `f(a)` e `f(b)` tiverem o mesmo sinal.
+///
+/// # Panics
+///
+/// Entra em pânico se `tolerancia` não for positiva.
+///
+/// # Examples
+///
+/// ```
+/// use doc_exemplo::bissecao;
+///
+/// let raiz = bissecao(|x| x * x - 2.0, 0.0, 2.0, 1e-12).unwrap();
+/// assert!((raiz - 2f64.sqrt()).abs() < 1e-11);
+/// ```
+pub fn bissecao(f: impl Fn(f64) -> f64, mut a: f64, mut b: f64, tolerancia: f64) -> Result<f64, ErroRaiz> {
+    assert!(tolerancia > 0.0, "a tolerância precisa ser positiva");
+    if f(a) * f(b) > 0.0 {
+        return Err(ErroRaiz::SemTrocaDeSinal);
+    }
+    while b - a > tolerancia {
+        let meio = 0.5 * (a + b);
+        if f(a) * f(meio) <= 0.0 { b = meio } else { a = meio }
+    }
+    Ok(0.5 * (a + b))
+}
+
+/// Erros dos métodos de busca de raízes.
+#[derive(Debug, PartialEq)]
+pub enum ErroRaiz {
+    /// `f(a)` e `f(b)` têm o mesmo sinal: não há garantia de raiz no intervalo.
+    SemTrocaDeSinal,
+}
+\end{codigo}
+
+\subsection{A estrutura de uma boa documentação}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Uma primeira frase curta}, dizendo o que o item faz. Ela aparece sozinha nas listas e na busca, então
+        precisa fazer sentido isolada.
+  \item \textbf{Um ou dois parágrafos} com o que quem usa precisa saber: pré-condições, comportamento, custo.
+  \item \textbf{Seções com títulos convencionados}, que todo programador Rust procura nos mesmos lugares:
+        \begin{itemize}
+          \item \code{\# Errors}: quando a função devolve \code{Err}, e qual;
+          \item \code{\# Panics}: quando ela entra em pânico;
+          \item \code{\# Safety}: para funções \code{unsafe}, o que quem chama precisa garantir (capítulo~\capnum{unsafe});
+          \item \code{\# Examples}: exemplos que compilam e rodam.
+        \end{itemize}
+\end{enumerate}
+
+O que \emph{não} pôr: o que a assinatura já diz (``recebe um \code{f64} e devolve um \code{f64}'') e detalhes internos que
+podem mudar. A documentação é para quem usa; os comentários comuns (\code{//}), para quem mantém.
+
+\subsection{\emph{Links} entre itens}
+
+\code{[`ErroRaiz::SemTrocaDeSinal`]} entre colchetes vira um \emph{link} para a página daquele item (\termo{intra-doc link}).
+O \code{rustdoc} resolve o nome como o compilador resolveria num \code{use}, e avisa se o item não existir:
+
+\begin{terminal}
+warning: unresolved link to `mediana`
+  --> src/lib.rs:46:38
+   |
+46 | /// Média dos valores. Veja também [`mediana`].
+   |                                      ^^^^^^^ no item named `mediana` in scope
+   |
+   = help: to escape `[` and `]` characters, add '\' before them like `\[` or `\]`
+   = note: `#[warn(rustdoc::broken_intra_doc_links)]` on by default
+help: there's a similarly named item `media`
+\end{terminal}
+
+Renomear uma função e esquecer de atualizar a documentação gera um aviso, não um \emph{link} quebrado silencioso.
+
+%=====================================================================
+\section{Gerando a documentação}
+%=====================================================================
+
+\begin{terminal}
+$ cargo doc --open
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+   Generated /Users/.../doc_exemplo/target/doc/doc_exemplo/index.html
+$ ls target/doc/doc_exemplo
+all.html  enum.ErroRaiz.html  fn.bissecao.html  index.html  sidebar-items.js
+\end{terminal}
+
+O resultado é um \emph{site} com uma página por item, busca, \emph{links} para o código-fonte de cada função e a
+documentação de todas as dependências (\code{--no-deps} gera só a sua). É exatamente o formato de
+\url{https://doc.rust-lang.org/std} e de \url{https://docs.rs}: quando você publica uma \emph{crate} no crates.io, o
+docs.rs gera e hospeda esta mesma documentação automaticamente.
+
+\subsection{Exemplos que são testes}
+
+O capítulo~\capnum{testes} mostrou que os exemplos da documentação são executados pelo \code{cargo test}. Isso vale a pena
+ver falhando, para entender a garantia que dá. Um exemplo com o resultado errado:
+
+\begin{codigo}
+/// Média dos valores.
+///
+/// ```
+/// # use doc_exemplo::media;   // linha escondida: aparece no teste, não na página
+/// assert_eq!(media(&[1.0, 3.0]), 2.5);
+/// ```
+pub fn media(x: &[f64]) -> f64 { /* ... */ }
+\end{codigo}
+
+\begin{terminal}
+$ cargo test --doc
+running 2 tests
+src/lib.rs - media (line 48) --- FAILED
+failures:
+---- src/lib.rs - media (line 48) stdout ----
+Test executable failed (exit status: 101).
+stderr:
+thread 'main' panicked at .../doctest_bundle_2024.rs:18:1:
+assertion `left == right` failed
+  left: 2.0
+ right: 2.5
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+\end{terminal}
+
+Linhas que começam com \code{\#} (seguido de espaço) dentro do bloco são executadas no teste, mas não aparecem na
+página: servem para \code{use}, preparação de dados e outras coisas que poluiriam o exemplo. Outros marcadores úteis
+depois das três crases de abertura: \code{no\_run} (compila mas não executa, para exemplos que abrem arquivos ou
+demoram), \code{should\_panic} e \code{ignore}.
+
+%=====================================================================
+\section{Exigindo documentação: \emph{lints}}
+%=====================================================================
+
+Um \termo{lint} é uma verificação que gera aviso (ou erro) sobre algo que compila, mas provavelmente não deveria
+estar assim. O compilador tem centenas, a maioria ligada por padrão (os avisos de variável não usada, de
+\code{mut} desnecessário, de nome fora do padrão). Alguns, desligados por padrão, valem a pena em bibliotecas. O
+\code{\#![warn(missing\_docs)]} do exemplo, no topo do \code{lib.rs}, liga o aviso para todo item público sem
+documentação:
+
+\begin{terminal}
+warning: missing documentation for a function
+  --> src/lib.rs:46:1
+   |
+46 | pub fn sem_documentacao() {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> src/lib.rs:4:9
+   |
+ 4 | #![warn(missing_docs)]
+   |         ^^^^^^^^^^^^
+\end{terminal}
+
+Os níveis de um \emph{lint}: \code{allow} (desligado), \code{warn} (aviso), \code{deny} (erro), \code{forbid} (erro que
+nem um \code{allow} mais adiante pode desligar). Podem ser postos num item (\code{\#[allow(dead\_code)]} numa
+função), num módulo inteiro (\code{\#![...]} no topo do arquivo) ou, melhor, no \code{Cargo.toml}, para valer no pacote
+todo.
+
+%=====================================================================
+\section{\code{clippy}}
+%=====================================================================
+
+O \code{clippy} acrescenta mais de 700 \emph{lints}, organizados em grupos:
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X l}
+\toprule
+\cabtab{Grupo} & \cabtab{O que procura} & \cabtab{Padrão} \\
+\midrule
+\code{correctness} & código quase certamente errado & erro \\
+\code{suspicious} & código que provavelmente está errado & aviso \\
+\code{style}, \code{complexity}, \code{perf} & estilo não idiomático, complicação desnecessária, lentidão evitável & aviso \\
+\code{pedantic} & verificações mais rigorosas, às vezes discutíveis & desligado \\
+\code{nursery}, \code{restriction} & experimentais / restrições para casos específicos & desligado \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+Com o grupo \code{pedantic} ligado no exemplo deste capítulo (\code{cargo clippy -- -W clippy::pedantic}), aparecem
+quatro tipos de aviso. Dois merecem atenção, porque ligam com capítulos anteriores:
+
+\begin{terminal}
+warning: casting `usize` to `f64` may cause a loss of precision (`usize` can be up to 64 bits wide
+depending on the target architecture, but `f64`'s mantissa is only 52 bits wide)
+
+warning: manual implementation of `midpoint` which can overflow
+  --> src/lib.rs:33:20
+   |
+33 |         let meio = 0.5 * (a + b);
+   |                    ^^^^^^^^^^^^^ help: use `f64::midpoint` instead: `f64::midpoint(a, b)`
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item O primeiro é o fato do capítulo~\capnum{memoria}: um \code{f64} só representa exatamente inteiros até $2^{53}$, então
+        \code{n as f64} perde precisão para $n$ enormes. Em código numérico, com tamanhos de vetor, é quase sempre
+        aceitável, e por isso é comum desligar esse aviso no projeto.
+  \item O segundo é a mesma família de \emph{bug} da média do capítulo~\capnum{testes}: $a + b$ pode estourar para infinito
+        quando $a$ e $b$ estão perto do máximo, mesmo que o ponto médio exista. \code{f64::midpoint(a, b)} calcula sem
+        estourar. O \code{clippy} encontrou, sem teste nenhum, o que o \code{proptest} precisou de 20\,000 tentativas para
+        achar na média.
+\end{itemize}
+
+Os outros dois: \code{\#[must\_use]} (sugere marcar funções cujo resultado não deve ser ignorado, para o compilador
+avisar quem as chamar sem usar o resultado) e \code{doc\_markdown} (um nome de código na documentação sem crases).
+
+\subsection{Configurando no \code{Cargo.toml}}
+
+A seção \code{[lints]} fixa a política do projeto, para todos que o compilam:
+
+\begin{codigotoml}
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_precision_loss = "allow"   # usize -> f64 é intencional em código numérico
+\end{codigotoml}
+
+\code{priority = -1} diz que o grupo inteiro é aplicado primeiro, e as exceções individuais (\code{cast\_precision\_loss})
+por cima. \code{unsafe\_code = "forbid"} garante que ninguém acrescente \code{unsafe} ao projeto por engano (o
+capítulo~\capnum{unsafe} explica quando ele é necessário; numa biblioteca que não precisa, proibir é uma boa
+garantia).
+
+\begin{nota}[Quantos \emph{lints} ligar?]
+Os grupos padrão do \code{clippy} são um bom ponto de partida para qualquer projeto: quase todo aviso deles vale a
+correção. O \code{pedantic} gera ruído (alguns avisos são questão de gosto), mas numa biblioteca que outras pessoas vão
+usar costuma valer a pena ligá-lo e desligar, um por um e com um comentário, os que não fizerem sentido. O importante é
+que a decisão fique escrita no \code{Cargo.toml}, e não na cabeça de cada um.
+\end{nota}
+
+%=====================================================================
+\section{\code{rustfmt}}
+%=====================================================================
+
+O capítulo~\capnum{cargo} mostrou o \code{cargo fmt} reformatando um arquivo. Duas coisas a mais:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Configuração.} Um arquivo \code{rustfmt.toml} na raiz ajusta poucas opções estáveis; a mais usada é a
+        largura máxima da linha (o padrão é 100):
+\end{itemize}
+
+\begin{codigotoml}
+# rustfmt.toml
+max_width = 110
+\end{codigotoml}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Verificação sem alterar}: \code{cargo fmt --check} só diz se algum arquivo está fora do padrão, sem
+        mudá-lo, e termina com erro se estiver. É o comando que a integração contínua roda (capítulo~\capnum{github}),
+        para que nenhum código mal formatado entre no repositório.
+\end{itemize}
+
+E quando uma formatação específica importa (uma matriz escrita em forma de tabela, por exemplo),
+\code{\#[rustfmt::skip]} no item faz o \code{rustfmt} deixá-lo como está:
+
+\begin{codigo}
+#[rustfmt::skip]
+const ROTACAO_90: [[f64; 2]; 2] = [
+    [0.0, -1.0],
+    [1.0,  0.0],
+];
+\end{codigo}
+
+%=====================================================================
+\section{O \emph{checklist} de qualidade}
+%=====================================================================
+
+Antes de cada \emph{commit} de uma biblioteca, quatro comandos:
+
+\begin{terminal}
+$ cargo fmt                       # formata
+$ cargo clippy --all-targets      # lints, inclusive em testes e exemplos
+$ cargo test                      # unidade, integração e documentação
+$ cargo doc --no-deps             # a documentação gera sem avisos?
+\end{terminal}
+
+Os mesmos quatro, na integração contínua, a cada \emph{push} para o GitHub: é o que o capítulo~\capnum{github} monta.
+A biblioteca do algoritmo genético passa nos quatro, com zero avisos do \code{clippy}.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{///} documenta o item seguinte; \code{//!}, o módulo ou a \emph{crate}. Markdown, primeira frase curta e as
+        seções \code{\# Errors}, \code{\# Panics}, \code{\# Safety}, \code{\# Examples}.
+  \item \code{[`item`]} cria \emph{links} verificados; \code{cargo doc --open} gera o \emph{site}, igual ao do docs.rs.
+  \item Exemplos são testes; linhas com \code{\#} ficam escondidas; \code{no\_run}, \code{should\_panic}, \code{ignore}.
+  \item \emph{Lints}: \code{allow}, \code{warn}, \code{deny}, \code{forbid}; \code{missing\_docs} para bibliotecas.
+  \item \code{clippy} tem grupos; o \code{pedantic} achou um estouro em \code{0.5 * (a + b)}. Configure tudo em
+        \code{[lints]} no \code{Cargo.toml}.
+  \item \code{cargo fmt}, \code{clippy}, \code{test}, \code{doc}: antes de cada \emph{commit} e na integração contínua.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{rustdoc} & o gerador de documentação de Rust \\
+\code{rustfmt} & \emph{rust format}: o formatador \\
+\emph{lint} & ``fiapo'': verificação que avisa sobre código suspeito que compila \\
+\code{clippy} & o conjunto de \emph{lints} extras (nome do clipe de papel assistente do Microsoft Office) \\
+\emph{intra-doc link} & \emph{link} entre itens da documentação, verificado pelo \code{rustdoc} \\
+\code{must\_use} & ``precisa ser usado'': avisa quando o resultado de uma função é ignorado \\
+\code{no\_run} & exemplo que compila mas não é executado no teste \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Documente todas as funções públicas do projeto \code{integral} do capítulo~\capnum{modulos}, com exemplos que são
+        testes. Ligue \code{missing\_docs} e confira que não sobra nenhum aviso.
+  \item Gere a documentação com \code{cargo doc --open} e navegue: encontre o \emph{link} para o código-fonte de uma função
+        e use a busca.
+  \item Rode \code{cargo clippy -- -W clippy::pedantic} na sua biblioteca. Para cada tipo de aviso, decida: corrigir ou
+        desligar no \code{Cargo.toml}, com um comentário explicando por quê.
+  \item Troque \code{0.5 * (a + b)} por \code{f64::midpoint(a, b)} na bisseção e escreva um teste com \code{a} e \code{b}
+        perto de \code{f64::MAX} que falharia na versão antiga.
+  \item Escreva um exemplo de documentação com \code{no\_run} para uma função que lê um arquivo. Por que \code{no\_run}, e
+        não \code{ignore}?
+  \item \emph{(Para pensar.)} A documentação da biblioteca padrão de Rust é escrita com as mesmas ferramentas deste capítulo.
+        Abra a página de \code{Vec::push} (\url{https://doc.rust-lang.org/std/vec/struct.Vec.html\#method.push}) e identifique
+        as seções. O que ela diz sobre \emph{Panics} e sobre o custo da operação?
+\end{exercicios}

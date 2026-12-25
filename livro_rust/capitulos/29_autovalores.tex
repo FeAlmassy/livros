@@ -1,0 +1,277 @@
+\chapter{Autovalores, SVD e componentes principais}
+\label{cap:autovalores}
+
+Uma ponte balança em certas frequências, e não em outras. Um algoritmo de busca ordena páginas pela importância. Um conjunto de
+dados com dezenas de colunas tem, na verdade, duas ou três direções em que quase tudo acontece. Os três problemas têm a mesma
+matemática por baixo: \termo{autovalores} e \termo{autovetores}. Este capítulo explica o que são, implementa dois métodos para
+calculá-los (o da potência e o de Jacobi), mostra a decomposição em valores singulares (SVD) e a armadilha numérica de calculá-la
+do jeito ingênuo, e termina com a análise de componentes principais (PCA) do \code{heart.csv}. O código está em
+\code{codigo/cap29/espectral}, sobre o tipo \code{Matriz} do capítulo~\capnum{algebra}.
+
+%=====================================================================
+\section{O que é um autovetor}
+%=====================================================================
+
+Multiplicar um vetor por uma matriz, em geral, muda a sua direção. Mas, para cada matriz, há direções especiais que a
+multiplicação só estica (ou encolhe, ou inverte): os \termo{autovetores}. O fator de estica é o \termo{autovalor}:
+\[
+  A v = \lambda v .
+\]
+Uma matriz $n \times n$ tem $n$ autovalores (contando repetições, e às vezes complexos). Para as matrizes \textbf{simétricas}
+($A = A^T$), que são as mais comuns em física e em estatística (matrizes de rigidez, de covariância, de correlação), há uma
+garantia forte: os $n$ autovalores são reais, e há $n$ autovetores \emph{ortogonais} entre si. Eles formam uma base em que a
+matriz é diagonal: $A = V \Lambda V^T$, com os autovetores nas colunas de $V$ e os autovalores na diagonal de $\Lambda$. Nessa base,
+a matriz age em cada direção separadamente, e é por isso que autovalores ``desacoplam'' problemas.
+
+%=====================================================================
+\section{Um problema com resposta exata: massas e molas}
+%=====================================================================
+
+Uma fileira de $n$ massas iguais, ligadas por molas iguais, presa nas duas pontas. Pela lei de Hooke e pela segunda lei de Newton,
+o deslocamento $x_i$ de cada massa obedece $m \ddot x_i = k(x_{i-1} - 2x_i + x_{i+1})$, ou, em forma de matriz,
+$\ddot x = -\frac{k}{m} K x$, com
+\[
+  K = \begin{pmatrix} 2 & -1 & & \\ -1 & 2 & -1 & \\ & \ddots & \ddots & \ddots \\ & & -1 & 2 \end{pmatrix}.
+\]
+Se $x$ começa num autovetor $v$ de $K$, ele continua sempre nessa direção, oscilando com frequência $\omega = \sqrt{\lambda k / m}$:
+é um \termo{modo normal} de vibração. Qualquer movimento é uma soma de modos. E para essa matriz a resposta é conhecida
+exatamente: $\lambda_j = 4 \sin^2\!\bigl(j\pi / (2(n+1))\bigr)$, $j = 1, \ldots, n$. Um problema com resposta exata é o teste ideal
+de um método numérico.
+
+%=====================================================================
+\section{O método de Jacobi}
+%=====================================================================
+
+Para matrizes simétricas, o método de Jacobi (de 1846) calcula todos os autovalores e autovetores. A ideia é aplicar
+\termo{rotações}: uma rotação no plano das coordenadas $p$ e $q$, escolhida para zerar o elemento $a_{pq}$. Rotações são mudanças de
+base ortogonais, que não mudam os autovalores. Zerando um par fora da diagonal por vez, e repetindo as varreduras por todos os pares,
+os elementos fora da diagonal encolhem até sumir; o que sobra na diagonal são os autovalores, e o produto das rotações tem os
+autovetores nas colunas.
+
+\begin{codigo}
+// ângulo que zera m[p][q]: tan(2θ) = 2 apq / (aqq - app), na forma estável
+let theta = (m[(q, q)] - m[(p, p)]) / (2.0 * apq);
+let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+let t = if theta == 0.0 { 1.0 } else { t };
+let c = 1.0 / (t * t + 1.0).sqrt();
+let s = t * c;
+for k in 0..n {
+    // colunas p e q
+    let (mkp, mkq) = (m[(k, p)], m[(k, q)]);
+    m[(k, p)] = c * mkp - s * mkq;
+    m[(k, q)] = s * mkp + c * mkq;
+}
+// ... o mesmo nas linhas p e q, e nas colunas p e q de V (que acumula as rotações)
+\end{codigo}
+
+\begin{porque}[Por que a forma estável do ângulo]
+A fórmula direta, $\theta = \frac12 \arctan\bigl(2a_{pq}/(a_{qq} - a_{pp})\bigr)$, e depois $\cos\theta$ e $\sin\theta$, funciona,
+mas calcula funções trigonométricas e sofre quando $a_{qq} \approx a_{pp}$. A forma usada calcula $t = \tan\theta$ como a menor raiz
+de $t^2 + 2\theta' t - 1 = 0$, escrita para não subtrair números parecidos (o cancelamento do capítulo~\capnum{flutuante}). Escolher a
+menor raiz também garante a menor rotação possível, o que ajuda na convergência.
+\end{porque}
+
+Na cadeia de 10 massas:
+
+\begin{terminal}
+n = 10 massas: 6 varreduras de Jacobi
+modo   autovalor (Jacobi)   exato                frequência   erro
+   1   0.081014052771005    0.081014052771005     0.284630   0.0e0
+   2   0.317492934337638    0.317492934337638     0.563465   3.3e-16
+   3   0.690278532109431    0.690278532109430     0.830830   1.2e-15
+   4   1.169169973996229    1.169169973996227     1.081282   1.6e-15
+   5   1.715370323453432    1.715370323453430     1.309721   1.8e-15
+   6   2.284629676546566    2.284629676546570     1.511499   4.0e-15
+   7   2.830830026003776    2.830830026003772     1.682507   3.6e-15
+   8   3.309721467890574    3.309721467890570     1.819264   4.4e-15
+   9   3.682507065662367    3.682507065662362     1.918986   5.3e-15
+  10   3.918985947228999    3.918985947228995     1.979643   4.4e-15
+sinais do modo 1 (mais lento): ++++++++++   do modo 10 (mais rápido): +-+-+-+-+-
+\end{terminal}
+
+Seis varreduras, e os dez autovalores batem com a fórmula exata até o arredondamento (erro de até $5 \times 10^{-15}$). Os
+autovetores mostram a física: no modo mais lento, todas as massas se movem para o mesmo lado (todos os sinais iguais); no mais
+rápido, cada massa vai contra a vizinha (sinais alternados). As frequências crescem do primeiro ao último, e nunca passam de 2: a
+cadeia tem uma frequência máxima, como uma rede cristalina.
+
+%=====================================================================
+\section{O método da potência, e um critério de parada que engana}
+%=====================================================================
+
+Quando só o maior autovalor interessa (é o caso do PageRank, ou da maior taxa de crescimento de uma população), há um método muito
+mais simples: multiplicar um vetor qualquer por $A$, de novo e de novo, normalizando a cada vez. Escrevendo o vetor inicial na base
+dos autovetores, $x = \sum_j c_j v_j$, depois de $k$ multiplicações $A^k x = \sum_j c_j \lambda_j^k v_j$: o termo do maior
+$|\lambda_j|$ domina, e a direção converge para o autovetor dominante. A estimativa do autovalor é o \termo{quociente de
+Rayleigh}, $v^T A v$ (com $|v| = 1$).
+
+\begin{codigo}
+for k in 1..=max_iter {
+    let w = a.vezes_vetor(&v);
+    let novo = produto(&v, &w); // quociente de Rayleigh, com |v| = 1
+    let nw = norma(&w);
+    v = w.iter().map(|x| x / nw).collect();
+    if (novo - lambda).abs() <= tol * novo.abs() {
+        return Dominante { autovalor: novo, autovetor: v, iteracoes: k };
+    }
+    lambda = novo;
+}
+\end{codigo}
+
+A velocidade depende da razão $|\lambda_2/\lambda_1|$: a cada iteração, a parte que sobra dos outros autovetores encolhe por esse
+fator. Na cadeia de massas, essa razão se aproxima de 1 quando $n$ cresce:
+
+\begin{terminal}
+método da potência (maior autovalor), tolerância 1e-12:
+  n =  10: λ = 3.918985947202 (exato 3.918985947229),    212 iterações, λ2/λ1 = 0.939658
+  n =  50: λ = 3.996206656775 (exato 3.996206657474),   3536 iterações, λ2/λ1 = 0.997156
+  n = 200: λ = 3.999755702972 (exato 3.999755713881),  40075 iterações, λ2/λ1 = -
+\end{terminal}
+
+As iterações explodem (212, 3536, 40\,075), como previsto. Mas olhe o erro: o método parou quando a estimativa mudava menos de
+$10^{-12}$ de uma iteração para a outra, e o erro real é de $2{,}7 \times 10^{-11}$ com $n = 10$, $7 \times 10^{-10}$ com $n = 50$ e
+$1{,}1 \times 10^{-8}$ com $n = 200$. A tolerância relativa de $10^{-12}$, num autovalor perto de 4, permite um erro de
+$4 \times 10^{-12}$: o erro real chegou a \textbf{quase 3000 vezes isso}.
+
+\begin{atencao}[``Parou de mudar'' não é ``chegou'']
+Quando um método converge devagar, cada passo muda pouco a estimativa, e o critério ``a mudança ficou pequena'' é satisfeito longe
+da resposta. Para uma convergência geométrica de razão $r$, o erro que falta é da ordem de $\frac{1}{1 - r}$ vezes a última mudança:
+com $r = 0{,}997$, centenas de vezes. É uma armadilha geral, que vale para qualquer método iterativo (os do
+capítulo~\capnum{esparsos}, o treino de uma rede neural): quando possível, meça o \emph{resíduo} ($|Av - \lambda v|$, que diz o
+quanto a equação deixa de ser satisfeita), e não só a mudança.
+\end{atencao}
+
+%=====================================================================
+\section{Jacobi contra uma biblioteca}
+%=====================================================================
+
+\begin{terminal}
+n =  50: Jacobi     16.44 ms (9 varreduras)   faer    0.62 ms   razão     26x   maior diferença 7.0e-13
+n = 100: Jacobi     64.05 ms (9 varreduras)   faer    0.39 ms   razão    164x   maior diferença 3.2e-12
+n = 200: Jacobi    529.39 ms (11 varreduras)   faer    2.28 ms   razão    232x   maior diferença 1.2e-11
+n = 400: Jacobi   5218.52 ms (14 varreduras)   faer    7.88 ms   razão    662x   maior diferença 5.4e-11
+\end{terminal}
+
+Os resultados concordam, mas o \code{faer} é centenas de vezes mais rápido, e a distância cresce com $n$. Cada varredura de Jacobi
+custa $O(n^3)$ (são $n^2/2$ rotações, cada uma mexendo em $O(n)$ elementos), e o número de varreduras também cresce. As bibliotecas
+usam outro caminho: primeiro reduzem a matriz a uma forma \termo{tridiagonal} com reflexões de Householder (um custo de $O(n^3)$
+\emph{uma vez só}, feito em blocos, como a GEMM do capítulo~\capnum{gemm}), e depois acham os autovalores da tridiagonal em $O(n^2)$,
+pelo algoritmo QR com deslocamentos ou por ``dividir e conquistar''. O Jacobi tem a seu favor a simplicidade e a precisão (ele
+calcula os autovalores pequenos com precisão relativa excelente), e é ótimo para matrizes pequenas ou para ensinar; para matrizes
+grandes, a regra do capítulo~\capnum{bibliotecas-hpc} vale de novo: use a biblioteca.
+
+%=====================================================================
+\section{A decomposição em valores singulares}
+%=====================================================================
+
+Matrizes retangulares não têm autovalores, mas toda matriz $A$ ($m \times n$) tem uma \termo{decomposição em valores singulares}
+(SVD, \emph{Singular Value Decomposition}):
+\[
+  A = U \Sigma V^T,
+\]
+com $U$ e $V$ ortogonais e $\Sigma$ diagonal, com os \termo{valores singulares} $\sigma_1 \geq \sigma_2 \geq \cdots \geq 0$.
+Geometricamente: toda matriz leva a esfera unitária num elipsoide, e os $\sigma_i$ são os comprimentos dos semieixos. É a
+decomposição mais informativa que existe: a razão $\sigma_1 / \sigma_n$ é o número de condição (capítulo~\capnum{algebra}); os
+valores singulares próximos de zero dizem quantas colunas são, na prática, redundantes; e jogar fora os menores dá a melhor
+aproximação de posto baixo da matriz (a base da compressão de imagens e de dados).
+
+E há um caminho óbvio para calculá-la: $A^T A = V \Sigma^2 V^T$, então os $\sigma_i$ são as raízes dos autovalores de $A^TA$, que é
+simétrica, e o Jacobi resolve. O \code{faer} trabalha direto em $A$. Comparando, numa matriz de Vandermonde (a do ajuste de
+polinômios do capítulo~\capnum{mmq}), com cada vez mais colunas:
+
+\begin{terminal}
+Vandermonde 20 × 4: número de condição 1.09e2
+   maior σ:  AᵀA 5.523765684949294e0   faer 5.523765684949293e0
+   menor σ:  AᵀA 5.048369138969765e-2   faer 5.048369138970136e-2   diferença relativa 7.4e-14
+Vandermonde 20 × 8: número de condição 1.05e5
+   maior σ:  AᵀA 5.971548371543722e0   faer 5.971548371543716e0
+   menor σ:  AᵀA 5.676655240049323e-5   faer 5.676655445185396e-5   diferença relativa 3.6e-8
+Vandermonde 20 × 12: número de condição 1.57e8
+   maior σ:  AᵀA 6.247463841224295e0   faer 6.247463841224288e0
+   menor σ:  AᵀA 4.334045422587163e-8   faer 3.986996195733915e-8   diferença relativa 8.7e-2
+\end{terminal}
+
+O maior valor singular sai certo nos dois. O menor, não: com número de condição $10^2$, o caminho de $A^TA$ erra na 14ª casa; com
+$10^5$, na 8ª; com $1{,}6 \times 10^8$, \textbf{erra 8,7\%}. O motivo é o mesmo das equações normais do capítulo~\capnum{mmq}:
+formar $A^TA$ eleva o número de condição ao quadrado. O menor autovalor de $A^TA$ é $\sigma_{\min}^2 \approx 1{,}6 \times 10^{-15}$,
+ao lado de um maior de cerca de 39: a razão é $4 \times 10^{-17}$, menor que o épsilon da máquina ($2{,}2 \times 10^{-16}$). A
+informação sobre o menor valor singular se perdeu no arredondamento \emph{ao formar a matriz}, antes de qualquer método começar.
+As SVDs das bibliotecas (por bidiagonalização de Golub e Kahan) nunca formam $A^TA$.
+
+%=====================================================================
+\section{Componentes principais}
+%=====================================================================
+
+A \termo{análise de componentes principais} (PCA, \emph{Principal Component Analysis}) pergunta: em que direções os dados mais
+variam? A resposta são os autovetores da matriz de covariância (ou de correlação, se as variáveis forem padronizadas antes, como é o
+certo quando têm unidades diferentes), e os autovalores dizem quanta variância há em cada direção. No \code{heart.csv}, com as cinco
+variáveis numéricas, padronizadas, dos 746 pacientes com colesterol e pressão medidos (os zeros do capítulo~\capnum{estatistica}
+foram excluídos):
+
+\begin{terminal}
+746 pacientes, 5 variáveis padronizadas; soma dos autovalores = 5.000000
+CP1: autovalor 1.787,  35.7% da variância (acumulado  35.7%)
+     pesos: idade +0.57, pressão +0.41, colesterol +0.14, freq. máx. -0.50, oldpeak +0.49
+CP2: autovalor 1.014,  20.3% da variância (acumulado  56.0%)
+     pesos: idade -0.12, pressão +0.31, colesterol +0.89, freq. máx. +0.31, oldpeak -0.06
+CP3: autovalor 0.854,  17.1% da variância (acumulado  73.1%)
+     pesos: idade -0.06, pressão +0.79, colesterol -0.43, freq. máx. +0.43, oldpeak -0.02
+CP4: autovalor 0.755,  15.1% da variância (acumulado  88.2%)
+     pesos: idade -0.33, pressão -0.18, colesterol -0.03, freq. máx. +0.31, oldpeak +0.87
+CP5: autovalor 0.589,  11.8% da variância (acumulado 100.0%)
+     pesos: idade +0.74, pressão -0.28, colesterol -0.01, freq. máx. +0.61, oldpeak +0.01
+maior diferença para os autovalores do faer: 2.2e-15
+\end{terminal}
+
+Os autovalores somam 5, o número de variáveis (é o traço da matriz): numa matriz de correlação, cada variável
+padronizada contribui com variância 1. Se as variáveis fossem independentes, cada componente
+teria 20\%. O primeiro tem 35,7\%, e os pesos dizem o que ele é: idade, pressão e \emph{oldpeak} juntos, contra a frequência
+cardíaca máxima. É um eixo ``idade e esforço cardíaco'': pacientes mais velhos têm pressão mais alta, mais depressão do segmento
+ST, e atingem frequências máximas menores (o $220 - $ idade do capítulo~\capnum{ml-intro}). O segundo componente é quase só o
+colesterol (peso 0,89): ele varia por conta própria, pouco ligado às outras quatro.
+
+\begin{porque}[O que a PCA diz, e o que não diz]
+Aqui, os cinco componentes têm variâncias parecidas (de 11,8\% a 35,7\%): não há uma direção que resuma os dados, e reduzir as cinco
+variáveis a duas jogaria fora 44\% da variância. A PCA é muito útil quando poucos componentes concentram quase tudo (em imagens,
+sinais, expressão gênica, com centenas de variáveis correlacionadas). E ela não sabe nada sobre a doença: as direções de maior
+\emph{variância} não são, necessariamente, as que melhor \emph{separam} doentes de saudáveis. Para isso, é o modelo supervisionado
+do capítulo~\capnum{neuronio}.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item $Av = \lambda v$; matrizes simétricas têm autovalores reais e autovetores ortogonais: $A = V\Lambda V^T$.
+  \item Massas e molas: modos normais; Jacobi reproduz a fórmula exata até $5 \times 10^{-15}$ em 6 varreduras.
+  \item Método da potência: simples, converge com razão $|\lambda_2/\lambda_1|$; ``parou de mudar'' pode estar milhares de vezes longe.
+  \item SVD: $A = U\Sigma V^T$. Calcular por $A^TA$ eleva a condição ao quadrado: com condição $1{,}6 \times 10^8$, erro de 8,7\%.
+  \item PCA: autovetores da correlação. No \code{heart.csv}, o 1º componente (35,7\%) é idade e esforço cardíaco.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+autovalor, autovetor & \emph{eigenvalue}, \emph{eigenvector}: $Av = \lambda v$ \\
+modo normal & movimento em que todas as partes oscilam com a mesma frequência \\
+quociente de Rayleigh & $v^TAv/v^Tv$: a estimativa do autovalor dada um vetor \\
+SVD & \emph{Singular Value Decomposition}: $A = U\Sigma V^T$ \\
+PCA & \emph{Principal Component Analysis}: análise de componentes principais \\
+Householder & reflexão usada para zerar uma coluna inteira de uma vez \\
+resíduo & o quanto a equação deixa de ser satisfeita: $|Av - \lambda v|$ \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Mude o critério de parada do método da potência para o resíduo $|Av - \lambda v| < 10^{-10}$. Quantas iterações para
+        $n = 200$? E o erro final?
+  \item Implemente a \emph{iteração inversa com deslocamento}: o método da potência aplicado a $(A - \mu I)^{-1}$ (resolvendo com a
+        LU do capítulo~\capnum{algebra}) converge para o autovalor mais perto de $\mu$. Ache o modo 5 da cadeia de 200 massas.
+  \item Comprima uma imagem em tons de cinza com a SVD do \code{faer}: guarde só os $k$ maiores valores singulares. Para que $k$ a
+        imagem fica reconhecível? Quanto espaço economiza?
+  \item Refaça a PCA do \code{heart.csv} sem padronizar. Qual variável domina o primeiro componente, e por quê?
+  \item \emph{(Para pensar.)} O PageRank é o autovetor dominante de uma matriz gigantesca e esparsa. Por que o método da potência,
+        apesar de lento, é o usado ali, e não o Jacobi?
+\end{exercicios}

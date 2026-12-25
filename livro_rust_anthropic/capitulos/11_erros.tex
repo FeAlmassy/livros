@@ -1,0 +1,532 @@
+\chapter{Tratamento de erros}
+\label{cap:erros}
+
+Programas falham: arquivos não existem, planilhas têm uma célula com texto onde deveria haver um número, um
+método numérico não converge. A questão não é evitar todas as falhas, e sim decidir o que acontece quando elas
+ocorrem e garantir que ninguém as ignore por esquecimento.
+
+Rust não tem exceções. Em vez disso, separa os erros em dois tipos, com ferramentas diferentes:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{erros irrecuperáveis}, que indicam um \emph{bug} (um índice fora do vetor, uma condição que
+        ``nunca deveria acontecer''): o programa para, com \code{panic!};
+  \item \textbf{erros recuperáveis}, que fazem parte do funcionamento normal (o arquivo pode não existir, o
+        usuário pode digitar texto): a função devolve um \code{Result}, e quem chamou decide o que fazer.
+\end{itemize}
+
+Este capítulo mostra os dois, o operador \code{?} que torna o \code{Result} prático, e como escrever o tipo de
+erro de uma biblioteca, como o da biblioteca do algoritmo genético.
+
+%=====================================================================
+\section{\code{panic!}: quando continuar não faz sentido}
+%=====================================================================
+
+\begin{codigo}
+fn raiz(x: f64) -> f64 {
+    if x < 0.0 {
+        panic!("raiz de número negativo: {x}");
+    }
+    x.sqrt()
+}
+
+fn main() {
+    println!("{}", raiz(4.0));
+    println!("{}", raiz(-1.0));
+    println!("nunca chega aqui");
+}
+\end{codigo}
+
+\begin{terminal}
+2
+
+thread 'main' (11038839) panicked at panic_explicito.rs:3:9:
+raiz de número negativo: -1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[código de saída: 101]
+\end{terminal}
+
+\code{panic!} aceita uma mensagem formatada como \code{println!}. Ao entrar em pânico, Rust imprime a mensagem e
+o local, \termo{desenrola a pilha} (\emph{unwinds}): sai de cada função em andamento, liberando as variáveis
+de cada uma (os destrutores do capítulo~\capnum{ownership} rodam, arquivos são fechados) e termina o programa
+com código de saída 101. Os \emph{panics} que você já viu (índice fora do vetor, estouro de inteiro em
+\code{dev}, \code{unwrap} em \code{None}) são todos chamadas de \code{panic!} dentro da biblioteca padrão.
+
+\subsection{A pilha de chamadas: \code{RUST\_BACKTRACE}}
+
+Quando o \emph{panic} acontece dentro de uma função chamada por outra, chamada por outra, a pergunta útil é
+``quem chamou?''. A variável de ambiente \code{RUST\_BACKTRACE=1} mostra o caminho:
+
+\begin{codigo}
+fn nivel3(v: &[f64]) -> f64 { v[10] }
+fn nivel2(v: &[f64]) -> f64 { nivel3(v) * 2.0 }
+fn main() {
+    let v = vec![1.0, 2.0];
+    println!("{}", nivel2(&v));
+}
+\end{codigo}
+
+\begin{terminal}
+$ RUST_BACKTRACE=1 ./backtrace
+thread 'main' (11039514) panicked at backtrace.rs:1:31:
+index out of bounds: the len is 2 but the index is 10
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: core::panicking::panic_bounds_check
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:271:5
+   3: backtrace::nivel3
+             at /Users/almassy/modelagens/livro_rust/codigo/cap11/backtrace.rs:1:31
+   4: backtrace::nivel2
+             at /Users/almassy/modelagens/livro_rust/codigo/cap11/backtrace.rs:2:31
+   5: backtrace::main
+             at /Users/almassy/modelagens/livro_rust/codigo/cap11/backtrace.rs:5:20
+\end{terminal}
+
+Leia de baixo para cima a partir da primeira linha com o nome do seu programa: \code{main} chamou
+\code{nivel2}, que chamou \code{nivel3}, que acessou o índice 10. As linhas 0 a 2 são a biblioteca padrão
+montando o \emph{panic}. (Compilado com \code{--release}, \code{nivel2} e \code{nivel3} somem do
+\emph{backtrace}: o otimizador as copiou para dentro de \code{main}, o \emph{inlining} do
+capítulo~\capnum{compilador}. Para depurar, use o perfil \code{dev}.)
+
+\subsection{Quando usar \code{panic!}}
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{X X}
+\toprule
+\cabtab{Use \code{panic!} (ou \code{unwrap}, \code{expect}, \code{assert!})} & \cabtab{Devolva \code{Result} ou \code{Option}} \\
+\midrule
+Uma condição que, se falsa, indica um \emph{bug} no \emph{seu} código & Algo que pode falhar por causa do mundo externo: arquivos, rede, entrada do usuário \\
+Testes, exemplos e protótipos & Código de biblioteca que recebe dados de quem a usa \\
+Um estado impossível por construção (e diga por quê, com \code{expect}) & Um método numérico que pode não convergir \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+As macros \code{assert!(condição, "mensagem")} e \code{assert\_eq!(a, b)} param o programa se a condição for
+falsa; \code{debug\_assert!} faz o mesmo, mas só no perfil \code{dev} (custo zero no \code{release}). Servem para
+documentar e verificar suposições: \code{debug\_assert!(v.len() == n)} no início de um laço numérico encontra
+erros cedo sem custar nada no programa final.
+
+%=====================================================================
+\section{\code{Result}: erros que fazem parte do jogo}
+%=====================================================================
+
+\code{Result} é um \emph{enum} da biblioteca padrão, primo do \code{Option}:
+
+\begin{codigo}
+enum Result<T, E> {
+    Ok(T),    // deu certo: o valor, do tipo T
+    Err(E),   // deu errado: o erro, do tipo E
+}
+\end{codigo}
+
+\code{Option} diz ``talvez não haja valor''; \code{Result} diz ``talvez não haja valor, \emph{e aqui está o
+motivo}''. Abrir um arquivo é o exemplo clássico:
+
+\begin{codigo}
+use std::fs::File;
+
+fn main() {
+    let resultado = File::open("medidas_que_nao_existem.csv");
+    match resultado {
+        Ok(_arquivo) => println!("abriu"),
+        Err(e) => println!("erro ao abrir: {e}\n  tipo do erro: {:?}", e.kind()),
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+erro ao abrir: No such file or directory (os error 2)
+  tipo do erro: NotFound
+\end{terminal}
+
+\code{File::open} devolve \code{Result<File, io::Error>}. O erro tem uma mensagem e um tipo
+(\code{e.kind()}): \code{NotFound}, \code{PermissionDenied}\ldots, permitindo reagir de forma diferente a cada
+caso (criar o arquivo se não existe, avisar se é falta de permissão).
+
+\begin{porque}[Por que não exceções?]
+Com exceções, \code{def ler(caminho)} em Python não diz, na assinatura, que pode falhar, nem como. Quem chama
+pode esquecer o \code{try}, e o erro ``sobe'' até parar o programa num lugar distante da causa. Em Rust,
+\code{fn ler(caminho: \&str) -> Result<String, io::Error>} diz as duas coisas, e o compilador não deixa usar
+a \code{String} sem tratar o \code{Err}. O erro não fica escondido: ele está no tipo, visível em cada chamada.
+\end{porque}
+
+E se o \code{Result} for simplesmente ignorado, há um aviso:
+
+\begin{terminal}
+warning: unused `Result` that must be used
+ --> ignorar_result.rs:3:5
+  |
+3 |     fs::write("/tmp/saida.txt", "dados");
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this `Result` may be an `Err` variant, which should be handled
+\end{terminal}
+
+%=====================================================================
+\section{O operador \code{?}}
+%=====================================================================
+
+Tratar cada \code{Result} com \code{match} seria cansativo. Na maioria das vezes, uma função que encontra um
+erro quer simplesmente repassá-lo para quem a chamou. É o que faz o operador \code{?}:
+
+\begin{codigo}
+use std::fs;
+use std::io;
+
+fn ler_texto(caminho: &str) -> Result<String, io::Error> {
+    let texto = fs::read_to_string(caminho)?;
+    Ok(texto.trim().to_string())
+}
+\end{codigo}
+
+\code{fs::read\_to\_string(caminho)?} quer dizer: se for \code{Ok(t)}, continue com \code{t}; se for
+\code{Err(e)}, \textbf{saia da função agora}, devolvendo \code{Err(e)}. É equivalente a:
+
+\begin{codigo}
+let texto = match fs::read_to_string(caminho) {
+    Ok(t) => t,
+    Err(e) => return Err(e.into()),
+};
+\end{codigo}
+
+Por isso \code{?} só pode ser usado numa função que devolve \code{Result} (ou \code{Option}, para valores
+\code{Option}). O resultado lembra uma exceção que ``sobe'', mas cada ponto onde um erro pode sair da função
+está marcado com um \code{?} visível.
+
+\subsection{Erros de tipos diferentes}
+
+Uma função que lê um arquivo \emph{e} converte o texto em número pode falhar de dois jeitos, com dois tipos de
+erro diferentes:
+
+\begin{codigo}
+fn primeiro_numero(caminho: &str) -> Result<f64, io::Error> {
+    let texto = fs::read_to_string(caminho)?;   // io::Error
+    let x: f64 = texto.trim().parse()?;          // ParseFloatError
+    Ok(x)
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0277]: `?` couldn't convert the error to `std::io::Error`
+ --> interrogacao_tipos.rs:6:38
+  |
+4 | fn primeiro_numero(caminho: &str) -> Result<f64, io::Error> {
+  |                                      ---------------------- expected `std::io::Error` because of this
+5 |     let texto = fs::read_to_string(caminho)?;
+6 |     let x: f64 = texto.trim().parse()?;
+  |                               -------^ the trait `From<ParseFloatError>` is not implemented for
+  |                                        `std::io::Error`
+  |                               |
+  |                               this can't be annotated with `?` because it has type `Result<_,
+  ParseFloatError>`
+  |
+  = note: the question mark operation (`?`) implicitly performs a conversion on the error value using
+    the `From` trait
+\end{terminal}
+
+A nota explica o mecanismo: o \code{?} \textbf{converte} o erro para o tipo de erro da função, usando o
+\emph{trait} \code{From} (o \code{e.into()} da versão expandida acima). Não existe conversão de
+\code{ParseFloatError} para \code{io::Error}, então não compila. Há três soluções, da mais rápida à mais
+cuidadosa.
+
+\subsection{Solução 1: \code{Box<dyn Error>}}
+
+\begin{codigo}
+use std::error::Error;
+
+fn primeiro_numero(caminho: &str) -> Result<f64, Box<dyn Error>> {
+    let texto = fs::read_to_string(caminho)?;
+    let x: f64 = texto.trim().parse()?;
+    Ok(x)
+}
+\end{codigo}
+
+\begin{terminal}
+/tmp/bom.txt: 3.75
+/tmp/ruim.txt: erro: invalid float literal
+/tmp/sumiu.txt: erro: No such file or directory (os error 2)
+\end{terminal}
+
+\code{Box<dyn Error>} quer dizer ``qualquer tipo de erro, guardado no \emph{heap}'' (\code{Box} é do
+capítulo~\capnum{ponteiros}, \code{dyn} do capítulo~\capnum{traits}). Todo erro da biblioteca padrão se converte
+nele, então qualquer \code{?} funciona. É ótimo para programas, mas ruim para bibliotecas: quem chama não sabe
+quais erros podem vir e não consegue distinguir um do outro sem adivinhar.
+
+A função \code{main} também pode devolver \code{Result}. Se for \code{Err}, o programa imprime o erro e termina
+com código 1:
+
+\begin{codigo}
+fn main() -> Result<(), Box<dyn Error>> {
+    let texto = fs::read_to_string("/tmp/config_inexistente.toml")?;
+    println!("{texto}");
+    Ok(())
+}
+\end{codigo}
+
+\begin{terminal}
+Error: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+[código de saída: 1]
+\end{terminal}
+
+(A mensagem usa o formato de depuração do erro, pouco amigável; a solução 3 melhora isso.)
+
+\subsection{\code{?} com \code{Option}, e convertendo entre os dois}
+
+\begin{codigo}
+fn primeiro_par(v: &[i32]) -> Option<i32> {
+    let primeiro = v.first()?;     // None? sai devolvendo None
+    let segundo = v.get(1)?;
+    Some(primeiro + segundo)
+}
+
+println!("{:?} {:?}", primeiro_par(&[3, 4, 5]), primeiro_par(&[3]));   // Some(7) None
+let r: Result<i32, String> = primeiro_par(&[3]).ok_or(String::from("precisa de dois elementos"));
+let o: Option<f64> = "2.5".parse::<f64>().ok();                         // Result -> Option
+\end{codigo}
+
+\code{ok\_or(erro)} transforma \code{Option} em \code{Result} (o \code{None} vira o erro dado); \code{ok()}
+faz o inverso, descartando o motivo.
+
+%=====================================================================
+\section{Solução 2: um tipo de erro próprio}
+%=====================================================================
+
+Para uma biblioteca, o certo é definir um \emph{enum} com cada coisa que pode dar errado, como o \code{Error}
+da biblioteca do algoritmo genético (\code{Value}, \code{Type}, \code{Io}, \code{NotFitted}). O exemplo deste
+capítulo: ler um arquivo com uma medida por linha, aceitando comentários (\code{\#}), linhas vazias e vírgula
+decimal.
+
+\begin{codigo}
+use std::fmt;
+use std::fs;
+use std::io;
+use std::num::ParseFloatError;
+
+/// Tudo o que pode dar errado ao ler um arquivo de medidas.
+#[derive(Debug)]
+enum ErroLeitura {
+    /// O arquivo não pôde ser lido.
+    Arquivo { caminho: String, origem: io::Error },
+    /// Uma linha não é um número.
+    Linha { numero: usize, conteudo: String, origem: ParseFloatError },
+    /// O arquivo não tem nenhuma medida.
+    Vazio,
+}
+
+impl fmt::Display for ErroLeitura {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ErroLeitura::Arquivo { caminho, origem } => write!(f, "não consegui ler '{caminho}': {origem}"),
+            ErroLeitura::Linha { numero, conteudo, origem } => {
+                write!(f, "linha {numero}: '{conteudo}' não é um número ({origem})")
+            }
+            ErroLeitura::Vazio => write!(f, "o arquivo não tem medidas"),
+        }
+    }
+}
+
+impl std::error::Error for ErroLeitura {}
+\end{codigo}
+
+Três peças:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item o \emph{enum}, com os dados úteis de cada falha (qual arquivo, qual linha, o que havia nela, o erro
+        original);
+  \item \code{impl fmt::Display}: a mensagem para pessoas, usada por \code{\{\}} (o \emph{trait}
+        \code{Display} do capítulo~\capnum{traits});
+  \item \code{impl std::error::Error}: diz que o tipo é um erro, para funcionar com \code{Box<dyn Error>} e
+        com as bibliotecas de erro.
+\end{itemize}
+
+A função de leitura usa \code{map\_err} para transformar cada erro de baixo nível no erro da biblioteca, com o
+contexto que só ela tem (o caminho, o número da linha), e o \code{?} para repassar:
+
+\begin{codigo}
+/// Lê um número por linha; ignora linhas vazias e comentários (#). Aceita vírgula decimal.
+fn ler_medidas(caminho: &str) -> Result<Vec<f64>, ErroLeitura> {
+    let texto = fs::read_to_string(caminho)
+        .map_err(|origem| ErroLeitura::Arquivo { caminho: caminho.to_string(), origem })?;
+
+    let mut medidas = Vec::new();
+    for (i, linha) in texto.lines().enumerate() {
+        let linha = linha.trim();
+        if linha.is_empty() || linha.starts_with('#') {
+            continue;
+        }
+        let x: f64 = linha.replace(',', ".").parse().map_err(|origem| ErroLeitura::Linha {
+            numero: i + 1,
+            conteudo: linha.to_string(),
+            origem,
+        })?;
+        medidas.push(x);
+    }
+
+    if medidas.is_empty() {
+        return Err(ErroLeitura::Vazio);
+    }
+    Ok(medidas)
+}
+\end{codigo}
+
+\begin{codigo}
+for caminho in ["/tmp/bom.csv", "/tmp/ruim.csv", "/tmp/vazio.csv", "/tmp/sumiu.csv"] {
+    match ler_medidas(caminho) {
+        Ok(m) => {
+            let media = m.iter().sum::<f64>() / m.len() as f64;
+            println!("{caminho}: {} medidas, média {media:.2}", m.len());
+        }
+        Err(e) => println!("{caminho}: ERRO: {e}"),
+    }
+}
+
+// quem chama pode decidir conforme o tipo de erro
+if let Err(ErroLeitura::Linha { numero, .. }) = ler_medidas("/tmp/ruim.csv") {
+    println!("o problema do segundo arquivo está na linha {numero}");
+}
+\end{codigo}
+
+\begin{terminal}
+/tmp/bom.csv: 3 medidas, média 21.77
+/tmp/ruim.csv: ERRO: linha 3: 'vinte e dois' não é um número (invalid float literal)
+/tmp/vazio.csv: ERRO: o arquivo não tem medidas
+/tmp/sumiu.csv: ERRO: não consegui ler '/tmp/sumiu.csv': No such file or directory (os error 2)
+o problema do segundo arquivo está na linha 3
+\end{terminal}
+
+Compare com a versão \code{Box<dyn Error>}: a mensagem agora diz \emph{onde} o problema está (``linha 3:
+'vinte e dois'\,''), e quem chama pode reagir a um tipo específico de falha com um \code{match}, como a última
+linha faz. Esse é o padrão para qualquer biblioteca sua.
+
+\begin{nota}[Implementando \code{From} para usar \code{?} direto]
+Se, em vez de \code{map\_err}, você implementar \code{impl From<io::Error> for ErroLeitura}, o \code{?}
+converte sozinho. Isso é prático quando o erro de baixo nível não precisa de contexto extra. Aqui, o
+\code{map\_err} é melhor porque acrescenta o caminho e o número da linha, que o \code{io::Error} não tem.
+\end{nota}
+
+%=====================================================================
+\section{Solução 3: \code{thiserror} e \code{anyhow}}
+%=====================================================================
+
+Escrever o \code{impl Display} à mão para cada variante é repetitivo. Duas \emph{crates} muito usadas resolvem
+isso, cada uma para um lado:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{thiserror}}, para \textbf{bibliotecas}: gera o \code{Display} e o \code{Error} a partir de
+        atributos. O tipo de erro continua sendo seu, preciso, com variantes;
+  \item \textbf{\code{anyhow}}, para \textbf{aplicações} (o \code{main} e o código ``de cola''): um tipo de erro
+        único, como \code{Box<dyn Error>}, mas com mensagens melhores e a possibilidade de acrescentar contexto.
+\end{itemize}
+
+\begin{terminal}
+$ cargo add thiserror anyhow
+\end{terminal}
+
+O mesmo \code{ErroLeitura}, com \code{thiserror}: os atributos \code{\#[error(...)]} substituem o
+\code{impl Display} inteiro.
+
+\begin{codigo}
+#[derive(Debug, thiserror::Error)]
+enum ErroLeitura {
+    #[error("não consegui ler '{caminho}': {origem}")]
+    Arquivo { caminho: String, origem: io::Error },
+    #[error("linha {numero}: '{conteudo}' não é um número ({origem})")]
+    Linha { numero: usize, conteudo: String, origem: ParseFloatError },
+    #[error("o arquivo não tem medidas")]
+    Vazio,
+}
+\end{codigo}
+
+E um \code{main} com \code{anyhow}, que acrescenta contexto ao erro com \code{.context(...)}:
+
+\begin{codigo}
+use anyhow::Context;
+
+fn main() -> anyhow::Result<()> {
+    fs::write("/tmp/ruim.csv", "21.5\n22.0\nvinte e dois\n")?;
+    let medidas = ler_medidas("/tmp/ruim.csv").context("ao carregar o experimento 7")?;
+    println!("{medidas:?}");
+    Ok(())
+}
+\end{codigo}
+
+\begin{terminal}
+Error: ao carregar o experimento 7
+
+Caused by:
+    linha 3: 'vinte e dois' não é um número (invalid float literal)
+[código de saída: 1]
+\end{terminal}
+
+A mensagem final mostra a cadeia: o que o programa estava fazendo e, abaixo, a causa. (Com \code{thiserror},
+marcar um campo com \code{\#[source]}, ou chamá-lo \code{source}, faz a cadeia descer mais um nível, até o
+\code{ParseFloatError} original.)
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\cabtab{Onde} & \cabtab{O que usar} \\
+\midrule
+Biblioteca & um \emph{enum} de erro próprio (à mão ou com \code{thiserror}); nunca \code{panic!} por causa de dados do usuário \\
+Aplicação (\code{main}, \emph{scripts}, exemplos) & \code{anyhow::Result} com \code{.context(...)}, ou \code{Box<dyn Error>} \\
+Testes e protótipos & \code{unwrap} e \code{expect} à vontade \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{panic!} é para \emph{bugs}: para o programa, desenrola a pilha (liberando tudo) e mostra onde.
+        \code{RUST\_BACKTRACE=1} mostra quem chamou quem. \code{assert!}/\code{debug\_assert!} verificam suposições.
+  \item \code{Result<T, E>} é para falhas esperadas; o erro faz parte do tipo, e ignorá-lo gera aviso.
+  \item \code{?} repassa o erro para quem chamou, convertendo com \code{From}; só funciona em funções que
+        devolvem \code{Result} (ou \code{Option}).
+  \item \code{Box<dyn Error>} aceita qualquer erro: prático em programas, vago em bibliotecas.
+  \item Bibliotecas definem um \emph{enum} de erro com \code{Display} e \code{Error}, acrescentando contexto com
+        \code{map\_err}; \code{thiserror} gera essa parte. Aplicações usam \code{anyhow} com \code{.context()}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{panic} & ``pânico'': parada controlada do programa por um erro irrecuperável \\
+\emph{unwind} & desenrolar a pilha: sair de cada função em andamento, liberando suas variáveis \\
+\emph{backtrace} & a lista de chamadas de função até o ponto do erro \\
+\code{Ok} / \code{Err} & as variantes de \code{Result}: deu certo / deu errado \\
+\code{?} & operador ``ponto de interrogação'': repassa o erro, convertendo-o \\
+\code{dyn} & \emph{dynamic}: tipo decidido em tempo de execução \\
+\code{io} & \emph{input/output}: entrada e saída \\
+\code{fs} & \emph{file system}: sistema de arquivos \\
+\code{map\_err} & aplica uma função ao erro, mantendo o valor de sucesso \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva \code{fn dividir(a: f64, b: f64) -> Result<f64, String>} que devolve erro quando \code{b} é zero.
+        Use-a com \code{match} e com \code{?} dentro de outra função.
+  \item Escreva um programa que recebe um nome de arquivo pela linha de comando e imprime quantas linhas ele tem.
+        Trate o caso de não haver argumento e o de o arquivo não existir, com mensagens diferentes. Use
+        \code{main} devolvendo \code{Result<(), Box<dyn Error>>}.
+  \item No projeto \code{ler\_medidas}, acrescente a variante \code{ErroLeitura::ForaDaFaixa \{ numero: usize,
+        valor: f64 \}} para medidas fora de $[-50, 60]$ °C. Qual \code{match} precisou mudar?
+  \item Reescreva o \code{ErroLeitura} com \code{thiserror} marcando \code{origem} com \code{\#[source]} e rode com
+        \code{anyhow}. O que muda na seção ``\emph{Caused by}''?
+  \item Transforme o método de Newton do capítulo~\capnum{enums} para devolver \code{Result<f64, ErroNewton>}, com
+        um \emph{enum} de erro próprio. Que vantagem e que desvantagem isso tem em relação ao \emph{enum}
+        \code{Resultado} daquele capítulo?
+  \item Escreva uma função com \code{debug\_assert!} verificando que uma fatia está ordenada antes de uma busca
+        binária. Rode em \code{dev} e em \code{--release} com uma fatia desordenada. O que acontece em cada um?
+  \item \emph{(Para pensar.)} A biblioteca do algoritmo genético devolve \code{Error::Value} quando
+        \code{n\_chromosomes} é zero, em vez de chamar \code{panic!}. Por que essa é a escolha certa para uma
+        biblioteca? Em que caso um \code{panic!} seria aceitável lá dentro?
+\end{exercicios}

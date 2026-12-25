@@ -1,0 +1,613 @@
+\chapter{Construindo sua própria biblioteca científica em C++23, CUDA e Python}
+\label{cap:biblioteca-zero}
+
+Chegamos ao projeto integrador de todo o livro. Até aqui, você construiu o conhecimento de baixo para cima: da física do transistor e do cache L1/L2 até C, C++23 moderno, kernels CUDA e os bastidores reais do NumPy, do pandas e do scikit-learn. Agora vamos juntar todas essas peças e construir, do zero, uma biblioteca científica publicável chamada \textbf{\code{fastml}}.
+
+Nosso objetivo é implementar um classificador \textbf{K-Nearest Neighbors (KNN)} de alto desempenho — \code{FastKNN} — seguindo exatamente a arquitetura em três camadas que vimos no scikit-learn:
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Sem materializar a matriz completa $M \times N$:} calculamos distâncias euclidianas ao quadrado em blocos amigáveis ao cache e mantemos apenas os $k$ vizinhos mais próximos por ponto de consulta.
+  \item \textbf{Paralelismo real na CPU e opção de GPU:} núcleo em \textbf{C++23} puro com \code{std::mdspan}, \code{std::expected} e \textbf{OpenMP}, além de um backend opcional em \textbf{CUDA} para acelerar consultas grandes na GPU.
+  \item \textbf{Zero-copy e API idiomática em Python:} ponte fina em \textbf{\code{nanobind}}, fachada ergonômica \code{FastKNN} compatível com \code{fit(X, y)} e \code{predict(X)}, \termo{type stubs} (\code{.pyi}), testes numéricos em \code{pytest} contra o scikit-learn e empacotamento moderno com \textbf{\code{scikit-build-core}} + \textbf{CMake}.
+\end{enumerate}
+
+%----------------------------------------------------------------
+\section{A regra de ouro da arquitetura em três camadas}
+
+O erro mais comum ao escrever uma biblioteca científica híbrida é misturar lógica matemática com chamadas à API do Python no mesmo arquivo. Se você faz isso, seu núcleo matemático não pode ser testado isoladamente em C++, não pode ser reutilizado em outro binário nem compilado facilmente com \code{nvcc}.
+
+A solução profissional é separar o repositório em \textbf{três camadas estritas} (Figura~\ref{fig:fastml-arquitetura}):
+
+\begin{figure}[ht]
+\centering
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[
+  dir/.style={draw=acento!75!fundopagina, fill=fundopagina, thick, align=left, font=\scriptsize\ttfamily, inner sep=6pt},
+  layer/.style={draw=acento!80!fundopagina, fill=acento!7!fundopagina, thick, minimum width=6.1cm, minimum height=1.1cm, align=left, font=\scriptsize, inner sep=5pt}
+]
+  % Arvore de diretorios a esquerda
+  \node[dir] (tree) at (-3.5, 1.5) {
+    fastml/\\
+    ├── pyproject.toml\\
+    ├── CMakeLists.txt\\
+    ├── include/fastml/\\
+    │   └── knn.hpp\\
+    ├── src/\\
+    │   ├── cuda\_knn.cu\\
+    │   └── bindings.cpp\\
+    ├── python/fastml/\\
+    │   ├── \_\_init\_\_.py\\
+    │   ├── neighbors.py\\
+    │   └── \_core.pyi\\
+    └── tests/\\
+        └── test\_knn.py
+  };
+
+  % 3 camadas a direita
+  \node[layer, draw=acento!85!fundopagina, fill=acento!7!fundopagina] (l3) at (3.2, 3.0) {
+    \textbf{Camada 3 — Fachada Python} (\texttt{neighbors.py})\\
+    Classe \texttt{FastKNN}: \texttt{fit}/\texttt{predict}, valida \texttt{dtype}\\
+    e \texttt{C-contiguous}, \termo{type stubs} \texttt{.pyi}.
+  };
+  \node[layer, draw=amarelo!85!fundopagina, fill=amarelo!8!fundopagina] (l2) at (3.2, 1.5) {
+    \textbf{Camada 2 — Ponte \texttt{nanobind}} (\texttt{bindings.cpp})\\
+    Recebe \texttt{nb::ndarray} zero-copy, libera o GIL,\\
+    traduz \texttt{std::expected} em \texttt{ValueError}.
+  };
+  \node[layer, draw=verde!85!fundopagina, fill=verde!8!fundopagina] (l1) at (3.2, 0.0) {
+    \textbf{Camada 1 — Núcleo C++23 + CUDA} (\texttt{knn.hpp}, \texttt{.cu})\\
+    ZERO dependência de Python! \texttt{std::mdspan},\\
+    blocos + OpenMP (CPU) ou kernel CUDA (GPU).
+  };
+
+  \draw[->, >=Stealth, thick, acento] (l3.south) -- (l2.north);
+  \draw[->, >=Stealth, thick, amarelo] (l2.south) -- (l1.north);
+\end{tikzpicture}}
+\caption{Estrutura de diretórios e fluxo de dados em três camadas da biblioteca \code{fastml}: o núcleo C++23/CUDA desconhece completamente a existência do Python.}
+\label{fig:fastml-arquitetura}
+\end{figure}
+
+%----------------------------------------------------------------
+\section{Camada 1: o núcleo puro em C++23 e o backend CUDA}
+
+Nosso núcleo em \code{include/fastml/knn.hpp} não inclui \code{<Python.h>} nem \code{<nanobind/nanobind.h>}. Ele enxerga apenas matrizes contíguas via \code{std::mdspan} e \code{std::span}, reporta erros de validação via \code{std::expected} e processa os pontos de treino em blocos de \code{TILE\_N = 256} linhas para manter o conjunto de trabalho quente no cache L1/L2.
+
+Para cada ponto de consulta $q$, mantemos um pequeno vetor local de tamanho $k$ em pilha/L1 com os $k$ vizinhos mais próximos encontrados até o momento (armazenando distância ao quadrado e rótulo da classe). Como $k$ em KNN tipicamente é pequeno ($1 \le k \le 32$), manter um pequeno buffer ordenado (ou \termo{max-heap} com \code{std::push\_heap}/\code{std::pop\_heap}) é extremamente rápido e evita alocações no laço interno.
+
+\begin{codigocpp}
+// include/fastml/knn.hpp -- Camada 1: Nucleo C++23 puro (zero Python!)
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <limits>
+#include <mdspan>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace fastml {
+
+using MatConstF32 = std::mdspan<const float, std::dextents<std::size_t, 2>>;
+
+struct Vizinho {
+    float dist2;
+    std::int32_t label;
+};
+
+enum class Backend { Cpu, Cuda };
+
+// Declaracao do backend CUDA opcional (implementado em src/cuda_knn.cu)
+std::expected<void, std::string> knn_predict_cuda(
+    const float* X_train, const std::int32_t* y_train, std::size_t N,
+    const float* X_query, std::size_t M, std::size_t D,
+    std::size_t k, std::int32_t* out_labels);
+
+inline float dist2_vetor(const float* a, const float* b, std::size_t D) noexcept {
+    float acc = 0.0f;
+    // Laco simples e contiguo: autovetorizado pelo compilador (AVX2/NEON)
+    for (std::size_t d = 0; d < D; ++d) {
+        float diff = a[d] - b[d];
+        acc += diff * diff;
+    }
+    return acc;
+}
+
+inline std::int32_t voto_majoritario(std::span<const Vizinho> topk) noexcept {
+    // Como k e pequeno, contagem linear sem alocacao no heap e rapidissima
+    std::int32_t melhor_classe = topk[0].label;
+    std::size_t melhor_contagem = 0;
+    for (std::size_t i = 0; i < topk.size(); ++i) {
+        std::size_t cont = 0;
+        for (std::size_t j = 0; j < topk.size(); ++j) {
+            if (topk[j].label == topk[i].label) ++cont;
+        }
+        if (cont > melhor_contagem ||
+            (cont == melhor_contagem && topk[i].label < melhor_classe)) {
+            melhor_contagem = cont;
+            melhor_classe = topk[i].label;
+        }
+    }
+    return melhor_classe;
+}
+
+inline std::expected<void, std::string> knn_predict_cpu(
+    MatConstF32 X_train,
+    std::span<const std::int32_t> y_train,
+    MatConstF32 X_query,
+    std::size_t k,
+    std::span<std::int32_t> out_labels)
+{
+    const std::size_t N = X_train.extent(0);
+    const std::size_t D = X_train.extent(1);
+    const std::size_t M = X_query.extent(0);
+
+    if (N == 0 || M == 0 || D == 0)
+        return std::unexpected("Matrizes de treino e consulta nao podem ser vazias.");
+    if (X_query.extent(1) != D)
+        return std::unexpected("Numero de features de X_query difere de X_train.");
+    if (y_train.size() != N || out_labels.size() != M)
+        return std::unexpected("Tamanhos de y_train ou out_labels incompativeis.");
+    if (k == 0 || k > N)
+        return std::unexpected("k deve satisfazer 1 <= k <= N_train.");
+
+    constexpr std::size_t TILE_N = 256;
+    auto comp_max = [](const Vizinho& a, const Vizinho& b) noexcept {
+        return a.dist2 < b.dist2; // max-heap: o pior dos k fica no topo!
+    };
+
+    #pragma omp parallel
+    {
+        // Um pequeno buffer reutilizavel por thread (zero alocacao por consulta!)
+        std::vector<Vizinho> heap(k);
+
+        #pragma omp for schedule(static)
+        for (std::size_t q = 0; q < M; ++q) {
+            const float* q_ptr = &X_query[q, 0];
+            std::fill(heap.begin(), heap.end(),
+                      Vizinho{std::numeric_limits<float>::infinity(), 0});
+
+            // Percorre X_train em blocos cache-friendly sem materializar matriz M x N
+            for (std::size_t n0 = 0; n0 < N; n0 += TILE_N) {
+                const std::size_t n_fim = std::min(n0 + TILE_N, N);
+                for (std::size_t i = n0; i < n_fim; ++i) {
+                    const float d2 = dist2_vetor(q_ptr, &X_train[i, 0], D);
+                    if (d2 < heap.front().dist2) {
+                        std::pop_heap(heap.begin(), heap.end(), comp_max);
+                        heap.back() = Vizinho{d2, y_train[i]};
+                        std::push_heap(heap.begin(), heap.end(), comp_max);
+                    }
+                }
+            }
+            out_labels[q] = voto_majoritario(heap);
+        }
+    }
+    return {};
+}
+
+inline std::expected<void, std::string> knn_predict(
+    MatConstF32 X_train, std::span<const std::int32_t> y_train,
+    MatConstF32 X_query, std::size_t k,
+    std::span<std::int32_t> out_labels, Backend backend = Backend::Cpu)
+{
+    if (backend == Backend::Cuda) {
+        return knn_predict_cuda(
+            X_train.data_handle(), y_train.data(), X_train.extent(0),
+            X_query.data_handle(), X_query.extent(0), X_query.extent(1),
+            k, out_labels.data());
+    }
+    return knn_predict_cpu(X_train, y_train, X_query, k, out_labels);
+}
+
+} // namespace fastml
+\end{codigocpp}
+
+Repare na eficiência de memória: mesmo que \code{X\_train} tenha 500 mil pontos e \code{X\_query} tenha 100 mil pontos, o consumo extra de memória de \code{knn\_predict\_cpu} é apenas \code{num\_threads * k * 8 bytes} (alguns \textbf{kilobytes}!) em vez de 200 gigabytes!
+
+%----------------------------------------------------------------
+\subsection{Backend opcional em CUDA (\code{src/cuda\_knn.cu})}
+
+Quando o usuário escolhe \code{backend="cuda"} em uma máquina com GPU NVIDIA, lançamos um kernel onde cada thread da GPU assume um ponto de consulta \code{q}, mantém seus $k$ melhores vizinhos em registradores (para $k \le 16$) e percorre os pontos de treino em paralelo massivo:
+
+\begin{codigocuda}
+// src/cuda_knn.cu -- Backend GPU opcional para fastml
+#include "fastml/knn.hpp"
+#include <cuda_runtime.h>
+#include <cfloat>
+
+namespace fastml {
+
+constexpr int MAX_K_CUDA = 16;
+
+__global__ void knn_kernel(const float* __restrict__ X_train,
+                           const std::int32_t* __restrict__ y_train,
+                           int N,
+                           const float* __restrict__ X_query,
+                           int M, int D, int k,
+                           std::int32_t* __restrict__ out_labels) {
+    int q = blockIdx.x * blockDim.x + threadIdx.x;
+    if (q >= M) return;
+
+    float best_d[MAX_K_CUDA];
+    std::int32_t best_y[MAX_K_CUDA];
+    for (int r = 0; r < k; ++r) {
+        best_d[r] = FLT_MAX;
+        best_y[r] = 0;
+    }
+
+    const float* q_ptr = X_query + static_cast<size_t>(q) * D;
+    for (int i = 0; i < N; ++i) {
+        const float* t_ptr = X_train + static_cast<size_t>(i) * D;
+        float acc = 0.0f;
+        for (int d = 0; d < D; ++d) {
+            float diff = q_ptr[d] - t_ptr[d];
+            acc = fmaf(diff, diff, acc);
+        }
+        // Insercao ordenada no pequeno vetor em registradores
+        if (acc < best_d[k - 1]) {
+            int pos = k - 1;
+            while (pos > 0 && acc < best_d[pos - 1]) {
+                best_d[pos] = best_d[pos - 1];
+                best_y[pos] = best_y[pos - 1];
+                --pos;
+            }
+            best_d[pos] = acc;
+            best_y[pos] = y_train[i];
+        }
+    }
+
+    // Voto majoritario entre os k vizinhos nos registradores
+    std::int32_t melhor = best_y[0];
+    int melhor_cnt = 0;
+    for (int i = 0; i < k; ++i) {
+        int cnt = 0;
+        for (int j = 0; j < k; ++j) {
+            if (best_y[j] == best_y[i]) ++cnt;
+        }
+        if (cnt > melhor_cnt || (cnt == melhor_cnt && best_y[i] < melhor)) {
+            melhor_cnt = cnt;
+            melhor = best_y[i];
+        }
+    }
+    out_labels[q] = melhor;
+}
+
+std::expected<void, std::string> knn_predict_cuda(
+    const float* X_train, const std::int32_t* y_train, std::size_t N,
+    const float* X_query, std::size_t M, std::size_t D,
+    std::size_t k, std::int32_t* out_labels)
+{
+    if (k == 0 || k > MAX_K_CUDA)
+        return std::unexpected("Backend CUDA suporta 1 <= k <= 16.");
+
+    float *d_train = nullptr, *d_query = nullptr;
+    std::int32_t *d_y = nullptr, *d_out = nullptr;
+    const size_t sz_tr = N * D * sizeof(float);
+    const size_t sz_q  = M * D * sizeof(float);
+
+    if (cudaMalloc(&d_train, sz_tr) != cudaSuccess ||
+        cudaMalloc(&d_query, sz_q)  != cudaSuccess ||
+        cudaMalloc(&d_y, N * sizeof(std::int32_t)) != cudaSuccess ||
+        cudaMalloc(&d_out, M * sizeof(std::int32_t)) != cudaSuccess) {
+        cudaFree(d_train); cudaFree(d_query); cudaFree(d_y); cudaFree(d_out);
+        return std::unexpected("Falha ao alocar memoria na GPU (cudaMalloc).");
+    }
+
+    cudaMemcpy(d_train, X_train, sz_tr, cudaMemcpyHostToDevice);
+    cudaMemcpy(d_query, X_query, sz_q,  cudaMemcpyHostToDevice);
+    cudaMemcpy(d_y, y_train, N * sizeof(std::int32_t), cudaMemcpyHostToDevice);
+
+    constexpr int BLOCK = 256;
+    int grid = static_cast<int>((M + BLOCK - 1) / BLOCK);
+    knn_kernel<<<grid, BLOCK>>>(d_train, d_y, static_cast<int>(N),
+                                d_query, static_cast<int>(M),
+                                static_cast<int>(D), static_cast<int>(k), d_out);
+
+    cudaError_t err = cudaDeviceSynchronize();
+    if (err == cudaSuccess) {
+        cudaMemcpy(out_labels, d_out, M * sizeof(std::int32_t), cudaMemcpyDeviceToHost);
+    }
+
+    cudaFree(d_train); cudaFree(d_query); cudaFree(d_y); cudaFree(d_out);
+    if (err != cudaSuccess)
+        return std::unexpected(std::string("Erro CUDA: ") + cudaGetErrorString(err));
+    return {};
+}
+
+} // namespace fastml
+\end{codigocuda}
+
+\begin{nota}[Compilação condicional sem GPU]
+Em máquinas sem placa NVIDIA (como um laptop sem CUDA), o \code{CMakeLists.txt} simplesmente fornece um \termo{stub} que retorna \code{std::unexpected("fastml foi compilado sem suporte a CUDA.")}. Assim, o pacote instala e roda perfeitamente em qualquer sistema operacional!
+\end{nota}
+
+%----------------------------------------------------------------
+\section{Camada 2: a ponte fina em \code{nanobind} (\code{src/bindings.cpp})}
+
+Agora ligamos o núcleo C++23 ao Python com menos de 50 linhas de código. Note como \code{bindings.cpp} tem apenas quatro responsabilidades: receber os arrays NumPy em \termo{zero-copy}, alocar o array de saída com \code{nb::capsule}, liberar o GIL via RAII durante o cálculo e converter qualquer \code{std::expected} com erro em uma exceção Python \code{ValueError}:
+
+\begin{codigocpp}
+// src/bindings.cpp -- Camada 2: Ponte fina nanobind (zero-copy + sem GIL)
+#include "fastml/knn.hpp"
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+#include <nanobind/stl/string.h>
+
+namespace nb = nanobind;
+
+using MatF32 = nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+using VecI32 = nb::ndarray<const std::int32_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+using OutI32 = nb::ndarray<nb::numpy, std::int32_t, nb::ndim<1>>;
+
+OutI32 py_knn_predict(MatF32 X_train, VecI32 y_train, MatF32 X_query,
+                      std::size_t k, const std::string& backend_str) {
+    fastml::Backend backend = fastml::Backend::Cpu;
+    if (backend_str == "cuda") {
+        backend = fastml::Backend::Cuda;
+    } else if (backend_str != "cpu") {
+        throw nb::value_error("backend deve ser 'cpu' ou 'cuda'.");
+    }
+
+    const std::size_t M = X_query.shape(0);
+    auto* out_buf = new std::int32_t[M];
+    nb::capsule dono(out_buf, [](void* p) noexcept {
+        delete[] static_cast<std::int32_t*>(p);
+    });
+
+    std::expected<void, std::string> status;
+    {
+        nb::gil_scoped_release sem_gil;
+        fastml::MatConstF32 tr_view(X_train.data(), X_train.shape(0), X_train.shape(1));
+        fastml::MatConstF32 q_view(X_query.data(), X_query.shape(0), X_query.shape(1));
+        std::span<const std::int32_t> y_view(y_train.data(), y_train.shape(0));
+        std::span<std::int32_t> out_view(out_buf, M);
+
+        status = fastml::knn_predict(tr_view, y_view, q_view, k, out_view, backend);
+    }
+
+    if (!status) {
+        throw nb::value_error(status.error().c_str());
+    }
+    return OutI32(out_buf, {M}, dono);
+}
+
+NB_MODULE(_core, m) {
+    m.doc() = "Nucleo nativo C++23/CUDA da biblioteca fastml";
+    m.def("knn_predict", &py_knn_predict,
+          nb::arg("X_train"), nb::arg("y_train"), nb::arg("X_query"),
+          nb::arg("k") = 5, nb::arg("backend") = "cpu");
+}
+\end{codigocpp}
+
+%----------------------------------------------------------------
+\section{Camada 3: fachada Python ergonômica, \termo{type stubs} e testes}
+
+Na camada Python (\code{python/fastml/neighbors.py}), oferecemos a experiência que cientistas de dados já conhecem do scikit-learn: uma classe \code{FastKNN} que valida hiperparâmetros, garante contiguidade e \code{dtype} com \code{np.ascontiguousarray} (sem copiar se o usuário já passou \code{float32} contíguo!) e delega o trabalho pesado a \code{\_core.knn\_predict}:
+
+\begin{codigopy}
+# python/fastml/neighbors.py -- Camada 3: Fachada estilo scikit-learn
+from __future__ import annotations
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+from fastml import _core
+
+class FastKNN:
+    """Classificador K-Nearest Neighbors acelerado em C++23 / OpenMP / CUDA."""
+
+    def __init__(self, n_neighbors: int = 5, backend: str = "cpu") -> None:
+        if n_neighbors < 1:
+            raise ValueError("n_neighbors deve ser >= 1.")
+        if backend not in ("cpu", "cuda"):
+            raise ValueError("backend deve ser 'cpu' ou 'cuda'.")
+        self.n_neighbors = n_neighbors
+        self.backend = backend
+        self._X_train: NDArray[np.float32] | None = None
+        self._y_train: NDArray[np.int32] | None = None
+
+    def fit(self, X: ArrayLike, y: ArrayLike) -> FastKNN:
+        X_arr = np.ascontiguousarray(X, dtype=np.float32)
+        y_arr = np.ascontiguousarray(y, dtype=np.int32)
+        if X_arr.ndim != 2:
+            raise ValueError("X deve ser uma matriz 2D (n_amostras, n_features).")
+        if y_arr.ndim != 1 or y_arr.shape[0] != X_arr.shape[0]:
+            raise ValueError("y deve ser um vetor 1D com mesmo comprimento de X.")
+        self._X_train = X_arr
+        self._y_train = y_arr
+        return self
+
+    def predict(self, X: ArrayLike) -> NDArray[np.int32]:
+        if self._X_train is None or self._y_train is None:
+            raise RuntimeError("Chame fit(X, y) antes de predict(X).")
+        X_query = np.ascontiguousarray(X, dtype=np.float32)
+        return _core.knn_predict(
+            self._X_train, self._y_train, X_query,
+            k=self.n_neighbors, backend=self.backend,
+        )
+\end{codigopy}
+
+Para que editores modernos (VS Code, PyCharm, \code{mypy}, \code{pyright}) ofereçam autocompletar e verificação estática de tipos para o módulo compilado \code{\_core.so}, incluímos um arquivo \termo{stub} \code{python/fastml/\_core.pyi} (que o próprio \code{nanobind} também pode gerar automaticamente via \code{nanobind\_add\_stub}):
+
+\begin{codigopy}
+# python/fastml/_core.pyi -- Assinaturas de tipo para o binario nativo
+import numpy as np
+from numpy.typing import NDArray
+
+def knn_predict(
+    X_train: NDArray[np.float32],
+    y_train: NDArray[np.int32],
+    X_query: NDArray[np.float32],
+    k: int = 5,
+    backend: str = "cpu",
+) -> NDArray[np.int32]: ...
+\end{codigopy}
+
+E nunca confiamos em um núcleo numérico sem validar os resultados contra uma implementação de referência! Veja o teste em \code{tests/test\_knn.py} com \code{pytest} comparando nossa biblioteca bit a bit contra o \code{KNeighborsClassifier} do scikit-learn:
+
+\begin{codigopy}
+# tests/test_knn.py -- Validacao numerica contra o scikit-learn
+import numpy as np
+import pytest
+from sklearn.neighbors import KNeighborsClassifier
+from fastml.neighbors import FastKNN
+
+@pytest.mark.parametrize("k", [1, 3, 5, 11])
+def test_fastknn_bate_com_sklearn(k: int) -> None:
+    rng = np.random.default_rng(42)
+    X_train = rng.standard_normal((2000, 32), dtype=np.float32)
+    y_train = rng.integers(0, 4, size=2000, dtype=np.int32)
+    X_test  = rng.standard_normal((300, 32), dtype=np.float32)
+
+    ref = KNeighborsClassifier(n_neighbors=k, algorithm="brute").fit(X_train, y_train)
+    nosso = FastKNN(n_neighbors=k, backend="cpu").fit(X_train, y_train)
+
+    np.testing.assert_array_equal(nosso.predict(X_test), ref.predict(X_test))
+\end{codigopy}
+
+%----------------------------------------------------------------
+\section{Empacotamento profissional: \code{pyproject.toml} + \code{CMakeLists.txt}}
+
+No passado, empacotar C++ e CUDA para Python com \code{setup.py} era um pesadelo de scripts frágeis. Hoje, o padrão ouro moderno chama-se \textbf{\code{scikit-build-core}}: ele conecta o \code{pip} diretamente ao \textbf{CMake}, baixa dependências de build em ambiente isolado e constrói \termo{wheels} (\code{.whl}) prontas para distribuição no PyPI!
+
+Veja o arquivo \code{pyproject.toml} na raiz do projeto:
+
+\begin{codigomake}
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "fastml"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26"]
+
+[tool.scikit-build]
+wheel.packages = ["python/fastml"]
+cmake.build-type = "Release"
+\end{codigomake}
+
+E o arquivo \code{CMakeLists.txt} correspondente, que ativa C++23, OpenMP e detecta CUDA automaticamente se houver um compilador \code{nvcc} disponível:
+
+\begin{codigomake}
+cmake_minimum_required(VERSION 3.24)
+project(fastml LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Python 3.10 COMPONENTS Interpreter Development.Module REQUIRED)
+find_package(nanobind CONFIG REQUIRED)
+find_package(OpenMP)
+
+include(CheckLanguage)
+check_language(CUDA)
+
+set(FASTML_SOURCES src/bindings.cpp)
+if(CMAKE_CUDA_COMPILER)
+    enable_language(CUDA)
+    list(APPEND FASTML_SOURCES src/cuda_knn.cu)
+else()
+    list(APPEND FASTML_SOURCES src/cuda_stub.cpp)
+endif()
+
+nanobind_add_module(_core NB_STATIC ${FASTML_SOURCES})
+target_include_directories(_core PRIVATE include)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(_core PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+install(TARGETS _core LIBRARY DESTINATION fastml)
+\end{codigomake}
+
+Com esses dois arquivos, instalar em modo editável, rodar os testes e gerar a \termo{wheel} de distribuição resume-se a três comandos limpos:
+
+\begin{terminal}
+$ pip install -e . --no-build-isolation
+$ pytest -v
+$ pip wheel . -w dist/
+\end{terminal}
+
+%----------------------------------------------------------------
+\section{E se eu quiser fazer o mesmo núcleo em Rust?}
+
+A arquitetura em três camadas que acabamos de construir não pertence exclusivamente ao C++. Se você quiser construir o mesmo \code{fastml} com o núcleo em \textbf{Rust}, a camada 3 (\code{python/fastml/neighbors.py}) e os testes em \code{pytest} permanecem \textbf{100\% idênticos} — você troca apenas o núcleo + ponte por um crate Rust gerenciado pelo \textbf{\code{maturin}}!
+
+\begin{emrust}[Mesmo projeto \code{fastml} em Rust (\code{maturin} + \code{PyO3} + \code{rayon} + \code{rust-numpy})]
+Em vez de \code{CMakeLists.txt} + \code{scikit-build-core}, o \code{pyproject.toml} declara \code{build-backend = "maturin"} e o Cargo gerencia todas as dependências (\code{pyo3}, \code{numpy}, \code{rayon}) automaticamente, sem precisar instalar compilador CMake nem bibliotecas OpenMP separadamente.
+\end{emrust}
+
+Compare lado a lado o núcleo paralelo em C++23 e em Rust:
+
+\begin{ladoalado}
+\begin{comparac}[C++23 + OpenMP + nanobind]
+#pragma omp parallel for
+for (size_t q = 0; q < M; ++q) {
+  // max-heap local de tamanho k
+  for (size_t i = 0; i < N; ++i) {
+    float d2 = dist2_vetor(
+      &X_query[q, 0],
+      &X_train[i, 0], D);
+    // atualiza top-k
+  }
+  out[q] = voto_majoritario(heap);
+}
+\end{comparac}
+\begin{compararust}[Rust + rayon + PyO3]
+let out: Vec<i32> = py.allow_threads(|| {
+  x_q.outer_iter().into_par_iter()
+    .map(|q_row| {
+      // BinaryHeap ou vetor k local
+      // calcula d2 contra x_tr
+      voto_majoritario(&topk)
+    })
+    .collect()
+});
+Ok(out.into_pyarray(py))
+\end{compararust}
+\end{ladoalado}
+
+\textbf{Quando escolher C++23 + \code{nanobind} versus Rust + \code{PyO3}?}
+\begin{itemize}[leftmargin=1.6em]
+  \item Escolha \textbf{C++23 + \code{nanobind}} quando o seu projeto precisa de \textbf{CUDA/ROCm/SYCL}, integração direta com bibliotecas C++ científicas existentes (\code{cuBLAS}, \code{CUTLASS}, \code{Eigen}, \code{OpenCV}, \code{PyTorch C++}), ou troca \termo{zero-copy} de tensores na GPU via \textbf{DLPack}.
+  \item Escolha \textbf{Rust + \code{PyO3} + \code{maturin}} quando o seu projeto é focado em \textbf{CPU}, manipulação de dados colunares (Arrow/Polars), parsers, motores de regras ou concorrência complexa onde a garantia em tempo de compilação contra \termo{data races} e \termo{use-after-free} economiza semanas de depuração.
+\end{itemize}
+
+%----------------------------------------------------------------
+\section*{Epílogo: do transistor de silício à sua própria biblioteca}
+\addcontentsline{toc}{section}{Epílogo: do transistor de silício à sua própria biblioteca}
+
+Olhe para o arco completo que você atravessou nestes capítulos. No início do livro, começamos com um único transistor MOSFET abrindo e fechando uma corrente elétrica para formar portas NAND e somadores de 1 bit. Subimos para a microarquitetura da CPU, onde pipelines, preditores de desvio e linhas de cache de 64 bytes decidem se um programa voa ou rasteja.
+
+Em seguida, falamos diretamente com a memória em C, aprendemos a expressar contratos seguros e sem custo em C++23 moderno, dominamos o paralelismo massivo de milhares de threads em GPUs NVIDIA com CUDA, abrimos o código real de NumPy, pandas e scikit-learn e terminamos empacotando nossa própria biblioteca científica em C++23/CUDA consumível por qualquer pessoa via \code{pip install}.
+
+A partir de hoje, quando você digitar \code{model.fit(X, y)} em um notebook Python, você não enxergará mais uma caixa-preta mágica. Você enxergará \code{Py\_buffer} e \code{strides}, liberação do GIL, blocos de dados deslizando pelo cache L1/L2, instruções FMA em registradores vetoriais ou warps de 32 threads na GPU — e saberá exatamente como medir, depurar e construir cada uma dessas camadas com suas próprias mãos.
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}
+  \item Uma biblioteca científica profissional separa estritamente \textbf{três camadas}: (1) núcleo numérico puro em C++23/CUDA (zero dependência de Python), (2) ponte fina de \termo{bindings} (\code{nanobind} ou \code{PyO3}) com \termo{zero-copy} e liberação do GIL, e (3) fachada Python ergonômica com validação e \termo{type stubs} (\code{.pyi}).
+  \item Em KNN, o processamento em blocos (\termo{tiling}) combinado com um pequeno \termo{max-heap} por thread reduz o consumo de memória de $O(MN)$ para poucos kilobytes.
+  \item \textbf{\code{scikit-build-core}} + \textbf{CMake} é o padrão moderno para empacotar projetos C++23/CUDA com \code{nanobind} e distribuir \termo{wheels} via \code{pip}.
+  \item A mesma arquitetura de três camadas traduz-se diretamente para \textbf{Rust + \code{PyO3} + \code{maturin}}; escolha C++23+\code{nanobind} para integração profunda com CUDA/DLPack/C++ existente e Rust+\code{PyO3} para máxima segurança de memória e ergonomia de build em CPU.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+KNN & \emph{K-Nearest Neighbors} — algoritmo de classificação baseado nos $k$ vizinhos mais próximos \\
+PEP 517 & Especificação moderna do Python para backends de build (\code{scikit-build-core}, \code{meson-python}, \code{maturin}) \\
+Wheel & Formato binário padrão de distribuição de pacotes Python (\code{.whl}) já compilados \\
+Stub & Arquivo \code{.pyi} que declara assinaturas de tipo estático para módulos nativos compilados \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item No núcleo \code{knn\_predict\_cpu} da \code{fastml}, por que declaramos \code{std::vector<Vizinho> heap(k);} \textbf{fora} do laço \code{\#pragma omp for} (mas \textbf{dentro} de \code{\#pragma omp parallel})? O que aconteceria em termos de desempenho se movêssemos essa declaração para dentro do laço \code{for (size\_t q = 0; q < M; ++q)}?
+  \item No backend CUDA (\code{src/cuda\_knn.cu}), atualmente copiamos \code{X\_train} da RAM para a VRAM a cada chamada de \code{predict()}. Como você redesenharia a classe \code{FastKNN} (e a ponte \code{nanobind}) para copiar \code{X\_train} para a GPU uma única vez no método \code{fit()} ou aceitar diretamente um \code{torch.Tensor} já na GPU via \textbf{DLPack}?
+  \item Adapte \code{knn\_predict\_cpu} para usar a identidade $\|x - y\|_2^2 = \|x\|_2^2 + \|y\|_2^2 - 2\, x \cdot y$ pré-calculando as normas ao quadrado de \code{X\_train} e \code{X\_query}. Em que faixa de dimensões $D$ essa otimização compensa mais?
+  \item Escreva um teste em \code{pytest} que verifique que \code{FastKNN().predict(X)} lança \code{RuntimeError} antes de \code{fit()}, e que \code{FastKNN(n\_neighbors=10).fit(X\_pequeno, y\_pequeno).predict(X\_pequeno)} (quando \code{len(X\_pequeno) == 5}) lança \code{ValueError} originado do \code{std::expected} em C++23.
+  \item Implemente o mesmo núcleo \code{knn\_predict} em Rust com \code{PyO3}, \code{rust-numpy} e \code{rayon}, compile com \code{maturin develop --release} e compare o tempo de execução contra a versão C++23+OpenMP e contra o \code{KNeighborsClassifier} do scikit-learn para $N = 50\,000$, $M = 5\,000$ e $D = 64$.
+\end{exercicios}

@@ -1,0 +1,554 @@
+\chapter{Templates, ranges, STL e polimorfismo}
+\label{cap:cpp-templates}
+
+Em C, escrever uma função genérica --- como um algoritmo de ordenação que funcione para \code{int}, \code{double} ou qualquer \code{struct} --- exige pagar um preço alto: você apaga os tipos com \code{void*}, passa o tamanho de cada elemento em bytes e fornece um ponteiro para função de comparação (como em \code{qsort}). Em tempo de execução, cada comparação dispara uma chamada indireta que o compilador raramente consegue colocar \emph{inline}.
+
+C++23 resolve o problema da reutilização de código por dois caminhos distintos, cada um com seu lugar e seu custo exato na máquina: \textbf{polimorfismo estático} (via \termo{templates}, \code{concepts} e \code{deducing this}, resolvido inteiramente na compilação) e \textbf{polimorfismo dinâmico} (via funções \code{virtual} e \emph{vtables}, resolvido em tempo de execução). Neste capítulo, você vai ver como ambos funcionam por baixo dos panos, dominar a \sigla{STL}{Standard Template Library} e os \emph{pipelines} preguiçosos de \code{std::ranges} do C++23, e descobrir por que a escolha entre polimorfismo estático e dinâmico faz tanta diferença em código de alto desempenho e em CUDA.
+
+\section{Programação genérica com \emph{templates} e monomorfização}
+
+Um \termo{template} não é uma função nem uma classe pronta; ele é um \textbf{molde} a partir do qual o compilador gera funções ou classes concretas para cada tipo que o seu programa efetivamente utiliza. Esse processo chama-se \termo{instanciação de template} (ou \termo{monomorfização}).
+
+\begin{codigocpp}
+#include <print>
+#include <span>
+
+template <typename T>
+T produto_escalar(std::span<const T> a, std::span<const T> b) {
+    T soma{};
+    const size_t n = a.size() < b.size() ? a.size() : b.size();
+    for (size_t i = 0; i < n; ++i) {
+        soma += a[i] * b[i];
+    }
+    return soma;
+}
+
+int main() {
+    float fa[] = {1.0f, 2.0f, 3.0f};
+    float fb[] = {4.0f, 5.0f, 6.0f};
+    double da[] = {1.5, 2.5};
+    double db[] = {2.0, 4.0};
+
+    std::println("float  = {}", produto_escalar<float>(fa, fb));  // 32
+    std::println("double = {}", produto_escalar<double>(da, db)); // 13
+}
+\end{codigocpp}
+
+Quando o compilador lê esse programa, ele fabrica \textbf{duas} funções de máquina independentes: uma \code{produto\_escalar<float>} usando instruções de ponto flutuante de precisão simples (\code{fmadd} de 32 bits) e outra \code{produto\_escalar<double>} usando precisão dupla (64 bits). Nenhuma das duas contém \code{void*}, ponteiros de função ou checagens de tipo em tempo de execução. O código gerado é idêntico ao que você teria escrito copiando e colando a função manualmente para cada tipo.
+
+A mesma ideia vale para classes genéricas (como \code{Matriz<T>} ou \code{std::vector<T>}), que também aceitam parâmetros de valor em tempo de compilação (como o tamanho \code{N} em \code{std::array<double, 4>}). Veja como uma classe \code{Matriz<T>} simples armazena todos os elementos em um único bloco contíguo 1D (\emph{row-major}) --- o mesmo layout que usaremos na GPU no Capítulo~\capnum{cuda-gemm}:
+
+\begin{codigocpp}
+#include <cstddef>
+#include <vector>
+
+template <typename T>
+class Matriz {
+public:
+    Matriz(size_t linhas, size_t cols)
+        : linhas_(linhas), cols_(cols), dados_(linhas * cols, T{}) {}
+
+    // C++23: operator[] multidimensional! M[i, j]
+    T& operator[](size_t i, size_t j) { return dados_[i * cols_ + j]; }
+    const T& operator[](size_t i, size_t j) const {
+        return dados_[i * cols_ + j];
+    }
+
+    size_t linhas() const { return linhas_; }
+    size_t cols() const { return cols_; }
+    T* data() { return dados_.data(); }
+
+private:
+    size_t linhas_, cols_;
+    std::vector<T> dados_; // contíguo na memória, Regra dos Zero!
+};
+\end{codigocpp}
+
+Repare na combinação de tudo o que vimos até aqui: \code{Matriz<float>} e \code{Matriz<double>} são geradas sob medida na compilação, seguem a Regra dos Zero (graças ao \code{std::vector<T>}), já aproveitam o \code{operator[i, j]} multidimensional do C++23, expõem o ponteiro bruto \code{data()} para interoperar com bibliotecas C ou \code{cudaMemcpy}, e o acesso \code{M[i, j]} sofre \emph{inlining} total para uma única multiplicação e soma de índice.
+
+\begin{porque}[Por que \emph{templates} costumam ficar em arquivos de cabeçalho (\code{.hpp})?]
+Como o compilador precisa do corpo completo do molde no momento em que encontra uma nova instanciação (por exemplo, \code{produto\_escalar<int>} em \code{main.cpp}), a definição de um \emph{template} normalmente precisa estar visível no arquivo \code{.hpp}. O lado negativo da monomorfização é o \textbf{custo de compilação} e o possível aumento do tamanho do binário (\termo{code bloat}) se o mesmo \emph{template} for instanciado para dezenas de tipos diferentes.
+\end{porque}
+
+\section{Contratos em compilação: \code{concepts} e \code{requires}}
+
+Historicamente, a maior fonte de frustração com \emph{templates} em C++ eram as mensagens de erro. Se você passasse uma \code{std::string} para \code{produto\_escalar}, o compilador só descobria o erro ao tentar compilar a linha \code{soma += a[i] * b[i]} bem fundo na pilha de instanciações, cuspindo dezenas de linhas crípticas.
+
+Em C++23, \textbf{\code{concepts}} declaram explicitamente quais operações um tipo \code{T} precisa suportar antes mesmo de o corpo do \emph{template} ser instanciado:
+
+\begin{codigocpp}
+#include <concepts>
+#include <span>
+
+// Conceito próprio: aceita inteiros ou ponto flutuante
+template <typename T>
+concept Numerico = std::integral<T> || std::floating_point<T>;
+
+template <Numerico T>
+T soma_quadrados(std::span<const T> v) {
+    T acc{};
+    for (T x : v) acc += x * x;
+    return acc;
+}
+\end{codigocpp}
+
+Se alguém chamar \code{soma\_quadrados} com um vetor de \code{std::string}, o compilador interrompe imediatamente na linha da chamada e explica claramente que \code{std::string} não satisfaz \code{Numerico}. Além de mensagens limpas, \code{concepts} funcionam como documentação verificada pelo compilador e permitem escolher sobrecargas diferentes dependendo das propriedades do tipo.
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{template} + \code{concept}]
+template <typename T>
+concept Numerico =
+    std::integral<T> ||
+    std::floating_point<T>;
+
+template <Numerico T>
+T quadrado(T x) { return x * x; }
+\end{comparac}
+\begin{compararust}[Em Rust: genéricos + \emph{trait bounds}]
+use std::ops::Mul;
+
+fn quadrado<T>(x: T) -> T
+where
+    T: Copy + Mul<Output = T>,
+{
+    x * x
+}
+\end{compararust}
+\end{ladoalado}
+
+Tanto C++23 quanto Rust fazem \textbf{monomorfização} idêntica: o código de máquina final para \code{quadrado<double>} e \code{quadrado::<f64>} é indistinguível. A diferença é que Rust verifica o corpo da função genérica \emph{antes} da instanciação (garantindo que só usa operações declaradas nos \emph{traits}), enquanto C++ verifica o corpo completo para cada tipo concreto instanciado.
+
+\section{A Biblioteca Padrão (STL) e \code{std::ranges} (C++23)}
+
+A \sigla{STL}{Standard Template Library} é a vitrine das abstrações de custo zero de C++23. Vamos olhar o layout de memória e a complexidade real dos seus blocos fundamentais: contêineres, \emph{lambdas}, algoritmos e os \emph{pipelines} preguiçosos de \code{std::ranges}.
+
+\subsection{\code{std::vector<T>}: o cavalo de batalha}
+
+Na esmagadora maioria dos casos, seu contêiner padrão em C++23 deve ser \code{std::vector<T>}. Na pilha, um \code{std::vector<T>} ocupa apenas \textbf{24 bytes} (em 64 bits): um ponteiro para o bloco contíguo no \emph{heap}, o número atual de elementos (\code{size()}) e o espaço total alocado (\code{capacity()}).
+
+Quando você chama \code{push\_back} e \code{size() == capacity()}, o vetor aloca um novo bloco com fator de crescimento geométrico (tipicamente $2\times$ no GCC/Clang ou $1{,}5\times$ no MSVC), move os elementos antigos (usando o construtor de movimento \code{noexcept}, Capítulo~\capnum{cpp-movimento}) e libera o bloco anterior. Graças ao crescimento geométrico, o custo médio de cada inserção é $O(1)$ amortizado. Se você já sabe quantos elementos vai inserir, chamar \code{v.reserve(n)} antes do laço elimina todas as realocações intermediárias.
+
+\begin{atencao}[Invalidação de ponteiros, referências e iteradores]
+Quando um \code{std::vector} realoca para crescer, \textbf{todos} os ponteiros, referências e iteradores que apontavam para elementos antigos tornam-se inválidos (\emph{dangling}), pois o bloco antigo foi liberado! Nunca guarde \code{int\& ref = v[0];} e depois faça \code{v.push\_back(...)} esperando que \code{ref} continue válido.
+\end{atencao}
+
+\begin{emrust}[Em Rust: \code{Vec<T>} e prevenção de invalidação]
+\code{Vec<T>} tem \textbf{exatamente o mesmo layout de 24 bytes} de \code{std::vector<T>} (\code{ptr}, \code{cap}, \code{len}), o mesmo crescimento geométrico e \code{Vec::with\_capacity(n)} como equivalente de \code{reserve(n)}. A grande diferença está na segurança: se você segurar \code{let r = \&v[0];} (empréstimo imutável) e tentar chamar \code{v.push(42);} (que exige empréstimo mutável \code{\&mut v}), o \emph{borrow checker} recusa compilar o programa --- eliminando invalidação de iteradores antes mesmo da execução.
+\end{emrust}
+
+\subsection{Outros contêineres essenciais}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{std::array<T, N>}}: vetor de tamanho fixo conhecido na compilação, alocado diretamente na pilha (ou embutido dentro de outra \code{struct}). Ocupa exatamente $N \times \text{sizeof}(T)$ bytes, sem nenhuma alocação no \emph{heap}, mas conhece seu \code{.size()} e não decai silenciosamente para ponteiro como um vetor C.
+  \item \textbf{\code{std::unordered\_map<K, V>} e \code{std::flat\_map<K, V>} (C++23)}: \code{unordered\_map} é uma tabela \emph{hash} com busca média em $O(1)$, mas sua especificação obriga alocar cada nó separadamente no \emph{heap}. Por isso, \textbf{C++23 introduziu \code{std::flat\_map}}, um adaptador ordenado que guarda chaves e valores em vetores contíguos, muito mais amigável ao \emph{cache} da CPU.
+  \item \textbf{\code{std::span<T>}}: como vimos no Capítulo~\capnum{cpp-raii}, é a visão contígua universal (16 bytes) que aceita \code{std::vector}, \code{std::array} ou vetores C sem copiar nada.
+\end{itemize}
+
+\subsection{\emph{Lambdas} e algoritmos: por que \code{std::ranges::sort} vence \code{qsort}}
+
+O cabeçalho \code{<algorithm>} oferece dezenas de algoritmos testados e otimizados --- como \code{std::ranges::sort}, \code{std::ranges::transform} e \code{std::reduce}. Em C++23, as versões em \code{std::ranges::} aceitam o contêiner inteiro diretamente (sem repetir \code{v.begin(), v.end()}). Para personalizar a comparação, usamos \termo{expressões lambda}: funções anônimas definidas no próprio local da chamada.
+
+\begin{codigocpp}
+#include <algorithm>
+#include <cmath>
+#include <print>
+#include <vector>
+
+int main() {
+    std::vector<double> v = {-3.5, 1.2, -0.4, 5.0, -2.1};
+    double alvo = 1.0;
+
+    // Ordena pela distância até 'alvo' (sintaxe ranges de C++23)
+    std::ranges::sort(v, [alvo](double a, double b) {
+        return std::abs(a - alvo) < std::abs(b - alvo);
+    });
+
+    for (double x : v) std::print("{} ", x);
+    std::println("");
+}
+\end{codigocpp}
+
+O segredo de desempenho está no que o compilador faz com a \emph{lambda} \code{[alvo](double a, double b) \{ ... \}}. Ela não é um ponteiro de função dinâmico; o compilador a traduz para uma \code{struct} anônima única cujo estado capturado (\code{alvo}) vira um campo e cujo corpo vira um \code{operator()} \emph{inline}:
+
+\begin{codigocpp}
+// O que o compilador gera internamente para a lambda acima:
+struct __LambdaAnonima {
+    double alvo;
+    bool operator()(double a, double b) const {
+        return std::abs(a - alvo) < std::abs(b - alvo);
+    }
+};
+\end{codigocpp}
+
+Como \code{std::ranges::sort} é um \emph{template} instanciado para o tipo exato \code{\_\_LambdaAnonima}, o compilador enxerga o corpo de \code{operator()} dentro do laço interno da ordenação e faz \textbf{\emph{inlining} completo} da comparação. Em C, \code{qsort} recebe um ponteiro de função opaco \code{int (*cmp)(const void*, const void*)} e precisa pagar uma chamada indireta em cada comparação. Resultado prático: em vetores de inteiros ou \code{double}s, \code{std::ranges::sort} em C++23 frequentemente roda \textbf{2 a 3 vezes mais rápido} que \code{qsort} em C!
+
+\subsection{Composição preguiçosa com \code{std::ranges} e \emph{views} (C++23)}
+
+Um dos maiores saltos de expressividade do C++23 são as \textbf{\emph{views}} do cabeçalho \code{<ranges>}. Em vez de criar vetores intermediários no \emph{heap} a cada etapa de filtragem ou transformação, você encadeia adaptadores com o operador \emph{pipe} \code{|} (como \code{std::views::filter}, \code{std::views::transform} e o novo \code{std::views::enumerate} do C++23).
+
+Todo o \emph{pipeline} é \textbf{preguiçoso} (\emph{lazy}): nenhum elemento é processado e nenhum vetor temporário é alocado até o laço \code{for} puxar os elementos um a um!
+
+\begin{codigocpp}
+#include <print>
+#include <ranges>
+#include <vector>
+
+namespace views = std::views;
+
+int main() {
+    std::vector<int> dados = {1, 2, 3, 4, 5, 6};
+
+    // Pipeline preguiçoso: ZERO alocações intermediárias!
+    auto pipeline = dados
+        | views::filter([](int x) { return x % 2 == 0; })
+        | views::transform([](int x) { return x * x; })
+        | views::enumerate; // C++23: gera pares (índice, valor)
+
+    for (auto [idx, valor] : pipeline) {
+        std::println("[{}] = {}", idx, valor); // [0]=4, [1]=16, [2]=36
+    }
+}
+\end{codigocpp}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{std::views} com \code{|}]
+auto pipe = dados
+    | views::filter([](int x){
+        return x % 2 == 0;
+    })
+    | views::transform([](int x){
+        return x * x;
+    })
+    | views::enumerate;
+
+for (auto [i, v] : pipe)
+    std::println("[{}] = {}", i, v);
+\end{comparac}
+\begin{compararust}[Em Rust: \code{Iterator} preguiçoso]
+let pipe = dados.iter()
+    .copied()
+    .filter(|&x| x % 2 == 0)
+    .map(|x| x * x)
+    .enumerate();
+
+for (i, v) in pipe {
+    println!("[{}] = {}", i, v);
+}
+\end{compararust}
+\end{ladoalado}
+
+Em ambas as linguagens, com \code{-O2}/\code{-O3}, o compilador funde toda a cadeia de adaptadores em \textbf{um único laço de máquina}, com exatamente o mesmo desempenho de um \code{for} escrito à mão --- mas muito mais legível e composicional.
+
+\section{Polimorfismo dinâmico: \code{virtual}, \code{vptr} e \code{vtable}}
+
+Os \emph{templates} exigem que os tipos sejam conhecidos em tempo de compilação. Mas e quando um programa só descobre em tempo de execução quais tipos de objetos vai processar --- por exemplo, um vetor heterogêneo de formas geométricas lidas de um arquivo ou nós de uma cena gráfica?
+
+Para isso existe o \termo{polimorfismo dinâmico} com herança e funções \code{virtual}:
+
+\begin{codigocpp}
+#include <memory>
+#include <numbers>
+#include <print>
+#include <vector>
+
+class Forma {
+public:
+    virtual ~Forma() = default;      // OBRIGATÓRIO em classes base polimórficas!
+    virtual double area() const = 0; // função virtual pura (interface)
+};
+
+class Circulo : public Forma {
+    double raio_;
+public:
+    explicit Circulo(double r) : raio_(r) {}
+    double area() const override {
+        return std::numbers::pi * raio_ * raio_;
+    }
+};
+
+class Retangulo : public Forma {
+    double larg_, alt_;
+public:
+    Retangulo(double l, double a) : larg_(l), alt_(a) {}
+    double area() const override { return larg_ * alt_; }
+};
+
+int main() {
+    std::vector<std::unique_ptr<Forma>> cena;
+    cena.push_back(std::make_unique<Circulo>(2.0));
+    cena.push_back(std::make_unique<Retangulo>(3.0, 4.0));
+
+    for (const auto& f : cena) {
+        std::println("Área = {:.3f}", f->area());
+    }
+}
+\end{codigocpp}
+
+Sempre marque métodos sobrescritos com \code{override}: se você errar um \code{const} ou um tipo de parâmetro na assinatura da classe filha, o compilador acusa o erro imediatamente em vez de criar silenciosamente uma função nova que nunca será chamada polimorficamente. E nunca esqueça o \textbf{destrutor virtual} na classe base:
+
+\begin{ladoalado}
+\begin{errado}{Sem destrutor virtual: UB!}
+class Base {
+public:
+    ~Base() {} // NÃO é virtual!
+};
+class Filha : public Base {
+    std::vector<int> dados_;
+};
+
+std::unique_ptr<Base> p =
+    std::make_unique<Filha>();
+// Ao destruir p, chama só ~Base():
+// dados_ vaza e é UB!
+\end{errado}
+\begin{certo}{Destrutor virtual obrigatório}
+class Base {
+public:
+    virtual ~Base() = default;
+};
+class Filha : public Base {
+    std::vector<int> dados_;
+};
+
+std::unique_ptr<Base> p =
+    std::make_unique<Filha>();
+// Despacha via vtable para ~Filha()
+// e depois ~Base(): 100% seguro!
+\end{certo}
+\end{ladoalado}
+
+\subsection{Por dentro do \code{virtual}: \code{vptr} e \code{vtable}}
+
+Como a CPU sabe qual função \code{area()} executar quando vê apenas um ponteiro \code{Forma* f}? A implementação padrão em praticamente todos os compiladores C++ usa duas peças ocultas:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{\code{vtable}} (\emph{virtual method table}): uma tabela estática única por classe (armazenada na memória somente leitura do executável) contendo os endereços das funções virtuais daquela classe.
+  \item \textbf{\code{vptr}} (\emph{virtual pointer}): um ponteiro oculto de 8 bytes inserido automaticamente pelo compilador no início de \textbf{cada instância} de qualquer classe que possua pelo menos uma função \code{virtual}. O construtor de \code{Circulo} preenche esse \code{vptr} com o endereço da \code{vtable} de \code{Circulo}.
+\end{enumerate}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  mem/.style={draw=azul!75!corpotexto, thick, rounded corners=2pt, fill=acento!10!fundopagina, minimum width=3.1cm, minimum height=0.65cm, align=center},
+  vt/.style={draw=amarelo!80!corpotexto, thick, rounded corners=2pt, fill=amarelo!12!fundopagina, minimum width=3.4cm, minimum height=0.65cm, align=center},
+  fn/.style={draw=verde!75!corpotexto, thick, rounded corners=2pt, fill=verde!10!fundopagina, minimum width=3.1cm, minimum height=0.65cm, align=center},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+  % Instância Circulo
+  \node[font=\bfseries\color{acento}] at (1.55, 3.3) {Objeto \code{Circulo} (16 B)};
+  \node[mem] (c_vptr) at (1.55, 2.55) {\code{vptr} (8 B)};
+  \node[mem, fill=fundopagina] (c_raio) at (1.55, 1.9) {\code{raio\_ = 2.0} (8 B)};
+
+  % Instância Retangulo
+  \node[font=\bfseries\color{acento}] at (1.55, 0.75) {Objeto \code{Retangulo} (24 B)};
+  \node[mem] (r_vptr) at (1.55, 0.0) {\code{vptr} (8 B)};
+  \node[mem, fill=fundopagina] (r_l) at (1.55, -0.65) {\code{larg\_ = 3.0} (8 B)};
+  \node[mem, fill=fundopagina] (r_a) at (1.55, -1.3) {\code{alt\_ = 4.0} (8 B)};
+
+  % Vtables
+  \node[font=\bfseries\color{amarelo!85!corpotexto}] at (6.0, 3.3) {\code{vtable} (estática)};
+  \node[vt] (vt_c1) at (6.0, 2.55) {\code{[0] \&Circulo::\~{}Circulo}};
+  \node[vt] (vt_c2) at (6.0, 1.9) {\code{[1] \&Circulo::area}};
+
+  \node[vt] (vt_r1) at (6.0, 0.0) {\code{[0] \&Retangulo::\~{}Retangulo}};
+  \node[vt] (vt_r2) at (6.0, -0.65) {\code{[1] \&Retangulo::area}};
+
+  % Código de máquina
+  \node[font=\bfseries\color{verde!80!corpotexto}] at (10.3, 3.3) {Código (\code{.text})};
+  \node[fn] (fn_c) at (10.3, 1.9) {\code{Circulo::area()}};
+  \node[fn] (fn_r) at (10.3, -0.65) {\code{Retangulo::area()}};
+
+  % Setas
+  \draw[arr, color=acento] (c_vptr.east) -- (vt_c1.west);
+  \draw[arr, color=acento] (r_vptr.east) -- (vt_r1.west);
+  \draw[arr, color=verde!80!corpotexto] (vt_c2.east) -- (fn_c.west);
+  \draw[arr, color=verde!80!corpotexto] (vt_r2.east) -- (fn_r.west);
+\end{tikzpicture}
+\caption{Despacho dinâmico por baixo dos panos: cada objeto carrega um \code{vptr} de 8 bytes que aponta para a \code{vtable} da sua classe; chamar \code{f->area()} faz uma indireção dupla antes do salto.}
+\label{fig:vtable}
+\end{figure}
+
+Quando o código executa \code{f->area()}, a CPU precisa: (1) carregar \code{vptr} da memória do objeto \code{f}; (2) carregar o ponteiro de função no índice~1 da \code{vtable}; e (3) fazer uma chamada indireta (\code{call rax} / \code{blr x8}) para esse endereço. Essa indireção tem três consequências práticas em laços quentes (\emph{hot loops}):
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Memória}: cada objeto ganha +8 bytes de \code{vptr} (além de exigir alocação no \emph{heap} se os objetos têm tamanhos diferentes, fragmentando o \emph{cache}).
+  \item \textbf{Barreira ao otimizador}: o compilador geralmente não consegue fazer \emph{inlining} através de uma chamada virtual, bloqueando autovetorização SIMD.
+  \item \textbf{Predição de desvios}: se o vetor alterna aleatoriamente entre \code{Circulo} e \code{Retangulo}, o preditor de desvios indiretos da CPU erra com frequência, esvaziando o \emph{pipeline} (Capítulo~\capnum{cpu}).
+\end{itemize}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{vptr} dentro do objeto]
+// Cada Circulo carrega vptr (16 B)
+std::vector<std::unique_ptr<Forma>> c;
+c.push_back(
+    std::make_unique<Circulo>(2.0));
+\end{comparac}
+\begin{compararust}[Em Rust: \code{dyn Trait} (\emph{fat pointer})]
+// Circulo tem só 8 B (sem vptr!)
+// Box<dyn Forma> guarda (ptr, vtable)
+let mut c: Vec<Box<dyn Forma>> = vec![];
+c.push(Box::new(Circulo { raio: 2.0 }));
+\end{compararust}
+\end{ladoalado}
+
+Note a diferença sutil de layout: em C++, o \code{vptr} mora \textbf{dentro do objeto} (engordando cada instância mesmo quando você não usa despacho dinâmico); em Rust, \code{Circulo} continua sendo apenas um \code{f64} de 8~bytes sem \code{vptr}, e o ponteiro para a \code{vtable} viaja \textbf{fora do objeto}, dentro do \emph{fat pointer} de 16~bytes \code{Box<dyn Forma>} ou \code{\&dyn Forma}.
+
+\section{Polimorfismo estático em C++23: \code{deducing this} e \code{std::variant}}
+
+Quando o conjunto de tipos é fechado ou conhecido na compilação, C++23 oferece alternativas de polimorfismo estático sem \code{vtable} e sem alocação no \emph{heap}:
+
+\subsection{\code{deducing this} (C++23): o fim do \emph{boilerplate} de CRTP}
+
+No C++ clássico, para compartilhar lógica em uma classe base com despacho 100\% estático (sem \code{virtual}), era preciso recorrer ao \sigla{CRTP}{Curiously Recurring Template Pattern}: \code{class Circulo : public FormaBase<Circulo>}, cheio de \code{static\_cast<Derivada*>(this)}.
+
+O padrão \textbf{C++23} introduziu \textbf{\emph{explicit object parameters}} --- popularmente chamado de \textbf{\code{deducing this}} --- permitindo que um método receba \code{this} como primeiro parâmetro explícito e deduza automaticamente o tipo derivado (ou a qualificação \code{const}/não-\code{const}) sem nenhuma parametrização recursiva:
+
+\begin{codigocpp}
+#include <numbers>
+#include <print>
+
+struct FormaBase {
+    // C++23: 'this const auto& self' deduz a classe derivada estaticamente!
+    void descrever(this const auto& self) {
+        std::println("Área (estática) = {:.3f}", self.area());
+    }
+};
+
+struct CirculoEst : FormaBase {
+    double raio;
+    double area() const { return std::numbers::pi * raio * raio; }
+};
+
+struct RetanguloEst : FormaBase {
+    double larg, alt;
+    double area() const { return larg * alt; }
+};
+
+int main() {
+    CirculoEst c{2.0};
+    RetanguloEst r{3.0, 4.0};
+    c.descrever(); // despacho 100% estático, zero vtable, zero CRTP!
+    r.descrever();
+}
+\end{codigocpp}
+
+Além de aposentar o CRTP clássico, \code{deducing this} elimina a duplicação entediante de escrever o mesmo método duas vezes (uma versão \code{const} e outra não-\code{const}), como vimos no \code{operator[]} de contêineres.
+
+\subsection{\code{std::variant<Ts...>} + \code{std::visit}}
+
+Quando você precisa guardar objetos de tipos diferentes no mesmo vetor (conjunto fechado conhecido na compilação), \code{std::variant<Ts...>} é uma \emph{união etiquetada} segura que armazena os valores \textbf{contiguamente na memória} --- sem \code{new}, sem ponteiros e sem \code{vtable}:
+
+\begin{codigocpp}
+#include <numbers>
+#include <print>
+#include <type_traits>
+#include <variant>
+#include <vector>
+
+struct Circulo { double raio; };
+struct Retangulo { double larg, alt; };
+using FormaEst = std::variant<Circulo, Retangulo>;
+
+double calcular_area(const FormaEst& f) {
+    return std::visit([](const auto& x) -> double {
+        using T = std::decay_t<decltype(x)>;
+        if constexpr (std::is_same_v<T, Circulo>) {
+            return std::numbers::pi * x.raio * x.raio;
+        } else {
+            return x.larg * x.alt;
+        }
+    }, f);
+}
+
+int main() {
+    std::vector<FormaEst> cena = { Circulo{2.0}, Retangulo{3.0, 4.0} };
+    for (const auto& f : cena) {
+        std::println("Área = {:.3f}", calcular_area(f));
+    }
+}
+\end{codigocpp}
+
+Com \code{if constexpr}, o compilador descarta em tempo de compilação o ramo que não corresponde ao tipo atual. Todos os elementos de \code{cena} moram lado a lado em um único bloco contíguo no \emph{heap}, ocupando o tamanho do maior tipo mais 1~byte de etiqueta (com \emph{padding}).
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{std::variant} + \code{visit}]
+using Forma =
+    std::variant<Circulo, Retangulo>;
+
+double area(const Forma& f) {
+    return std::visit([](const auto& x){
+        using T = std::decay_t<decltype(x)>;
+        if constexpr (
+            std::is_same_v<T, Circulo>)
+            return 3.14159 * x.raio * x.raio;
+        else
+            return x.larg * x.alt;
+    }, f);
+}
+\end{comparac}
+\begin{compararust}[Em Rust: \code{enum} + \code{match}]
+enum Forma {
+    Circulo { raio: f64 },
+    Retangulo { larg: f64, alt: f64 },
+}
+
+fn area(f: &Forma) -> f64 {
+    match f {
+        Forma::Circulo { raio } =>
+            3.14159 * raio * raio,
+        Forma::Retangulo { larg, alt } =>
+            larg * alt,
+    }
+}
+\end{compararust}
+\end{ladoalado}
+
+Na máquina, \code{std::variant<Circulo, Retangulo>} e o \code{enum Forma} de Rust têm o \textbf{mesmo layout contíguo} (união + etiqueta), ambos sem \emph{heap} e sem \code{vtable} --- e o \code{match} de Rust mostra por que \emph{pattern matching} é uma das propostas mais aguardadas para futuras revisões de C++.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\linewidth}{l l l X}
+\toprule
+\textbf{Mecanismo} & \textbf{Despacho} & \textbf{Extensível?} & \textbf{Melhor cenário} \\
+\midrule
+\emph{Templates} / \code{concepts} / \code{deducing this} & Estático & Sim (compilação) & Bibliotecas, matemática, laços quentes, CUDA. \\
+\code{std::variant} + \code{visit} & Estático (tag) & Conjunto fechado & Objetos heterogêneos contíguos sem \emph{heap}. \\
+\code{virtual} (\code{vtable}) & Dinâmico & Sim (\emph{plugins}) & Arquitetura de alto nível, fronteiras de módulo. \\
+\bottomrule
+\end{tabularx}
+\caption{Quando escolher polimorfismo estático \emph{versus} dinâmico em C++23.}
+\label{tab:polimorfismo}
+\end{table}
+
+\begin{nota}[Por que evitamos \code{virtual} em \emph{kernels} CUDA]
+Na Parte~IV você verá que GPUs executam 32 \emph{threads} em passo sincronizado (\emph{warps}) e não possuem grandes preditores de desvio nem \emph{caches} enormes para esconder indireções duplas. Além disso, um objeto criado na CPU carrega um \code{vptr} apontando para a \code{vtable} na RAM do \emph{host} --- um endereço inválido dentro da GPU! Por isso, código CUDA de alto desempenho apoia-se pesadamente em \textbf{\emph{templates}, \code{constexpr} e dados contíguos}, reservando \code{virtual} apenas para a camada de orquestração na CPU.
+\end{nota}
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{\emph{Templates}} realizam \emph{monomorfização}: o compilador gera código especializado e \emph{inline} para cada tipo, sem custo em tempo de execução.
+  \item \textbf{\code{concepts}} restringem parâmetros de \emph{template}, produzindo contratos claros e mensagens de erro legíveis (como \emph{trait bounds} em Rust).
+  \item \code{std::vector} mantém dados contíguos no \emph{heap} com crescimento geométrico ($O(1)$ amortizado); \textbf{\code{std::ranges} e \emph{views}} (\code{filter | transform | enumerate}) compõem transformações preguiçosas sem alocações intermediárias.
+  \item \textbf{\code{deducing this}} (C++23) substitui o CRTP clássico por despacho estático limpo; \code{std::variant} + \code{std::visit} oferece uniões etiquetadas contíguas (como \code{enum} + \code{match} em Rust).
+  \item Funções \code{virtual} funcionam via \code{vptr} (8 bytes por objeto) e \code{vtable} (indireção dupla). Classes base polimórficas exigem \textbf{destrutor virtual}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+CRTP & \emph{Curiously Recurring Template Pattern} --- padrão clássico de herança estática, simplificado por \code{deducing this} em C++23 \\
+STL & \emph{Standard Template Library} --- contêineres, iteradores, \emph{ranges} e algoritmos genéricos da biblioteca padrão C++ \\
+vptr & \emph{Virtual Pointer} --- ponteiro oculto em cada instância apontando para a \code{vtable} da classe \\
+vtable & \emph{Virtual Method Table} --- tabela estática de ponteiros para as funções virtuais de uma classe \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+\item Escreva um \emph{template} de função \code{media} em C++23 restrito com um \code{concept} que aceite apenas tipos de ponto flutuante (\code{std::floating\_point}). Tente chamá-lo com um \code{std::vector<int>} e leia a mensagem de erro gerada pelo compilador.
+\item Usando \code{std::views::filter}, \code{std::views::transform} e \code{std::views::enumerate} (C++23), receba um \code{std::vector<double>} de temperaturas em Celsius, filtre apenas as positivas, converta para Kelvin e imprima índice e valor com \code{std::println} sem alocar nenhum vetor intermediário.
+\item Compare o tempo de ordenação de 5 milhões de \code{double}s aleatórios usando \code{std::qsort} (de \code{<cstdlib>}) \emph{versus} \code{std::ranges::sort} com uma \emph{lambda}, compilando com \code{-std=c++23 -O2}. Explique a diferença medida.
+\item Reescreva uma hierarquia simples de formas (\code{Circulo}, \code{Quadrado}) usando \code{deducing this} (C++23) em uma classe base sem \code{virtual} e confirme com \code{sizeof} que não há nenhum \code{vptr} nas instâncias.
+\item Reescreva o mesmo exemplo usando um vetor de \code{std::variant<Circulo, Retangulo>} e \code{std::visit}, sem herança, sem \code{virtual} e sem \code{std::unique\_ptr}.
+\end{exercicios}

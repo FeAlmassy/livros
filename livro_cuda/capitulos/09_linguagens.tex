@@ -1,0 +1,203 @@
+\chapter{CUDA a partir de Rust e Python, e as alternativas}
+\label{cap:linguagens}
+
+Poucos programas são escritos inteiros em CUDA C++. O mais comum é um programa em outra linguagem que chama \emph{kernels} e
+bibliotecas da GPU nos pontos quentes. Este capítulo mostra como fazer isso a partir de Rust (com um programa que compila nesta
+máquina, e falha ao rodar, pelo motivo certo) e de Python, e termina com as alternativas ao CUDA para outras GPUs.
+
+%=====================================================================
+\section{Rust: a crate \code{cudarc}}
+%=====================================================================
+
+A \code{cudarc} envolve a API do \emph{driver} do CUDA, o NVRTC (\emph{NVIDIA Runtime Compilation}, que compila código CUDA em
+tempo de execução, dentro do programa) e bibliotecas como cuBLAS e cuRAND. O \emph{kernel} continua escrito em CUDA C++, como texto;
+o resto do programa é Rust.
+
+\begin{codigors}
+//! CUDA a partir do Rust com a crate cudarc: compila o kernel em tempo de execução (NVRTC) e o lança.
+use cudarc::driver::{CudaContext, LaunchConfig, PushKernelArg};
+use cudarc::nvrtc::compile_ptx;
+
+const KERNEL: &str = r#"
+extern "C" __global__ void soma(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) c[i] = a[i] + b[i];
+}
+"#;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let n = 1 << 20;
+    let a: Vec<f32> = (0..n).map(|i| i as f32).collect();
+    let b: Vec<f32> = (0..n).map(|i| 2.0 * i as f32).collect();
+
+    let ctx = CudaContext::new(0)?; // GPU 0
+    let stream = ctx.default_stream();
+    let modulo = ctx.load_module(compile_ptx(KERNEL)?)?;
+    let soma = modulo.load_function("soma")?;
+
+    let da = stream.clone_htod(&a)?; // CPU -> GPU
+    let db = stream.clone_htod(&b)?;
+    let mut dc = stream.alloc_zeros::<f32>(n)?;
+    let n_i32 = n as i32;
+    let mut lancamento = stream.launch_builder(&soma);
+    lancamento.arg(&da).arg(&db).arg(&mut dc).arg(&n_i32);
+    // SAFETY: os argumentos batem em número e tipo com a assinatura do kernel, e dc tem n elementos.
+    unsafe { lancamento.launch(LaunchConfig::for_num_elems(n as u32)) }?;
+
+    let c = stream.clone_dtoh(&dc)?; // GPU -> CPU (espera o kernel terminar)
+    assert!(c.iter().enumerate().all(|(i, &v)| v == 3.0 * i as f32));
+    println!("ok: {n} elementos");
+    Ok(())
+}
+\end{codigors}
+
+O que o Rust acrescenta, comparado com o \code{01\_soma.cu}:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Os erros são \code{Result}}: o \code{?} faz o papel da macro \code{CONFERE}, e não dá para esquecer de olhar
+        (capítulo~\caprust{erros} do livro principal).
+  \item \textbf{A memória da GPU tem dono}: \code{da}, \code{db} e \code{dc} são liberadas no \code{Drop}, sem \code{cudaFree}.
+  \item \textbf{Os dois mundos de memória têm tipos diferentes}: \code{da} não é um \code{Vec<f32>}, e não há como lê-la por
+        engano na CPU, o erro que em C++ só a convenção de nomes evitava (capítulo~\capnum{primeiro}).
+  \item \textbf{O lançamento é \code{unsafe}}, e com razão: o compilador do Rust não vê o \emph{kernel} (é só um texto), então não
+        tem como conferir que os argumentos batem com a assinatura. É a fronteira de confiança do capítulo~\caprust{unsafe}, com
+        o comentário \code{SAFETY} dizendo o que foi verificado à mão.
+  \item \code{extern "C"} no \emph{kernel} evita a decoração de nomes do C++ (o \code{\_Z4somaPKfS0\_Pfi} do
+        capítulo~\capnum{primeiro}), para que \code{load\_function("soma")} encontre a função pelo nome.
+\end{itemize}
+
+A \emph{crate} precisa saber para qual versão do CUDA gerar as ligações, e isso é uma \emph{feature}:
+
+\begin{codigotoml}
+[dependencies]
+cudarc = { version = "0.19.10", features = ["cuda-12080"] }
+\end{codigotoml}
+
+Sem ela, o \code{build.rs} da \emph{crate} recusa a compilação e lista as opções (de \code{cuda-11040} a \code{cuda-13040}). Com
+ela, o programa compila nesta máquina, sem CUDA nenhum, sem avisos do compilador nem do \code{clippy}: a \code{cudarc} carrega a
+biblioteca do \emph{driver} só ao rodar. E ao rodar, a saída real é esta (resumida):
+
+\begin{terminal}
+$ cargo run
+thread 'main' panicked at .../cudarc-0.19.10/src/lib.rs:200:5:
+Unable to dynamically load the "cuda" shared library - searched for library names: ["libcuda.dylib", ...].
+Ensure that `LD_LIBRARY_PATH` has the correct path to the installed library.
+\end{terminal}
+
+É a falha certa: não há \code{libcuda} num Mac. Numa máquina Linux com uma placa NVIDIA e o \emph{driver} instalado, a mesma
+compilação encontra \code{libcuda.so} e roda. (A primeira versão deste exemplo usava \code{memcpy\_stod} e \code{memcpy\_dtov}, e o
+compilador avisou que estavam obsoletos, indicando \code{clone\_htod} e \code{clone\_dtoh}: a API da \emph{crate} ainda muda entre
+versões.)
+
+\begin{nota}[\emph{Kernels} escritos em Rust]
+O \code{rustc} tem um alvo para as GPUs NVIDIA, \code{nvptx64-nvidia-cuda}, e existe o projeto \code{rust-cuda} para escrever os
+\emph{kernels} em Rust. Ambos ainda exigem recursos instáveis do compilador (\emph{nightly}) e são experimentais. Para uso
+profissional, hoje, o caminho é o desta seção: \emph{kernels} em CUDA C++, e Rust em volta.
+\end{nota}
+
+%=====================================================================
+\section{Python}
+%=====================================================================
+
+Em Python, quase ninguém chama a API do CUDA diretamente. Há três níveis, do mais alto ao mais baixo:
+
+\begin{description}[leftmargin=1.5em]
+  \item[PyTorch, JAX, CuPy.] Arrays que moram na GPU, com as operações já implementadas (sobre cuBLAS, cuDNN e \emph{kernels}
+        próprios). O CuPy imita a API do NumPy: \code{cupy.asarray(x)} copia para a GPU, e \code{a @ b} chama o cuBLAS. É o caminho
+        para 90\% dos usos.
+  \item[Numba, Triton.] Escrever \emph{kernels} em Python. O Numba compila funções Python marcadas com \code{@cuda.jit} para PTX,
+        com o mesmo modelo de threads e blocos deste livreto. O Triton (da OpenAI, usado pelo PyTorch 2) é mais alto: o programador
+        pensa em blocos de dados, e o compilador cuida das threads, da memória compartilhada e da coalescência.
+  \item[\emph{Kernels} CUDA chamados do Python.] O CuPy aceita o código CUDA C++ como texto (\code{cupy.RawKernel}), como a
+        \code{cudarc}; o PyTorch compila extensões em C++/CUDA. Para o máximo controle, o \emph{kernel} é CUDA C++ e o Python só o
+        chama.
+\end{description}
+
+\begin{codigopy}
+import cupy as cp
+
+soma = cp.RawKernel(r'''
+extern "C" __global__ void soma(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) c[i] = a[i] + b[i];
+}
+''', 'soma')
+
+n = 1 << 20
+a = cp.arange(n, dtype=cp.float32)
+b = 2 * a
+c = cp.empty_like(a)
+soma(((n + 255) // 256,), (256,), (a, b, c, cp.int32(n)))   # grade, bloco, argumentos
+assert bool((c == 3 * a).all())
+\end{codigopy}
+
+\begin{nota}[Este trecho não foi executado nem conferido]
+O CuPy precisa de uma GPU NVIDIA até para ser importado com sucesso; as chamadas são as da documentação. O \emph{kernel} é o mesmo
+do \code{01\_soma.cu}, que passou pela verificação.
+\end{nota}
+
+%=====================================================================
+\section{As alternativas ao CUDA}
+%=====================================================================
+
+CUDA só roda em placas NVIDIA. Para as outras, e para código portável:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Plataforma} & \textbf{O que é} \\
+\midrule
+HIP (AMD ROCm) & quase uma cópia da API do CUDA para as GPUs AMD (\code{hipMalloc}, \code{hipMemcpy}, a mesma sintaxe
+\code{<<<>>>}); a ferramenta \code{hipify} converte código CUDA automaticamente. O mesmo código HIP compila também para NVIDIA. \\
+SYCL (Intel oneAPI) & C++ padrão, sem extensões de linguagem, para GPUs Intel, NVIDIA e AMD \\
+OpenCL & o padrão aberto mais antigo; portável, mais verboso, menos usado em código novo \\
+Metal & a API da Apple (a que o \code{wgpu} usa no Mac, capítulo~\caprust{gpu} do livro principal) \\
+Vulkan, WebGPU & APIs gráficas com \emph{compute shaders}; o \code{wgpu} implementa o WebGPU sobre Vulkan, Metal e DirectX \\
+OpenMP, OpenACC & diretivas (\code{\#pragma}) num código C, C++ ou Fortran comum, que o compilador leva para a GPU \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O que este livreto ensinou vale para todas: o modelo de grade, blocos e threads, a coalescência, a memória compartilhada (``local
+memory'' no OpenCL, ``workgroup memory'' no WebGPU), as barreiras, a ocupação. Os nomes mudam; o hardware por baixo é parecido. Os
+dois \emph{kernels} WGSL que o livro principal rodou no capítulo~\caprust{gpu} são, linha por linha, o \code{gemm\_ingenua} e o
+\code{gemm\_ladrilhos} do capítulo~\capnum{gemm}, com outra sintaxe: \code{@workgroup\_size(16, 16)} no lugar de
+\code{dim3 bloco(16, 16)}, \code{var<workgroup>} no lugar de \code{\_\_shared\_\_}, \code{workgroupBarrier()} no lugar de
+\code{\_\_syncthreads()}.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Rust: \code{cudarc}, com o \emph{kernel} em CUDA C++ compilado pelo NVRTC; erros como \code{Result}, memória com dono,
+        lançamento \code{unsafe}. Compila sem CUDA, e falha ao rodar sem \code{libcuda}.
+  \item Python: PyTorch, JAX e CuPy para arrays; Numba e Triton para \emph{kernels} em Python; \code{RawKernel} para CUDA C++.
+  \item Fora da NVIDIA: HIP (AMD), SYCL, OpenCL, Metal, Vulkan/WebGPU, OpenMP/OpenACC. O modelo de execução é o mesmo.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+NVRTC & \emph{NVIDIA Runtime Compilation}: compila CUDA C++ dentro do programa, em tempo de execução \\
+HIP & \emph{Heterogeneous-compute Interface for Portability}: a API da AMD, parecida com a do CUDA \\
+ROCm & \emph{Radeon Open Compute}: a plataforma de computação das GPUs AMD \\
+SYCL & padrão C++ do Khronos Group para programação heterogênea \\
+OpenCL & \emph{Open Computing Language} \\
+OpenACC & \emph{Open Accelerators}: diretivas para levar laços à GPU \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Numa máquina com GPU NVIDIA, rode o exemplo da \code{cudarc} (\code{codigo/rust\_cudarc}). Depois, troque a soma pela
+        redução \code{soma\_warps} do capítulo~\capnum{sincronizacao}.
+  \item Escreva a soma de vetores com Numba (\code{@cuda.jit}) e compare o código com o \code{01\_soma.cu}: onde ficam
+        \code{blockIdx} e \code{threadIdx}?
+  \item Converta \code{05\_transposta.cu} para HIP com \code{hipify-perl} e leia o resultado. O que mudou?
+  \item \emph{(Para pensar.)} A biblioteca \code{aprendiz} do livro principal multiplica matrizes com lotes de 64 exemplos. Usando o
+        que este livreto ensinou (custo de lançamento, PCIe, tamanho mínimo de trabalho), o que você mudaria para que ela ganhasse
+        com uma GPU NVIDIA?
+\end{exercicios}

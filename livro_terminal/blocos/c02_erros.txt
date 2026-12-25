@@ -1,0 +1,12 @@
+$ ls arquivo_que_nao_existe
+ls: arquivo_que_nao_existe: No such file or directory
+$ echo $?
+1
+$ ls poema.txt
+poema.txt
+$ echo $?
+0
+$ lss
+zsh: command not found: lss
+$ echo $?
+127

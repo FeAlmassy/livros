@@ -1,0 +1,375 @@
+\chapter{Por dentro de uma GPU e o modelo CUDA}
+\label{cap:gpu-arquitetura}
+
+Até o Capítulo~\capnum{cpp-concorrencia}, todo o código que escrevemos rodou na CPU. Mesmo quando lançamos oito ou dezesseis \termo{threads} com \code{std::jthread} e alinhamos nossos vetores para aproveitar instruções SIMD, estávamos trabalhando sobre uma máquina projetada com um único objetivo supremo: \textbf{fazer uma única sequência de instruções terminar o mais rápido possível}.
+
+Uma \sigla{GPU}{Graphics Processing Unit} nasce de uma filosofia oposta. Em vez de gastar bilhões de transistores tentando acelerar \emph{uma} tarefa complexa cheia de desvios imprevisíveis, a GPU gasta o mesmo orçamento de silício para executar \textbf{dezenas de milhares de tarefas simples ao mesmo tempo}. Neste capítulo, abrimos o encapsulamento da placa de vídeo para entender como essa arquitetura funciona por dentro e por que o modelo \sigla{CUDA}{Compute Unified Device Architecture} exige uma mudança de mentalidade na forma como você pensa sobre código, memória e desempenho.
+
+%----------------------------------------------------------------
+\section{Latência versus vazão: dois jeitos de gastar silício}
+
+Imagine que você precisa transportar 100 pessoas de uma cidade a outra. Você pode comprar uma Ferrari que faz o trajeto em 10 minutos levando duas pessoas por vez (baixa \termo{latência} por viagem), ou pode comprar um trem que leva 30 minutos no trajeto, mas transporta todas as 100 pessoas de uma só vez (alta \termo{vazão}, ou \termo{throughput}).
+
+A CPU é a Ferrari. Como vimos no Capítulo~\capnum{cpu}, ela dedica a maior parte da sua área de silício a mecanismos que reduzem a latência de uma única \termo{thread}:
+\begin{itemize}
+  \item \textbf{Unidades de controle gigantescas}: previsores de desvio (\termo{branch predictors}) sofisticados, decodificadores complexos, renomeação de registradores e filas de execução fora de ordem (\termo{out-of-order execution}).
+  \item \textbf{Caches enormes}: megabytes de SRAM rápida (L1, L2 e L3) para evitar ao máximo o custo de ir até a memória DRAM principal.
+  \item \textbf{Poucas ALUs muito rápidas}: clocks altíssimos (frequentemente acima de 5\,GHz) e pipelines profundos.
+\end{itemize}
+
+A GPU é o trem de carga. Quando você renderiza uma imagem em 4K ($3840 \times 2160 \approx 8{,}3$ milhões de pixels) ou multiplica duas matrizes de uma rede neural, o cálculo de cada pixel ou elemento segue exatamente a mesma receita matemática. Não há motivo para pagar o custo de um previsor de desvio elaborado ou de dezenas de megabytes de cache L3 para tentar adivinhar o futuro de uma única thread. A GPU remove quase toda a lógica especulativa e reduz drasticamente o cache por núcleo, liberando espaço no silício para colocar \textbf{milhares de unidades aritméticas simples} e \textbf{controladores de memória muito mais largos}.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, thick, minimum height=0.8cm, align=center, font=\small},
+  titlebox/.style={font=\bfseries\normalsize}
+]
+  % CPU
+  \node[titlebox] at (2.8, 4.9) {CPU (otimizada para latência)};
+  \draw[thick, fill=fundopagina] (0, 0) rectangle (5.6, 4.5);
+  % Controle
+  \node[box, fill=amarelo!12!fundopagina, minimum width=2.4cm, minimum height=1.5cm] at (1.35, 3.55) {Unidade de\\Controle\\(OoO, desvios)};
+  % ALUs
+  \node[box, fill=verde!10!fundopagina, minimum width=1.15cm, minimum height=0.7cm] at (3.35, 3.92) {ALU};
+  \node[box, fill=verde!10!fundopagina, minimum width=1.15cm, minimum height=0.7cm] at (4.7, 3.92) {ALU};
+  \node[box, fill=verde!10!fundopagina, minimum width=1.15cm, minimum height=0.7cm] at (3.35, 3.12) {ALU};
+  \node[box, fill=verde!10!fundopagina, minimum width=1.15cm, minimum height=0.7cm] at (4.7, 3.12) {ALU};
+  % Cache
+  \node[box, fill=azul!10!fundopagina, minimum width=5.1cm, minimum height=1.6cm] at (2.8, 1.8) {Caches gigantes\\(L1 / L2 / L3)};
+  % DRAM
+  \node[box, fill=acento!10!fundopagina, minimum width=5.1cm, minimum height=0.65cm] at (2.8, 0.5) {DRAM (alta capacidade, banda moderada)};
+
+  % GPU
+  \node[titlebox] at (10.3, 4.9) {GPU (otimizada para vazão)};
+  \draw[thick, fill=fundopagina] (7.5, 0) rectangle (13.1, 4.5);
+  % Fileiras de SMs
+  \foreach \y in {3.85, 3.15, 2.45, 1.75} {
+    \node[draw, thin, fill=amarelo!12!fundopagina, minimum width=0.65cm, minimum height=0.52cm, font=\tiny] at (8.05, \y) {Ctrl};
+    \node[draw, thin, fill=azul!10!fundopagina, minimum width=0.65cm, minimum height=0.52cm, font=\tiny] at (8.78, \y) {L1};
+    \foreach \x in {9.48, 10.02, 10.56, 11.10, 11.64, 12.18, 12.72} {
+      \node[draw, thin, fill=verde!10!fundopagina, minimum width=0.45cm, minimum height=0.52cm, font=\tiny, inner sep=1pt] at (\x, \y) {ALU};
+    }
+  }
+  % Cache L2
+  \node[box, fill=azul!10!fundopagina, minimum width=5.1cm, minimum height=0.52cm, font=\footnotesize] at (10.3, 1.1) {Cache L2 compartilhado};
+  % DRAM
+  \node[box, fill=acento!10!fundopagina, minimum width=5.1cm, minimum height=0.65cm, font=\footnotesize] at (10.3, 0.45) {GDDR6X / HBM3 (altíssima largura de banda)};
+\end{tikzpicture}
+\caption{Comparação conceitual do orçamento de área de silício entre uma CPU (dominada por controle complexo e caches) e uma GPU (dominada por milhares de unidades aritméticas agrupadas em blocos simples).}
+\label{fig:cpu-vs-gpu}
+\end{figure}
+
+\begin{porque}[Por que não rodar o sistema operacional inteiro na GPU?]
+Porque sistemas operacionais, compiladores, servidores web e árvores de decisão dependem de código fortemente sequencial, com muitos saltos condicionais (\code{if}/\code{else}), ponteiros encadeados e baixa paralelização. Rodar uma única thread na GPU é \emph{muito mais lento} do que rodá-la na CPU: os clocks são mais baixos, não há execução fora de ordem e a latência de acesso à memória é maior. A GPU não substitui a CPU; ela atua como um \textbf{coprocessador acelerador} para os trechos do programa que exibem paralelismo de dados massivo.
+\end{porque}
+
+%----------------------------------------------------------------
+\section{Anatomia de uma GPU NVIDIA}
+
+Embora cada geração de GPUs NVIDIA (Volta, Turing, Ampere, Ada Lovelace, Hopper, Blackwell) introduza novos recursos e ajuste tamanhos de cache, a organização fundamental da arquitetura permanece notavelmente consistente.
+
+O bloco de construção básico de uma GPU NVIDIA é o \sigla{SM}{Streaming Multiprocessor}. Uma placa de vídeo inteira é, em essência, um conjunto de dezenas ou mais de uma centena de SMs conectados a um cache L2 unificado e a múltiplos controladores de memória VRAM de altíssima largura de banda. Para dar ordem de grandeza com valores de referência da arquitetura NVIDIA: uma GeForce RTX~4090 (Ada Lovelace) possui 128~SMs e 16\,384 núcleos FP32; uma NVIDIA~A100 (Ampere, voltada a data centers) possui 108~SMs; e uma NVIDIA~H100 (Hopper) chega a 132~SMs na versão SXM5.
+
+Dentro de cada SM encontramos quatro subsistemas principais, geralmente divididos em quatro \termo{sub-partições} (\termo{processing blocks}) independentes:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Unidades de execução aritmética}:
+    \begin{itemize}
+      \item \textbf{CUDA Cores (FP32 e INT32)}: unidades escalares de ponto flutuante de precisão simples (\code{float}) e inteiros de 32 bits (\code{int}). Cada SM moderno tipicamente contém 64 ou 128 unidades FP32.
+      \item \textbf{Unidades FP64}: dedicadas a ponto flutuante de precisão dupla (\code{double}). Em GPUs de consumo (como a linha GeForce), há pouquíssimas unidades FP64 (muitas vezes proporção 1:64 em relação a FP32); já em GPUs científicas de data center (A100, H100), a proporção sobe para 1:2.
+      \item \textbf{SFUs (\termo{Special Function Units})}: aceleram em hardware operações transcendentais como seno, cosseno, exponencial e raiz quadrada recíproca.
+      \item \textbf{Tensor Cores}: unidades matriciais especializadas presentes desde a arquitetura Volta. Enquanto um CUDA Core realiza uma operação de multiplicação e soma escalar ($a \times b + c$) por ciclo, um único Tensor Core multiplica pequenas matrizes inteiras (por exemplo, $4 \times 4$ ou maiores em FP16, BF16, TF32 ou FP8) em um único ciclo de clock, multiplicando por várias vezes o desempenho em \termo{deep learning} e álgebra linear densa.
+    \end{itemize}
+  \item \textbf{Escalonadores de warp (\termo{warp schedulers})}: cada SM tipicamente possui 4 escalonadores que selecionam, a cada ciclo de clock, qual grupo de threads está pronto para disparar sua próxima instrução.
+  \item \textbf{Arquivo de registradores gigantesco (\termo{register file})}: aqui mora um dos segredos mais importantes da GPU. Um único SM moderno possui \textbf{65\,536 registradores de 32 bits} (256\,KB de SRAM ultrarrápida!). Compare isso com uma CPU x86-64, que expõe apenas 16 registradores de propósito geral por núcleo (e algumas centenas no arquivo físico interno). Esse arquivo imenso existe para que dezenas de milhares de threads mantenham seu estado completo \emph{dentro} dos registradores simultaneamente.
+  \item \textbf{Memória compartilhada e cache L1 unificados}: cada SM possui uma SRAM rápida \termo{on-chip} (por exemplo, 128\,KB a 256\,KB por SM em arquiteturas recentes) que pode ser particionada entre \termo{cache L1} (gerenciado pelo hardware) e \textbf{memória compartilhada} (\code{\_\_shared\_\_}, gerenciada explicitamente pelo programador CUDA, como veremos no Capítulo~\capnum{cuda-memoria}).
+\end{enumerate}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  smbox/.style={draw, thick, fill=fundopagina},
+  part/.style={draw, thin, align=center, font=\scriptsize},
+  label/.style={font=\footnotesize\bfseries}
+]
+  % Borda externa do SM
+  \draw[thick, fill=fundopagina] (0, 0) rectangle (12.8, 5.2);
+  \node[font=\bfseries\normalsize, anchor=west] at (0.2, 4.85) {Dentro de um único Streaming Multiprocessor (SM)};
+
+  % 4 sub-partições
+  \foreach \i/\x in {0/0.3, 1/3.4, 2/6.5, 3/9.6} {
+    \draw[fill=acento!10!fundopagina] (\x, 1.55) rectangle (\x+2.9, 4.5);
+    \node[font=\scriptsize\bfseries] at (\x+1.45, 4.28) {Partição \i};
+    \node[part, fill=amarelo!12!fundopagina, minimum width=2.55cm, minimum height=0.48cm] at (\x+1.45, 3.82) {Warp Scheduler + Dispatch};
+    \node[part, fill=azul!10!fundopagina, minimum width=2.55cm, minimum height=0.52cm] at (\x+1.45, 3.22) {Arquivo de Registradores\\(64\,KB / 16\,384 regs)};
+    \node[part, fill=verde!10!fundopagina, minimum width=1.22cm, minimum height=0.72cm] at (\x+0.78, 2.48) {CUDA Cores\\FP32/INT32};
+    \node[part, fill=verde!10!fundopagina, minimum width=1.22cm, minimum height=0.72cm] at (\x+2.12, 2.48) {Tensor Core\\+ SFU / LD-ST};
+    \node[part, fill=fundopagina, minimum width=2.55cm, minimum height=0.35cm] at (\x+1.45, 1.82) {Cache de instruções L0};
+  }
+
+  % Memória Compartilhada / L1
+  \node[draw, thick, fill=azul!10!fundopagina, minimum width=12.2cm, minimum height=0.65cm, font=\small\bfseries] at (6.4, 1.0) {Memória Compartilhada (\texttt{\_\_shared\_\_}) + Cache L1 configurável (ex.: 128\,KB -- 256\,KB on-chip)};
+  % Interface L2 / VRAM
+  \node[draw, thick, fill=acento!10!fundopagina, minimum width=12.2cm, minimum height=0.48cm, font=\footnotesize] at (6.4, 0.35) {Barramento interno $\longleftrightarrow$ Cache L2 compartilhado entre todos os SMs $\longleftrightarrow$ VRAM (GDDR6X / HBM3)};
+\end{tikzpicture}
+\caption{Estrutura típica de um Streaming Multiprocessor (SM) moderno, dividido em quatro partições de escalonamento com seus próprios registradores e unidades de execução, compartilhando a SRAM de L1 e memória compartilhada.}
+\label{fig:anatomia-sm}
+\end{figure}
+
+\subsection{Precisão numérica e o silício das GPUs modernas}
+
+Como o custo de área e energia de um multiplicador cresce aproximadamente com o quadrado do número de bits da mantissa, escolher o tipo numérico certo em GPU faz diferença dramática de desempenho e memória:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l l l X}
+\toprule
+\textbf{Formato} & \textbf{Bits} & \textbf{Unidade} & \textbf{Uso típico em GPU} \\
+\midrule
+\code{double} (FP64) & 64 & Unidades FP64 & Simulação científica rigorosa (CFD, dinâmica molecular); rápido apenas em GPUs de data center. \\
+\code{float} (FP32) & 32 & CUDA Cores & Padrão geral para gráficos, física e kernels CUDA escritos à mão. \\
+TF32 / FP16 / BF16 & 19 / 16 & Tensor Cores & Treinamento e inferência de redes neurais; 2x menos banda e 4x--8x mais FLOP/s. \\
+FP8 / INT8 & 8 & Tensor Cores & Inferência quantizada de modelos de linguagem (LLMs) em altíssima vazão. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%----------------------------------------------------------------
+\section{SIMT, warps e o custo da divergência}
+
+No Capítulo~\capnum{cpu} vimos que CPUs aceleram vetores usando \sigla{SIMD}{Single Instruction, Multiple Data}: você empacota 4 ou 8 \code{float}s em um único registrador vetorial (como AVX2) e executa explicitamente uma instrução vetorial sobre todos eles. O código SIMD costuma ser rígido e verboso porque a largura do vetor aparece diretamente nas instruções.
+
+A arquitetura CUDA adota uma variação engenhosa chamada \sigla{SIMT}{Single Instruction, Multiple Threads}. Do ponto de vista de quem programa, você escreve código escalar para \textbf{uma única thread}, como se cada elemento do vetor tivesse seu próprio pequeno processador independente, com seu próprio contador de programa e registradores. Por baixo dos panos, porém, o hardware agrupa automaticamente as threads em blocos indivisíveis de \textbf{32 threads consecutivas}, chamados de \termo{warps}.
+
+Todas as 32 threads de um warp marcham em passo sincronizado (\termo{lockstep}): o escalonador do SM busca \emph{uma única instrução} e a despacha simultaneamente para as 32 threads do warp, cada uma operando sobre seus próprios registradores e endereços de memória. Assim, o hardware economiza enormemente em lógica de decodificação — em vez de 32 decodificadores, basta 1 para o warp inteiro!
+
+\subsection{O que acontece num \code{if} dentro de um warp?}
+
+Enquanto todas as 32 threads do warp seguirem pelo mesmo caminho de execução, a eficiência é de 100\%. Mas e se o seu código tiver um desvio condicional que depende do índice da thread?
+
+Considere este trecho simples:
+\begin{codigocuda}
+if (tid % 2 == 0) {
+    dados[tid] = dados[tid] * 2.0f;   // ramo A (threads pares)
+} else {
+    dados[tid] = dados[tid] + 1.0f;   // ramo B (threads ímpares)
+}
+\end{codigocuda}
+
+Como o warp inteiro compartilha uma única unidade de busca e despacho de instrução por ciclo, as 16 threads pares \emph{não podem} executar a multiplicação no mesmo ciclo em que as 16 threads ímpares executam a soma. O que o hardware faz chama-se \textbf{divergência de warp} (\termo{warp divergence}):
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item Primeiro, o warp ativa uma \termo{máscara de predicado} ligando apenas as 16 threads pares e executa o ramo A. As 16 threads ímpares ficam ociosas, desperdiçando metade das ALUs.
+  \item Em seguida, o warp inverte a máscara de predicado, ligando apenas as 16 threads ímpares, e executa o ramo B. Agora são as 16 threads pares que ficam ociosas.
+  \item Ao final do \code{if}/\code{else}, os dois grupos reconvergem e voltam a marchar juntos com todas as 32 threads ativas.
+\end{enumerate}
+
+O tempo total de execução desse trecho dobra! Em casos extremos — por exemplo, um \code{switch} com 32 caminhos distintos dentro do mesmo warp — o desempenho pode cair em até 32 vezes.
+
+\begin{ladoalado}
+\begin{errado}{Divergência dentro do warp}
+// Threads vizinhas tomam caminhos
+// opostos: todo warp executa os
+// dois ramos em serie!
+int tid = blockIdx.x * blockDim.x
+        + threadIdx.x;
+if (tid % 2 == 0) {
+    f_par(dados[tid]);
+} else {
+    f_impar(dados[tid]);
+}
+\end{errado}
+\begin{certo}{Desvio alinhado por warp}
+// Threads 0..31 vao juntas pelo
+// mesmo ramo; 32..63 pelo outro.
+// Zero divergencia em cada warp!
+int tid = blockIdx.x * blockDim.x
+        + threadIdx.x;
+if ((tid / 32) % 2 == 0) {
+    f_par(dados[tid]);
+} else {
+    f_impar(dados[tid]);
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{nota}[Desvios uniformes são baratos]
+Um \code{if} em CUDA \emph{não} é automaticamente ruim. Se todas as 32 threads de um warp avaliarem a condição como verdadeira (ou todas como falsa) — como acontece quase sempre na guarda de fronteira \code{if (i < n)} para todos os warps internos do vetor —, \textbf{não há divergência nenhuma}: o ramo não tomado é simplesmente pulado sem desperdiçar ciclos.
+\end{nota}
+
+\subsection{Independent Thread Scheduling (Volta em diante)}
+
+Até a arquitetura Pascal, um warp possuía literalmente um único contador de programa (\termo{program counter}) compartilhado pelas 32 threads; o hardware usava uma pilha interna de reconvergência para forçar as threads divergentes a se encontrarem novamente logo ao final do \code{if}/\code{else}. A partir da arquitetura \textbf{Volta} (2017), a NVIDIA introduziu o \textbf{Independent Thread Scheduling}: cada thread de um warp passou a manter seu próprio contador de programa e pilha de chamadas individuais.
+
+Isso não elimina o custo da divergência — o escalonador continua despachando apenas uma instrução por ciclo por partição de warp, de modo que ramos divergentes ainda são serializados —, mas permite que threads do mesmo warp progridam de forma intercalada e mais flexível, evitando certos \termo{deadlocks} sutis em algoritmos com travas finas (\termo{fine-grained locks}). Por outro lado, isso também significa que você \textbf{não pode mais assumir} que threads do mesmo warp estão implicitamente sincronizadas sem usar explicitamente as funções \code{\_\_syncwarp()} ou \code{\_\_shfl\_*\_sync()} (que estudaremos no Capítulo~\capnum{cuda-padroes}).
+
+%----------------------------------------------------------------
+\section{Ocultação de latência e ocupação}
+
+Chegamos ao truque mais genial da engenharia de GPUs. Uma leitura na memória global (VRAM) de uma GPU leva entre \textbf{300 e 600 ciclos de clock}. Se uma CPU tivesse que esperar 400 ciclos sem cache L3 gigante, ficaria parada quase o tempo todo. Como a GPU consegue manter milhares de ALUs ocupadas sem um cache de 64\,MB por núcleo?
+
+A resposta é \textbf{ocultação de latência} (\termo{latency hiding}) por meio de \textbf{troca de contexto em zero ciclos}.
+
+Lembra do arquivo gigantesco de 65\,536 registradores de 32 bits em cada SM? Como o estado completo de cada warp residente (todos os seus registradores e seu contador de programa) permanece guardado fisicamente no arquivo de registradores do SM, o escalonador não precisa salvar nada na memória para trocar de um warp para outro!
+
+No ciclo $t$, o Warp~0 pede um dado da VRAM e fica travado (\termo{stalled}) esperando a resposta pelos próximos 400 ciclos. Imediatamente, no ciclo $t+1$, sem perder \emph{nenhum} ciclo de transição, o escalonador do SM olha sua fila de warps residentes e despacha uma instrução do Warp~1, que já está pronto. No ciclo $t+2$, despacha do Warp~2; no $t+3$, do Warp~3, e assim sucessivamente. Quando o escalonador der a volta e retornar ao Warp~0, os dados vindos da VRAM já terão chegado e o Warp~0 estará pronto novamente!
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  exe/.style={draw, thin, fill=verde!10!fundopagina, minimum height=0.42cm, font=\tiny, align=center},
+  stl/.style={draw, thin, fill=amarelo!12!fundopagina, minimum height=0.42cm, font=\tiny, align=center}
+]
+  \node[font=\scriptsize\bfseries, anchor=east] at (1.3, 2.2) {Warp 0};
+  \node[exe, minimum width=1.6cm, anchor=west] at (1.4, 2.2) {Exec};
+  \node[stl, minimum width=5.6cm, anchor=west] at (3.0, 2.2) {Esperando VRAM ($\sim 400$ ciclos)};
+  \node[exe, minimum width=2.2cm, anchor=west] at (8.6, 2.2) {Exec (pronto!)};
+
+  \node[font=\scriptsize\bfseries, anchor=east] at (1.3, 1.65) {Warp 1};
+  \node[exe, minimum width=1.6cm, anchor=west] at (3.0, 1.65) {Exec};
+  \node[stl, minimum width=5.2cm, anchor=west] at (4.6, 1.65) {Esperando VRAM};
+  \node[exe, minimum width=1.0cm, anchor=west] at (9.8, 1.65) {Exec};
+
+  \node[font=\scriptsize\bfseries, anchor=east] at (1.3, 1.1) {Warp 2};
+  \node[exe, minimum width=1.6cm, anchor=west] at (4.6, 1.1) {Exec};
+  \node[stl, minimum width=4.6cm, anchor=west] at (6.2, 1.1) {Esperando VRAM};
+
+  \node[font=\scriptsize\bfseries, anchor=east] at (1.3, 0.55) {Warp 3};
+  \node[exe, minimum width=2.4cm, anchor=west] at (6.2, 0.55) {Exec};
+  \node[stl, minimum width=2.2cm, anchor=west] at (8.6, 0.55) {Esperando VRAM};
+
+  \draw[->, >=Stealth, thick] (1.4, 0.05) -- (11.0, 0.05) node[midway, below, font=\scriptsize] {Tempo (ciclos do SM) — ALUs 100\% ocupadas sem nenhum ciclo ocioso!};
+\end{tikzpicture}
+\caption{Ocultação de latência (\termo{latency hiding}) em um escalonador de SM: enquanto um warp aguarda a VRAM, outros warps residentes assumem as ALUs em zero ciclos.}
+\label{fig:latency-hiding}
+\end{figure}
+
+Essa capacidade de manter muitos warps residentes ao mesmo tempo no SM é medida por uma métrica fundamental chamada \textbf{ocupação} (\termo{occupancy}):
+\[
+  \text{Ocupação} = \frac{\text{Número de warps ativos no SM}}{\text{Número máximo de warps suportados pelo SM}}
+\]
+
+Em arquiteturas NVIDIA modernas, um SM suporta tipicamente até 48 ou 64 warps residentes simultaneamente (1\,536 ou 2\,048 threads por SM). O que limita quantos warps cabem de fato no SM? Os recursos físicos que cada thread e cada bloco consomem:
+\begin{itemize}
+  \item \textbf{Registradores por thread}: se um SM tem 65\,536 registradores e seu kernel usa 32 registradores por thread, cabem até $65\,536 / 32 = 2\,048$ threads (64 warps — 100\% de ocupação). Mas se o seu kernel usa 128 registradores por thread, cabem no máximo $65\,536 / 128 = 512$ threads (16 warps — 25\% de ocupação).
+  \item \textbf{Memória compartilhada por bloco}: se cada bloco reserva 48\,KB de \code{\_\_shared\_\_} e o SM oferece 96\,KB, no máximo 2 blocos residem ao mesmo tempo naquele SM.
+  \item \textbf{Limite de blocos por SM}: o hardware também impõe um teto fixo de blocos residentes por SM (por exemplo, 16, 24 ou 32 blocos, dependendo da arquitetura).
+\end{itemize}
+
+\begin{atencao}[Ocupação de 100\% nem sempre é o objetivo]
+Ter ocupação muito baixa (por exemplo, 12\%) costuma deixar o SM ocioso esperando memória. Porém, passar de 50\% para 100\% de ocupação nem sempre acelera o programa — às vezes usar mais registradores por thread permite reutilizar dados já carregados e reduzir drasticamente o tráfego de memória, vencendo com folga uma versão de 100\% de ocupação. Veremos esse fenômeno na prática no Capítulo~\capnum{cuda-gemm}.
+\end{atencao}
+
+%----------------------------------------------------------------
+\section{Host, Device e o gargalo do barramento PCIe}
+
+Na programação CUDA, o sistema é dividido em dois mundos com espaços de endereçamento físicos separados:
+\begin{itemize}
+  \item \textbf{Host}: a CPU e sua memória principal (RAM DDR4/DDR5).
+  \item \textbf{Device}: a GPU e sua memória dedicada de vídeo (VRAM GDDR6X ou HBM3).
+\end{itemize}
+
+Em um computador convencional (desktop, estação de trabalho ou servidor padrão), o Host e o Device se comunicam através do barramento \sigla{PCIe}{Peripheral Component Interconnect Express}. E aqui existe um abismo de desempenho que todo programador CUDA precisa gravar na memória:
+
+\begin{center}
+\footnotesize
+\begin{tabularx}{\linewidth}{l X r}
+\toprule
+\textbf{Caminho de dados} & \textbf{Tecnologia (referência)} & \textbf{Largura de banda} \\
+\midrule
+Host $\leftrightarrow$ Device & PCIe 4.0 $\times$16 & $\approx 32\text{ GB/s}$ (unidirecional) \\
+Host $\leftrightarrow$ Device & PCIe 5.0 $\times$16 & $\approx 64\text{ GB/s}$ (unidirecional) \\
+GPU $\leftrightarrow$ GPU (servidores) & NVLink (4ª geração, H100) & até $900\text{ GB/s}$ (bidirecional agregado) \\
+SMs $\leftrightarrow$ VRAM (desktop) & GDDR6X (ex.: RTX 4090) & $\approx 1\,008\text{ GB/s}$ ($\approx 1\text{ TB/s}$) \\
+SMs $\leftrightarrow$ VRAM (data center) & HBM3 (ex.: H100 SXM5) & $\approx 3\,350\text{ GB/s}$ ($\approx 3{,}35\text{ TB/s}$) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Olhe para essa tabela com atenção: a memória interna de uma GPU moderna é de \textbf{30 a 100 vezes mais rápida} do que o cabo PCIe que a conecta à CPU!
+
+\begin{porque}[A regra de ouro da computação heterogênea]
+Se você copiar um vetor da CPU para a GPU pelo PCIe, fizer uma única soma simples de 2 ciclos por elemento e copiar o resultado de volta para a CPU, \textbf{a GPU pode ficar mais lenta do que a CPU} — quase todo o tempo terá sido gasto trafegando pelo gargalo do PCIe. Para compensar a viagem, mantenha os dados na VRAM o máximo possível, encadeie múltiplos kernels sobre os mesmos dados na GPU e, quando precisar transferir grandes volumes, sobreponha transferência e computação usando \termo{streams} (Capítulo~\capnum{cuda-padroes}).
+\end{porque}
+
+\begin{nota}[Memória unificada fisicamente em sistemas integrados]
+Alguns sistemas modernos, como módulos embarcados NVIDIA Jetson ou superchips Grace Hopper (que conectam CPU ARM e GPU via NVLink-C2C de alta velocidade), compartilham a mesma memória física ou possuem interconexões muito mais rápidas que o PCIe. Ainda assim, o modelo mental Host vs Device continua sendo a base de todo código CUDA portátil.
+\end{nota}
+
+%----------------------------------------------------------------
+\section{Por que CUDA venceu e como ele se conecta ao C++}
+
+Antes de 2006, usar uma GPU para cálculos científicos exigia disfarçar matrizes como texturas de triângulos em APIs gráficas (OpenGL ou Direct3D) e escrever equações matemáticas dentro de \termo{pixel shaders}. A introdução do CUDA pela NVIDIA mudou o jogo ao estender diretamente C e C++ com um pequeno conjunto de palavras-chave e uma biblioteca de tempo de execução limpa.
+
+Isso significa que tudo o que você aprendeu nas Partes II e III deste livro — ponteiros, aritmética de endereços, alinhamento de structs, \code{const}, RAII, templates e \code{constexpr} — transfere-se diretamente para o código CUDA. A diferença é que agora você não escreve mais para 1 ou 16 núcleos, mas para milhares de unidades de execução organizadas em warps e SMs.
+
+\subsection{Inspecionando a sua própria GPU em C++}
+
+Antes mesmo de escrever seu primeiro kernel no Capítulo~\capnum{cuda-kernel}, você pode consultar em tempo de execução os números exatos do hardware da sua máquina (quantos SMs existem, quantos registradores há por SM, o tamanho do warp e a quantidade de memória compartilhada disponível) usando \code{cudaGetDeviceProperties}:
+
+\begin{codigocuda}
+#include <cuda_runtime.h>
+#include <cstdio>
+
+int main() {
+    int count = 0;
+    cudaGetDeviceCount(&count);
+    for (int i = 0; i < count; ++i) {
+        cudaDeviceProp p{};
+        cudaGetDeviceProperties(&p, i);
+        std::printf("GPU %d: %s (compute capability %d.%d)\n",
+                    i, p.name, p.major, p.minor);
+        std::printf("  SMs: %d | Warp size: %d | Max threads/bloco: %d\n",
+                    p.multiProcessorCount, p.warpSize, p.maxThreadsPerBlock);
+        std::printf("  Registradores/SM: %d | Shared mem/bloco: %zu KB\n",
+                    p.regsPerMultiprocessor, p.sharedMemPerBlock / 1024);
+        std::printf("  VRAM total: %.2f GB\n",
+                    p.totalGlobalMem / (1024.0 * 1024.0 * 1024.0));
+    }
+    return 0;
+}
+\end{codigocuda}
+
+Esse pequeno utilitário de diagnóstico é um ótimo ponto de partida para verificar se o driver NVIDIA e o CUDA Toolkit estão funcionando corretamente antes de entrarmos de cabeça na escrita de kernels.
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}
+  \item CPUs são otimizadas para \textbf{baixa latência} de poucas threads (controle complexo e caches gigantes); GPUs são otimizadas para \textbf{alta vazão} de milhares de threads simples.
+  \item A GPU NVIDIA é composta por dezenas de \textbf{SMs} (\termo{Streaming Multiprocessors}), cada um contendo CUDA Cores (FP32/INT32), Tensor Cores, escalonadores de warp, um arquivo enorme de registradores e SRAM configurável (L1 + memória compartilhada).
+  \item No modelo \textbf{SIMT}, threads executam em grupos indivisíveis de 32 chamados \textbf{warps}. Desvios que dividem threads do mesmo warp causam \textbf{divergência de warp}, serializando os ramos.
+  \item A GPU oculta a latência de 300--600 ciclos da VRAM mantendo dezenas de warps residentes no arquivo de registradores e alternando entre eles em \textbf{zero ciclos} (\termo{latency hiding}).
+  \item O barramento \textbf{PCIe} entre Host (CPU) e Device (GPU) é dezenas de vezes mais lento que a VRAM interna; minimize cópias e mantenha os dados na GPU.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+CUDA & \emph{Compute Unified Device Architecture} — plataforma de computação paralela da NVIDIA \\
+GPU & \emph{Graphics Processing Unit} — processador massivamente paralelo \\
+SM & \emph{Streaming Multiprocessor} — unidade multiprocessadora básica de uma GPU NVIDIA \\
+SIMT & \emph{Single Instruction, Multiple Threads} — modelo de execução em warps \\
+SFU & \emph{Special Function Unit} — unidade de hardware para funções transcendentais \\
+VRAM & \emph{Video Random Access Memory} — memória dedicada de alta banda da GPU (GDDR/HBM) \\
+PCIe & \emph{Peripheral Component Interconnect Express} — barramento de interconexão CPU--GPU \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Explique com suas próprias palavras por que uma GPU não consegue simplesmente substituir uma CPU para rodar um sistema operacional, mesmo tendo muito mais FLOP/s de pico.
+  \item Um SM possui 65\,536 registradores de 32 bits e suporta no máximo 64 warps residentes (2\,048 threads). Calcule a ocupação máxima teórica (desconsiderando outros limites) se um kernel utilizar: (a) 24 registradores por thread; (b) 48 registradores por thread; (c) 96 registradores por thread.
+  \item Considere um warp de 32 threads (\code{tid} de 0 a 31) executando o trecho abaixo. Haverá divergência de warp? Se sim, quantos caminhos distintos serão serializados?
+  \begin{codigocuda}
+  if (tid < 16) {
+      x = a + b;
+  } else if (tid < 24) {
+      x = a - b;
+  } else {
+      x = a * b;
+  }
+  \end{codigocuda}
+  \item Suponha que você precisa somar dois vetores de $10^7$ elementos \code{float} (40\,MB cada) em uma GPU conectada via PCIe 4.0 $\times$16 ($\approx 25\text{ GB/s}$ efetivos) com VRAM de $1\,000\text{ GB/s}$. Estime quanto tempo se gasta apenas copiando os dois vetores de entrada para a GPU e o vetor de saída de volta para a CPU, versus o tempo de leitura/escrita na própria VRAM da GPU. O que isso revela sobre o gargalo dessa operação isolada?
+  \item Qual é a diferença conceitual entre um \textbf{CUDA Core} e um \textbf{Tensor Core}, e por que arquiteturas modernas passaram a dedicar uma fração crescente do silício aos Tensor Cores?
+\end{exercicios}

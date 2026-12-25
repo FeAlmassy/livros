@@ -1,0 +1,682 @@
+\chapter{\emph{Ownership}: quem é dono de cada valor}
+\label{cap:ownership}
+
+O capítulo~1 mostrou o problema: alguém precisa decidir quando liberar a memória, e as duas soluções
+tradicionais (o programador, como em C, ou um coletor de lixo, como em Python) têm custos sérios. Rust
+resolve com um conjunto de regras chamado \termo{ownership} (posse, propriedade). Este é o conceito mais
+importante da linguagem e o mais diferente de tudo o que você já usou. Vale ler este capítulo devagar,
+rodando os exemplos.
+
+A boa notícia: as regras são só três, e os erros que elas provocam são sempre os mesmos poucos tipos. Depois
+de entender \emph{por que} cada um acontece, eles deixam de ser obstáculo e passam a ser informação.
+
+%=====================================================================
+\section{Pilha e \emph{heap}}
+%=====================================================================
+
+Para entender \emph{ownership}, é preciso saber onde os valores ficam na memória. O
+capítulo~\capnum{memoria} mostrou o mapa de um processo e os endereços de verdade; aqui interessam duas das
+regiões, a pilha e o \emph{heap}, porque as regras de cada uma são muito diferentes.
+
+\subsection{A pilha (\emph{stack})}
+
+Cada vez que uma função é chamada, ela recebe um pedaço de memória para as suas variáveis locais, chamado
+\termo{quadro} (\emph{stack frame}). Os quadros ficam empilhados: \code{main} embaixo, a função que
+\code{main} chamou em cima, e assim por diante. Quando uma função termina, o quadro dela sai do topo.
+Como numa pilha de pratos, o último a entrar é o primeiro a sair.
+
+A pilha é extremamente rápida: ``alocar'' é só mover um marcador (o \emph{stack pointer}) alguns bytes, e
+``liberar'' é movê-lo de volta. Mas tem uma exigência: \textbf{o tamanho de tudo o que vai na pilha
+precisa ser conhecido na compilação}, para o compilador saber o tamanho de cada quadro. Um \code{f64} (8
+bytes), um \code{i32} (4), um \code{[f64; 3]} (24) cabem na pilha.
+
+\subsection{O \emph{heap}}
+
+E uma lista cujo tamanho depende dos dados? Um vetor que começa vazio e recebe 10 milhões de medições? Isso
+não cabe na pilha, porque o tamanho não é conhecido na compilação. Vai para o \termo{heap} (literalmente
+``monte''): uma região grande, onde o programa pede blocos de qualquer tamanho a um \termo{alocador}
+durante a execução. Alocar no \emph{heap} é mais lento (o alocador precisa encontrar um espaço livre) e,
+principalmente, \textbf{alguém precisa devolver o bloco} quando ele não for mais usado. É aqui que mora o
+problema do capítulo~1.
+
+\subsection{Um \code{Vec}, por dentro}
+
+Um \code{Vec<f64>} usa as duas regiões. Na pilha fica uma pequena estrutura de tamanho fixo, com três
+campos: um ponteiro para o bloco no \emph{heap}, o comprimento (\code{len}, quantos elementos há) e a
+capacidade (\code{capacity}, quantos cabem no bloco antes de precisar de um maior). No \emph{heap} ficam os
+números.
+
+\begin{codigo}
+use std::mem::size_of;
+
+fn main() {
+    let notas: Vec<f64> = vec![7.5, 8.0, 9.5];
+    println!("Vec<f64> na pilha: {} bytes", size_of::<Vec<f64>>());
+    println!("String na pilha: {} bytes", size_of::<String>());
+    println!("len = {}, capacity = {}", notas.len(), notas.capacity());
+    println!("endereço dos dados no heap: {:p}", notas.as_ptr());
+}
+\end{codigo}
+
+\begin{terminal}
+Vec<f64> na pilha: 24 bytes
+String na pilha: 24 bytes
+len = 3, capacity = 3
+endereço dos dados no heap: 0x9fec00960
+\end{terminal}
+
+24 bytes = três campos de 8 bytes (ponteiro, comprimento, capacidade); no capítulo~\capnum{memoria},
+o depurador mostrou exatamente esses três números na memória. Um \code{Vec} de 3 elementos ou de 10
+milhões ocupa os mesmos 24 bytes na pilha; o que muda é o bloco no \emph{heap}. Uma \code{String} é igual,
+com bytes de texto no lugar dos números.
+
+\begin{center}
+\begin{tikzpicture}[
+  celula/.style={draw,minimum width=1.9cm,minimum height=0.62cm,font=\small\ttfamily,anchor=west},
+  heap/.style={draw,fill=acento!8!fundopagina,minimum width=1.1cm,minimum height=0.62cm,font=\small\ttfamily},
+  rot/.style={font=\small\bfseries}]
+\node[rot] at (0.95,2.25) {pilha};
+\node[celula,fill=azul!8!fundopagina] (p) at (0,1.4) {ptr};
+\node[celula,fill=azul!8!fundopagina] (l) at (0,0.78) {len = 3};
+\node[celula,fill=azul!8!fundopagina] (c) at (0,0.16) {cap = 3};
+\node[font=\small\ttfamily,anchor=east] at (-0.1,0.78) {notas};
+\node[rot] at (5.9,2.25) {heap};
+\node[heap] (h0) at (4.8,1.4) {7.5};
+\node[heap,right=0pt of h0] (h1) {8.0};
+\node[heap,right=0pt of h1] (h2) {9.5};
+\draw[-{Stealth[length=2.5mm]},thick,acento] (p.east) -- (h0.west);
+\end{tikzpicture}
+\end{center}
+
+%=====================================================================
+\section{As três regras}
+%=====================================================================
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Cada valor tem um dono}: a variável que o guarda.
+  \item \textbf{Só pode haver um dono por vez.}
+  \item \textbf{Quando o dono sai de escopo, o valor é liberado.}
+\end{enumerate}
+
+``Sair de escopo'' quer dizer chegar ao fim do bloco \code{\{ \}} onde a variável foi declarada. Com essas
+três regras, o compilador sabe exatamente, para cada valor, onde inserir a liberação: no fim do escopo do
+seu único dono. Nenhum valor é liberado duas vezes (há só um dono) e nenhum é esquecido (todo dono sai de
+escopo em algum momento).
+
+O resto do capítulo é o detalhamento dessas regras e das suas consequências.
+
+%=====================================================================
+\section{Escopo e \code{drop}}
+%=====================================================================
+
+Quando um valor é liberado, Rust chama o seu \termo{destrutor}, o código que devolve os recursos (memória
+do \emph{heap}, um arquivo aberto, uma conexão de rede). Para \code{Vec} e \code{String}, o destrutor
+devolve o bloco do \emph{heap} ao alocador. Dá para ver o momento exato em que isso acontece
+implementando o \emph{trait} \code{Drop} para um tipo nosso (\emph{traits} são o assunto do
+capítulo~\capnum{traits}; por ora, basta saber que o código dentro de \code{fn drop} roda na liberação):
+
+\begin{codigo}
+struct Recurso {
+    nome: &'static str,
+}
+
+impl Drop for Recurso {
+    fn drop(&mut self) {
+        println!("liberando {}", self.nome);
+    }
+}
+
+fn main() {
+    let _a = Recurso { nome: "a" };
+    {
+        let _b = Recurso { nome: "b" };
+        println!("fim do bloco interno");
+    }
+    let _c = Recurso { nome: "c" };
+    println!("fim de main");
+}
+\end{codigo}
+
+\begin{terminal}
+fim do bloco interno
+liberando b
+fim de main
+liberando c
+liberando a
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\_b} foi liberado assim que o bloco interno terminou, não no fim do programa;
+  \item no fim de \code{main}, \code{\_c} foi liberado \emph{antes} de \code{\_a}: a ordem é a
+        \textbf{inversa da declaração}. Faz sentido: algo declarado depois pode depender de algo declarado
+        antes, nunca o contrário;
+  \item ninguém chamou nada para liberar. O compilador inseriu as chamadas nos pontos certos.
+\end{itemize}
+
+(O \code{\_} no início do nome diz ao compilador ``sei que não uso esta variável''; sem ele, haveria um
+aviso. O tipo \code{\&'static str} é um texto que existe durante todo o programa, assunto do
+capítulo~\capnum{referencias}.)
+
+Esse padrão, ``o recurso é adquirido ao criar o valor e liberado quando o dono sai de escopo'', tem nome:
+RAII (\emph{Resource Acquisition Is Initialization}, ``aquisição de recurso é inicialização''), herdado do
+C++. Em Rust ele vale para tudo: memória, arquivos, travas (\emph{locks}) de concorrência. Um arquivo aberto
+é fechado quando a variável que o guarda sai de escopo, mesmo que a função termine por um erro.
+
+\begin{nota}[Comparação: Python]
+Em Python, um objeto é liberado quando o contador de referências chega a zero, o que costuma acontecer no
+mesmo ponto, mas não há garantia (ciclos de referências esperam o coletor de lixo). Por isso o Python tem o
+\code{with open(...) as f:}, para garantir que o arquivo seja fechado num ponto conhecido. Em Rust, todo
+escopo é um \code{with}.
+\end{nota}
+
+%=====================================================================
+\section{\emph{Move}: transferindo a posse}
+%=====================================================================
+
+\subsection{O que acontece em \code{let b = a}}
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0382}
+fn main() {
+    let a = vec![1.0, 2.0, 3.0];
+    let b = a;
+    println!("{:?}", b);
+    println!("{:?}", a);
+}
+\end{errado}
+\begin{certo}{Certo}
+fn main() {
+    let a = vec![1.0, 2.0, 3.0];
+    let b = a;
+    println!("{:?}", b);
+    // a não é mais usado
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `a`
+ --> move_basico.rs:5:22
+  |
+2 |     let a = vec![1.0, 2.0, 3.0];
+  |         - move occurs because `a` has type `Vec<f64>`, which does not implement the `Copy` trait
+3 |     let b = a;
+  |             - value moved here
+4 |     println!("{:?}", b);
+5 |     println!("{:?}", a);
+  |                      ^ value borrowed here after move
+  |
+help: consider cloning the value if the performance cost is acceptable
+  |
+3 |     let b = a.clone();
+  |              ++++++++
+\end{terminal}
+
+Para entender por que isso é recusado, pense nas alternativas que Rust poderia ter escolhido para
+\code{let b = a}, quando \code{a} é um \code{Vec}:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Copiar só os 24 bytes da pilha} (ponteiro, comprimento, capacidade), deixando \code{a} e
+        \code{b} apontando para o mesmo bloco no \emph{heap}. É barato, mas agora há dois donos do mesmo
+        bloco. No fim de \code{main}, os dois sairiam de escopo e o bloco seria liberado \textbf{duas
+        vezes} (\emph{double free}, outro erro clássico de C, que corrompe o alocador). E se \code{b}
+        acrescentasse elementos e o bloco fosse realocado, o ponteiro de \code{a} passaria a apontar para
+        memória já liberada.
+  \item \textbf{Copiar tudo}, inclusive o bloco do \emph{heap}. Seguro, mas com um custo escondido: um
+        \code{let b = a} aparentemente inocente poderia copiar 80~MB.
+  \item \textbf{Copiar os 24 bytes e considerar \code{a} inválida.} Barato e seguro: continua havendo um
+        só dono, agora \code{b}. É o que Rust faz, e isso se chama \termo{mover} (\emph{move}).
+\end{enumerate}
+
+\begin{center}
+\begin{tikzpicture}[
+  celula/.style={draw,minimum width=1.7cm,minimum height=0.55cm,font=\small\ttfamily,anchor=west},
+  heap/.style={draw,fill=acento!8!fundopagina,minimum width=1.0cm,minimum height=0.55cm,font=\small\ttfamily}]
+\node[celula,fill=gray!15!fundopagina,text=gray] (ap) at (0,1.2) {ptr};
+\node[celula,fill=gray!15!fundopagina,text=gray] at (0,0.65) {len = 3};
+\node[celula,fill=gray!15!fundopagina,text=gray] at (0,0.1) {cap = 3};
+\node[font=\small\ttfamily,anchor=east,text=gray] at (-0.1,0.65) {a};
+\draw[gray,thick] (-0.05,-0.2) -- (1.75,1.5);
+\node[font=\scriptsize,text=gray,align=center] at (0.85,-0.55) {inválida: o compilador\\não deixa usar};
+\node[celula,fill=azul!8!fundopagina] (bp) at (0,3.1) {ptr};
+\node[celula,fill=azul!8!fundopagina] at (0,2.55) {len = 3};
+\node[celula,fill=azul!8!fundopagina] at (0,2.0) {cap = 3};
+\node[font=\small\ttfamily,anchor=east] at (-0.1,2.55) {b};
+\node[heap] (h0) at (5.0,2.15) {1.0};
+\node[heap,right=0pt of h0] (h1) {2.0};
+\node[heap,right=0pt of h1] (h2) {3.0};
+\draw[-{Stealth[length=2.5mm]},thick,acento] (bp.east) to[out=0,in=150] (h0.north west);
+\draw[-{Stealth[length=2.5mm]},thick,gray,dashed] (ap.east) to[out=0,in=210] (h0.south west);
+\end{tikzpicture}
+\end{center}
+
+O \emph{move} não copia os números. Dá para conferir que o bloco do \emph{heap} continua no mesmo lugar:
+
+\begin{codigo}
+let a = vec![1.0, 2.0, 3.0];
+let endereco_antes = a.as_ptr();
+let b = a;
+println!("os dados não mudaram de lugar: {}", endereco_antes == b.as_ptr());   // true
+\end{codigo}
+
+E a invalidação de \code{a} não custa nada em tempo de execução: é uma informação que só o compilador
+guarda. Não existe ``\code{a} marcada como inválida'' na memória; existe um programa que o compilador
+garantiu nunca ler \code{a} depois do \emph{move}.
+
+\begin{porque}[Por que não fazer como o Python, com dois nomes para o mesmo objeto?]
+Porque isso exige saber, durante a execução, quantos nomes apontam para cada objeto, para decidir quando
+liberar: o contador de referências, com seu custo em cada atribuição. E porque dois nomes para o mesmo
+objeto mutável são uma fonte constante de \emph{bugs} (``alterei \code{b} e \code{a} mudou''). Rust tem
+como compartilhar um valor entre vários donos quando isso é realmente necessário, com \code{Rc} e
+\code{Arc} (capítulo~\capnum{ponteiros}), mas isso é explícito e raro. O padrão é um dono só.
+\end{porque}
+
+O mesmo vale para \code{String}, e para qualquer tipo que guarde algo no \emph{heap}:
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `s1`
+ --> string_move.rs:4:16
+  |
+2 |     let s1 = String::from("olá");
+  |         -- move occurs because `s1` has type `String`, which does not implement the `Copy` trait
+3 |     let s2 = s1;
+  |              -- value moved here
+4 |     println!("{s1}, mundo");
+  |                ^^ value borrowed here after move
+\end{terminal}
+
+\subsection{\code{clone}: a cópia explícita}
+
+Quando você quer de fato duas cópias independentes, peça com \code{.clone()}:
+
+\begin{codigo}
+let a = vec![1.0, 2.0, 3.0];
+let mut b = a.clone();
+b[0] = 100.0;
+println!("a = {a:?}");                                // a = [1.0, 2.0, 3.0]
+println!("b = {b:?}");                                // b = [100.0, 2.0, 3.0]
+println!("mesmo endereço? {}", a.as_ptr() == b.as_ptr());   // false
+\end{codigo}
+
+O \code{clone} aloca um bloco novo no \emph{heap} e copia todos os elementos. Por isso ele aparece escrito
+no código: quem lê vê onde há uma cópia que pode ser cara. Quanto custa? Medido num vetor de 10 milhões de
+\code{f64}:
+
+\begin{terminal}
+clone de 10000000 f64 (80 MB): 10.8 ms
+move do mesmo vetor:          0.000083 ms
+\end{terminal}
+
+O \code{clone} levou 10,8~ms; o \emph{move}, menos de 0,1 microssegundo (o tempo de medir o relógio). Num
+laço que roda mil vezes, a diferença entre os dois são 10 segundos.
+
+\begin{atencao}[O \code{help} do compilador e o \code{clone}]
+Nos erros de \emph{move}, o compilador quase sempre sugere \code{.clone()} (``\emph{if the performance cost
+is acceptable}'', se o custo for aceitável). Para quem está começando, é tentador aceitar sempre. Resista: na
+maioria das vezes, a solução certa é \emph{emprestar} o valor (capítulo~\capnum{referencias}), que não custa
+nada. \code{clone} é para quando você realmente precisa de duas cópias que vão evoluir separadamente.
+\end{atencao}
+
+%=====================================================================
+\section{Tipos \code{Copy}}
+%=====================================================================
+
+Se \code{let b = a} move, por que isto funciona?
+
+\begin{codigo}
+let x = 5;
+let y = x;
+println!("x = {x}, y = {y}");    // x = 5, y = 5
+\end{codigo}
+
+Porque \code{i32} implementa o \emph{trait} \code{Copy}: para tipos \code{Copy}, a atribuição copia o valor
+e o original continua válido. Um tipo pode ser \code{Copy} quando \textbf{copiar os seus bytes é tudo o que
+é preciso para ter uma cópia independente}, ou seja, quando ele não é dono de nada fora de si mesmo (nenhum
+bloco no \emph{heap}, nenhum arquivo).
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{X X}
+\toprule
+\textbf{São \code{Copy}} & \textbf{Não são \code{Copy}} \\
+\midrule
+todos os inteiros, \code{f32}, \code{f64}, \code{bool}, \code{char} &
+\code{Vec<T>}, \code{String}, \code{Box<T>} (donos de memória no \emph{heap}) \\
+tuplas e arrays de tipos \code{Copy}: \code{(f64, f64)}, \code{[f64; 3]} &
+tuplas e arrays que contenham algum tipo não \code{Copy} \\
+referências imutáveis \code{\&T} (capítulo~\capnum{referencias}) &
+referências mutáveis \code{\&mut T} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{codigo}
+let p = (1.0, 2.0);
+let q = p;                     // copia: (f64, f64) é Copy
+println!("{p:?} {q:?}");       // (1.0, 2.0) (1.0, 2.0)
+let arr = [0.5; 3];
+let arr2 = arr;                // copia os 24 bytes
+println!("{arr:?} {arr2:?}");
+\end{codigo}
+
+\begin{porque}[Por que um \code{Vec} não pode ser \code{Copy}?]
+Porque copiar os 24 bytes de um \code{Vec} produziria dois donos do mesmo bloco no \emph{heap}, exatamente o
+problema que o \emph{move} evita. Para ser \code{Copy}, um tipo não pode ter destrutor (implementar
+\code{Drop}): se copiar bytes basta para duplicar, não pode haver nada a liberar. O compilador impõe isso:
+não é possível marcar como \code{Copy} um tipo que contenha um \code{Vec}.
+\end{porque}
+
+\code{Copy} e \code{Clone} se relacionam assim: todo tipo \code{Copy} também é \code{Clone} (\code{x.clone()}
+funciona e faz a mesma cópia barata), mas nem todo \code{Clone} é \code{Copy}. \code{Copy} é uma cópia
+implícita, sempre barata; \code{Clone} é uma cópia explícita, que pode ser cara.
+
+%=====================================================================
+\section{\emph{Ownership} e funções}
+%=====================================================================
+
+Passar um valor para uma função funciona exatamente como uma atribuição: tipos \code{Copy} são copiados, os
+outros são movidos para o parâmetro. O parâmetro passa a ser o dono e, quando a função termina, sai de
+escopo.
+
+\begin{codigo}
+fn media(valores: Vec<f64>) -> f64 {
+    let soma: f64 = valores.iter().sum();
+    soma / valores.len() as f64
+}   // `valores` sai de escopo aqui: o vetor é liberado
+
+fn main() {
+    let notas = vec![7.5, 8.0, 9.5];
+    let m = media(notas);              // notas é movida para `valores`
+    println!("média = {m}");
+    println!("notas = {notas:?}");     // ERRO: notas foi movida
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `notas`
+  --> funcao_consome.rs:10:24
+   |
+ 7 |     let notas = vec![7.5, 8.0, 9.5];
+   |         ----- move occurs because `notas` has type `Vec<f64>`, which does not implement the `Copy` trait
+ 8 |     let m = media(notas);
+   |                   ----- value moved here
+ 9 |     println!("média = {m}");
+10 |     println!("notas = {notas:?}");
+   |                        ^^^^^ value borrowed here after move
+   |
+note: consider changing this parameter type in function `media` to borrow instead if owning the value isn't necessary
+  --> funcao_consome.rs:1:19
+   |
+ 1 | fn media(valores: Vec<f64>) -> f64 {
+   |    -----          ^^^^^^^^ this parameter takes ownership of the value
+\end{terminal}
+
+Calcular a média \emph{consumiu} o vetor. A mensagem já aponta o caminho, numa \code{note}: ``considere
+mudar o tipo deste parâmetro para \emph{emprestar}, se ser dono do valor não for necessário''. Há três
+saídas, e compará-las é a melhor forma de entender o desenho da linguagem:
+
+\begin{ladoalado}
+\begin{errado}{Desajeitado: devolver o vetor}
+fn media(valores: Vec<f64>)
+    -> (f64, Vec<f64>) {
+    let soma: f64 = valores.iter().sum();
+    let m = soma / valores.len() as f64;
+    (m, valores)   // devolve a posse
+}
+
+let notas = vec![7.5, 8.0, 9.5];
+let (m, notas) = media(notas);
+\end{errado}
+\begin{certo}{Certo: emprestar}
+fn media(valores: &[f64]) -> f64 {
+    let soma: f64 = valores.iter().sum();
+    soma / valores.len() as f64
+}
+
+let notas = vec![7.5, 8.0, 9.5];
+let m = media(&notas);
+// notas continua válida
+\end{certo}
+\end{ladoalado}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Devolver a posse} junto com o resultado (esquerda). Funciona, e não copia nada, mas é
+        trabalhoso: toda função precisaria devolver tudo o que recebeu.
+  \item \textbf{Clonar} antes de passar: \code{media(notas.clone())}. Funciona, mas copia o vetor inteiro
+        só para ler os números.
+  \item \textbf{Emprestar} (direita): o \code{\&} em \code{\&[f64]} e em \code{\&notas} diz ``a função pode
+        ler o vetor, mas a posse continua com \code{main}''. Sem cópia e sem devolver nada. É a solução
+        idiomática, e o assunto inteiro do próximo capítulo.
+\end{enumerate}
+
+Então quando uma função deve tomar posse? Quando ela precisa \textbf{guardar} o valor (colocá-lo numa
+estrutura que vai viver mais que a chamada) ou \textbf{transformá-lo} e devolver o resultado sem precisar
+de uma cópia. Exemplo: normalizar um vetor grande, dividindo tudo pelo máximo, sem alocar outro:
+
+\begin{codigo}
+/// Recebe o vetor (toma posse), normaliza no lugar e devolve.
+fn normalizar(mut v: Vec<f64>) -> Vec<f64> {
+    let maximo = v.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    for x in v.iter_mut() {
+        *x /= maximo;
+    }
+    v
+}
+
+let normalizado = normalizar(dados);   // dados é movido, alterado e devolvido
+\end{codigo}
+
+\begin{terminal}
+normalizar (move + calcular): 6.1 ms
+\end{terminal}
+
+O vetor de 80~MB entrou na função, foi alterado no lugar e saiu, sem nenhuma alocação. (\code{mut v} no
+parâmetro permite alterar o vetor recebido; \code{iter\_mut} e \code{*x} são do capítulo~\capnum{referencias}.
+\code{fold} percorre os elementos acumulando o máximo; o capítulo~\capnum{iteradores} explica.)
+
+A assinatura de uma função, portanto, diz o que ela faz com os dados, e o compilador obriga a assinatura a
+ser verdadeira:
+
+\begin{center}
+\small
+\begin{tabular}{l l}
+\toprule
+\textbf{Parâmetro} & \textbf{Significado} \\
+\midrule
+\code{v: Vec<f64>} & ``fico com o vetor'' (o chamador perde o acesso) \\
+\code{v: \&[f64]} ou \code{v: \&Vec<f64>} & ``só vou ler'' \\
+\code{v: \&mut Vec<f64>} & ``vou alterar, mas devolvo a posse ao fim'' \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{nota}[\code{drop} não é mágica]
+A função \code{drop}, que liberou o vetor de notas no capítulo~1, parece especial, mas a documentação da
+biblioteca padrão diz, literalmente: ``\emph{This function is not magic; it is literally defined as}
+\code{pub fn drop<T>(\_x: T) \{\}}''. Uma função vazia que recebe um valor de qualquer tipo, por posse.
+O valor é movido para o parâmetro \code{\_x}; a função termina sem fazer nada; \code{\_x} sai de escopo e é
+liberado. A regra 3 faz todo o trabalho. Dá para escrever a sua:
+\begin{codigo}
+fn meu_drop<T>(_valor: T) {}
+\end{codigo}
+(O \code{<T>} quer dizer ``de qualquer tipo \code{T}'', capítulo~\capnum{traits}.)
+\end{nota}
+
+%=====================================================================
+\section{Moves em laços, condições e campos}
+%=====================================================================
+
+O compilador acompanha a posse por todos os caminhos possíveis do programa. Três situações aparecem com
+frequência.
+
+\textbf{Em laços.} Um valor só pode ser movido uma vez; num laço, a segunda volta tentaria mover de novo:
+
+\begin{codigo}
+fn imprimir(v: Vec<i32>) {
+    println!("{v:?}");
+}
+
+fn main() {
+    let dados = vec![1, 2, 3];
+    for _ in 0..2 {
+        imprimir(dados);
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0382]: use of moved value: `dados`
+ --> laco_move.rs:8:18
+  |
+6 |     let dados = vec![1, 2, 3];
+  |         ----- move occurs because `dados` has type `Vec<i32>`, which does not implement the `Copy` trait
+7 |     for _ in 0..2 {
+  |     ------------- inside of this loop
+8 |         imprimir(dados);
+  |                  ^^^^^ value moved here, in previous iteration of loop
+\end{terminal}
+
+``Movido aqui, na iteração anterior do laço.'' A correção é a mesma de antes: \code{imprimir} só lê, então
+deveria receber \code{\&[i32]}.
+
+\textbf{Em condições.} Se um valor \emph{pode} ter sido movido, o compilador considera que foi:
+
+\begin{codigo}
+let dados = vec![1, 2, 3];
+let usar = std::env::args().count() > 1;   // só se sabe ao rodar
+if usar {
+    drop(dados);
+}
+println!("{dados:?}");                       // ERRO
+\end{codigo}
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `dados`
+ --> condicional_move.rs:7:16
+  |
+5 |         drop(dados);
+  |              ----- value moved here
+6 |     }
+7 |     println!("{dados:?}");
+  |                ^^^^^ value borrowed here after move
+\end{terminal}
+
+Note que a condição depende da execução: o compilador não tem como saber se \code{drop} vai rodar. Na dúvida,
+recusa. É um exemplo de programa que \emph{poderia} estar certo (se ninguém passar argumentos), mas que Rust
+não aceita, porque não consegue provar que está certo. E ainda bem: a mesma lógica em C funcionaria nos
+testes e quebraria no primeiro usuário que passasse um argumento.
+
+\textbf{Em campos de estruturas.} É possível mover um campo para fora de uma \emph{struct}
+(capítulo~\capnum{structs}); os outros campos continuam válidos, mas aquele não:
+
+\begin{codigo}
+struct Experimento {
+    nome: String,
+    medidas: Vec<f64>,
+}
+
+let e = Experimento { nome: String::from("pêndulo"), medidas: vec![1.98, 2.01, 2.00] };
+let medidas = e.medidas;          // move só o campo `medidas`
+println!("{}", e.nome);           // ok: `nome` não foi movido
+println!("{}", e.medidas.len());  // ERRO
+\end{codigo}
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `e.medidas`
+  --> parcial.rs:11:20
+   |
+ 8 |     let medidas = e.medidas;
+   |                   --------- value moved here
+...
+11 |     println!("{}", e.medidas.len());
+   |                    ^^^^^^^^^ value borrowed here after move
+\end{terminal}
+
+Isso se chama \termo{move parcial}. O compilador acompanha a posse campo a campo.
+
+%=====================================================================
+\section{O que as regras garantem (e o que não garantem)}
+%=====================================================================
+
+Com as três regras, verificadas na compilação, um programa Rust (sem \code{unsafe}, capítulo~\capnum{unsafe})
+não tem:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{uso após liberação}: um valor só é liberado quando o dono sai de escopo, e depois disso não
+        há nenhum nome válido para ele;
+  \item \textbf{liberação dupla}: há um só dono, então uma só liberação;
+  \item \textbf{uso de memória não inicializada}: toda variável precisa receber um valor antes de ser lida
+        (o compilador verifica);
+  \item \textbf{vazamento por esquecimento}: toda posse termina em algum escopo.
+\end{itemize}
+
+O que as regras \textbf{não} garantem:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Ausência total de vazamentos.} É possível vazar memória de propósito
+        (\code{std::mem::\allowbreak forget}, \code{Box::\allowbreak leak}) ou sem querer, com ciclos de \code{Rc}
+        (capítulo~\capnum{ponteiros}). Vazar não é inseguro (não corrompe nada), só desperdiça memória.
+  \item \textbf{Ausência de erros de lógica}: o programa pode estar seguro e calcular a coisa errada.
+  \item \textbf{Ausência de \emph{panics}}: acessar um índice fora do vetor para o programa de forma
+        controlada, em vez de corromper a memória. Isso é seguro, mas ainda é um erro a ser corrigido.
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item A pilha guarda valores de tamanho fixo e é liberada automaticamente; o \emph{heap} guarda dados de
+        tamanho variável e precisa que alguém libere. Um \code{Vec} tem 24 bytes na pilha (ponteiro,
+        comprimento, capacidade) e os dados no \emph{heap}.
+  \item Três regras: um dono por valor, um dono por vez, liberação quando o dono sai de escopo (RAII, na
+        ordem inversa da declaração).
+  \item Atribuir ou passar para função \emph{move} o valor: copia só os bytes da pilha e invalida a origem,
+        sem custo. \code{clone()} copia tudo, explicitamente, e pode ser caro.
+  \item Tipos sem nada no \emph{heap} (números, \code{bool}, \code{char}, tuplas e arrays deles) são
+        \code{Copy}: a atribuição copia e a origem continua válida.
+  \item A assinatura diz o que a função faz com os dados: \code{T} (fica com eles), \code{\&T} (só lê),
+        \code{\&mut T} (altera). Para só ler, empreste: é o próximo capítulo.
+  \item O compilador acompanha a posse por laços, condições e campos de estruturas, e recusa o que não
+        consegue provar seguro.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{ownership} & posse: a relação entre um valor e a variável que é sua dona \\
+\emph{move} & transferência de posse \\
+\emph{stack} & pilha: memória das variáveis locais, organizada em quadros por função \\
+\emph{heap} & ``monte'': memória para dados de tamanho variável, gerenciada por um alocador \\
+\code{len} & \emph{length}: comprimento (quantos elementos) \\
+\code{cap} & \emph{capacity}: capacidade (quantos cabem sem realocar) \\
+\code{ptr} & \emph{pointer}: ponteiro, um endereço de memória \\
+\code{Drop} & o \emph{trait} do destrutor (``largar'') \\
+RAII & \emph{Resource Acquisition Is Initialization}: aquisição de recurso é inicialização \\
+\emph{double free} & liberação dupla do mesmo bloco de memória \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Para cada linha, diga se é \emph{move} ou cópia, e se a variável original continua válida:
+        \code{let b = a;} com \code{a: f64}; com \code{a: String}; com \code{a: [i32; 4]}; com
+        \code{a: (f64, String)}; com \code{a: Vec<u8>}.
+  \item Acrescente ao exemplo do \code{Recurso} uma função \code{fn consumir(r: Recurso) \{\}} e chame-a no
+        meio de \code{main}. Antes de rodar, escreva a ordem em que as mensagens de ``liberando'' vão
+        aparecer. Rode e confira.
+  \item Escreva uma função \code{fn somar\_tudo(v: Vec<f64>) -> f64} e chame-a duas vezes com o mesmo vetor.
+        Leia o erro. Corrija de três formas: devolvendo o vetor, com \code{clone} e mudando o parâmetro para
+        \code{\&[f64]}. Qual é a melhor e por quê?
+  \item Meça na sua máquina o tempo de \code{clone} de vetores de $10^3$, $10^5$ e $10^7$ \code{f64}. O tempo
+        cresce proporcionalmente ao tamanho? Calcule quantos GB/s a sua máquina copia.
+  \item Explique, com as suas palavras, por que \code{let b = a} com um \code{Vec} não pode simplesmente
+        copiar os 24 bytes da pilha e manter \code{a} válida. Desenhe a memória nos dois casos.
+  \item O programa do ``move em condição'' é recusado mesmo que o programa nunca receba argumentos.
+        Reescreva-o para compilar mantendo o mesmo comportamento: liberar \code{dados} só se houver
+        argumentos e, caso contrário, imprimi-los. (Dica: o \code{println!} pode ir para um \code{else}.)
+  \item \emph{(Para pensar.)} Em Python, \code{b = a} seguido de \code{b.append(4)} altera \code{a}. Em Rust,
+        isso é impossível sem \code{clone} ou sem os ponteiros do capítulo~\capnum{ponteiros}. Cite uma
+        vantagem e uma desvantagem dessa diferença para quem escreve código científico.
+\end{exercicios}

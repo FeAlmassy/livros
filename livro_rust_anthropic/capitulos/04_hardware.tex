@@ -1,0 +1,500 @@
+\chapter{O computador por dentro}
+\label{cap:hardware}
+
+O capítulo anterior mostrou como os dados ficam guardados: bits, bytes, endereços. Este mostra \emph{quem}
+trabalha com eles: o processador, as memórias e a placa de vídeo. Não é um curso de arquitetura de computadores;
+é o mínimo para ler a ficha técnica de uma máquina, entender o que cada número quer dizer e saber por que um
+programa fica rápido ou lento. A Parte~IV volta a cada peça com muito mais detalhe, do ponto de vista de quem quer
+tirar o máximo delas.
+
+Todos os números medidos neste capítulo são da máquina em que o livro foi escrito, um Apple A18 Pro com 6 núcleos
+e 8~GiB de memória. Rode os mesmos programas na sua e compare.
+
+%=====================================================================
+\section{As peças}
+%=====================================================================
+
+\begin{quadrotabela}
+\begin{tikzpicture}[
+  peca/.style={line width=0.7pt,rounded corners=7pt,minimum height=0.95cm,align=center,font=\sffamily\small},
+  seta/.style={{Stealth[length=2.2mm]}-{Stealth[length=2.2mm]},line width=0.9pt,pedraClara}]
+\node[peca,draw=acentoBorda,fill=acentoSuave,minimum width=4.3cm,minimum height=2.5cm] (cpu) at (0,0) {};
+\node[font=\sffamily\small\bfseries,text=acento,anchor=north] at ([yshift=-2pt]cpu.north) {CPU};
+\node[peca,draw=bordaSuave,fill=superficieCard,minimum width=1.1cm,minimum height=0.6cm,rounded corners=4.5pt,font=\sffamily\scriptsize] at (-1.35,0.15) {núcleo};
+\node[peca,draw=bordaSuave,fill=superficieCard,minimum width=1.1cm,minimum height=0.6cm,rounded corners=4.5pt,font=\sffamily\scriptsize] at (0,0.15) {núcleo};
+\node[peca,draw=bordaSuave,fill=superficieCard,minimum width=1.1cm,minimum height=0.6cm,rounded corners=4.5pt,font=\sffamily\scriptsize] at (1.35,0.15) {núcleo};
+\node[peca,draw=azulBorda,fill=azulSuave,text=azul,minimum width=3.85cm,minimum height=0.48cm,rounded corners=4.5pt,font=\sffamily\scriptsize\bfseries] at (0,-0.75) {cache compartilhado};
+\node[peca,draw=azulBorda,fill=azulSuave,minimum width=3.1cm] (ram) at (5.5,0) {\textbf{\color{azul}RAM}\\\scriptsize\color{pedra} memória principal};
+\node[peca,draw=verdeBorda,fill=verdeSuave,minimum width=3.1cm] (ssd) at (5.5,-2.1) {\textbf{\color{verde}SSD}\\\scriptsize\color{pedra} armazenamento};
+\node[peca,draw=amareloBorda,fill=amareloSuave,minimum width=4.3cm] (gpu) at (0,-2.6) {\textbf{\color{amarelo}GPU}\\\scriptsize\color{pedra} milhares de núcleos simples};
+\draw[seta] (cpu.east) -- (ram.west);
+\draw[seta] (ram.south) -- (ssd.north);
+\draw[seta] (cpu.south) -- (gpu.north);
+\draw[seta] (gpu.east) -- (ram.south west);
+\end{tikzpicture}
+\end{quadrotabela}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{CPU} (\emph{Central Processing Unit}, unidade central de processamento): executa as instruções do
+        programa. Tem vários \termo{núcleos}, cada um capaz de executar um programa sozinho, e memórias pequenas e
+        rápidas dentro do próprio chip, os \termo{caches}.
+  \item \textbf{RAM} (\emph{Random Access Memory}): a memória principal, onde ficam os dados e o código dos
+        programas em execução. Volátil: perde tudo ao desligar.
+  \item \textbf{SSD} (\emph{solid-state drive}) ou HD (\emph{hard disk}): o armazenamento permanente, onde ficam
+        arquivos e programas instalados.
+  \item \textbf{GPU} (\emph{Graphics Processing Unit}, unidade de processamento gráfico): um processador com
+        milhares de núcleos simples, feito originalmente para desenhar imagens e hoje usado para qualquer cálculo
+        muito paralelo, como treinar redes neurais.
+\end{itemize}
+
+Em PCs, essas peças são separadas e ligadas por \termo{barramentos} (como o PCIe, \emph{Peripheral Component
+Interconnect Express}, que liga a placa de vídeo). Em chips como os da Apple, CPU, GPU e memória ficam no mesmo
+pacote, e CPU e GPU usam a mesma RAM (\termo{memória unificada}).
+
+%=====================================================================
+\section{O que o processador faz}
+%=====================================================================
+
+\subsection{Buscar, decodificar, executar}
+
+Um núcleo de processador repete, bilhões de vezes por segundo, o mesmo ciclo:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{buscar} a próxima instrução na memória (como o \code{fmul d0, d0, d0} do capítulo~1);
+  \item \textbf{decodificar}: descobrir o que ela pede (multiplicar, somar, ler da memória, desviar para outro
+        ponto do programa\ldots);
+  \item \textbf{executar}, usando os \termo{registradores}: algumas dezenas de ``variáveis'' de 64 bits (e outras
+        de 128 bits ou mais, para SIMD) dentro do núcleo, as únicas posições onde as contas realmente acontecem.
+\end{enumerate}
+
+Todo o resto (o \code{Vec}, a \emph{struct}, a pilha) existe na memória, e o processador traz para os registradores
+o que precisa, faz a conta e devolve.
+
+\subsection{Frequência: os GHz}
+
+O processador funciona no ritmo de um relógio interno. A \termo{frequência} é quantos tiques por segundo: um
+processador de 4~GHz (gigahertz, $4 \times 10^9$ ciclos por segundo) tem um ciclo de $0{,}25$ nanossegundo.
+
+\begin{nota}[Curiosidade: a luz é lenta]
+Em $0{,}25$~ns, a luz percorre só 7,5~centímetros ($3 \times 10^8$~m/s $\times$ $0{,}25 \times 10^{-9}$~s).
+Um sinal elétrico num chip é mais lento que a luz no vácuo. É um dos motivos pelos quais a memória precisa estar
+perto do processador, e pelos quais os caches existem: buscar um dado a poucos centímetros de distância já custa
+vários ciclos só pelo caminho.
+\end{nota}
+
+\subsection{GHz não é tudo: instruções por ciclo}
+
+Um processador moderno não executa uma instrução por ciclo, e sim várias, graças a três técnicas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\emph{pipeline}} (linha de montagem): enquanto uma instrução é executada, a seguinte está sendo
+        decodificada e a outra, buscada. Como numa lavanderia com lavadora e secadora: dá para lavar o segundo cesto
+        enquanto o primeiro seca;
+  \item \textbf{execução superescalar}: várias unidades de execução (somadores, multiplicadores, unidades de leitura
+        de memória) trabalhando em paralelo dentro do mesmo núcleo, cada ciclo;
+  \item \textbf{execução fora de ordem}: o núcleo olha à frente no programa e executa instruções que não dependem
+        das anteriores enquanto espera, por exemplo, um dado da memória.
+\end{itemize}
+
+A medida que resume isso é o IPC (\emph{instructions per cycle}, instruções por ciclo). Desempenho
+$\approx$ frequência $\times$ IPC. Por isso um processador de 3,5~GHz pode ser mais rápido que outro de 5~GHz, e
+por isso comparar processadores de gerações ou fabricantes diferentes só pelos GHz não funciona.
+
+\begin{porque}[Por que isso importa para quem programa]
+As três técnicas dependem de o processador conseguir adiantar trabalho. Um laço em que cada passo depende do
+resultado do anterior (como a soma acumulada de \code{total += x} do capítulo~1, ou o \emph{kernel} da biblioteca
+do algoritmo genético antes da otimização) não deixa o processador adiantar nada, e ele passa a maior parte do
+tempo esperando. Escrever o código de forma que haja trabalho independente para fazer em paralelo é uma das
+técnicas da Parte~IV.
+\end{porque}
+
+\subsection{Previsão de desvios}
+
+Um \code{if} é, para o processador, um \termo{desvio} (\emph{branch}): dependendo de uma condição, a próxima
+instrução é uma ou outra. Com o \emph{pipeline} cheio, esperar a condição ser calculada desperdiçaria muitos ciclos,
+então o processador \emph{chuta} o caminho mais provável (com base no que aconteceu nas vezes anteriores) e
+continua. Se acertou, ótimo; se errou, joga fora o trabalho adiantado e recomeça, perdendo da ordem de 10 a 20
+ciclos. Laços com \code{if} imprevisíveis (que dependem de dados aleatórios) são mais lentos por isso: é a razão pela
+qual a biblioteca do algoritmo genético conta acertos somando \code{bool} convertido em 0 ou 1, sem \code{if}.
+
+%=====================================================================
+\section{Núcleos e \emph{threads}}
+%=====================================================================
+
+\subsection{Núcleo}
+
+Um \termo{núcleo} (\emph{core}) é um processador completo: tem os seus registradores, as suas unidades de execução e
+o seu cache L1. Um processador de 8 núcleos pode executar 8 programas (ou 8 partes de um programa) ao mesmo tempo,
+de verdade.
+
+\subsection{\emph{Thread}}
+
+A palavra \emph{thread} (``fio'') tem dois sentidos, e a confusão é comum:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\emph{thread} de software}: uma sequência de instruções que o sistema operacional executa. Um programa
+        pode criar quantas quiser (o capítulo~\capnum{concorrencia} mostra como em Rust). O sistema operacional
+        distribui as \emph{threads} entre os núcleos e, se houver mais \emph{threads} que núcleos, alterna entre elas
+        milhares de vezes por segundo.
+  \item \textbf{\emph{thread} de hardware}: quantas \emph{threads} de software um núcleo consegue executar
+        \emph{simultaneamente}. Sem SMT (\emph{simultaneous multithreading}), é uma por núcleo.
+\end{itemize}
+
+Quando uma ficha técnica diz ``8 núcleos, 16 \emph{threads}'', o processador tem SMT: cada núcleo executa duas
+\emph{threads} ao mesmo tempo, compartilhando as unidades de execução. A Intel chama isso de
+\emph{Hyper-Threading}. A ideia: quando uma \emph{thread} está esperando a memória, a outra aproveita as unidades
+paradas. O ganho típico é de 10 a 30\%, não de 100\%: as duas disputam as mesmas unidades, e em código numérico que
+já usa bem o núcleo o ganho pode ser zero.
+
+\subsection{Núcleos de desempenho e de eficiência}
+
+Muitos processadores atuais (Apple, Intel desde a 12ª geração, celulares) misturam dois tipos de núcleo:
+\textbf{núcleos de desempenho} (P, \emph{performance}), grandes e rápidos, e \textbf{núcleos de eficiência} (E,
+\emph{efficiency}), menores, mais lentos e que gastam muito menos energia. Esta máquina tem 2 núcleos P e 4 núcleos E, e
+não tem SMT:
+
+\begin{terminal}
+$ sysctl -n hw.perflevel0.physicalcpu hw.perflevel1.physicalcpu hw.logicalcpu
+2
+4
+6
+\end{terminal}
+
+(2 núcleos de desempenho, 4 de eficiência, 6 ``CPUs lógicas'' no total: sem SMT, uma por núcleo.)
+
+\subsection{Medindo: o que cada núcleo a mais rende}
+
+Um cálculo puramente aritmético, $\sum_{k=1}^{2 \times 10^9} 1/k^2 \approx \pi^2/6$, dividido igualmente entre 1 a
+6 \emph{threads} (o código usa \code{std::thread::scope}, do capítulo~\capnum{concorrencia}):
+
+\begin{codigo}
+/// Trabalho puramente de cálculo (sem memória): uma série que converge para π²/6.
+fn trabalho(inicio: u64, fim: u64) -> f64 {
+    let mut s = 0.0;
+    for k in inicio..fim {
+        let x = k as f64;
+        s += 1.0 / (x * x);
+    }
+    s
+}
+\end{codigo}
+
+\begin{terminal}
+ threads  tempo (s)   aceleração    resultado
+       1      1.198        1.00x  1.644934058
+       2      0.596        2.01x  1.644934058
+       3      0.471        2.54x  1.644934059
+       4      0.384        3.12x  1.644934059
+       5      0.330        3.63x  1.644934060
+       6      0.300        3.99x  1.644934060
+π²/6 = 1.644934067
+\end{terminal}
+
+A tabela conta a história dos dois tipos de núcleo. Com 2 \emph{threads}, o tempo cai pela metade: as duas rodam
+nos 2 núcleos de desempenho. A partir da terceira, cada \emph{thread} a mais vai para um núcleo de eficiência e
+acrescenta só cerca de meio núcleo de desempenho. Com os 6, a aceleração é de 4 vezes, não de 6. (Os últimos dígitos
+do resultado mudam com o número de \emph{threads} porque a ordem das somas muda, e a soma em ponto flutuante não é
+associativa, capítulo~\capnum{memoria}.)
+
+\begin{atencao}[``Tenho 16 \emph{threads}, então meu programa vai ficar 16 vezes mais rápido'']
+Quase nunca. O ganho de paralelizar é limitado pelo número de núcleos \emph{de verdade} (SMT rende pouco), pelos
+tipos de núcleo, pela parte do programa que não pode ser paralelizada (a lei de Amdahl, Parte~IV) e, muitas vezes,
+pela velocidade da memória, que é compartilhada por todos os núcleos.
+\end{atencao}
+
+%=====================================================================
+\section{A hierarquia de memória}
+%=====================================================================
+
+O capítulo~\capnum{memoria} mostrou que percorrer uma matriz por colunas é 3 vezes mais lento que por linhas, e
+explicou o motivo com os \emph{caches}. Aqui, os \emph{caches} medidos um a um.
+
+\subsection{Por que existem vários níveis}
+
+Existem dois tipos de memória eletrônica, com propriedades opostas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{SRAM} (\emph{static RAM}): cada bit é guardado por cerca de 6 transistores. Muito rápida, mas grande e
+        cara por bit. É dela que são feitos os registradores e os \emph{caches}.
+  \item \textbf{DRAM} (\emph{dynamic RAM}): cada bit é uma carga num capacitor minúsculo, com um transistor. Densa e
+        barata, mas mais lenta, e o capacitor perde a carga sozinho: a memória inteira precisa ser regravada
+        (\emph{refresh}) a cada 64~milissegundos, mais ou menos. É a RAM.
+\end{itemize}
+
+Não dá para ter muita memória e rápida ao mesmo tempo, então os computadores usam uma pirâmide: um pouco de memória
+muito rápida perto do núcleo, mais memória mais lenta um pouco mais longe, e assim por diante. Cada nível guarda uma
+cópia do que foi usado recentemente do nível abaixo, apostando que vai ser usado de novo logo (\termo{localidade
+temporal}) ou que os vizinhos vão ser usados em seguida (\termo{localidade espacial}, a razão da linha de
+\emph{cache} de 128 bytes).
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+\cabtab{Nível} & \cabtab{Nesta máquina} & \cabtab{Para que serve} \\
+\midrule
+Registradores & dezenas por núcleo & onde as contas acontecem \\
+L1 (dados e instruções, separados) & 128~KiB de dados por núcleo P & os dados do laço que está rodando agora \\
+L2 & 16~MiB (núcleos P), 4~MiB (núcleos E) & o conjunto de trabalho de um algoritmo \\
+Cache do sistema (o ``L3'') & compartilhado com a GPU & reduz idas à RAM para todo o chip \\
+RAM (LPDDR) & 8~GiB & todos os programas abertos \\
+SSD & centenas de GB & tudo o que está instalado \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+(Em PCs, o L1 e o L2 costumam ser de cada núcleo, e o L3 é compartilhado por todos; os chips da Apple têm um L2
+grande compartilhado por grupo de núcleos e um \emph{cache} do sistema, o SLC, \emph{System Level Cache}, que faz
+o papel do L3. LPDDR é \emph{Low-Power Double Data Rate}, o tipo de RAM de baixo consumo dos portáteis.)
+
+\subsection{Medindo a latência de cada nível}
+
+Como medir quanto tempo leva uma leitura em cada nível? Um truque clássico: criar um vetor em que cada posição guarda
+o índice da próxima a ser lida, numa ordem aleatória, e seguir a cadeia. Cada leitura depende da anterior (só se sabe
+para onde ir depois de ler), então o processador não consegue adiantar nada, e o tempo por passo é a latência pura.
+Variando o tamanho do vetor, ele passa a caber (ou não) em cada nível:
+
+\begin{codigo}
+let n = kib * 1024 / 8;                       // elementos de 8 bytes
+// uma permutação aleatória vira um ciclo único: proximo[i] aponta para o próximo da cadeia
+let mut ordem: Vec<usize> = (0..n).collect();
+ordem.shuffle(&mut rng);
+let mut proximo = vec![0usize; n];
+for k in 0..n {
+    proximo[ordem[k]] = ordem[(k + 1) % n];
+}
+let mut i = ordem[0];
+for _ in 0..passos {
+    i = proximo[i];                           // cada leitura depende da anterior
+}
+\end{codigo}
+
+\begin{terminal}
+       bloco ns por leitura
+      16 KiB           1.33
+      16 KiB           1.04
+      64 KiB           1.01
+     128 KiB           1.01
+     512 KiB           4.57
+       2 MiB           5.30
+       8 MiB           7.69
+      16 MiB           9.98
+      32 MiB          36.90
+     128 MiB          86.61
+     512 MiB         108.30
+\end{terminal}
+
+Os degraus aparecem exatamente onde os tamanhos do \code{sysctl} preveem:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{até 128~KiB}: cerca de 1~ns, o L1;
+  \item \textbf{de 512~KiB a 16~MiB}: de 5 a 10~ns, o L2 (que tem 16~MiB);
+  \item \textbf{32~MiB}: 37~ns, o \emph{cache} do sistema e o começo da RAM;
+  \item \textbf{128 e 512~MiB}: 87 a 108~ns, a RAM.
+\end{itemize}
+
+Ler da RAM é \textbf{100 vezes mais lento} que ler do L1. Num ciclo de $0{,}25$~ns, isso são mais de 400 ciclos
+parados esperando um único número.
+
+\begin{nota}[Por que o primeiro 16 KiB é diferente?]
+O bloco de 16~KiB foi medido duas vezes de propósito. Na primeira versão do programa ele vinha primeiro e dava 2~ns,
+mais lento que o de 64~KiB, o que não faz sentido. Medindo duas vezes seguidas, a segunda dá 1~ns. O motivo: quando o
+programa começa, o processador ainda está numa frequência baixa (para economizar energia) e leva alguns
+milissegundos para acelerar. A primeira medição pegou essa rampa. Toda medição de desempenho precisa de um
+\termo{aquecimento} (\emph{warm-up}) antes, um cuidado que a Parte~IV automatiza.
+\end{nota}
+
+\subsection{Latência e largura de banda}
+
+A medição acima é de \termo{latência}: quanto tempo até chegar \emph{um} dado. A outra medida importante é a
+\termo{largura de banda} (\emph{bandwidth}): quantos bytes por segundo chegam quando se lê muita coisa em sequência.
+São coisas diferentes, como numa estrada: a latência é o tempo de viagem de um carro; a largura de banda é quantos
+carros passam por hora. Ler um vetor em sequência é limitado pela largura de banda (o processador pede os próximos
+blocos antes de precisar deles, o \emph{prefetch}); seguir ponteiros aleatórios é limitado pela latência. Por isso
+o \code{Vec<f64>} contíguo é tão melhor que estruturas cheias de ponteiros, como listas ligadas.
+
+%=====================================================================
+\section{Armazenamento}
+%=====================================================================
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{l r l}
+\toprule
+\cabtab{Onde} & \cabtab{Latência típica} & \cabtab{Escala humana (se 1 ns fosse 1 s)} \\
+\midrule
+L1 & $\sim$1 ns & 1 segundo \\
+RAM & $\sim$100 ns & quase 2 minutos \\
+SSD & $\sim$100 µs & mais de 1 dia \\
+HD (disco mecânico) & $\sim$10 ms & cerca de 4 meses \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+(Ordens de grandeza típicas, não medidas aqui.) A lição prática: \textbf{leia o arquivo uma vez e trabalhe na
+memória}. Um programa que lê um número do disco a cada passo de um laço gasta quase todo o tempo esperando o disco.
+
+%=====================================================================
+\section{A GPU}
+%=====================================================================
+
+Uma CPU tem poucos núcleos complexos, otimizados para executar uma sequência de instruções o mais rápido possível
+(\termo{latência} baixa). Uma GPU tem milhares de núcleos simples, otimizados para executar a mesma operação em
+milhares de dados ao mesmo tempo (\termo{vazão} alta, \emph{throughput}). Uma GPU de jogos topo de linha recente, a
+NVIDIA GeForce RTX 4090, tem 16\,384 núcleos (que a NVIDIA chama de \emph{CUDA cores}), 24~GB de memória própria e
+cerca de 1~TB/s de largura de banda para ela, uma ordem de grandeza acima da RAM de um PC.
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{X X}
+\toprule
+\cabtab{A GPU ganha quando\ldots} & \cabtab{A GPU perde quando\ldots} \\
+\midrule
+há milhões de operações iguais e independentes (multiplicar matrizes grandes, aplicar uma função a cada pixel, treinar
+redes neurais) & o problema é pequeno: o custo de mandar os dados para a GPU e trazer de volta é maior que a conta \\
+os dados cabem na memória da GPU & o algoritmo é sequencial (cada passo depende do anterior) \\
+precisão simples (\code{f32}) ou menor basta & há muitos \code{if} que mandam núcleos vizinhos por caminhos diferentes \\
+& é preciso \code{f64} numa GPU de consumo (veja a ficha técnica abaixo) \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+Os núcleos de uma GPU trabalham em grupos (32 na NVIDIA) que executam a \emph{mesma} instrução ao mesmo tempo, cada um
+num dado diferente: o modelo SIMT (\emph{single instruction, multiple threads}). Se metade do grupo entra num
+\code{if} e a outra metade no \code{else}, o grupo executa os dois caminhos, um depois do outro, e metade dos núcleos
+fica parada em cada um. Por isso código para GPU é escrito de forma diferente, e por isso a Parte~IV dedica um
+capítulo a ela.
+
+Num PC, a GPU tem memória própria (a VRAM, \emph{video RAM}), e os dados precisam ser copiados da RAM para ela pelo
+barramento PCIe, que é muito mais lento que as duas memórias. Nos chips da Apple, a memória é unificada: CPU e GPU leem
+a mesma RAM, sem cópia, ao custo de compartilharem a largura de banda.
+
+%=====================================================================
+\section{Lendo a ficha técnica}
+%=====================================================================
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\cabtab{Na ficha do processador} & \cabtab{O que quer dizer} \\
+\midrule
+Núcleos / \emph{threads} & núcleos de verdade / \emph{threads} simultâneas (o dobro dos núcleos = SMT); veja se há tipos P e E \\
+Frequência base / \emph{turbo} (\emph{boost}) & a garantida com todos os núcleos ocupados / a máxima, com poucos núcleos e temperatura baixa \\
+Cache L2 / L3 & quanto do conjunto de trabalho cabe perto dos núcleos; importa muito para código numérico \\
+TDP (\emph{thermal design power}) & quanto calor, em watts, o sistema de refrigeração precisa dissipar; um portátil com o mesmo chip de um \emph{desktop} pode ser mais lento por não dissipar o calor \\
+Processo (``3~nm'', ``5~nm'') & a geração da fábrica; hoje é um nome comercial, não o tamanho real de nenhuma peça do transistor \\
+Conjunto de instruções & a ``língua'' do processador: x86-64 (Intel, AMD) ou ARM64/AArch64 (Apple, celulares); e as extensões SIMD: SSE, AVX2, AVX-512 (x86) ou NEON, SVE (ARM) \\
+Memória suportada & tipo (DDR5, LPDDR5) e número de canais; define a largura de banda da RAM \\
+\bottomrule
+\toprule
+\textbf{Na ficha da GPU} & \textbf{O que quer dizer} \\
+\midrule
+Núcleos (CUDA \emph{cores}, \emph{stream processors}) & quantas operações simples por ciclo; só compare dentro do mesmo fabricante \\
+Memória (VRAM) & o tamanho máximo do problema (ou do modelo de rede neural) que cabe nela \\
+Largura de banda & quantos GB/s da VRAM; limita a maioria dos cálculos \\
+TFLOPS FP32 / FP64 & trilhões de operações de ponto flutuante por segundo em \code{f32} / \code{f64}. Em GPUs de jogos, FP64 costuma ser dezenas de vezes mais lento que FP32 (na RTX 4090, 64 vezes); GPUs de centro de dados (NVIDIA H100, AMD Instinct) têm FP64 rápido \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+FLOPS (\emph{floating-point operations per second}) aparece muito em computação científica: é a medida de quantas contas
+com números de ponto flutuante uma máquina faz por segundo. A Parte~IV ensina a calcular o máximo teórico da sua
+máquina e a comparar com o que o seu programa realmente atinge.
+
+%=====================================================================
+\section{Curiosidades (verificadas)}
+%=====================================================================
+
+\subsection{Dá para instalar um Linux no \emph{cache} do processador?}
+
+A pergunta faz sentido: o \emph{cache} de alguns processadores ficou enorme. O AMD EPYC 9684X, um processador de
+servidor de 2023, tem 1,1~GB de \emph{cache} L3, mais que a RAM inteira de um PC típico de 2005. A resposta curta, no
+entanto, é: \textbf{ainda não}. O que já foi feito:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Usar o \emph{cache} como RAM durante a inicialização é rotina.} Quando um PC liga, a RAM ainda não
+        funciona: é preciso configurá-la antes. O \emph{firmware} (o programa que roda antes do sistema operacional)
+        roda nesse intervalo usando o próprio \emph{cache} como se fosse memória, uma técnica chamada
+        \emph{cache-as-RAM}, usada por exemplo pelo \emph{coreboot}, um \emph{firmware} de código aberto.
+  \item \textbf{Um jogo sem RAM nenhuma.} Em março de 2026, o site Hackaday noticiou um experimento em que um
+        \emph{firmware coreboot} modificado para nunca inicializar a RAM rodou um jogo da cobrinha (\emph{Snake})
+        usando só o \emph{cache} do processador como memória. O mesmo texto conclui que ``provavelmente ninguém vai rodar
+        Linux a partir de um L3 de 32~MB tão cedo''.
+  \item \textbf{Um ``disco'' dentro do \emph{cache}.} Em novembro de 2023, vários sites de hardware noticiaram um
+        teste em que um disco virtual na RAM pequeno o bastante para caber no \emph{cache} extra (o \emph{3D V-Cache})
+        de um processador AMD Ryzen chegou a cerca de 182~GB/s de leitura, mais de 12 vezes o SSD mais rápido da época.
+\end{itemize}
+
+O obstáculo para um sistema operacional inteiro não é só o tamanho: o \emph{cache} não foi feito para ser endereçado
+diretamente, e cada processador o divide em fatias por grupo de núcleos. Por enquanto, rodar algo útil no \emph{cache}
+continua sendo uma façanha de \emph{firmware}, não algo que se ``instala''.
+
+\subsection{Outras}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Bilhões de transistores.} Os processadores de celulares e computadores atuais têm dezenas de bilhões
+        de transistores, cada um com dimensões de poucas dezenas de átomos em algumas direções.
+  \item \textbf{A memória ``esquece''.} Como cada bit da DRAM é uma carga num capacitor que vaza, a RAM inteira é
+        regravada continuamente, a cada cerca de 64~ms, mesmo com o computador parado.
+  \item \textbf{O processador desacelera de propósito.} Ociosos, os núcleos baixam a frequência e desligam partes de si
+        para economizar energia, e levam alguns milissegundos para voltar: foi o que apareceu na primeira linha da
+        medição de latência.
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item A CPU executa instruções em ciclos (GHz), várias por ciclo (IPC) graças a \emph{pipeline}, execução
+        superescalar e fora de ordem; \code{if} imprevisíveis custam por causa da previsão de desvios.
+  \item Um núcleo é um processador completo; SMT dá duas \emph{threads} simultâneas por núcleo, com ganho pequeno;
+        núcleos P são rápidos, núcleos E economizam energia. Medido: 2 núcleos P rendem 2$\times$; os 6 juntos, 4$\times$.
+  \item A memória é uma pirâmide de SRAM (registradores, L1, L2, L3) e DRAM (RAM); medido nesta máquina: $\sim$1~ns
+        no L1, $\sim$5--10~ns no L2, $\sim$100~ns na RAM. Latência e largura de banda são medidas diferentes.
+  \item A GPU tem milhares de núcleos simples (SIMT): ganha em operações iguais e independentes, perde em problemas
+        pequenos, sequenciais ou que precisam de \code{f64} em placas de consumo.
+  \item Na ficha técnica: núcleos de verdade, \emph{cache}, TDP, conjunto de instruções e largura de banda dizem mais
+        que os GHz.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+CPU & \emph{Central Processing Unit}: unidade central de processamento \\
+GPU & \emph{Graphics Processing Unit}: unidade de processamento gráfico \\
+RAM, SRAM, DRAM & \emph{Random Access Memory}; \emph{static} RAM; \emph{dynamic} RAM \\
+SSD, HD & \emph{solid-state drive}; \emph{hard disk} \\
+GHz & gigahertz: bilhões de ciclos por segundo \\
+IPC & \emph{instructions per cycle}: instruções por ciclo \\
+SMT & \emph{simultaneous multithreading} (o \emph{Hyper-Threading} da Intel) \\
+P / E & núcleos de desempenho (\emph{performance}) / de eficiência (\emph{efficiency}) \\
+L1, L2, L3, SLC & níveis de \emph{cache} (\emph{level}); \emph{System Level Cache} \\
+LPDDR, DDR & \emph{(Low-Power) Double Data Rate}: tipos de RAM \\
+PCIe & \emph{Peripheral Component Interconnect Express}: o barramento das placas de expansão \\
+VRAM & \emph{video RAM}: a memória da GPU \\
+SIMT & \emph{single instruction, multiple threads}: o modelo de execução das GPUs \\
+TDP & \emph{thermal design power}: o calor que a refrigeração precisa dissipar \\
+FLOPS, TFLOPS & \emph{floating-point operations per second}; tera (trilhões de) FLOPS \\
+CUDA & \emph{Compute Unified Device Architecture}: a plataforma de computação das GPUs NVIDIA \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Descubra na sua máquina: quantos núcleos (e de que tipos), quantas \emph{threads} de hardware e o tamanho de
+        cada nível de \emph{cache}. No macOS, \code{sysctl hw}; no Linux, \code{lscpu}; no Windows, o Gerenciador de
+        Tarefas, aba Desempenho.
+  \item Rode o programa de latência na sua máquina. Em que tamanhos aparecem os degraus? Eles batem com os tamanhos
+        de \emph{cache} do exercício anterior?
+  \item Rode o programa de núcleos com até o dobro do número de núcleos da sua máquina. O que acontece depois que as
+        \emph{threads} passam do número de núcleos? Se a sua máquina tem SMT, quanto as \emph{threads} extras rendem?
+  \item Na regra ``se 1~ns fosse 1~s'', quanto tempo levaria um ciclo de 4~GHz? E uma leitura de HD?
+  \item Procure a ficha técnica de duas GPUs (uma de jogos, uma de centro de dados) e compare a razão entre os TFLOPS
+        de FP32 e de FP64. O que isso significa para quem quer fazer simulações científicas em \code{f64}?
+  \item \emph{(Para pensar.)} Por que seguir uma lista de ponteiros espalhados pela memória é muito mais lento que
+        percorrer um vetor do mesmo tamanho, mesmo com o mesmo número de leituras? Use as palavras latência, largura de
+        banda e linha de \emph{cache}.
+\end{exercicios}

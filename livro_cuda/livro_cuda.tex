@@ -1,0 +1,36 @@
+\documentclass[11pt,twoside,openany]{book}
+\input{estilo.tex}
+
+\begin{document}
+
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{4cm}
+{\fontsize{34}{40}\selectfont\bfseries\color{acento} CUDA\par}
+\vspace{0.6cm}
+{\LARGE A linguagem e como usá-la,\\ para quem já programa\par}
+\vspace{1cm}
+{\large Um complemento a \emph{Computação Científica do Zero}\par}
+\vfill
+{\large Dezembro de 2026\par}
+\end{titlepage}
+
+\tableofcontents
+
+\input{capitulos/00_antes.tex}
+
+\mainmatter
+\input{capitulos/01_gpu.tex}
+\input{capitulos/02_primeiro.tex}
+\input{capitulos/03_threads.tex}
+\input{capitulos/04_memoria.tex}
+\input{capitulos/05_sincronizacao.tex}
+\input{capitulos/06_gemm.tex}
+\input{capitulos/07_host.tex}
+\input{capitulos/08_ecossistema.tex}
+\input{capitulos/09_linguagens.tex}
+
+\appendix
+\input{capitulos/a1_glossario.tex}
+\end{document}

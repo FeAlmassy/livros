@@ -1,0 +1,308 @@
+\chapter{O que é desempenho e o que importa aprender}
+\label{cap:hpc-mapa}
+
+Você pediu esta parte dizendo: ``sei que vou ter que usar, mas não sei a profundidade nem o que é importante aprender; só sei
+que, quando precisar, vou precisar de desempenho máximo''. Este capítulo responde a essas duas perguntas antes de entrar nos
+detalhes. Ele mede os dois limites físicos desta máquina, quantas contas por segundo ela faz e quantos bytes por segundo
+consegue trazer da memória, e com eles monta um mapa, o \termo{modelo \emph{roofline}}, que diz, para qualquer código, qual
+dos dois o limita e quanto ainda falta ganhar. Os capítulos seguintes são o caminho de cada região do mapa até o teto.
+
+%=====================================================================
+\section{Desempenho é tempo, e o tempo tem dois donos}
+%=====================================================================
+
+Desempenho é o tempo até a resposta. Para um código numérico que já usa um bom algoritmo (a primeira e maior otimização,
+capítulo~\capnum{desempenho}), esse tempo é gasto em duas coisas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{fazer contas}: multiplicações, somas, raízes. O limite é quantas operações de ponto flutuante o processador
+        completa por segundo (FLOP/s);
+  \item \textbf{trazer os números}: da memória para os registradores, onde as contas acontecem. O limite é a
+        \termo{largura de banda} (bytes por segundo) e, para acessos espalhados, a latência (capítulo~\capnum{hardware}).
+\end{itemize}
+
+Quase sempre, um dos dois domina. Saber qual é a primeira coisa a descobrir sobre um código lento, porque as técnicas para
+cada um são completamente diferentes: vetorizar não ajuda um código que espera a memória, e melhorar o \emph{cache} não ajuda
+um código que espera as unidades de cálculo.
+
+%=====================================================================
+\section{O primeiro teto: contas por segundo}
+%=====================================================================
+
+Qual é o máximo de FLOP/s de um núcleo desta máquina? Um programa que só faz FMAs vetoriais (capítulo~\capnum{unsafe}), sem
+tocar na memória, com vários acumuladores independentes:
+
+\begin{codigo}
+fn fmas<const K: usize>(iteracoes: u64) -> f64 {
+    // SAFETY: NEON existe em todo aarch64; só registradores.
+    unsafe {
+        let x = vdupq_n_f64(black_box(1.000_000_1));
+        let y = vdupq_n_f64(black_box(0.999_999_9));
+        let mut a = [vdupq_n_f64(0.0); K];
+        for _ in 0..iteracoes {
+            for acc in a.iter_mut() {
+                *acc = vfmaq_f64(*acc, x, y);
+            }
+        }
+        black_box(a.iter().map(|v| vaddvq_f64(*v)).sum())
+    }
+}
+\end{codigo}
+
+Cada \code{vfmaq\_f64} faz uma multiplicação e uma soma em 2 \code{f64}: 4 FLOPs. O número de acumuladores \code{K} é um
+genérico constante (capítulo~\capnum{edo}). Variando \code{K}:
+
+\begin{terminal}
+  1 acumuladores:    3.8 GFLOP/s   (0.96 FMA vetoriais por nanossegundo)
+  2 acumuladores:    7.7 GFLOP/s   (1.94 FMA vetoriais por nanossegundo)
+  4 acumuladores:   16.1 GFLOP/s   (4.02 FMA vetoriais por nanossegundo)
+  8 acumuladores:   32.2 GFLOP/s   (8.05 FMA vetoriais por nanossegundo)
+ 12 acumuladores:   48.2 GFLOP/s   (12.05 FMA vetoriais por nanossegundo)
+ 16 acumuladores:   63.5 GFLOP/s   (15.88 FMA vetoriais por nanossegundo)
+ 24 acumuladores:   52.9 GFLOP/s   (13.22 FMA vetoriais por nanossegundo)
+ 32 acumuladores:   46.1 GFLOP/s   (11.54 FMA vetoriais por nanossegundo)
+\end{terminal}
+
+Esta tabela, sozinha, explica metade da Parte~IV:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Com um acumulador}, cada FMA espera a anterior terminar: 0,96 por nanossegundo. Com o relógio em torno de
+        4~GHz, é uma FMA a cada 4 ciclos. Essa é a \termo{latência} da FMA: 4 ciclos do começo ao resultado.
+  \item \textbf{O desempenho cresce linearmente até 16 acumuladores}, quando chega a 15,9 FMAs por nanossegundo: 4 por ciclo.
+        O núcleo tem \textbf{4 unidades de FMA}, e cada uma aceita uma FMA nova por ciclo (a \termo{vazão},
+        \emph{throughput}), mesmo que cada uma leve 4 ciclos para terminar. Para mantê-las ocupadas, é preciso
+        $4 \text{ ciclos de latência} \times 4 \text{ unidades} = 16$ operações independentes em andamento. Essa conta,
+        paralelismo necessário = latência $\times$ vazão, é a \termo{lei de Little}, e vale para tudo: unidades de cálculo,
+        acessos à memória, rede.
+  \item \textbf{Acima de 16, piora}: o núcleo tem 32 registradores NEON. Com 24 ou 32 acumuladores, mais \code{x} e \code{y}, não
+        cabem todos, e o compilador passa a guardar alguns na memória (\termo{register spilling}).
+\end{itemize}
+
+O pico de um núcleo de desempenho é, portanto, \textbf{63,5~GFLOP/s}. Com os 6 núcleos:
+
+\begin{terminal}
+pico, 1 núcleo:               63.5 GFLOP/s
+cadeia dependente, 1 núcleo:   3.8 GFLOP/s
+pico, 6 núcleos:             176.1 GFLOP/s
+\end{terminal}
+
+176~GFLOP/s, e não $6 \times 63{,}5 = 381$: os 4 núcleos de eficiência são bem mais modestos (cerca de 12~GFLOP/s cada,
+pela diferença), como o capítulo~\capnum{hardware} mostrou na escala com \emph{threads}. E a linha do meio é o lembrete: o
+\emph{mesmo} número de FMAs, numa cadeia só, roda 17 vezes mais devagar. A diferença entre esses dois números é o que a
+vetorização e o paralelismo de instruções recuperam.
+
+\begin{nota}[E a multiplicação de matrizes do capítulo~\capnum{algebra}?]
+Lá, \code{faer} e \code{nalgebra} chegaram a 43--50~GFLOP/s num núcleo, 70--80\% deste pico. A versão \code{ikj}, que parecia
+boa, fez 13~GFLOP/s: 20\% do pico. Agora dá para dizer por quê: o laço de dentro da \code{ikj} faz uma FMA por elemento de
+uma linha, mas cada uma precisa \emph{carregar} um elemento de $B$ e \emph{ler e escrever} um de $C$. O gargalo não é a FMA,
+são os acessos. O capítulo~\capnum{gemm} constrói o micro-\emph{kernel} que resolve isso.
+\end{nota}
+
+%=====================================================================
+\section{O segundo teto: bytes por segundo}
+%=====================================================================
+
+A largura de banda se mede com o \emph{triad} do STREAM (o \emph{benchmark} padrão de memória, de John McCalpin):
+$a_i = b_i + s \cdot c_i$, em vetores muito maiores que os caches. Cada elemento lê 16 bytes e escreve 8.
+
+\begin{codigo}
+/// "Triad" do benchmark STREAM: a[i] = b[i] + s·c[i]. Lê 16 bytes e escreve 8 por elemento.
+fn triad(a: &mut [f64], b: &[f64], c: &[f64], s: f64) {
+    for ((ai, bi), ci) in a.iter_mut().zip(b).zip(c) {
+        *ai = bi + s * ci;
+    }
+}
+\end{codigo}
+
+Com vetores de 64~MiB cada (192~MiB no total, 12 vezes o L2), em 1, 2, 4 e 6 \emph{threads} (cada uma com um pedaço,
+\code{chunks\_mut} e \code{thread::scope}, capítulo~\capnum{concorrencia}), e com vetores que cabem no L2:
+
+\begin{terminal}
+banda (triad), 1 núcleo:      55.3 GB/s
+banda (triad), 2 núcleos:     53.7 GB/s
+banda (triad), 4 núcleos:     51.3 GB/s
+banda (triad), 6 núcleos:     50.4 GB/s
+banda (triad) dentro do L2, 1 núcleo:  117.2 GB/s
+\end{terminal}
+
+Duas observações que surpreendem quem vem de computadores de mesa:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Um núcleo só já satura a memória.} Mais \emph{threads} não aumentam a banda (até diminuem um pouco, disputando
+        o barramento). Num código limitado pela memória, paralelizar não ajuda nesta máquina. Em servidores com muitos canais
+        de memória, a banda cresce com os núcleos até um certo ponto; é preciso medir em cada máquina.
+  \item \textbf{Dentro do L2, a banda dobra} (117~GB/s). É o argumento quantitativo para tudo o que o
+        capítulo~\capnum{hardware} disse sobre \emph{cache}: dados que cabem perto do núcleo chegam duas vezes mais rápido, e
+        dados no L1, mais ainda.
+\end{itemize}
+
+%=====================================================================
+\section{O mapa: o modelo \emph{roofline}}
+%=====================================================================
+
+Com os dois tetos medidos, falta uma propriedade do \emph{código}: a \termo{intensidade aritmética}, o número de FLOPs que ele
+faz por byte que traz da memória.
+\[
+  I = \frac{\text{FLOPs}}{\text{bytes movidos}} .
+\]
+O desempenho máximo possível é o menor dos dois limites:
+\[
+  \text{GFLOP/s} \le \min\bigl(\text{pico de cálculo},\; I \times \text{banda}\bigr).
+\]
+Num gráfico com $I$ no eixo horizontal (escala logarítmica), isso desenha um ``telhado'': uma rampa (limite da memória) que
+encontra um platô (limite do cálculo). O ponto de encontro, a \termo{intensidade crítica}, separa os códigos limitados pela
+memória dos limitados pelo cálculo. Para esta máquina, com os números medidos:
+
+\begin{center}
+\begin{tikzpicture}[x=2.6cm, y=1.9cm]
+  % log10(I) de -1.5 a 2.5 ; log10(GFLOP/s) de 0 a 2.6
+  \draw[->] (-1.5,0) -- (2.6,0);
+  \node[font=\small, below] at (0.55,-0.32) {intensidade aritmética $I$ (FLOP/byte, escala log)};
+  \draw[->] (-1.5,0) -- (-1.5,2.7);
+  \node[font=\small, rotate=90, above] at (-1.95,1.3) {GFLOP/s (escala log)};
+  \foreach \e/\r in {-1/0{,}1, 0/1, 1/10, 2/100} \draw (\e,0) -- (\e,-0.05) node[below, font=\scriptsize] {\r};
+  \foreach \e/\r in {0/1, 1/10, 2/100} \draw (-1.5,\e) -- (-1.55,\e) node[left, font=\scriptsize] {\r};
+  % tetos
+  \draw[very thick, azul] (-1.5,0.24) -- (0.06,1.80) -- (2.5,1.80);
+  \draw[very thick, vermelho, dashed] (-1.5,0.20) -- (0.55,2.25) -- (2.5,2.25);
+  \draw[thick, verde] (-1.5,0.57) -- (-0.27,1.80);
+  \node[font=\scriptsize, vermelho, above] at (1.55,2.25) {pico, 6 núcleos: 176 GFLOP/s};
+  \node[font=\scriptsize, azul, above] at (1.55,1.80) {pico, 1 núcleo: 63,5 GFLOP/s};
+  \node[font=\scriptsize, verde, above] at (-0.55,1.90) {banda do L2: 117 GB/s};
+  \node[font=\scriptsize, azul, right] at (-0.55,0.85) {banda da RAM: 55 GB/s};
+  % medições
+  \fill (-1.08,0.66) circle (2pt);
+  \node[font=\scriptsize, right] at (-1.0,0.45) {\emph{triad} na RAM (4,6)};
+  \fill (-0.90,1.17) circle (2pt);
+  \node[font=\scriptsize, right] at (-0.35,1.30) {produto escalar no L2 (14,7)};
+  \draw[thin, gray] (-0.87,1.18) -- (-0.36,1.30);
+  \fill (1.93,1.11) circle (2pt) node[left, font=\scriptsize] {matriz \code{ikj} (13)};
+  \fill (1.93,1.66) circle (2pt) node[left, font=\scriptsize] {\code{faer}, 1 núcleo (46)};
+\end{tikzpicture}
+\end{center}
+
+Os pontos são medições deste livro:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l c c c X}
+\toprule
+\textbf{Código} & \textbf{$I$} & \textbf{Teto} & \textbf{Medido} & \textbf{Leitura} \\
+\midrule
+\emph{triad} na RAM & 2/24 = 0,083 & 4,6 & 4,6 & no teto da memória: nada a ganhar no código \\
+produto escalar no L2 & 2/16 = 0,125 & 14,6 & 14,7 & no teto do L2 (o capítulo~\capnum{unsafe} já tinha chegado lá) \\
+matriz \code{ikj}, $n = 1024$ & $\approx 85$ & 63,5 & 13 & longe do teto: o código, não o hardware, é o limite \\
+\code{faer}, 1 núcleo & $\approx 85$ & 63,5 & 43--50 & perto do teto \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+(Para o produto de matrizes $n \times n$: $2n^3$ FLOPs sobre $3 \times 8n^2$ bytes, se cada matriz fosse lida uma vez só, dá
+$I = n/12$. É a melhor intensidade possível; uma implementação ruim relê os dados muitas vezes e tem intensidade real bem
+menor.)
+
+\begin{porque}[Por que o \emph{roofline} é o mapa certo]
+Ele responde às duas perguntas antes de qualquer esforço. \textbf{Qual é o limite?} Se $I$ está à esquerda do ponto crítico
+(cerca de 1 FLOP/byte para um núcleo, 3,5 para todos), o código é limitado pela memória, e a única saída é mover menos bytes:
+reaproveitar dados no \emph{cache}, usar \code{f32}, fundir laços (capítulo~\capnum{hpc-memoria}). Se está à direita, é limitado
+pelo cálculo, e as saídas são vetorizar, mais acumuladores, mais núcleos (capítulos~\capnum{simd} e~\capnum{paralelo}).
+\textbf{Quanto falta?} A distância vertical até o teto. O produto escalar do capítulo~\capnum{unsafe} já estava no teto: nenhuma
+otimização de código o deixaria mais rápido, só mudar o problema. A \code{ikj} estava a 5 vezes do teto: valia a pena
+trabalhar.
+\end{porque}
+
+A maior parte dos códigos científicos fica à esquerda: somas de vetores, estênceis, a maioria das operações elemento a elemento
+de redes neurais. Só poucos \emph{kernels}, com a multiplicação de matrizes à frente, ficam à direita. Por isso o título de um
+dos capítulos seguintes é ``memória primeiro''.
+
+%=====================================================================
+\section{O que importa aprender, e em que ordem}
+%=====================================================================
+
+Respondendo à sua pergunta sobre profundidade, em ordem de retorno para o seu tipo de trabalho (bibliotecas numéricas):
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Medir} (capítulo~\capnum{medir}). Sem isso, tudo o mais é chute. \emph{Profilers}, contadores de hardware,
+        e o hábito de comparar com o teto.
+  \item \textbf{Memória} (capítulo~\capnum{hpc-memoria}): \emph{layout} de dados, ordem de acesso, blocos, \code{f32}. É onde
+        está a maior parte do ganho que sobra depois do algoritmo.
+  \item \textbf{Paralelismo de dados com \code{rayon}} (capítulo~\capnum{paralelo}): o ganho mais barato quando o código é limitado
+        pelo cálculo.
+  \item \textbf{Vetorização} (capítulo~\capnum{simd}): primeiro, saber escrever código que o compilador vetoriza; só depois,
+        intrínsecos.
+  \item \textbf{Usar as bibliotecas certas} (capítulo~\capnum{bibliotecas-hpc}): BLAS, \code{faer}, FFT. A maior parte das
+        vezes, a resposta para ``preciso de desempenho máximo'' é ``chame quem já chegou lá''.
+  \item \textbf{O estudo de caso da matriz} (capítulo~\capnum{gemm}): não porque você vá reescrever uma BLAS, mas porque junta
+        tudo o que veio antes num só lugar, e mostra o que significa chegar perto do teto.
+  \item \textbf{GPU e computação distribuída} (capítulos~\capnum{gpu} e~\capnum{distribuida}): conceitos, quando valem a pena, e o
+        estado atual em Rust. Você vai precisar quando os dados não couberem numa máquina, ou quando o problema for uma rede
+        neural grande.
+\end{enumerate}
+
+O que \emph{não} vale o seu tempo agora: \emph{assembly} escrito à mão, otimizações específicas de um modelo de processador,
+e micro-otimizações sem medição. O compilador já faz o primeiro melhor que quase todos, o segundo envelhece em dois anos, e o
+terceiro é o erro que o capítulo~\capnum{desempenho} mostrou (a ``otimização'' que deixou o código 2,5 vezes mais lento).
+
+\subsection{As referências desta parte}
+
+Você perguntou, no começo, em que livros esta parte se apoia e se eu os tenho em mãos. A resposta continua a mesma: não tenho
+os arquivos; o conhecimento vem do treinamento, e cada número desta parte foi medido nesta máquina. As referências que
+sustentam o conteúdo, e que valem a leitura:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \emph{Introduction to High Performance Computing for Scientists and Engineers} (Hager e Wellein): a base conceitual,
+        com o \emph{roofline} e a análise de \emph{kernels} científicos.
+  \item \emph{Performance Analysis and Tuning on Modern CPUs} (Denis Bakhvalov): medição, contadores de hardware,
+        \emph{profiling}; tem edição gratuita em PDF.
+  \item \emph{Computer Systems: A Programmer's Perspective} (Bryant e O'Hallaron): como o processador e a memória funcionam,
+        do ponto de vista de quem programa.
+  \item O artigo de Williams, Waterman e Patterson (2009), \emph{Roofline: an insightful visual performance model}, que
+        criou o modelo deste capítulo.
+  \item Os manuais de otimização de Agner Fog (gratuitos), e a documentação de \code{std::arch}, \code{rayon} e \code{faer}.
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O tempo de um código numérico vai em contas ou em trazer dados; descubra qual antes de otimizar.
+  \item Pico medido: 63,5~GFLOP/s por núcleo (4 unidades de FMA, latência de 4 ciclos: 16 operações independentes, a lei de
+        Little), 176~GFLOP/s com 6 núcleos. Uma cadeia dependente: 3,8.
+  \item Banda: 55~GB/s da RAM, já saturada por um núcleo; 117~GB/s no L2.
+  \item \emph{Roofline}: desempenho $\le \min(\text{pico}, I \times \text{banda})$. O produto escalar do capítulo~\capnum{unsafe}
+        estava no teto; a \code{ikj}, a 5 vezes dele.
+  \item Ordem de estudo: medir, memória, \code{rayon}, vetorização, bibliotecas, o caso da matriz, GPU e distribuída.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+HPC & \emph{high performance computing}: computação de alto desempenho \\
+FLOP/s & \emph{floating-point operations per second}: operações de ponto flutuante por segundo \\
+latência & tempo do início ao fim de uma operação \\
+vazão & \emph{throughput}: quantas operações terminam por unidade de tempo \\
+lei de Little & paralelismo necessário = latência $\times$ vazão \\
+\emph{roofline} & ``linha do telhado'': modelo gráfico de desempenho \\
+intensidade aritmética & FLOPs por byte movido da memória \\
+STREAM & \emph{benchmark} padrão de largura de banda de memória \\
+\emph{spilling} & ``transbordar'': guardar registradores na memória quando não há mais registradores livres \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode o programa \code{teto} na sua máquina e desenhe o \emph{roofline} dela. Onde fica a intensidade crítica?
+  \item Repita a varredura de acumuladores com \code{f32} (\code{vfmaq\_f32}, 4 por registrador). O pico em GFLOP/s dobra?
+  \item Meça a banda com \emph{triad} para tamanhos de 16~KiB a 256~MiB (dobrando) e faça a curva. Identifique os degraus do
+        L1, do L2 e da RAM.
+  \item Calcule a intensidade aritmética de: a regra do trapézio com \code{f} barata; o passo de RK4 do pêndulo; uma camada
+        densa de rede neural ($y = Wx$, com $W$ de $1000 \times 1000$) para um vetor $x$ e para um lote de 256 vetores. Qual é
+        limitada pela memória?
+  \item Por que a banda com 6 \emph{threads} é \emph{menor} que com 1? Pense no que acontece no controlador de memória quando
+        vários núcleos pedem linhas de \emph{cache} de regiões diferentes ao mesmo tempo.
+  \item \emph{(Para pensar.)} A lei de Little explica os 16 acumuladores. Use-a para estimar quantos acessos à memória
+        simultâneos um núcleo precisa ter em andamento para atingir 55~GB/s, sabendo que a latência da RAM é cerca de 100~ns e
+        cada acesso traz uma linha de 128 bytes.
+\end{exercicios}

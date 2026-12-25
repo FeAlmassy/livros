@@ -1,0 +1,30 @@
+\documentclass[11pt,twoside,openright]{book}
+\input{estilo_escuro.tex}
+
+% ---- Pílula para \code{...} (modo escuro) ----
+\definecolor{pilulaFundo}{HTML}{1E2738}
+\definecolor{pilulaBorda}{HTML}{32415A}
+\definecolor{pilulaTexto}{HTML}{9CC8F5}
+
+\newtcbox{\pilulacode}{
+  enhanced,
+  on line,
+  tcbox raise base,
+  arc=2.6pt,
+  boxrule=0.45pt,
+  colback=pilulaFundo,
+  colframe=pilulaBorda,
+  boxsep=0pt,
+  left=2.6pt,
+  right=2.6pt,
+  top=1.1pt,
+  bottom=0.9pt,
+  fontupper=\ttfamily\color{pilulaTexto}
+}
+\renewcommand{\code}[1]{\texorpdfstring{\pilulacode{#1}}{#1}}
+
+\begin{document}
+\mainmatter
+\setcounter{chapter}{25}
+\input{capitulos/26_flutuante.tex}
+\end{document}

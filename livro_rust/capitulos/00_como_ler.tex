@@ -1,0 +1,110 @@
+\chapter*{Como ler este livro}
+\addcontentsline{toc}{chapter}{Como ler este livro}
+\markboth{Como ler este livro}{Como ler este livro}
+
+Este livro tem um objetivo prático: levar você de ``nunca escrevi Rust'' até ``publiquei uma biblioteca
+de \emph{machine learning} feita à mão, rápida e bem organizada''. No caminho, ele ensina a usar Rust para
+o que mais interessa a quem trabalha com ciência: modelagem matemática, ciência de dados e computação de
+alto desempenho.
+
+\section*{As seis partes}
+
+\begin{description}[leftmargin=1.5em]
+  \item[Parte I: A linguagem Rust.] Um tutorial completo, do primeiro programa até \code{unsafe} e SIMD.
+        Segue a progressão dos livros de referência da linguagem, explicando cada regra pelo problema que
+        ela resolve.
+  \item[Parte II: Bibliotecas e projetos profissionais.] Como projetar a interface de uma biblioteca,
+        organizar o repositório no GitHub (com integração contínua) e usar o código Rust a partir do Python.
+        Testes e documentação já aparecem na Parte~I.
+  \item[Parte III: Modelagem matemática.] Ponto flutuante, álgebra linear, mínimos quadrados, autovalores e SVD,
+        interpolação, integração, equações diferenciais ordinárias e parciais, sistemas esparsos, otimização e simulação.
+  \item[Parte IV: Computação de alto desempenho.] Como tirar o máximo da máquina: memória, SIMD,
+        paralelismo, GPU, com estudos de caso medidos.
+  \item[Parte V: Ciência de dados.] Ler, explorar, consultar (com SQL), visualizar e modelar dados, primeiro do
+        zero e depois com as bibliotecas do ecossistema.
+  \item[Parte VI: Projeto final.] O que é \emph{machine learning}, explicado do zero, e a construção
+        passo a passo de uma biblioteca de redes neurais com diferenciação automática própria.
+\end{description}
+
+\section*{As convenções}
+
+\textbf{Código Rust} aparece assim:
+
+\begin{codigo}
+fn main() {
+    println!("Olá!");
+}
+\end{codigo}
+
+\textbf{Comandos e saídas do terminal} aparecem em fundo escuro. Todas as saídas mostradas neste livro são
+reais: foram copiadas da execução dos comandos, não escritas à mão.
+
+\begin{terminal}
+$ cargo run
+Hello, world!
+\end{terminal}
+
+\textbf{Errado $\times$ certo.} Muitas vezes a melhor forma de entender uma regra é ver o código que a
+quebra. Ele aparece à esquerda, em vermelho; a versão correta, à direita, em verde. Logo depois vem a
+mensagem real do compilador e a explicação.
+
+\begin{ladoalado}
+\begin{errado}{Não compila}
+let x = 5
+println!("{x}");
+\end{errado}
+\begin{certo}{Certo}
+let x = 5;
+println!("{x}");
+\end{certo}
+\end{ladoalado}
+
+\textbf{Siglas.} Toda sigla ou abreviação nova é expandida na primeira vez que aparece, assim:
+\sigla{LLVM}{Low Level Virtual Machine}. Palavras-chave de Rust também: \code{fn} vem de
+\emph{function}, \code{pub} de \emph{public}. No fim de cada capítulo há um quadro com as siglas
+novas, e o Apêndice~A reúne todas.
+
+\textbf{Caixas.} Quatro tipos de caixa interrompem o texto:
+
+\begin{porque}
+Explica a razão de uma regra: qual problema ela evita e o que aconteceria sem ela. Nada neste livro é
+``porque sim''.
+\end{porque}
+
+\begin{atencao}
+Um erro comum, uma armadilha ou algo que costuma confundir.
+\end{atencao}
+
+\begin{nota}
+Um detalhe interessante, que pode ser pulado na primeira leitura.
+\end{nota}
+
+\begin{resumo}
+O que levar do capítulo.
+\end{resumo}
+
+\textbf{Exercícios.} Cada capítulo termina com exercícios. Faça-os: programação se aprende escrevendo
+código, não lendo. O livro não traz as soluções; o código de cada capítulo, que está na pasta \code{codigo/}
+ao lado do livro, é o ponto de partida para resolvê-los.
+
+\section*{O que você precisa saber antes}
+
+Saber programar em alguma linguagem (o livro usa Python como referência em algumas comparações, mas não é
+obrigatório) e matemática do ensino médio. Tudo o mais, inclusive a matemática de redes neurais, é
+explicado quando for preciso.
+
+\section*{Os livros em que este se apoia}
+
+A Parte I segue a ordem e o espírito destes livros, que são as referências da comunidade:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \emph{The Rust Programming Language} (Steve Klabnik, Carol Nichols e Chris Krycho), o livro
+        oficial, gratuito em \url{https://doc.rust-lang.org/book/};
+  \item \emph{Rust by Example}, gratuito em \url{https://doc.rust-lang.org/rust-by-example/};
+  \item \emph{Programming Rust}, 2ª edição (Jim Blandy, Jason Orendorff e Leonora Tindall), O'Reilly;
+  \item \emph{Rust for Rustaceans} (Jon Gjengset), No Starch Press;
+  \item \emph{The Rust Performance Book} (Nicholas Nethercote) e \emph{Rust Atomics and Locks} (Mara Bos),
+        gratuitos, para as Partes I e IV.
+\end{itemize}
+
+O Apêndice~D comenta cada um e diz o que vale ler em cada livro depois deste.

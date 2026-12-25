@@ -1,0 +1,68 @@
+\chapter*{Antes de começar}
+\addcontentsline{toc}{chapter}{Antes de começar}
+\markboth{Antes de começar}{Antes de começar}
+
+Este livreto ensina CUDA, a plataforma da NVIDIA para programar as suas GPUs: o que é, como se escreve um
+\emph{kernel}, como a memória da GPU funciona e como usar as bibliotecas prontas. Ele supõe que você já programa (os
+exemplos estão em C++, mas usam só o C++ que se lê como C) e conversa com o livro \emph{Computação Científica do Zero} (daqui em diante, o \emph{livro principal}), que mediu, no capítulo~\caprust{gpu}, uma GPU de verdade com \code{wgpu}.
+
+\section*{Como este livreto foi feito, e o que isso significa}
+
+O livro principal tem uma regra: toda saída mostrada é real. Este livreto não consegue cumpri-la por inteiro, e é melhor
+dizer como logo de início.
+
+\begin{atencao}[Nenhum programa deste livreto foi executado]
+CUDA só roda em GPUs NVIDIA, e o computador em que o livreto foi escrito (um Apple A18 Pro) não tem uma. Por isso:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{não há tempos, velocidades nem saídas de programas CUDA} neste texto. Nenhum número foi inventado: quando
+        um número aparece, ele vem da documentação ou das fichas técnicas da NVIDIA, e o texto diz isso;
+  \item os números de desempenho que aparecem são \emph{estimativas} feitas com essas fichas, sempre indicadas como tal.
+\end{itemize}
+\end{atencao}
+
+Mas o código não foi escrito às cegas. Cada programa da pasta \code{codigo/} passou por duas verificações, feitas pelo
+\emph{script} \code{ferramentas/conferir.sh}:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{o código da GPU foi compilado de verdade}: o \code{clang} traduz os \emph{kernels} para a representação
+        intermediária do LLVM, e o \code{llc} (o que vem com o Rust, que tem o alvo \code{nvptx64}) gera o \termo{PTX}, a
+        linguagem de máquina virtual das GPUs NVIDIA. Todo PTX mostrado neste livreto saiu desse processo, para a arquitetura
+        \code{sm\_80} (a do A100);
+  \item \textbf{o código da CPU foi conferido contra as declarações da API}: o \code{clang} confere tipos e sintaxe do lado da
+        CPU contra o arquivo \code{ferramentas/cuda\_minimo.h}, com as assinaturas das funções do CUDA copiadas da documentação.
+\end{enumerate}
+
+\begin{terminal}
+$ ./ferramentas/conferir.sh
+ok   codigo/01_soma.cu (1 kernels, 37 linhas de PTX)
+ok   codigo/02_dispositivo.cu (0 kernels, 3 linhas de PTX)
+ok   codigo/03_indices.cu (3 kernels, 105 linhas de PTX)
+ok   codigo/04_divergencia.cu (2 kernels, 125 linhas de PTX)
+ok   codigo/05_transposta.cu (2 kernels, 97 linhas de PTX)
+ok   codigo/06_reducao.cu (3 kernels, 188 linhas de PTX)
+ok   codigo/07_gemm.cu (2 kernels, 192 linhas de PTX)
+ok   codigo/08_streams.cu (1 kernels, 33 linhas de PTX)
+ok   codigo/09_unificada.cu (1 kernels, 28 linhas de PTX)
+ok   codigo/10_constante.cu (1 kernels, 61 linhas de PTX)
+ok   codigo/11_cublas.cu (0 kernels, 3 linhas de PTX)
+falhas: 0
+\end{terminal}
+
+A verificação foi testada no sentido contrário também: três programas com erros de propósito (um argumento a menos em
+\code{cudaMemcpy}, um ponteiro somado a um número dentro do \emph{kernel}, e uma função \code{\_\_device\_\_} chamada pela
+CPU) foram recusados, cada um com a mensagem certa. Ela pega erros de sintaxe, de tipo e de lado (CPU ou GPU). O que ela
+\textbf{não} pega: erros que só aparecem ao rodar (um índice fora do vetor, uma condição de corrida, um resultado errado).
+Para esses, o capítulo~\capnum{ecossistema} apresenta as ferramentas da NVIDIA, que você poderá usar numa máquina com GPU.
+
+\begin{nota}[Ao rodar numa GPU de verdade]
+Os programas foram escritos para compilar com o \code{nvcc} do CUDA Toolkit sem mudanças: eles só usam a API
+documentada, e o \code{cuda\_minimo.h} não é incluído por eles (o \emph{script} o injeta só na verificação). Isso, porém, não
+pôde ser testado aqui. O capítulo~\capnum{primeiro} mostra os comandos. Se você rodar e algo divergir do que o texto descreve,
+a GPU tem razão.
+\end{nota}
+
+\section*{As convenções}
+
+As mesmas do livro principal: caixas ``Por quê?'', ``Atenção'' e ``Nota''; comparações errado $\times$ certo; siglas
+explicadas na primeira vez que aparecem e reunidas no apêndice. O código CUDA aparece em caixas claras; o PTX gerado, em caixas
+escuras, como saída de compilador que é.

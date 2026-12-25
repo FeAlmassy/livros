@@ -1,0 +1,442 @@
+\chapter{Concorrência na CPU, SIMD e engenharia de desempenho}
+\label{cap:cpp-concorrencia}
+
+No Capítulo~\capnum{cpu} vimos que a frequência de \emph{clock} das CPUs parou de crescer exponencialmente há cerca de duas décadas por causa da barreira térmica. Desde então, os engenheiros de silício multiplicaram o desempenho por duas vias simultâneas: colocando \textbf{mais núcleos} no mesmo \emph{chip} (paralelismo de \emph{threads}) e alargando os registradores de cada núcleo para operar sobre vários números de uma vez (paralelismo \sigla{SIMD}{Single Instruction, Multiple Data}).
+
+Um programa sequencial e escalar usa apenas uma fração minúscula do computador que está na sua mesa. Neste capítulo, você vai dominar as ferramentas de concorrência do C++23 (\code{std::jthread}, \code{std::scoped\_lock}, \code{std::atomic} e o modelo de memória), entender as armadilhas de \emph{cache} que destroem o paralelismo (como o \termo{falso compartilhamento}), organizar dados em SoA para vetorização SIMD e medir desempenho com rigor científico --- preparando o terreno para o Capítulo~\capnum{cpp-hpc} (HPC em C++23) e, em seguida, para a Parte~IV em GPU.
+
+\section{\emph{Threads} em C++23: \code{std::jthread} e cancelamento cooperativo}
+
+O cabeçalho \code{<thread>} oferece suporte portátil a \emph{threads} do sistema operacional. No C++ antigo, \code{std::thread} exigia lembrar de chamar \code{.join()} ou \code{.detach()} antes da destruição; caso contrário, um \code{return} antecipado ou uma exceção invocava \code{std::terminate()} e derrubava o programa --- violando o princípio de RAII.
+
+Em \textbf{C++23}, o padrão é \textbf{\code{std::jthread}} (\emph{joining thread}): ele chama \code{.join()} \textbf{automaticamente no destrutor} e ainda traz um mecanismo cooperativo de cancelamento (\code{std::stop\_token}) para encerrar \emph{threads} de longa duração de forma limpa:
+
+\begin{codigocpp}
+#include <numeric>
+#include <print>
+#include <thread>
+#include <vector>
+
+int main() {
+    std::vector<int> dados(1'000'000, 1);
+    long long soma_esq = 0, soma_dir = 0;
+    const size_t meio = dados.size() / 2;
+
+    {
+        // Cada jthread escreve na sua própria variável e faz join() ao sair do bloco!
+        std::jthread t1([&] {
+            soma_esq = std::accumulate(dados.begin(), dados.begin() + meio, 0LL);
+        });
+        std::jthread t2([&] {
+            soma_dir = std::accumulate(dados.begin() + meio, dados.end(), 0LL);
+        });
+    } // t2.join() e t1.join() garantidos aqui por RAII!
+
+    std::println("Total = {}", soma_esq + soma_dir);
+}
+\end{codigocpp}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{std::jthread}]
+int x = 10, y = 20;
+{
+    std::jthread t1([&] { x *= 2; });
+    std::jthread t2([&] { y *= 2; });
+} // join automático por RAII
+// Atenção: C++ não checa se t1 e t2
+// tocam na mesma variável!
+\end{comparac}
+\begin{compararust}[Em Rust: \code{std::thread::scope}]
+let (mut x, mut y) = (10, 20);
+std::thread::scope(|s| {
+    s.spawn(|| { x *= 2; });
+    s.spawn(|| { y *= 2; });
+}); // join automático ao fim do scope
+// Se ambas tocassem em x: ERRO de
+// compilação (borrow checker)!
+\end{compararust}
+\end{ladoalado}
+
+\begin{nota}[Passando argumentos por referência para uma \code{std::jthread}]
+Quando você passa argumentos extras ao construtor de \code{std::jthread(func, x)}, o construtor \textbf{copia} \code{x} por segurança (para evitar referências pendentes). Se a função realmente espera uma referência \code{T\&}, embrulhe explicitamente o argumento com \code{std::ref(x)} --- e garanta que \code{x} viva mais do que a \emph{thread}.
+\end{nota}
+
+\section{Condições de corrida, exclusão mútua e \emph{deadlocks}}
+
+No exemplo acima, \code{t1} e \code{t2} apenas \emph{leram} o vetor compartilhado e escreveram em acumuladores separados. O perigo começa quando duas ou mais \emph{threads} acessam o \textbf{mesmo endereço de memória} concorrentemente e pelo menos uma delas faz uma escrita, sem sincronização. Isso se chama \termo{condição de corrida de dados} (\emph{data race}) --- e em C++, toda \emph{data race} é \textbf{comportamento indefinido} (UB).
+
+A operação \code{contador++}, por exemplo, não é indivisível na máquina: ela se desdobra em \emph{ler da memória para registrador}, \emph{somar 1} e \emph{gravar de volta na memória}. Se duas \emph{threads} leem \code{10} ao mesmo tempo, ambas gravam \code{11} e um incremento some no ar.
+
+Para proteger seções críticas que envolvem múltiplas variáveis ou estruturas de dados (como uma fila compartilhada), usamos um \sigla{mutex}{Mutual Exclusion} combinado com um travador RAII: \code{std::scoped\_lock} (para travamento simples de um ou mais \emph{mutexes}) ou \code{std::unique\_lock} (quando precisamos destravar antes ou usar \code{std::condition\_variable} para esperar eventos sem queimar CPU em espera ocupada).
+
+Veja o padrão produtor--consumidor usando \code{std::condition\_variable}. Observe o segundo argumento de \code{cv.wait(trava, predicado)}: ele é essencial porque o sistema operacional pode acordar a \emph{thread} esporadicamente mesmo sem notificação (\termo{spurious wakeup}), e o predicado garante que ela só prossiga quando a fila realmente tiver dados:
+
+\begin{codigocpp}
+#include <condition_variable>
+#include <mutex>
+#include <queue>
+
+class FilaSegura {
+    std::mutex mtx_;
+    std::condition_variable cv_;
+    std::queue<int> fila_;
+public:
+    void enviar(int valor) {
+        {
+            std::scoped_lock trava(mtx_);
+            fila_.push(valor);
+        } // destrava ANTES de notificar, evitando contenção imediata
+        cv_.notify_one();
+    }
+
+    int receber() {
+        std::unique_lock trava(mtx_);
+        cv_.wait(trava, [&] { return !fila_.empty(); });
+        int v = fila_.front();
+        fila_.pop();
+        return v;
+    }
+};
+\end{codigocpp}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{mutex} separado do dado]
+std::mutex mtx;
+int contador = 0;
+
+void inc() {
+    std::scoped_lock g(mtx);
+    contador++;
+}
+// Perigo: nada impede outro trecho
+// de fazer 'contador++' SEM travar!
+\end{comparac}
+\begin{compararust}[Em Rust: \code{Mutex<T>} protege o dado]
+use std::sync::Mutex;
+let contador = Mutex::new(0);
+
+fn inc(m: &Mutex<i32>) {
+    let mut g = m.lock().unwrap();
+    *g += 1;
+} // destrava automaticamente (Drop)
+// Impossível tocar no i32 sem lock()!
+\end{compararust}
+\end{ladoalado}
+
+Essa é uma das lições de projeto mais elegantes de Rust: enquanto em C++ um \code{std::mutex} fica apenas \emph{ao lado} dos dados que pretende proteger (dependendo da disciplina humana), em Rust \code{Mutex<T>} \textbf{encapsula o próprio dado \code{T}} no sistema de tipos --- tornando impossível esquecer de adquirir o cadeado.
+
+Mas travar dois \emph{mutexes} em ordens opostas gera outro inimigo clássico: o \termo{deadlock} (impasse). Se a \emph{thread}~1 trava \code{mA} e espera por \code{mB}, enquanto a \emph{thread}~2 trava \code{mB} e espera por \code{mA}, o programa congela para sempre. Em C++23, \code{std::scoped\_lock} adquire múltiplos \emph{mutexes} simultaneamente usando um algoritmo livre de \emph{deadlock}:
+
+\begin{ladoalado}
+\begin{errado}{Ordem invertida: \emph{deadlock}!}
+// Thread 1:
+void transferir_ab() {
+    std::scoped_lock g1(mA);
+    std::scoped_lock g2(mB);
+    // ...
+}
+// Thread 2:
+void transferir_ba() {
+    std::scoped_lock g1(mB);
+    std::scoped_lock g2(mA);
+    // trava para sempre!
+}
+\end{errado}
+\begin{certo}{\code{std::scoped\_lock} múltiplo}
+// Thread 1:
+void transferir_ab() {
+    std::scoped_lock trava(mA, mB);
+    // adquire ambos sem deadlock
+    // e libera via RAII!
+}
+// Thread 2:
+void transferir_ba() {
+    std::scoped_lock trava(mB, mA);
+    // seguro em qualquer ordem!
+}
+\end{certo}
+\end{ladoalado}
+
+\section{Operações atômicas e o modelo de memória de C++}
+
+Para atualizar uma única variável (um contador, um sinalizador booleano ou um índice), travar um \code{std::mutex} costuma ser pesado demais. O cabeçalho \code{<atomic>} expõe \code{std::atomic<T>}, que mapeia diretamente para instruções atômicas do processador (como \code{lock xadd} no x86-64 ou \code{ldadd} no ARM64), garantindo que a operação aconteça de forma indivisível sem precisar de \emph{mutex}.
+
+Porém, atomicidade sozinha não explica toda a história. Como vimos no Capítulo~\capnum{cpu}, tanto o \textbf{compilador} quanto a \textbf{CPU fora de ordem} reordenam leituras e escritas em endereços independentes para maximizar o uso do \emph{pipeline} e dos \emph{store buffers}. Em um programa de uma única \emph{thread}, você nunca nota isso. Em um programa multithread, a \emph{thread}~2 pode enxergar uma escrita \code{pronto = true} \emph{antes} de enxergar o dado \code{payload = 42} que a \emph{thread}~1 gravou na linha anterior!
+
+O \textbf{modelo de memória de C++} define exatamente quais garantias de visibilidade e ordenação você pede ao compilador e ao hardware através de \code{std::memory\_order}:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{std::memory\_order\_relaxed}}: garante apenas que a operação sobre aquela variável atômica é indivisível, sem nenhuma promessa de ordem em relação a outras variáveis. Ideal para contadores estatísticos independentes.
+  \item \textbf{\code{std::memory\_order\_release} e \code{acquire}}: forma um par produtor--consumidor. Quando a \emph{thread}~1 grava \code{pronto.store(true, std::memory\_order\_release)}, garante que \textbf{todas} as escritas anteriores dela já estão visíveis para qualquer \emph{thread} que leia \code{true} usando \code{pronto.load(std::memory\_order\_acquire)}.
+  \item \textbf{\code{std::memory\_order\_seq\_cst}} (consistência sequencial, o padrão): impõe uma única linha do tempo global concordada por todas as \emph{threads}. É a opção mais fácil de raciocinar e deve ser seu padrão; só relaxe para \code{acquire}/\code{release} ou \code{relaxed} quando o perfilamento provar necessidade.
+\end{itemize}
+
+\begin{codigocpp}
+#include <atomic>
+
+int payload = 0;
+std::atomic<bool> pronto{false};
+
+// Thread produtora:
+void produzir() {
+    payload = 42; // escrita comum
+    pronto.store(true, std::memory_order_release); // publica payload
+}
+
+// Thread consumidora:
+int consumir() {
+    while (!pronto.load(std::memory_order_acquire)) {} // sincroniza
+    return payload; // garantidamente enxerga 42, sem data race!
+}
+\end{codigocpp}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{std::atomic}]
+std::atomic<size_t> cnt{0};
+cnt.fetch_add(1,
+    std::memory_order_relaxed);
+
+pronto.store(true,
+    std::memory_order_release);
+\end{comparac}
+\begin{compararust}[Em Rust: \code{AtomicUsize} + \code{Ordering}]
+use std::sync::atomic::{AtomicUsize,
+    Ordering};
+let cnt = AtomicUsize::new(0);
+cnt.fetch_add(1, Ordering::Relaxed);
+
+pronto.store(true, Ordering::Release);
+\end{compararust}
+\end{ladoalado}
+
+Rust adota \textbf{exatamente o mesmo modelo de memória de C++}: \code{Ordering::Relaxed}, \code{Acquire}, \code{Release} e \code{SeqCst} possuem semântica formal idêntica à de \code{std::memory\_order\_*} e geram exatamente as mesmas instruções de máquina no LLVM.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\linewidth}{l l l X}
+\toprule
+\textbf{Ordem de memória} & \textbf{Custo x86-64} & \textbf{Custo ARM64} & \textbf{Uso recomendado} \\
+\midrule
+\code{relaxed} & Mínimo & Mínimo & Contadores e estatísticas independentes. \\
+\code{acquire} / \code{release} & Baixo (TSO) & \code{ldar} / \code{stlr} & Publicação de dados, filas \emph{lock-free}. \\
+\code{seq\_cst} (padrão) & \code{xchg} / \code{mfence} & Barreira forte & Padrão seguro quando a simplicidade vence. \\
+\bottomrule
+\end{tabularx}
+\caption{Ordens de memória de \code{std::atomic} e seu impacto nas arquiteturas x86-64 e ARM64.}
+\label{tab:memory-order}
+\end{table}
+
+\section{O inimigo silencioso: falso compartilhamento (\emph{false sharing})}
+
+Imagine duas \emph{threads} incrementando dois contadores \textbf{completamente independentes} \code{a} e \code{b}, sem nenhum \emph{mutex} e usando \code{memory\_order\_relaxed}. Elas deveriam escalar perfeitamente nos dois núcleos, certo? Não necessariamente!
+
+Lembre-se do Capítulo~\capnum{cpu}: as \emph{caches} L1 de cada núcleo não operam byte a byte, mas em \textbf{linhas de \emph{cache}} de 64~bytes (ou 128~bytes em arquiteturas como Apple Silicon). Se \code{a} e \code{b} estão lado a lado na mesma \code{struct}, ambos moram na \textbf{mesma linha de \emph{cache}}. Toda vez que o Núcleo~0 escreve em \code{a}, o protocolo de coerência de \emph{cache} (\sigla{MESI}{Modified, Exclusive, Shared, Invalid}) invalida a cópia daquela linha inteira no Núcleo~1; no ciclo seguinte, o Núcleo~1 escreve em \code{b} e invalida a linha no Núcleo~0. A linha fica quicando entre os núcleos (\emph{cache line ping-pong}), destruindo o paralelismo --- mesmo que as duas \emph{threads} nunca toquem na mesma variável! Esse fenômeno chama-se \termo{falso compartilhamento} (\emph{false sharing}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  core/.style={draw=azul!75!corpotexto, thick, rounded corners=3pt, fill=acento!10!fundopagina, minimum width=2.8cm, minimum height=0.75cm, align=center},
+  line/.style={draw=vermelho!80!corpotexto, thick, rounded corners=2pt, fill=vermelho!10!fundopagina, minimum width=5.6cm, minimum height=0.8cm, align=center},
+  good/.style={draw=verde!75!corpotexto, thick, rounded corners=2pt, fill=verde!10!fundopagina, minimum width=3.2cm, minimum height=0.8cm, align=center},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+  % Parte superior: False sharing
+  \node[font=\bfseries\color{vermelho!85!corpotexto}, anchor=west] at (-0.4, 3.6) {Falso compartilhamento: \code{a} e \code{b} na mesma linha de 64 B};
+  \node[core] (c0) at (1.2, 2.7) {Núcleo 0 (\code{t1})};
+  \node[core] (c1) at (6.8, 2.7) {Núcleo 1 (\code{t2})};
+  \node[line] (cl) at (4.0, 1.45) {\code{[ a (8B) | b (8B) | ... 48B ... ]}\\ \footnotesize Mesma linha de \emph{cache} --- invalidação contínua!};
+
+  \draw[arr, color=vermelho!80!corpotexto] (c0.south) -- node[left, font=\footnotesize] {escreve \code{a}} (2.5, 1.85);
+  \draw[arr, color=vermelho!80!corpotexto] (c1.south) -- node[right, font=\footnotesize] {escreve \code{b}} (5.5, 1.85);
+  \draw[<->, thick, dashed, color=vermelho!80!corpotexto] (c0.east) -- node[above, font=\footnotesize] {\emph{ping-pong} MESI} (c1.west);
+
+  % Linha divisória
+  \draw[draw=bordacodigo, thick] (-0.4, 0.7) -- (8.6, 0.7);
+
+  % Parte inferior: alignas(64)
+  \node[font=\bfseries\color{verde!80!corpotexto}, anchor=west] at (-0.4, 0.25) {Solução com \code{alignas(64)}: linhas de \emph{cache} independentes};
+  \node[good] (ga) at (1.5, -0.65) {Linha 1 (64 B)\\ \footnotesize \code{a (8B)} + \emph{padding}};
+  \node[good] (gb) at (6.5, -0.65) {Linha 2 (64 B)\\ \footnotesize \code{b (8B)} + \emph{padding}};
+  \node[font=\footnotesize\color{verde!80!corpotexto}] at (4.0, -0.65) {Sem conflito!};
+\end{tikzpicture}
+\caption{Falso compartilhamento \emph{versus} alinhamento em linhas de \emph{cache} separadas com \code{alignas(64)}.}
+\label{fig:false-sharing}
+\end{figure}
+
+A solução em C++23 é cirúrgica: forçar o alinhamento de cada contador para o tamanho da linha de \emph{cache} usando \code{alignas(64)} (ou \code{alignas(128)} para cobrir também linhas de 128~bytes). Veja o teste real compilado com \code{clang++ -std=c++23 -O2}:
+
+\begin{codigocpp}
+struct ContadoresJuntos {
+    std::atomic<long long> a{0};
+    std::atomic<long long> b{0};
+};
+
+struct ContadoresAlinhados {
+    alignas(64) std::atomic<long long> a{0};
+    alignas(64) std::atomic<long long> b{0};
+};
+\end{codigocpp}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{alignas(64)}]
+struct Alinhado {
+    alignas(64) std::atomic<long long> a;
+    alignas(64) std::atomic<long long> b;
+};
+\end{comparac}
+\begin{compararust}[Em Rust: \code{\#[repr(align(64))]}]
+#[repr(align(64))]
+struct Celula(AtomicU64);
+
+struct Alinhado { a: Celula, b: Celula }
+\end{compararust}
+\end{ladoalado}
+
+Executando 50 milhões de incrementos simultâneos em duas \emph{threads} numa CPU ARM64 moderna:
+
+\begin{terminal}
+$ clang++ -std=c++23 -O2 false_sharing.cpp -o false_sharing && ./false_sharing
+False sharing (juntos):   721.234 ms
+Alinhados (alignas(64)):  94.0581 ms
+Speedup:                  7.66796x
+\end{terminal}
+
+Quase \textbf{8 vezes mais rápido} apenas separando duas variáveis em linhas de \emph{cache} distintas --- sem mudar uma única linha da lógica do algoritmo!
+
+\section{Paralelismo dentro do núcleo: SIMD e AoS \emph{versus} SoA}
+
+Mesmo dentro de um único núcleo da CPU, processadores modernos possuem registradores vetoriais largos: 128~bits (SSE no x86-64, NEON no ARM64), 256~bits (AVX2) ou até 512~bits (AVX-512). Um registrador AVX2 de 256~bits comporta \textbf{oito números \code{float} de 32 bits} lado a lado; uma única instrução \code{vaddps} soma 8 pares de \code{float}s no mesmo ciclo em que uma instrução escalar somaria apenas 1.
+
+Em vez de escrever \emph{assembly} ou intrínsecos manualmente logo de início, o primeiro passo é escrever código amigável à \termo{autovetorização} do compilador (ativada em \code{-O2}/\code{-O3} e inspecionável com \code{-Rpass=loop-vectorize} no Clang). Três fatores ajudam ou atrapalham drasticamente o autovetorizador:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Dependências entre iterações}: se \code{a[i]} depende de \code{a[i-1]}, o laço é intrinsecamente sequencial.
+  \item \textbf{\emph{Aliasing} de ponteiros}: se o compilador não consegue provar que o vetor de saída \code{c} não se sobrepõe na memória aos vetores de entrada \code{a} e \code{b}, ele precisa gerar checagens extras ou desistir de vetorizar. O qualificador \code{\_\_restrict\_\_} (ou \code{restrict} em C99) promete ausência de sobreposição.
+  \item \textbf{Organização dos dados na memória}: \sigla{AoS}{Array of Structs} \emph{versus} \sigla{SoA}{Struct of Arrays}.
+\end{enumerate}
+
+Suponha que você simule 1 milhão de partículas, cada uma com posição $(x, y, z)$ e velocidade $(v_x, v_y, v_z)$. Em estilo orientado a objetos tradicional (\textbf{AoS}), cada partícula é uma \code{struct} e temos um vetor delas. Se um laço atualiza apenas $x \leftarrow x + v_x \Delta t$, a CPU carrega do \emph{cache} vários campos indesejados ($y, z, v_y, v_z$) entre um $x$ e o próximo, desperdiçando banda de memória e dificultando cargas SIMD contíguas. Já no layout \textbf{SoA}, mantemos um vetor contíguo para todos os $x$, outro para todos os $v_x$, e assim por diante: um único carregamento vetorial traz 4 ou 8 valores de $x$ prontos para somar!
+
+\begin{codigocpp}
+#include <cstddef>
+#include <vector>
+
+// SoA: vetores contíguos por campo (amigável a SIMD e GPU)
+struct ParticulasSoA {
+    std::vector<float> x, y, z;
+    std::vector<float> vx, vy, vz;
+};
+
+// __restrict__ promete ao compilador que x e vx não se sobrepõem
+void avancar_x(float* __restrict__ x, const float* __restrict__ vx,
+               size_t n, float dt) {
+    for (size_t i = 0; i < n; ++i) {
+        x[i] += vx[i] * dt; // autovetorizado para FMA SIMD em -O3!
+    }
+}
+\end{codigocpp}
+
+\begin{emrust}[Em Rust: SoA, SIMD e \code{noalias} automático]
+O layout SoA traz exatamente os mesmos ganhos de \emph{cache} e vetorização em Rust (que usa o mesmo \emph{backend} LLVM do Clang). Além disso, em \code{fn avancar\_x(x: \&mut [f32], vx: \&[f32], dt: f32)}, as regras do \emph{borrow checker} garantem matematicamente que \code{x} (mutável exclusivo) e \code{vx} (imutável) \textbf{nunca} se sobrepõem na memória --- entregando ao LLVM a mesma otimização de \code{\_\_restrict\_\_} automaticamente, sem anotações manuais!
+\end{emrust}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  cellx/.style={draw=azul!75!corpotexto, thick, fill=acento!14!fundopagina, minimum width=0.85cm, minimum height=0.65cm, align=center},
+  celly/.style={draw=azul!60!corpotexto, fill=fundopagina, minimum width=0.85cm, minimum height=0.65cm, align=center},
+  cellz/.style={draw=azul!60!corpotexto, fill=amarelo!10!fundopagina, minimum width=0.85cm, minimum height=0.65cm, align=center},
+]
+  % AoS
+  \node[font=\small\bfseries\color{vermelho!85!corpotexto}, anchor=west] at (-0.4, 2.55) {AoS (\code{std::vector<Particula>}): campos $x$ espalhados na memória};
+  \foreach \i/\k in {0/0, 3/1, 6/2, 9/3} {
+    \node[cellx] at (\i*0.9, 1.85) {$x_{\k}$};
+    \node[celly] at (\i*0.9+0.9, 1.85) {$y_{\k}$};
+    \node[cellz] at (\i*0.9+1.8, 1.85) {$z_{\k}$};
+  }
+
+  % SoA
+  \node[font=\small\bfseries\color{verde!80!corpotexto}, anchor=west] at (-0.4, 0.75) {SoA (\code{struct Particulas \{ vector<float> x, y, z; \}}): $x$ contíguo para SIMD};
+  \foreach \k in {0,1,2,3} {
+    \node[cellx] at (\k*0.9, 0.05) {$x_{\k}$};
+  }
+  \foreach \k in {0,1,2,3} {
+    \node[celly] at (4.1+\k*0.9, 0.05) {$y_{\k}$};
+  }
+  \foreach \k in {0,1,2,3} {
+    \node[cellz] at (8.2+\k*0.9, 0.05) {$z_{\k}$};
+  }
+  \draw[decorate, decoration={brace, amplitude=5pt, mirror}, thick, color=verde!80!corpotexto]
+    (-0.4, -0.35) -- (3.1, -0.35) node[midway, below=5pt, color=verde!80!corpotexto] {1 carga SIMD carrega $x_0\dots x_3$ juntos};
+\end{tikzpicture}
+\caption{Comparação de layout na memória: AoS intercala campos; SoA agrupa cada coordenada contiguamente, maximizando \emph{cache} e vetorização SIMD.}
+\label{fig:aos-vs-soa}
+\end{figure}
+
+Guarde bem essa figura na memória: no Capítulo~\capnum{cuda-memoria}, você verá que exatamente o mesmo layout SoA é o segredo para obter \textbf{acesso coalescido} na memória global de uma GPU!
+
+\section{Engenharia de desempenho: medir antes de adivinhar}
+
+A primeira regra da engenharia de desempenho é humilde: \textbf{intuição frequentemente erra; meça sempre.} E medir corretamente em C++23 exige três cuidados básicos:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Use \code{std::chrono::steady\_clock}}: nunca use \code{system\_clock} para cronometrar, pois ele pode dar saltos para trás ou para frente quando o relógio do sistema operacional sincroniza via NTP. \code{steady\_clock} é estritamente monotônico.
+  \item \textbf{Impeça a eliminação de código morto (\emph{Dead Code Elimination})}: se o seu \emph{benchmark} calcula um valor e o descarta sem imprimir nem exportar, o compilador em \code{-O2}/\code{-O3} simplesmente \textbf{apaga o laço inteiro} e você mede 0,0001~ms de nada! Sempre consuma o resultado (imprimindo no final com \code{std::println} ou gravando em um \emph{sink} \code{volatile}).
+  \item \textbf{Perfile antes de otimizar}: antes de reescrever um algoritmo, use um perfilador de amostragem (\code{perf} no Linux, Instruments no macOS) e visualize um \termo{flamegraph} para descobrir em quais 5\% do código o processador realmente passa 95\% do tempo.
+\end{enumerate}
+
+\begin{ladoalado}
+\begin{errado}{Compilador apaga o laço!}
+auto t0 = steady_clock::now();
+double soma = 0.0;
+for (size_t i = 0; i < n; ++i)
+    soma += v[i] * 2.0;
+auto t1 = steady_clock::now();
+// 'soma' nunca foi usada:
+// -O3 elimina o laço inteiro!
+\end{errado}
+\begin{certo}{Resultado consumido}
+auto t0 = steady_clock::now();
+double soma = 0.0;
+for (size_t i = 0; i < n; ++i)
+    soma += v[i] * 2.0;
+volatile double sink = soma;
+auto t1 = steady_clock::now();
+// Agora o laço realmente executa!
+\end{certo}
+\end{ladoalado}
+
+\begin{atencao}[O próximo passo: espremer até a última gota da CPU antes da GPU]
+Você já domina os fundamentos de concorrência, \emph{cache} e vetorização em C++23. Antes de cruzar para a \textbf{Parte~IV (CUDA e computação massivamente paralela em GPU)}, o \textbf{Capítulo~\capnum{cpp-hpc}} reúne essas peças na prática de \textbf{Computação de Alto Desempenho (HPC) em C++23}: matrizes multidimensionais com \code{std::mdspan}, \emph{tiling} para caber no \emph{cache} L1/L2, paralelismo de laços com OpenMP e bibliotecas BLAS --- para saber exatamente até onde uma CPU otimizada chega e quando realmente faz sentido migrar para a GPU.
+\end{atencao}
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.4em]
+  \item Prefira \code{std::jthread} (com \code{join()} automático por RAII e \code{std::stop\_token}); toda \emph{data race} em C++ é comportamento indefinido.
+  \item Proteja estado compartilhado com \code{std::mutex} + \code{std::scoped\_lock} (que evita \emph{deadlocks} com múltiplos \emph{mutexes}); lembre que, ao contrário de \code{Mutex<T>} em Rust, o \code{std::mutex} de C++ não encapsula o dado no tipo.
+  \item \code{std::atomic<T>} oferece operações indivisíveis sem \emph{mutex}; o modelo de memória (\code{relaxed}, \code{acquire}/\code{release}, \code{seq\_cst}) é idêntico em C++23 e Rust.
+  \item \textbf{Falso compartilhamento} ocorre quando \emph{threads} escrevem em variáveis distintas na mesma linha de \emph{cache}; separe-as com \code{alignas(64)} (ou \code{\#[repr(align(64))]} em Rust).
+  \item Escreva laços amigáveis à autovetorização \textbf{SIMD}, prefira \textbf{SoA} sobre \textbf{AoS} em processamento numérico e meça sempre com \code{std::chrono::steady\_clock} evitando eliminação de código morto.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+AoS & \emph{Array of Structs} --- vetor de estruturas com campos intercalados na memória \\
+MESI & \emph{Modified, Exclusive, Shared, Invalid} --- protocolo clássico de coerência de \emph{cache} entre núcleos \\
+mutex & \emph{Mutual Exclusion} --- primitivo de sincronização que permite apenas uma \emph{thread} por vez na seção crítica \\
+SIMD & \emph{Single Instruction, Multiple Data} --- instrução única operando em paralelo sobre um vetor de dados \\
+SoA & \emph{Struct of Arrays} --- estrutura de vetores contíguos por campo, ideal para \emph{cache}, SIMD e GPU \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+\item Escreva um programa em C++23 onde duas \code{std::jthread}s incrementam um \code{int} comum 1 milhão de vezes sem sincronização. Compile com \code{-std=c++23 -fsanitize=thread} (ThreadSanitizer) e observe o relatório exato da \emph{data race}. Em seguida, corrija usando \code{std::atomic<int>} e confirme que o aviso desaparece.
+\item Reproduza o experimento de falso compartilhamento deste capítulo na sua máquina testando \code{ContadoresJuntos}, \code{alignas(64)} e \code{alignas(128)}, imprimindo os resultados com \code{std::println}. Qual foi o ganho de velocidade no seu processador?
+\item Implemente uma fila produtor--consumidor segura para múltiplas \emph{threads} usando \code{std::queue<int>}, \code{std::mutex}, \code{std::unique\_lock} e \code{std::condition\_variable}.
+\item Implemente a atualização de posição $x_i \leftarrow x_i + v_{x,i} \Delta t$ para 10 milhões de partículas em dois formatos: AoS (\code{std::vector<Particula>}) e SoA (\code{struct Particulas}). Compile com \code{-std=c++23 -O3 -Rpass=loop-vectorize}, verifique qual versão foi vetorizada pelo compilador e compare os tempos medidos com \code{std::chrono::steady\_clock}.
+\item Escreva um \emph{benchmark} ingênuo que soma os elementos de um vetor em um laço sem usar a variável \code{soma} depois do laço. Compile com \code{-std=c++23 -O0} e depois com \code{-std=c++23 -O3} e observe o tempo cair para quase zero devido à eliminação de código morto; corrija imprimindo \code{soma} com \code{std::println} após parar o cronômetro.
+\end{exercicios}

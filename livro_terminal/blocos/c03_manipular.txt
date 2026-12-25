@@ -1,0 +1,34 @@
+$ mkdir rascunho
+$ cd rascunho
+$ touch a.txt b.txt
+$ echo "conteúdo" > c.txt
+$ ls -l
+total 8
+-rw-r--r--  1 almassy  staff   0 25 dez 14:21 a.txt
+-rw-r--r--  1 almassy  staff   0 25 dez 14:21 b.txt
+-rw-r--r--  1 almassy  staff  10 25 dez 14:21 c.txt
+$ cp c.txt d.txt
+$ mv a.txt primeiro.txt
+$ ls
+b.txt           c.txt           d.txt           primeiro.txt
+$ mkdir -p sub/pasta/funda
+$ ls -R
+b.txt           c.txt           d.txt           primeiro.txt    sub
+
+./sub:
+pasta
+
+./sub/pasta:
+funda
+
+./sub/pasta/funda:
+$ rm b.txt
+$ ls
+c.txt           d.txt           primeiro.txt    sub
+$ rm sub
+rm: sub: is a directory
+$ rm -r sub
+$ ls
+c.txt           d.txt           primeiro.txt
+$ cd ..
+$ rm -r rascunho

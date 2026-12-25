@@ -1,0 +1,210 @@
+\chapter{GPU}
+\label{cap:gpu}
+
+Uma GPU (\emph{graphics processing unit}) foi feita para desenhar milhões de pixels, cada um com a mesma conta e independente
+dos outros. Isso é exatamente o paralelismo de dados que a computação científica e o aprendizado de máquina precisam, e por isso
+as GPUs se tornaram as máquinas que treinam as redes neurais. Este capítulo explica como uma GPU difere de uma CPU, mostra como
+programá-la de Rust (com a \emph{crate} \code{wgpu}, que nesta máquina usa a API Metal da Apple) e mede uma multiplicação de
+matrizes nela. O resultado, nesta máquina em particular, é o oposto do que se costuma esperar, e entender por que é o objetivo
+do capítulo.
+
+%=====================================================================
+\section{Muitos núcleos simples}
+%=====================================================================
+
+Um núcleo de CPU é feito para rodar \emph{um} fluxo de instruções o mais rápido possível: execução fora de ordem, previsão de
+desvios, \emph{caches} grandes (capítulo~\capnum{processador}). Uma GPU troca tudo isso por quantidade:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+ & \textbf{CPU} & \textbf{GPU} \\
+\midrule
+Unidades & poucos núcleos complexos (6 aqui) & milhares de ``pistas'' simples, agrupadas \\
+Execução & cada núcleo segue o seu próprio código & grupos de 32 (ou 64) pistas executam a \emph{mesma} instrução juntas \\
+Latência da memória & escondida por \emph{cache} e execução fora de ordem & escondida por ter milhares de tarefas: enquanto
+umas esperam, outras calculam (a lei de Little, em escala) \\
+Desvios & baratos se previstos & caros: se metade de um grupo vai para cada lado, os dois lados são executados \\
+Bom para & tarefas variadas, com dependências & a mesma conta em milhões de dados independentes \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O modelo de programação reflete isso. Escreve-se um \termo{kernel} (na terminologia de gráficos, um \emph{compute shader}): a
+função que \emph{uma} invocação executa, para \emph{um} elemento. A GPU roda milhões de invocações, organizadas em
+\termo{grupos de trabalho} (\emph{workgroups}) que podem compartilhar uma memória pequena e rápida.
+
+\subsection{As opções em Rust}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Caminho} & \textbf{O que é} \\
+\midrule
+\code{wgpu} & a API WebGPU em Rust: roda em Metal (Apple), Vulkan (Linux, Android), DirectX 12 (Windows) e no navegador.
+\emph{Kernels} em WGSL. Portátil, o usado aqui \\
+\code{cudarc} & acesso a CUDA (só GPUs NVIDIA), o padrão em computação científica e IA; \emph{kernels} em CUDA C \\
+\code{rust-gpu}, \code{rust-cuda} & projetos para escrever os \emph{kernels} em Rust, compilados para a GPU \\
+\code{burn}, \code{candle} & bibliotecas de redes neurais em Rust, com várias GPUs por trás; não se escreve \emph{kernel} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%=====================================================================
+\section{Uma multiplicação de matrizes na GPU}
+%=====================================================================
+
+\subsection{O \emph{kernel}}
+
+Em WGSL (\emph{WebGPU Shading Language}), cada invocação calcula um elemento de $C$:
+
+\begin{codigo}
+// Cada invocação calcula um elemento de C = A·B (matrizes n × n, f32, por linhas).
+struct Params { n: u32 }
+@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read> b: array<f32>;
+@group(0) @binding(2) var<storage, read_write> c: array<f32>;
+@group(0) @binding(3) var<uniform> p: Params;
+
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.y;
+    let j = id.x;
+    if (i >= p.n || j >= p.n) { return; }
+    var s = 0.0;
+    for (var k = 0u; k < p.n; k++) {
+        s += a[i * p.n + k] * b[k * p.n + j];
+    }
+    c[i * p.n + j] = s;
+}
+\end{codigo}
+
+A sintaxe lembra Rust de propósito (\code{let}, \code{var}, \code{fn}, \code{u32}), mas é outra linguagem, com outras regras: a
+primeira versão usava \code{let (i, j) = (id.y, id.x);}, que em Rust é normal e em WGSL não existe, e a criação do \emph{shader}
+falhou com \code{Shader '' parsing error}. \code{@workgroup\_size(16, 16)}: cada grupo tem 256 invocações. Os
+\code{@binding} ligam as variáveis aos \emph{buffers} que o programa Rust envia.
+
+\subsection{O lado Rust}
+
+O roteiro é sempre o mesmo, e verboso:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item criar uma \code{Instance}, pedir um \code{Adapter} (a GPU física) e dele um \code{Device} e uma \code{Queue};
+  \item criar \emph{buffers} na memória da GPU e copiar os dados (\code{create\_buffer\_init});
+  \item compilar o \emph{shader} (\code{create\_shader\_module}) e montar um \code{ComputePipeline};
+  \item ligar os \emph{buffers} ao \emph{shader} (\code{BindGroup});
+  \item gravar comandos (\code{begin\_compute\_pass}, \code{dispatch\_workgroups(n/16, n/16, 1)}), enviar à fila e esperar
+        (\code{device.poll(wgpu::PollType::wait\_indefinitely())});
+  \item copiar o resultado para um \emph{buffer} legível e mapeá-lo na memória do processador (\code{map\_async}).
+\end{enumerate}
+
+\begin{codigo}
+let rodar = || {
+    let mut cod = device.create_command_encoder(&Default::default());
+    {
+        let mut passo = cod.begin_compute_pass(&Default::default());
+        passo.set_pipeline(&pipeline);
+        passo.set_bind_group(0, &grupo, &[]);
+        passo.dispatch_workgroups(n as u32 / 16, n as u32 / 16, 1);
+    }
+    fila.submit([cod.finish()]);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+};
+\end{codigo}
+
+(O programa completo, com as cerca de 100 linhas de preparação, está em \code{codigo/cap47}. A API do \code{wgpu} muda a cada
+versão; este código foi escrito para a 31, consultando as assinaturas no código-fonte da própria \emph{crate}.)
+
+\subsection{Os números}
+
+Com $n = 2048$ em \code{f32}, comparando com a \code{cblas\_sgemm} do Accelerate na CPU (a versão \code{f32} da
+\code{dgemm} do capítulo anterior), e uma segunda versão do \emph{kernel} que carrega blocos de $16 \times 16$ de $A$ e $B$ na
+memória compartilhada do grupo (\code{var<workgroup>}), a técnica de blocos do capítulo~\capnum{gemm} adaptada à GPU:
+
+\begin{terminal}
+CPU, Accelerate sgemm:               23.5 ms    729.6 GFLOP/s
+GPU: Apple A18 Pro (Metal); preparar o dispositivo: 77.9 ms
+  suporta f64 nos shaders? false
+  copiar A e B para a GPU (32 MiB):  4.9 ms
+GPU, ingênua         cálculo   226.1 ms     76.0 GFLOP/s | trazer C de volta 3.3 ms | maior erro relativo 0.0e0
+GPU, blocos 16×16    cálculo   278.0 ms     61.8 GFLOP/s | trazer C de volta 2.8 ms | maior erro relativo 0.0e0
+\end{terminal}
+
+Em outra execução, a \code{sgemm} fez 1330~GFLOP/s, e a GPU, 66 e 57: as proporções se mantêm.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{A GPU, com o \emph{kernel} simples, fez 66--76~GFLOP/s}: parecido com os 6 núcleos de CPU com NEON
+        (89~GFLOP/s em \code{f64} no capítulo~\capnum{gemm}). E \textbf{a CPU com o Accelerate fez 10 a 20 vezes mais}. A unidade
+        de matrizes do processador (a SME, do capítulo anterior) é especialmente forte em \code{f32}, e o \emph{kernel} da GPU
+        está longe do máximo dela: um \emph{kernel} de GEMM competitivo para GPU usa blocos em registradores, leituras
+        vetoriais e as instruções de matriz da GPU, o mesmo trabalho de engenharia do capítulo~\capnum{gemm}, outra vez. O
+        caminho na prática é usar a biblioteca do fabricante (na Apple, o Metal Performance Shaders).
+  \item \textbf{A versão em blocos ficou mais lenta.} A GPU da Apple tem \emph{caches} que já aproveitam bem o reuso do
+        \emph{kernel} simples, e as barreiras de sincronização (\code{workgroupBarrier()}) que a versão em blocos precisa custam
+        mais do que economizam. É a mesma lição dos blocos que pioraram no capítulo~\capnum{algebra}: a técnica clássica depende
+        do hardware.
+  \item \textbf{Os custos fixos}: preparar o dispositivo levou 78~ms (na primeira execução da máquina, 568~ms), compilar o
+        \emph{shader} acontece na primeira chamada, e copiar 32~MiB para a GPU, 5~ms. Para uma conta que leva 14~ms na CPU, a GPU
+        não teria chance nem com um \emph{kernel} perfeito. GPUs compensam com muito trabalho por cópia: treinar uma rede
+        (os dados ficam na GPU por milhares de passos), simulações longas.
+  \item \textbf{Não há \code{f64}}: o adaptador responde que não suporta \code{SHADER\_F64}. As GPUs de consumo (e as da Apple)
+        fazem \code{f64} muito devagar ou não fazem. Para ciência que precisa de 16 dígitos, as GPUs de \emph{datacenter}
+        (NVIDIA H100, AMD MI300) têm unidades \code{f64} completas; as outras exigem repensar o algoritmo em \code{f32}.
+  \item \textbf{O resultado bateu bit a bit}: os 4\,194\,304 elementos da GPU são idênticos aos da \code{sgemm}. O programa
+        conferiu que não havia \code{NaN} antes de aceitar o ``erro 0'' (o \code{f32::max} ignora \code{NaN}, e uma GPU que
+        devolvesse lixo poderia passar despercebida, capítulo~\capnum{flutuante}). A explicação provável é que as duas
+        acumulam cada elemento na mesma ordem de $k$, com operações fundidas; não dá para ver o interior do Accelerate para
+        confirmar.
+\end{itemize}
+
+\begin{porque}[Então, quando usar a GPU?]
+Nesta máquina (um processador de celular, com uma unidade de matrizes poderosa na CPU), para multiplicar matrizes, a resposta
+foi: não, use o Accelerate. Num computador com uma GPU dedicada da NVIDIA, a mesma conta, com cuBLAS, faria dezenas de
+TFLOP/s, e a resposta seria a oposta. A regra geral: a GPU vale quando (1) há paralelismo de dados enorme (milhões de elementos
+independentes), (2) os dados ficam nela por muitas operações, (3) \code{f32} (ou menos) basta, e (4) existe uma biblioteca boa
+para o que você precisa, ou você está disposto a escrever e ajustar o \emph{kernel}. Redes neurais satisfazem as quatro, e por
+isso a Parte~VI terminará com uma discussão de como levar a sua biblioteca para a GPU, com \code{burn} ou \code{candle}.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item GPU: milhares de pistas simples, grupos que executam a mesma instrução, latência escondida por quantidade.
+        Programa-se um \emph{kernel} por elemento, organizado em grupos de trabalho.
+  \item Em Rust: \code{wgpu} (portátil, WGSL), \code{cudarc} (NVIDIA), \code{burn}/\code{candle} (redes neurais).
+  \item Medido: \emph{kernel} simples na GPU 66--76~GFLOP/s; em blocos, mais lento; \code{sgemm} do Accelerate na CPU
+        730--1330~GFLOP/s. Custos fixos: 78~ms para preparar, 5~ms para copiar 32~MiB. Sem \code{f64}.
+  \item Conferir o resultado (sem \code{NaN}: o \code{max} os esconde) antes de confiar numa medição de GPU.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+GPU & \emph{graphics processing unit}: unidade de processamento gráfico \\
+\emph{shader}, \emph{kernel} & a função que cada invocação da GPU executa \\
+WGSL & \emph{WebGPU Shading Language}: a linguagem dos \emph{shaders} do WebGPU \\
+\emph{workgroup} & grupo de invocações que compartilham memória rápida \\
+SIMT & \emph{single instruction, multiple threads}: o modelo de execução das GPUs \\
+CUDA & a plataforma de computação das GPUs NVIDIA \\
+Metal & a API gráfica e de computação da Apple \\
+TFLOP/s & trilhões de operações de ponto flutuante por segundo \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva um \emph{kernel} que soma dois vetores de $10^8$ \code{f32} e meça a banda da GPU (contando só o cálculo, e
+        depois incluindo as cópias). Compare com os 55~GB/s da CPU.
+  \item Faça cada invocação calcular um bloco de $4 \times 4$ elementos de $C$ (16 acumuladores), em vez de um só. O desempenho
+        melhora? Por quê?
+  \item Meça a multiplicação na GPU para $n = 256, 512, 1024, 4096$. A partir de que tamanho os custos fixos deixam de dominar?
+  \item Implemente a equação do calor (capítulo~\capnum{kernels}) na GPU, com as duas grades nela e mil passos sem copiar nada de
+        volta. Compare com a versão da CPU.
+  \item \emph{(Para pensar.)} Por que as GPUs não têm previsão de desvios elaborada nem execução fora de ordem? O que se ganha
+        com os transistores economizados?
+\end{exercicios}

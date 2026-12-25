@@ -1,0 +1,144 @@
+\documentclass[11pt,twoside,openright]{book}
+\input{estilo.tex}
+
+\begin{document}
+
+\frontmatter
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{tikzpicture}[remember picture,overlay]
+  \draw[draw=bordaSuave, line width=0.8pt, rounded corners=22pt, fill=superficie!45!papel]
+    ([xshift=1.7cm,yshift=-1.7cm]current page.north west)
+    rectangle ([xshift=-1.7cm,yshift=1.7cm]current page.south east);
+  \begin{scope}[shift={([xshift=-5.1cm,yshift=-14.6cm]current page.north east)}]
+    \fill[acentoSuave, rounded corners=16pt] (-2.1,-2.1) rectangle (2.3,2.3);
+    \draw[acentoBorda, line width=0.7pt, rounded corners=16pt] (-2.1,-2.1) rectangle (2.3,2.3);
+    \draw[terracota!40, line width=1.1pt] (0.1,0.1) circle (1.55cm);
+    \draw[terracota!75, line width=1.4pt] (0.1,0.1) circle (0.98cm);
+    \fill[terracota] (0.1,0.1) circle (0.20cm);
+    \draw[pedraClara!65, line width=0.8pt, dashed] (-1.45,0.1) -- (1.65,0.1);
+    \draw[pedraClara!65, line width=0.8pt, dashed] (0.1,-1.45) -- (0.1,1.65);
+  \end{scope}
+\end{tikzpicture}
+
+\raggedright
+\vspace*{1.9cm}
+\hspace*{0.4cm}%
+\tikz[baseline=(tag.base)]\node[
+  fill=acentoSuave,
+  draw=acentoBorda,
+  line width=0.55pt,
+  rounded corners=6.5pt,
+  inner xsep=10pt,
+  inner ysep=4.5pt,
+  font=\sffamily\footnotesize\bfseries,
+  text=acento
+] (tag) {\addfontfeatures{LetterSpace=14.0}COMPUTAÇÃO CIENTÍFICA · DADOS · BIBLIOTECAS};
+
+\vspace{1.5cm}
+\hspace*{0.4cm}\begin{minipage}{0.88\textwidth}
+\raggedright
+{\rmfamily\fontsize{36}{43}\selectfont\bfseries\color{tinta}
+  Rust para Modelagem,\\[0.12em]
+  Dados e Bibliotecas\par}
+
+\vspace{0.85cm}
+\begin{tikzpicture}
+  \draw[linhaSuave, line width=1.0pt, line cap=round] (0,0) -- (11.5cm,0);
+  \draw[terracota, line width=2.8pt, line cap=round] (0,0) -- (3.4cm,0);
+\end{tikzpicture}
+
+\vspace{0.85cm}
+{\rmfamily\fontsize{15.5}{22.5}\selectfont\itshape\color{pedra}
+  Do primeiro \code{cargo new} à sua própria\\
+  rede neural, feita à mão\par}
+\end{minipage}
+
+\vfill
+\hspace*{0.4cm}\begin{minipage}{0.88\textwidth}
+{\sffamily\small\color{pedra}
+  \textbf{\color{tintaSuave}Versão de trabalho: capítulos 1 a 62} \quad·\quad Dezembro de 2026\par}
+\end{minipage}
+\vspace*{0.6cm}
+\end{titlepage}
+
+\tableofcontents
+
+\input{capitulos/00_como_ler.tex}
+
+\mainmatter
+\part{A linguagem Rust}
+\input{capitulos/01_por_que_rust.tex}
+\input{capitulos/02_cargo.tex}
+\input{capitulos/03_memoria.tex}
+\input{capitulos/04_hardware.tex}
+\input{capitulos/05_fundamentos.tex}
+\input{capitulos/06_ownership.tex}
+\input{capitulos/07_referencias.tex}
+\input{capitulos/08_structs.tex}
+\input{capitulos/09_enums.tex}
+\input{capitulos/10_colecoes.tex}
+\input{capitulos/11_erros.tex}
+\input{capitulos/12_traits.tex}
+\input{capitulos/13_iteradores.tex}
+\input{capitulos/14_modulos.tex}
+\input{capitulos/15_testes.tex}
+\input{capitulos/16_documentacao.tex}
+\input{capitulos/17_ponteiros.tex}
+\input{capitulos/18_concorrencia.tex}
+\input{capitulos/19_macros.tex}
+\input{capitulos/20_unsafe.tex}
+\input{capitulos/21_compilador.tex}
+\input{capitulos/22_desempenho.tex}
+
+\part{Bibliotecas e projetos profissionais}
+\input{capitulos/23_api.tex}
+\input{capitulos/24_github.tex}
+\input{capitulos/25_pyo3.tex}
+
+\part{Modelagem matemática e computação científica}
+\input{capitulos/26_flutuante.tex}
+\input{capitulos/27_algebra.tex}
+\input{capitulos/28_mmq.tex}
+\input{capitulos/29_integracao.tex}
+\input{capitulos/30_edo.tex}
+\input{capitulos/31_otimizacao.tex}
+\input{capitulos/32_probabilidade.tex}
+
+\part{Computação de alto desempenho}
+\input{capitulos/33_hpc_mapa.tex}
+\input{capitulos/34_processador.tex}
+\input{capitulos/35_medir.tex}
+\input{capitulos/36_memoria_hpc.tex}
+\input{capitulos/37_simd.tex}
+\input{capitulos/38_paralelo.tex}
+\input{capitulos/39_gemm.tex}
+\input{capitulos/40_kernels.tex}
+\input{capitulos/41_bibliotecas_hpc.tex}
+\input{capitulos/42_compilando.tex}
+\input{capitulos/43_gpu.tex}
+\input{capitulos/44_distribuida.tex}
+\input{capitulos/45_checklist.tex}
+
+\part{Ciência de dados}
+\input{capitulos/46_dados_io.tex}
+\input{capitulos/47_estatistica.tex}
+\input{capitulos/48_polars.tex}
+\input{capitulos/49_graficos.tex}
+\input{capitulos/50_projeto_dados.tex}
+
+\part{Projeto final: a sua biblioteca de redes neurais}
+\input{capitulos/51_ml_intro.tex}
+\input{capitulos/52_ml_matematica.tex}
+\input{capitulos/53_ml_regressao.tex}
+\input{capitulos/54_neuronio.tex}
+\input{capitulos/55_tensor.tex}
+\input{capitulos/56_autograd.tex}
+\input{capitulos/57_camadas.tex}
+\input{capitulos/58_otimizadores.tex}
+\input{capitulos/59_treino.tex}
+\input{capitulos/60_mnist.tex}
+\input{capitulos/61_ml_rapido.tex}
+\input{capitulos/62_publicar.tex}
+
+\end{document}

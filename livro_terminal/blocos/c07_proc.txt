@@ -1,0 +1,22 @@
+$ echo $$
+67404
+$ ps -o pid,ppid,stat,command -p $$
+  PID  PPID STAT COMMAND
+67404 67403 Ss   zsh -f -i
+$ sleep 30 &
+$ jobs
+[1]  + running    sleep 30
+$ ps -o pid,stat,etime,command -p $!
+  PID STAT ELAPSED COMMAND
+67407 SN     00:00 sleep 30
+$ kill $!
+$ sleep 0.2; jobs
+$ true; echo $?
+0
+$ false; echo $?
+1
+$ ls nao_existe && echo "deu certo" || echo "deu errado"
+ls: nao_existe: No such file or directory
+deu errado
+$ kill -l
+HUP INT QUIT ILL TRAP ABRT EMT FPE KILL BUS SEGV SYS PIPE ALRM TERM URG STOP TSTP CONT CHLD TTIN TTOU IO XCPU XFSZ VTALRM PROF WINCH INFO USR1 USR2

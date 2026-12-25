@@ -1,0 +1,41 @@
+$ cd projeto/dados
+$ head -1 heart.csv | tr ',' '\n' | cat -n
+     1  Age
+     2  Sex
+     3  ChestPainType
+     4  RestingBP
+     5  Cholesterol
+     6  FastingBS
+     7  RestingECG
+     8  MaxHR
+     9  ExerciseAngina
+    10  Oldpeak
+    11  ST_Slope
+    12  HeartDisease
+$ cut -d, -f2 heart.csv | sort | uniq -c
+ 193 F
+ 725 M
+   1 Sex
+$ cut -d, -f12 heart.csv | tail -n +2 | sort | uniq -c
+ 410 0
+ 508 1
+$ cut -d, -f5 heart.csv | grep -c '^0$'
+172
+$ awk -F, 'NR > 1 && $5 == 0 { n[$12]++ } END { for (k in n) print k, n[k] }' heart.csv | sort
+0 20
+1 152
+$ awk -F, 'NR > 1 { soma += $1; n++ } END { printf "idade média: %.2f\n", soma / n }' heart.csv
+idade média: 53,51
+$ sort -t, -k1,1n heart.csv | head -3
+Age,Sex,ChestPainType,RestingBP,Cholesterol,FastingBS,RestingECG,MaxHR,ExerciseAngina,Oldpeak,ST_Slope,HeartDisease
+28,M,ATA,130,132,0,LVH,185,N,0,Up,0
+29,M,ATA,120,243,0,Normal,160,N,0,Up,0
+$ tail -n +2 heart.csv | sort -t, -k8,8nr | head -3 | cut -d, -f1,2,8
+29,M,202
+54,M,195
+42,M,194
+$ cut -d, -f3 heart.csv | tail -n +2 | sort | uniq -c | sort -rn
+ 496 ASY
+ 203 NAP
+ 173 ATA
+  46 TA

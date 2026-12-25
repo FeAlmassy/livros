@@ -1,0 +1,22 @@
+$ cat seguro.sh
+#!/bin/bash
+# seguro.sh: sem set -e, o erro do meio passaria em silêncio e o script diria "terminei".
+set -euo pipefail
+echo "começando"
+cp arquivo_que_nao_existe destino.txt
+echo "terminei"
+$ chmod +x seguro.sh
+$ ./seguro.sh
+começando
+cp: arquivo_que_nao_existe: No such file or directory
+$ echo $?
+1
+$ sed 's/^set -euo pipefail$/# (sem set -e)/' seguro.sh > inseguro.sh
+$ chmod +x inseguro.sh
+$ ./inseguro.sh
+começando
+cp: arquivo_que_nao_existe: No such file or directory
+terminei
+$ echo $?
+0
+$ rm inseguro.sh

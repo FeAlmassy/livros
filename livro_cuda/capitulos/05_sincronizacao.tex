@@ -1,0 +1,213 @@
+\chapter{Sincronização, atômicas e reduções}
+\label{cap:sincronizacao}
+
+Até aqui, cada thread escrevia na sua própria posição. Muitos problemas exigem que threads combinem resultados: a soma de um
+vetor, um histograma, o máximo. Este capítulo apresenta as três ferramentas para isso, a barreira de bloco, as operações
+atômicas e as trocas dentro de um warp, e as usa no exemplo clássico, a \termo{redução}, em três versões.
+
+%=====================================================================
+\section{A barreira: \code{\_\_syncthreads()}}
+%=====================================================================
+
+\code{\_\_syncthreads()} faz cada thread do bloco esperar até que \emph{todas} as threads do bloco tenham chegado ali. Além de
+esperar, garante que as escritas na memória compartilhada (e global) feitas antes da barreira sejam vistas por todas as threads
+do bloco depois dela. O padrão de uso é sempre o mesmo: uma fase em que as threads escrevem, a barreira, uma fase em que leem o
+que as outras escreveram.
+
+\begin{atencao}[A barreira precisa ser alcançada por todas as threads do bloco]
+\code{\_\_syncthreads()} dentro de um \code{if} que só parte das threads executa é comportamento indefinido: as que entraram
+esperam pelas que nunca vão chegar, e o \emph{kernel} pode travar ou produzir lixo. Por isso, nas reduções a seguir, a barreira
+fica \emph{fora} do \code{if (threadIdx.x < passo)}.
+\end{atencao}
+
+\begin{ladoalado}
+\begin{errado}{Barreira dentro do desvio}
+for (int p = blockDim.x / 2; p > 0; p /= 2) {
+    if (threadIdx.x < p) {
+        s[threadIdx.x] += s[threadIdx.x + p];
+        __syncthreads();   // só metade chega
+    }
+}
+\end{errado}
+\begin{certo}{Barreira para todos}
+for (int p = blockDim.x / 2; p > 0; p /= 2) {
+    if (threadIdx.x < p)
+        s[threadIdx.x] += s[threadIdx.x + p];
+    __syncthreads();       // todo o bloco
+}
+\end{certo}
+\end{ladoalado}
+
+Não há barreira entre blocos dentro de um \emph{kernel} comum (capítulo~\capnum{threads}): blocos podem nem estar rodando ao mesmo
+tempo. A sincronização entre blocos acontece \emph{entre} \emph{kernels}: o \emph{kernel} seguinte só começa quando o anterior
+terminou (no mesmo \emph{stream}, capítulo~\capnum{host}).
+
+%=====================================================================
+\section{Operações atômicas}
+%=====================================================================
+
+\code{total += x} feito por várias threads ao mesmo tempo é uma condição de corrida: duas leem o mesmo valor antigo, somam, e
+uma das somas se perde (é o problema do capítulo~\caprust{concorrencia} do livro principal). \code{atomicAdd(\&total, x)} faz ler,
+somar e escrever como uma operação indivisível, e devolve o valor antigo. Há versões para inteiros e \code{float} (e
+\code{double}, desde a capacidade 6.0), e também \code{atomicMax}, \code{atomicMin}, \code{atomicExch} e \code{atomicCAS}
+(\emph{compare-and-swap}, com a qual se constrói qualquer outra).
+
+\begin{atencao}[Soma atômica de \code{float} não é determinística]
+A ordem em que as threads somam muda de execução para execução, e a soma em ponto flutuante não é associativa
+(capítulo~\caprust{flutuante} do livro principal). Duas execuções do mesmo programa podem dar resultados diferentes nos últimos
+dígitos. Para resultados reproduzíveis, a redução precisa de uma ordem fixa, por exemplo somar as parciais de cada bloco num
+segundo \emph{kernel}.
+\end{atencao}
+
+%=====================================================================
+\section{A redução, em três versões}
+%=====================================================================
+
+Somar 67 milhões de \code{float} ($2^{26}$). As três versões estão em \code{codigo/06\_reducao.cu}.
+
+\subsection{1. Só atômicas}
+
+\begin{codigo}
+// 1. Todas as threads somam no mesmo endereço: correto, mas as operações atômicas se enfileiram.
+__global__ void soma_atomica(const float* x, float* total, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) atomicAdd(total, x[i]);
+}
+\end{codigo}
+
+Correta, e a mais simples possível. Mas são 67 milhões de atômicas no \emph{mesmo} endereço: o hardware as executa uma depois
+da outra, na L2. O paralelismo da GPU inteira se reduz a uma fila. No PTX, a operação é uma instrução só:
+
+\begin{ptx}
+    atom.relaxed.gpu.global.add.f32  %r7, [%rd1], %r6;
+\end{ptx}
+
+\code{relaxed}: a operação é indivisível, mas não impõe ordem sobre os outros acessos à memória (ninguém depende da ordem das
+somas). \code{gpu}: o escopo é a placa inteira, todas as threads de todos os blocos.
+
+\subsection{2. Árvore no bloco, uma atômica por bloco}
+
+\begin{codigo}
+// 2. Cada bloco soma os seus valores em árvore na memória compartilhada; uma atômica por bloco.
+__global__ void soma_arvore(const float* x, float* total, int n) {
+    __shared__ float s[256];                       // o bloco precisa ter exatamente 256 threads
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    s[threadIdx.x] = i < n ? x[i] : 0.0f;
+    __syncthreads();
+    for (int passo = blockDim.x / 2; passo > 0; passo /= 2) {
+        if (threadIdx.x < passo) s[threadIdx.x] += s[threadIdx.x + passo];
+        __syncthreads();                           // fora do if: todas as threads precisam chegar aqui
+    }
+    if (threadIdx.x == 0) atomicAdd(total, s[0]);
+}
+\end{codigo}
+
+Cada bloco carrega 256 valores na memória compartilhada e os soma em árvore: no primeiro passo, as threads 0 a 127 somam o valor
+da posição 128 posições adiante; no segundo, 0 a 63 somam o de 64 adiante; e assim por diante, 8 passos ($\log_2 256$), até
+\code{s[0]} ter a soma do bloco. Só então uma thread faz a atômica. São $2^{26} / 256 = 262\,144$ atômicas, 256 vezes menos.
+
+Por que o par é \code{threadIdx.x} e \code{threadIdx.x + passo}, e não vizinhos (\code{2t} e \code{2t + 1})? Duas razões, as dos
+capítulos anteriores: as threads ativas ficam \emph{consecutivas} (0 a \code{passo} $-1$), então warps inteiros terminam juntos e
+param, sem divergência dentro deles enquanto \code{passo} $\geq 32$; e threads vizinhas acessam posições vizinhas da memória
+compartilhada, bancos diferentes, sem conflito.
+
+O PTX tem duas barreiras (\code{bar.sync}): a de depois da carga e a do laço, que o compilador não desenrolou porque
+\code{blockDim.x} só é conhecido ao rodar.
+
+\subsection{3. Trocas dentro do warp}
+
+As 32 threads de um warp podem trocar registradores diretamente, sem memória compartilhada nem barreira, com as funções de
+\termo{shuffle}. \code{\_\_shfl\_down\_sync(mascara, v, d)} devolve, a cada thread $t$, o valor de \code{v} da thread $t + d$ do mesmo
+warp. Cinco passos ($d = 16, 8, 4, 2, 1$) somam os 32 valores:
+
+\begin{codigo}
+// Soma dos 32 valores de um warp sem memória compartilhada: cada passo traz o valor de uma thread a
+// `d` posições de distância, direto entre registradores.
+__device__ float soma_warp(float v) {
+    for (int d = warpSize / 2; d > 0; d /= 2) v += __shfl_down_sync(0xffffffff, v, d);
+    return v;
+}
+\end{codigo}
+
+\code{0xffffffff} é a máscara das threads participantes (todas as 32). \code{\_\_device\_\_} marca uma função que roda na GPU e
+só pode ser chamada de lá. A versão completa combina as três ideias: cada thread soma vários elementos (grade com passo), cada
+warp soma os seus 32 valores com \emph{shuffles}, os warps do bloco combinam pela memória compartilhada, e uma atômica por bloco:
+
+\begin{codigo}
+// 3. Laço com passo da grade (cada thread soma vários elementos), depois o warp, depois o bloco.
+__global__ void soma_warps(const float* x, float* total, int n) {
+    __shared__ float por_warp[32];                 // até 1024 threads = 32 warps por bloco
+    float v = 0.0f;
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) v += x[i];
+    v = soma_warp(v);
+    int faixa = threadIdx.x % warpSize, warp = threadIdx.x / warpSize;
+    if (faixa == 0) por_warp[warp] = v;
+    __syncthreads();
+    if (warp == 0) {
+        v = faixa < blockDim.x / warpSize ? por_warp[faixa] : 0.0f;
+        v = soma_warp(v);
+        if (faixa == 0) atomicAdd(total, v);
+    }
+}
+\end{codigo}
+
+Lançada com 1024 blocos de 256 threads, são 1024 atômicas no total, contra 67 milhões da primeira versão, e uma barreira só. No
+PTX, \code{soma\_warp} foi expandida nas duas chamadas e o laço de 5 passos, desenrolado (\code{warpSize} é uma constante): dez
+instruções \code{shfl}, a primeira série assim:
+
+\begin{ptx}
+    shfl.sync.down.b32  %r11, %r32, 16, 31, -1;
+    shfl.sync.down.b32  %r13, %r12, 8, 31, -1;
+    shfl.sync.down.b32  %r15, %r14, 4, 31, -1;
+    shfl.sync.down.b32  %r17, %r16, 2, 31, -1;
+    shfl.sync.down.b32  %r19, %r18, 1, 31, -1;
+\end{ptx}
+
+(O \code{-1} é a máscara \code{0xffffffff}; o 31 codifica a largura de 32 threads.)
+
+\begin{porque}[Qual é mais rápida?]
+O raciocínio diz que a terceira, depois a segunda, com a primeira muito atrás: o gargalo da primeira é uma fila de atômicas;
+o da segunda, as barreiras e a memória compartilhada; a terceira lê cada elemento uma vez, de forma coalescida, e quase não
+sincroniza, então deve chegar perto da banda da memória. Mas este livreto não pode medir, e a medida é o que vale: as GPUs
+recentes têm atômicas muito mais rápidas que as antigas, e a diferença entre as versões depende da geração. O exercício~1 pede a
+medição. E, na prática, a resposta é a do capítulo~\capnum{ecossistema}: a biblioteca CUB já tem uma redução otimizada para cada
+geração, e é ela que se usa.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{\_\_syncthreads()}: barreira do bloco, alcançada por todas as threads. Entre blocos, só entre \emph{kernels}.
+  \item Atômicas: \code{atomicAdd} e companhia; corretas, mas em fila quando todas miram o mesmo endereço, e não determinísticas em
+        \code{float}.
+  \item Redução: atômicas puras (uma fila), árvore em memória compartilhada (uma atômica por bloco), \emph{shuffles} de warp com
+        grade com passo (uma atômica por bloco, quase sem barreiras).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+redução & combinar muitos valores num só (soma, máximo, produto) \\
+barreira & ponto em que as threads esperam até todas chegarem \\
+operação atômica & leitura, modificação e escrita indivisíveis \\
+CAS & \emph{compare-and-swap}: troca o valor só se ele for igual ao esperado \\
+\emph{shuffle} & troca de registradores entre as threads de um warp \\
+\code{\_\_device\_\_} & função que roda na GPU e só pode ser chamada por código da GPU \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Numa GPU, meça as três reduções com $n = 2^{26}$. Calcule a banda efetiva ($4n$ bytes divididos pelo tempo) e compare com a
+        da ficha técnica.
+  \item Escreva um histograma de 256 faixas para um vetor de bytes: primeiro só com \code{atomicAdd} na memória global; depois com
+        um histograma por bloco na memória compartilhada, somado à global no fim. Por que o segundo deve ser mais rápido?
+  \item Escreva o máximo de um vetor com \emph{shuffles} (\code{fmaxf} no lugar da soma) e \code{atomicMax}. (Atenção:
+        \code{atomicMax} não existe para \code{float}; pense em como usar \code{atomicCAS}, ou na ordem dos bits de um
+        \code{float} positivo.)
+  \item Torne a redução determinística: grave a soma de cada bloco num vetor, e some esse vetor num segundo \emph{kernel} de um
+        bloco só.
+\end{exercicios}

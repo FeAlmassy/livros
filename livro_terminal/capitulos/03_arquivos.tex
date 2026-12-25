@@ -1,0 +1,175 @@
+\chapter{Arquivos e diretórios}
+\label{cap:arquivos}
+
+A maior parte do trabalho no terminal é andar por pastas e mexer em arquivos. Este capítulo mostra a árvore de diretórios do
+sistema, a diferença entre caminhos absolutos e relativos, os comandos para criar, copiar, mover e apagar, e os curingas, que
+deixam um comando agir sobre muitos arquivos de uma vez. E fecha com a fonte de erro número um dos iniciantes: espaços nos
+nomes.
+
+%=====================================================================
+\section{A árvore}
+%=====================================================================
+
+No Unix, não há ``drive C:'' nem ``drive D:'': há uma árvore só, que começa na \termo{raiz}, \code{/}. Discos, pen drives e
+pastas de rede aparecem \emph{dentro} dela, em algum ponto (no Mac, em \code{/Volumes}; no Linux, em geral em \code{/mnt} ou
+\code{/media}).
+
+\transcricao{blocos/c03_raiz.txt}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Linux} & \textbf{macOS} & \textbf{O que guarda} \\
+\midrule
+\code{/home/maria} & \code{/Users/maria} & a pasta pessoal de cada usuário (o \code{\textasciitilde}) \\
+\code{/bin}, \code{/usr/bin} & os mesmos & programas do sistema \\
+\code{/usr/local}, \code{/opt} & \code{/usr/local}, \code{/opt/homebrew} & programas instalados à parte (o Homebrew, no Mac) \\
+\code{/etc} & \code{/etc} $\to$ \code{/private/etc} & configuração do sistema \\
+\code{/tmp} & \code{/tmp} $\to$ \code{/private/tmp} & arquivos temporários (apagados ao reiniciar) \\
+\code{/var} & \code{/var} $\to$ \code{/private/var} & dados que mudam: \emph{logs}, filas, \emph{caches} \\
+\code{/dev} & \code{/dev} & os dispositivos, como arquivos (o ``tudo é arquivo'' do capítulo~\capnum{historia}) \\
+\code{/proc}, \code{/sys} & (não existem) & o \emph{kernel} exposto como arquivos (só Linux) \\
+\code{/mnt}, \code{/media} & \code{/Volumes} & discos e mídias montados \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A organização do Linux segue o FHS (\emph{Filesystem Hierarchy Standard}). O macOS segue a mesma tradição, com duas marcas
+próprias que a transcrição mostra. As pastas de usuário ficam em \code{/Users}. E \code{/etc}, \code{/tmp} e \code{/var} são
+\termo{atalhos} (o \code{l} no começo de \code{lrwxr-xr-x}, e a seta \code{->}) para pastas dentro de \code{/private}: herança
+do NeXTSTEP, que guardava ali o que era específico de cada máquina.
+
+%=====================================================================
+\section{Andar pela árvore}
+%=====================================================================
+
+\transcricao{blocos/c03_navegar.txt}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{pwd} (\emph{print working directory}) mostra onde você está: o \termo{diretório atual}. Todo programa roda ``em''
+        algum diretório, e é a partir dele que os nomes relativos são procurados.
+  \item \code{cd} (\emph{change directory}) muda o diretório atual.
+  \item Um \termo{caminho absoluto} começa com \code{/} e vale de qualquer lugar: \code{/Users/almassy/modelagens}. Um
+        \termo{caminho relativo} parte do diretório atual: \code{projeto/src}.
+  \item \code{..} é a pasta de cima, \code{.} a própria pasta, \code{\textasciitilde} a sua pasta pessoal (\code{cd} sozinho
+        também leva para lá), e \code{cd -} volta para a pasta anterior (o zsh mostra qual, abreviando a pasta pessoal como
+        \code{\textasciitilde}).
+\end{itemize}
+
+%=====================================================================
+\section{Criar, copiar, mover, apagar}
+%=====================================================================
+
+\transcricao{blocos/c03_manipular.txt}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Comando} & \textbf{O que faz} \\
+\midrule
+\code{mkdir pasta} & cria uma pasta; \code{-p} cria as intermediárias que faltarem, e não reclama se já existir \\
+\code{touch arquivo} & cria um arquivo vazio (ou atualiza a data de um que existe) \\
+\code{cp origem destino} & copia; \code{-r} para pastas inteiras; \code{-i} pergunta antes de sobrescrever \\
+\code{mv origem destino} & move, ou renomeia (é a mesma operação: mudar o caminho) \\
+\code{rm arquivo} & apaga; \code{-r} para pastas; \code{-i} pergunta antes \\
+\code{rmdir pasta} & apaga uma pasta, só se estiver vazia \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\code{rm sub} recusou: \code{sub} é uma pasta, e \code{rm} só apaga pastas com \code{-r} (\emph{recursive}), que apaga tudo o
+que está dentro.
+
+\begin{atencao}[\code{rm} não tem lixeira]
+O que \code{rm} apaga não vai para a Lixeira: some. E \code{rm -rf} (\code{-f}, \emph{force}: sem perguntar, sem reclamar)
+apaga uma árvore inteira em silêncio. Os acidentes clássicos são um espaço a mais (\code{rm -rf / tmp/coisa}, que começa pela raiz)
+e uma variável vazia (\code{rm -rf "\$PASTA"/*} com \code{PASTA} vazia vira \code{rm -rf /*}). Três hábitos evitam quase todos:
+rodar \code{ls} com o mesmo argumento antes, para ver o que seria apagado; usar \code{rm -i} quando em dúvida; e, em
+\emph{scripts}, escrever \code{"\$\{PASTA:?\}"}, que faz o shell parar com erro se a variável estiver vazia
+(capítulo~\capnum{scripts}). Nos sistemas atuais, apagar a raiz exige \code{--no-preserve-root}, mas \code{/*} não tem essa
+proteção.
+\end{atencao}
+
+\code{cp} e \code{mv} sobrescrevem o destino sem perguntar, se ele existir. Com \code{-i} (\emph{interactive}), perguntam; com
+\code{-n} (\emph{no clobber}), nunca sobrescrevem.
+
+%=====================================================================
+\section{Curingas}
+%=====================================================================
+
+Os \termo{curingas} (\emph{globs}) deixam um argumento representar vários arquivos: \code{*} é ``qualquer sequência de
+caracteres'', \code{?} é ``um caractere qualquer'', \code{[lm]} é ``um destes''.
+
+\transcricao{blocos/c03_globs.txt}
+
+O ponto mais importante: \textbf{quem expande o curinga é o shell, não o programa}. O \code{echo src/*.rs} não recebe o texto
+\code{src/*.rs}: recebe dois argumentos, \code{src/lib.rs} e \code{src/main.rs}, já expandidos. O programa nem sabe que houve
+um curinga. Por isso \code{echo} serve para testar um curinga antes de usá-lo com \code{rm}.
+
+E três detalhes a transcrição mostrou:
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{*} não inclui os arquivos ocultos (\code{.gitignore} não aparece em \code{echo *}); para eles, \code{.*}.
+  \item \textbf{Quando nada combina}, o zsh para com erro (\code{no matches found: *.txt}). O bash se comporta diferente:
+        passa o texto \code{*.txt} como está para o programa, que então reclama que o arquivo \code{*.txt} não existe. O erro
+        do zsh é mais seguro; o do bash é o comportamento POSIX.
+  \item Aspas desligam a expansão: \code{"*"} é o caractere asterisco. As \textbf{aspas simples} desligam tudo
+        (\code{'\$HOME'} fica literal); as \textbf{duplas} desligam os curingas e os espaços, mas deixam as variáveis serem
+        expandidas (\code{"\$HOME"} vira \code{/Users/almassy}).
+\end{itemize}
+
+%=====================================================================
+\section{Espaços nos nomes}
+%=====================================================================
+
+\transcricao{blocos/c03_espacos.txt}
+
+O shell separa as palavras nos espaços, então \code{cd minha pasta} são \emph{dois} argumentos para o \code{cd}: \code{minha} e
+\code{pasta}. A mensagem do zsh é estranha porque, com dois argumentos, o \code{cd} do zsh faz outra coisa (troca \code{minha} por
+\code{pasta} no caminho atual, um recurso antigo e pouco conhecido). O bash diria apenas que há argumentos demais. A solução é a
+mesma nos dois: aspas (\code{"minha pasta"}) ou uma barra invertida antes do espaço (\code{minha\textbackslash{} pasta}), que é o
+que o \code{Tab} escreve ao completar.
+
+\begin{porque}[Por que programadores evitam espaços nos nomes]
+Todo comando, \emph{script} e ferramenta que receber esse nome precisa das aspas, e basta um esquecer para o arquivo virar dois.
+Por isso a convenção de projetos é \code{minha\_pasta} ou \code{minha-pasta}, sem acentos também: nomes que nunca precisam de
+aspas. A mesma prudência vale para nomes começando com \code{-}, que os programas confundem com opções.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Uma árvore só, a partir de \code{/}. \code{/Users} (macOS) e \code{/home} (Linux); \code{/etc} é a configuração.
+  \item \code{pwd}, \code{cd}; caminhos absolutos (\code{/...}) e relativos; \code{..}, \code{.}, \code{\textasciitilde},
+        \code{cd -}.
+  \item \code{mkdir -p}, \code{touch}, \code{cp -r}, \code{mv}, \code{rm -r}: sem lixeira, sem confirmação.
+  \item Curingas \code{*}, \code{?}, \code{[\ldots]}, expandidos pelo shell; aspas simples desligam tudo, duplas deixam as
+        variáveis.
+  \item Espaços separam argumentos: aspas ou \code{\textbackslash}; melhor, nomes sem espaço.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+FHS & \emph{Filesystem Hierarchy Standard}: a organização das pastas no Linux \\
+\code{pwd} & \emph{print working directory} \\
+\code{cd} & \emph{change directory} \\
+\code{mkdir}, \code{rmdir} & \emph{make directory}, \emph{remove directory} \\
+\code{cp}, \code{mv}, \code{rm} & \emph{copy}, \emph{move}, \emph{remove} \\
+\emph{glob} & curinga: padrão de nomes de arquivo expandido pelo shell \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Crie, com um único \code{mkdir -p}, a estrutura \code{experimento/\{dados,resultados,figuras\}} (veja as chaves no
+        capítulo~\capnum{ambiente}). Confira com \code{ls -R experimento}.
+  \item No laboratório, use \code{echo} para testar um curinga que pegue só os arquivos \code{.rs} cujo nome tem 4 letras.
+  \item Rode \code{bash} (para entrar no bash) e depois \code{ls *.xyz}. Compare a mensagem com a do zsh. Saia com \code{exit}.
+  \item Crie um arquivo chamado \code{-n} (dica: \code{touch -- -n}) e tente apagá-lo com \code{rm -n}. Por que não funciona?
+        Como apagar?
+\end{exercicios}

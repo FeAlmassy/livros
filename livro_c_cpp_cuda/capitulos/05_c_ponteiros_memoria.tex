@@ -1,0 +1,522 @@
+\chapter{Ponteiros, vetores e o mapa da memória}
+\label{cap:c-ponteiros}
+
+Ponteiros têm a fama injusta de serem o assunto mais difícil de C. Essa fama quase sempre nasce de explicações que tratam
+ponteiros como uma abstração misteriosa, desconectada do hardware. Mas você já sabe, desde a Parte~I, como a memória RAM
+realmente funciona: ela é apenas um imenso vetor linear de bytes, onde cada byte tem um número único chamado
+\textbf{endereço}.
+
+Quando você enxerga a memória assim, um ponteiro deixa de ter qualquer mistério: \textbf{um ponteiro é simplesmente uma
+variável cujo valor é o endereço de memória de outra coisa.} Todo o resto — operadores \code{\&} e \code{*}, aritmética de
+ponteiros, vetores, strings e \emph{callbacks} — decorre diretamente dessa única frase.
+
+%----------------------------------------------------------------
+\section{O modelo mental definitivo de ponteiros}
+
+Em uma máquina de 64~bits, cada endereço de memória ocupa 8~bytes. Um ponteiro guarda dois pedaços de informação:
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Em tempo de execução:} um número de 64~bits — o endereço do primeiro byte do dado apontado.
+  \item \textbf{Em tempo de compilação:} o \textbf{tipo} apontado (por exemplo, \code{int *}, \code{double *},
+        \code{char *}), que informa ao compilador quantos bytes ler ou gravar ao acessar aquele endereço e quantos bytes
+        avançar quando você soma \code{1} ao ponteiro.
+\end{enumerate}
+
+O operador \code{\&} (\emph{address-of}) obtém o endereço de uma variável. O operador \code{*} (\emph{dereference}), quando
+usado em uma expressão, vai até o endereço guardado no ponteiro e lê ou escreve os bytes que estão lá.
+
+\begin{codigoc}
+#include <stdio.h>
+#include <stdint.h>
+
+int main(void) {
+    int32_t x = 42;
+    int32_t *p = &x;   // p guarda o endereço de x
+
+    printf("valor de x     = %d\n", x);
+    printf("endereço de x  = %p\n", (void *)&x);
+    printf("valor de p     = %p\n", (void *)p);
+    printf("conteúdo de *p = %d\n", *p);
+
+    *p = 99;           // grava 99 nos 4 bytes no endereço guardado em p
+    printf("novo x         = %d\n", x); // imprime 99!
+    return 0;
+}
+\end{codigoc}
+
+Na memória, a relação entre \code{x} e \code{p} é completamente concreta:
+
+\begin{center}
+\begin{tikzpicture}[
+  font=\small,
+  mem/.style={draw=azul!70!corpotexto, minimum height=0.75cm, minimum width=2.8cm, align=center},
+  addr/.style={font=\ttfamily\footnotesize, text=comentario}
+]
+  % Memória de x
+  \node[mem, fill=verde!10!fundopagina] (xval) at (0,0) {\code{42} \;(4 bytes)};
+  \node[addr, left=0.3cm of xval] (xaddr) {0x7fff0010};
+  \node[above=0.1cm of xval, font=\small\bfseries] {variável \code{x} (\code{int32\_t})};
+
+  % Memória de p
+  \node[mem, fill=acento!10!fundopagina, minimum width=3.2cm] (pval) at (6.6,0) {\code{0x7fff0010} \;(8 bytes)};
+  \node[addr, left=0.3cm of pval] (paddr) {0x7fff0018};
+  \node[above=0.1cm of pval, font=\small\bfseries] {ponteiro \code{p} (\code{int32\_t *})};
+
+  % Seta de p para x
+  \draw[-{Stealth[length=3mm]}, thick, acento] (pval.south) -- ++(0,-0.55) -| (xval.south)
+        node[pos=0.25, below, font=\footnotesize\itshape, text=acento] {\code{*p} acessa os 4 bytes a partir de \code{0x7fff0010}};
+\end{tikzpicture}
+\end{center}
+
+Note que \code{p} também é uma variável na memória (com seu próprio endereço, \code{0x7fff0018}) e ocupa 8~bytes em uma
+CPU de 64~bits — independentemente de apontar para um \code{char} de 1~byte ou para uma \code{struct} de 10~KiB. Note
+também o \emph{cast} \code{(void *)} ao passar ponteiros para \code{\%p} no \code{printf}: a norma exige que \code{\%p}
+receba \code{void *}.
+
+\subsection{Ponteiro nulo, \code{void *} e \code{const}}
+
+Três conceitos acompanham ponteiros em praticamente todo código C real:
+
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Ponteiro nulo (\code{NULL}):} representa ``não aponta para nenhum objeto válido'' (endereço \code{0}).
+        Desreferenciar \code{NULL} é comportamento indefinido — na prática, a MMU (Capítulo~\capnum{elo}) mantém a página
+        \code{0x0} não mapeada, disparando uma falha de segmentação (\sigla{SIGSEGV}{Segmentation Fault}) imediata. Sempre
+        inicialize ponteiros com um endereço válido ou com \code{NULL}.
+  \item \textbf{Ponteiro genérico (\code{void *}):} guarda um endereço sem informação de tipo. Qualquer ponteiro de dados
+        converte-se implicitamente para \code{void *} e vice-versa em C (em C++ o \emph{cast} é obrigatório). Como o
+        compilador não sabe quantos bytes existem lá, você \textbf{não pode} desreferenciar \code{*vp} nem fazer aritmética
+        \code{vp + 1} em um \code{void *} (padrão ISO C) antes de convertê-lo para um tipo concreto. É assim que funções
+        genéricas como \code{memcpy} e \code{qsort} funcionam.
+  \item \textbf{\code{const} com ponteiros:} a palavra-chave \code{const} pode proteger o \emph{dado apontado}, o
+        \emph{próprio ponteiro}, ou ambos. Para nunca errar, leia a declaração \textbf{da direita para a esquerda}:
+\end{itemize}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+\textbf{Declaração} & \textbf{Leitura (direita $\rightarrow$ esquerda)} & \textbf{O que pode mudar?} \\
+\midrule
+\code{int *p} & ponteiro para \code{int} & Tanto \code{p} quanto \code{*p} \\
+\code{const int *p} & ponteiro para \code{int} constante & \code{p} pode apontar para outro lugar; \code{*p} é só leitura \\
+\code{int *const p} & ponteiro constante para \code{int} & \code{*p} pode mudar; \code{p} fica fixo no endereço inicial \\
+\code{const int *const p} & ponteiro constante para \code{int} constante & Nem \code{p} nem \code{*p} podem mudar \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Usar \code{const T *} nos parâmetros de funções que apenas leem dados é uma prática de ouro: documenta a intenção, permite
+que o compilador bloqueie escritas acidentais e deixa passar dados constantes sem avisos.
+
+\begin{ladoalado}
+\begin{comparac}[Em C (ponteiros e \texttt{NULL})]
+int32_t x = 42;
+const int32_t *r = &x; // só leitura
+int32_t       *m = &x; // leitura e escrita
+*m = 99;
+
+// Ponteiro opcional pode ser NULL:
+const int32_t *talvez = NULL;
+if (talvez != NULL) {
+    printf("%d\n", *talvez);
+}
+\end{comparac}
+\begin{compararust}[Em Rust (\texttt{\&T}, \texttt{\&mut T}, \texttt{Option})]
+let mut x: i32 = 42;
+let r: &i32 = &x;      // imutável (nunca nulo)
+let m: &mut i32 = &mut x; // exclusivo
+*m = 99;
+
+// Ausência é explícita no tipo (8 bytes!):
+let talvez: Option<&i32> = None;
+if let Some(v) = talvez { println!("{v}"); }
+
+// Ponteiro cru (só em unsafe p/ desref.):
+let raw: *const i32 = &x;
+let _v = unsafe { *raw };
+\end{compararust}
+\end{ladoalado}
+
+\begin{emrust}[Em Rust: referências seguras \emph{vs.} ponteiros crus]
+No nível do silício, \code{\&T} e \code{\&mut T} são exatamente o mesmo endereço de 8~bytes que \code{const T *} e
+\code{T *}, mas o compilador garante três invariantes sem custo em execução: nunca são nulos, sempre estão alinhados e
+apontam para memória válida, e obedecem à regra de \emph{aliasing} (vários \code{\&T} simultâneos \textbf{ou} um único
+\code{\&mut T}). Para representar ``pode ser nulo'', Rust usa \code{Option<\&T>}, que graças à \emph{null-pointer
+optimization} ocupa os mesmos 8~bytes de um ponteiro C. Quando você precisa do comportamento exato de C (em FFI ou
+estruturas de baixo nível), existem os ponteiros crus \code{*const T} e \code{*mut T} — criar é seguro, mas desreferenciar
+exige um bloco \code{unsafe}.
+\end{emrust}
+
+%----------------------------------------------------------------
+\section{Aritmética de ponteiros e vetores}
+
+Se \code{p} é um ponteiro do tipo \code{int32\_t *} apontando para o endereço \code{0x1000}, qual é o endereço de
+\code{p + 1}? \textbf{Não é \code{0x1001} — é \code{0x1004}!}
+
+Em C, somar um inteiro $k$ a um ponteiro \code{p} do tipo \code{T *} desloca o endereço em exatamente
+$k \times \texttt{sizeof(T)}$ bytes:
+\[
+  \text{endereço}(\texttt{p + k}) = \text{endereço}(\texttt{p}) + k \cdot \texttt{sizeof(*p)}.
+\]
+Se \code{p} for \code{double *}, \code{p + 1} avança 8~bytes. Se for \code{uint8\_t *}, avança 1~byte. Da mesma forma,
+subtrair dois ponteiros do mesmo vetor (\code{q - p}) devolve a distância \textbf{em elementos} (do tipo
+\code{ptrdiff\_t}), já dividida por \code{sizeof(T)}.
+
+\begin{porque}[Por que \code{a[i]} é idêntico a \code{*(a + i)}?]
+Um vetor (\emph{array}) em C é um bloco perfeitamente contíguo de elementos na memória, sem cabeçalho nem metadados de
+tamanho. Por definição da própria linguagem, o operador de indexação \code{a[i]} é literalmente açúcar sintático para
+\code{*(a + i)}. A CPU executa uma única instrução de carregamento com endereço base + deslocamento escalado (por exemplo,
+\code{mov eax, [rdi + rsi*4]} em x86-64 ou \code{ldr w0, [x0, x1, lsl \#2]} em ARM64). É por isso que os índices começam
+em \code{0}: o primeiro elemento tem deslocamento \code{0} a partir do endereço inicial!
+\end{porque}
+
+\subsection{Decaimento de vetor para ponteiro (\emph{array-to-pointer decay})}
+
+Apesar de intimamente ligados, \textbf{um vetor não é um ponteiro}. Um vetor \code{int v[5]} reserva $5 \times 4 = 20$
+bytes contíguos na memória; um ponteiro \code{int *p} reserva 8~bytes para guardar um endereço.
+
+A confusão surge porque, na maioria das expressões (e \textbf{sempre} ao passar um vetor como argumento de função), o nome
+do vetor \termo{decai} automaticamente para um ponteiro apontando para o seu primeiro elemento (\code{\&v[0]}). Nesse
+processo, a informação de tamanho do vetor é perdida!
+
+\begin{ladoalado}
+\begin{errado}{Armadilha do \code{sizeof} em parâmetro}
+// 'v' aqui já é 'int *', NÃO um vetor!
+int somar(int v[5]) {
+    // sizeof(v) == 8, sizeof(v[0]) == 4
+    // n vale 2, não 5!
+    size_t n = sizeof(v) / sizeof(v[0]);
+    int s = 0;
+    for (size_t i = 0; i < n; ++i) s += v[i];
+    return s;
+}
+\end{errado}
+\begin{certo}{Ponteiro + tamanho explícito}
+int somar(const int *v, size_t n) {
+    int s = 0;
+    for (size_t i = 0; i < n; ++i) {
+        s += v[i];
+    }
+    return s;
+}
+
+// Na chamada:
+// int dados[5] = {1, 2, 3, 4, 5};
+// somar(dados, sizeof(dados)/sizeof(dados[0]));
+\end{certo}
+\end{ladoalado}
+
+Por isso, a assinatura idiomática em C para qualquer função que recebe uma sequência de elementos é sempre o par
+\code{(const T *dados, size\_t n)} (ou \code{(T *dados, size\_t n)} se for modificá-los).
+
+\begin{ladoalado}
+\begin{comparac}[Em C (ponteiro + tamanho separados)]
+int somar(const int *v, size_t n) {
+    int s = 0;
+    for (size_t i = 0; i < n; ++i) {
+        s += v[i]; // sem checagem de limites
+    }
+    return s;
+}
+
+int dados[5] = {1, 2, 3, 4, 5};
+// Vetor decai para ponteiro; passa n à mão
+int r = somar(dados, 5);
+\end{comparac}
+\begin{compararust}[Em Rust (\emph{slice} = \emph{fat pointer})]
+// &[i32] já carrega (ptr, len) = 16 bytes!
+fn somar(v: &[i32]) -> i32 {
+    let mut s = 0;
+    for &x in v { // ou v[i], com bounds check
+        s += x;
+    }
+    s
+}
+
+let dados = [1, 2, 3, 4, 5];
+// Coerção automática de &[i32; 5] -> &[i32]
+let r = somar(&dados);
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{Strings em C}
+
+C não possui um tipo \emph{string} nativo. Uma string em C é simplesmente um vetor de \code{char} terminado pelo byte
+nulo \code{'\textbackslash 0'} (valor numérico \code{0}). A palavra \code{"CUDA"} ocupa \textbf{5~bytes} na memória:
+\code{'C'}, \code{'U'}, \code{'D'}, \code{'A'}, \code{'\textbackslash 0'}.
+
+Essa escolha de 1972 economizava bytes preciosos no PDP-11, mas tem três consequências práticas importantes até hoje:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{\code{strlen} é $O(n)$:} para descobrir o comprimento de uma string, \code{strlen} precisa percorrer byte a
+        byte até encontrar o \code{'\textbackslash 0'}. Nunca coloque \code{strlen(s)} dentro da condição de um laço
+        \code{for (size\_t i = 0; i < strlen(s); ++i)} — isso transforma um algoritmo linear $O(n)$ em quadrático $O(n^2)$!
+  \item \textbf{Literais de string vivem em memória só de leitura (\code{.rodata}):} há uma diferença crítica entre declarar
+        um ponteiro para um literal e inicializar um vetor local com esse literal:
+        \begin{codigoc}
+const char *s1 = "silicio"; // aponta para .rodata (imutável!)
+char s2[]      = "silicio"; // copia 8 bytes para a pilha (mutável!)
+s2[0] = 'S';                // OK: altera a cópia local na pilha
+// s1[0] = 'S';             // erro de compilação (const) ou SIGSEGV sem const!
+        \end{codigoc}
+  \item \textbf{Funções sem limite de tamanho são perigosas:} funções antigas como \code{gets} (removida em C11),
+        \code{strcpy} e \code{sprintf} escrevem bytes até encontrar \code{'\textbackslash 0'} sem saber quanto espaço
+        existe no buffer de destino. Isso causou décadas de vulnerabilidades de estouro de buffer (\emph{buffer overflow}).
+        Prefira sempre \code{snprintf} (que recebe o tamanho do buffer e garante o \code{'\textbackslash 0'} final) ou
+        \code{memcpy} quando você já conhece os comprimentos exatos.
+\end{enumerate}
+
+\begin{codigoc}
+#include <stdio.h>
+
+int main(void) {
+    char buf[16];
+    int n = snprintf(buf, sizeof(buf), "GPU #%d pronta", 0);
+    if (n < 0 || (size_t)n >= sizeof(buf)) {
+        fprintf(stderr, "Aviso: mensagem truncada!\n");
+    }
+    printf("%s\n", buf);
+    return 0;
+}
+\end{codigoc}
+
+\begin{emrust}[Em Rust: \code{\&str} (UTF-8 com comprimento) e \code{CStr}/\code{CString} na FFI]
+Em Rust, \textbf{não existe terminador \code{'\textbackslash 0'}} nas strings nativas. Uma \emph{string slice} \code{\&str}
+é um \emph{fat pointer} \code{(ptr, len)} de 16~bytes garantidamente UTF-8 válido — logo \code{s.len()} é $O(1)$ e um
+literal como \code{"silicio"} tem tipo \code{\&'static str} vivendo em \code{.rodata}, exatamente como
+\code{const char *} em C. Para texto mutável no \emph{heap}, usa-se \code{String} (cresce dinamicamente, sem risco de
+\emph{buffer overflow}). Na fronteira com bibliotecas C (FFI), o módulo \code{std::ffi} oferece \code{CStr} (emprestado,
+análogo a \code{const char *}) e \code{CString} (dono do buffer com \code{'\textbackslash 0'} garantido no final e sem bytes
+nulos internos).
+\end{emrust}
+
+%----------------------------------------------------------------
+\section{Ponteiros para ponteiros e ponteiros para funções}
+
+Como um ponteiro é apenas uma variável com endereço próprio, nada impede que outro ponteiro aponte para ele: \code{int **pp}
+é um ponteiro para ponteiro para \code{int}. Você encontra isso em dois cenários muito comuns:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Argumentos de linha de comando:} \code{int main(int argc, char **argv)} (equivalente a \code{char *argv[]})
+        recebe um vetor de ponteiros \code{char *}, cada um apontando para uma string terminada em nulo com um argumento
+        passado no terminal.
+  \item \textbf{Funções que alteram o ponteiro do chamador:} por exemplo, uma função de alocação que recebe
+        \code{int **out\_buf} para gravar o endereço recém-alocado dentro da variável do chamador.
+\end{itemize}
+
+Mais poderoso ainda: \textbf{código também mora na memória!} Cada função compilada começa em um endereço na seção
+\code{.text}. Logo, você pode guardar o endereço de uma função em um \textbf{ponteiro para função} e passá-lo como
+argumento (\emph{callback}) ou montá-lo em uma tabela de despacho (\emph{dispatch table}).
+
+O exemplo clássico da biblioteca padrão é \code{qsort} (em \code{<stdlib.h>}), que ordena um vetor de \emph{qualquer} tipo
+recebendo um ponteiro para a função de comparação:
+
+\begin{codigoc}
+#include <stdio.h>
+#include <stdlib.h>
+
+// Função de comparação para qsort: compara dois int
+int cmp_int(const void *a, const void *b) {
+    int va = *(const int *)a;
+    int vb = *(const int *)b;
+    return (va > vb) - (va < vb); // evita overflow de (va - vb)!
+}
+
+int main(void) {
+    int v[] = {42, 7, 19, 3, 99};
+    size_t n = sizeof(v) / sizeof(v[0]);
+
+    qsort(v, n, sizeof(v[0]), cmp_int);
+
+    for (size_t i = 0; i < n; ++i) printf("%d ", v[i]);
+    printf("\n"); // imprime: 3 7 19 42 99
+    return 0;
+}
+\end{codigoc}
+
+Observe o truque \code{(va > vb) - (va < vb)}: escrever \code{return va - vb;} é um erro sutil clássico, porque se
+\code{va = -2000000000} e \code{vb = 2000000000}, a subtração estoura \code{int} (UB) e inverte o sinal da ordenação!
+
+A sintaxe de declaração de ponteiro para função fica muito mais limpa quando usamos \code{typedef}:
+
+\begin{codigoc}
+typedef double (*operacao_fn)(double, double);
+
+double somar(double a, double b) { return a + b; }
+double mult(double a, double b)  { return a * b; }
+
+// Tabela de despacho: escolhe a operação em O(1) sem if/switch
+operacao_fn tabela[2] = { somar, mult };
+double r = tabela[1](3.0, 4.0); // chama mult(3.0, 4.0) -> 12.0
+\end{codigoc}
+
+Mais adiante, no Capítulo~\capnum{cpp-templates}, você verá que as \emph{vtables} de polimorfismo em C++ são, por baixo
+dos panos, exatamente tabelas de ponteiros para funções como esta.
+
+\begin{ladoalado}
+\begin{comparac}[Em C (ponteiro p/ função + \texttt{void *})]
+typedef double (*op_fn)(double, double);
+double somar(double a, double b) {
+    return a + b;
+}
+double mult(double a, double b) {
+    return a * b;
+}
+
+op_fn tabela[2] = { somar, mult };
+double r = tabela[1](3.0, 4.0);
+
+// Ordenação genérica via void *:
+qsort(v, n, sizeof(v[0]), cmp_int);
+\end{comparac}
+\begin{compararust}[Em Rust (\texttt{fn} e \emph{closures} \texttt{Fn})]
+type OpFn = fn(f64, f64) -> f64;
+fn somar(a: f64, b: f64) -> f64 { a + b }
+fn mult(a: f64, b: f64)  -> f64 { a * b }
+
+let tabela: [OpFn; 2] = [somar, mult];
+let r = tabela[1](3.0, 4.0);
+
+// Closure tipada (monomorfizada, sem void*):
+let mut v = [42, 7, 19, 3, 99];
+v.sort_by(|a, b| a.cmp(b));
+// fn(...) = só endereço (8 B, como C);
+// impl Fn(...) pode capturar variáveis!
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{O mapa da memória de um processo}
+
+Quando o sistema operacional carrega seu programa compilado (arquivo ELF no Linux ou Mach-O no macOS) e cria um processo, a
+MMU lhe dá um espaço de endereçamento virtual próprio (Capítulo~\capnum{elo}), organizado em regiões bem definidas com
+permissões distintas de leitura (\textbf{R}), escrita (\textbf{W}) e execução (\textbf{X}):
+
+\begin{center}
+\begin{tikzpicture}[
+  font=\small,
+  seg/.style={draw=azul!75!corpotexto, minimum width=6.4cm, minimum height=0.82cm, align=center},
+  note/.style={font=\footnotesize, align=left, text width=5.6cm}
+]
+  % Endereços altos no topo -> baixos na base
+  \node[seg, fill=acento!12!fundopagina] (stack) at (0, 5.4) {\textbf{Pilha (\emph{Stack})} \quad [RW]};
+  \node[seg, fill=fundopagina, dashed, minimum height=0.95cm] (free1) at (0, 4.45) {\footnotesize espaço virtual livre};
+  \node[seg, fill=amarelo!12!fundopagina] (mmap) at (0, 3.55) {\textbf{Mapeamentos / Bibliotecas (\code{mmap})} \quad [R/RW/RX]};
+  \node[seg, fill=fundopagina, dashed, minimum height=0.95cm] (free2) at (0, 2.6) {\footnotesize espaço virtual livre};
+  \node[seg, fill=verde!10!fundopagina] (heap) at (0, 1.7) {\textbf{\emph{Heap} (alocação dinâmica)} \quad [RW]};
+  \node[seg, fill=azul!10!fundopagina] (bss) at (0, 0.85) {\textbf{\code{.bss}} (globais/estáticas = 0) \quad [RW]};
+  \node[seg, fill=azul!10!fundopagina] (data) at (0, 0.0) {\textbf{\code{.data}} (globais/estáticas inicializadas) \quad [RW]};
+  \node[seg, fill=amarelo!12!fundopagina] (rodata) at (0, -0.85) {\textbf{\code{.rodata}} (constantes e strings literais) \quad [R]};
+  \node[seg, fill=acento!15!fundopagina] (text) at (0, -1.7) {\textbf{\code{.text}} (instruções de máquina) \quad [RX]};
+
+  % Setas de crescimento
+  \draw[-{Stealth[length=2.5mm]}, thick, acento] ([xshift=-2.7cm]stack.south) -- ++(0,-0.45)
+        node[below, font=\scriptsize\bfseries, text=acento] {cresce $\downarrow$};
+  \draw[-{Stealth[length=2.5mm]}, thick, verde] ([xshift=-2.7cm]heap.north) -- ++(0,0.45)
+        node[above, font=\scriptsize\bfseries, text=verde] {cresce $\uparrow$};
+
+  % Endereços
+  \node[left=0.25cm of stack.north west, font=\ttfamily\scriptsize, text=comentario] {Endereços altos};
+  \node[left=0.25cm of text.south west, font=\ttfamily\scriptsize, text=comentario] {Endereços baixos};
+
+  % Anotações à direita
+  \node[note, right=0.35cm of stack]  {Variáveis locais, endereços de retorno e registradores salvos (\emph{stack frames}).};
+  \node[note, right=0.35cm of mmap]   {Bibliotecas compartilhadas (\code{libc}), arquivos mapeados e blocos grandes de \code{malloc}.};
+  \node[note, right=0.35cm of heap]   {Memória gerenciada por \code{malloc}/\code{free}; sobrevive após o retorno da função.};
+  \node[note, right=0.35cm of bss]    {Não ocupa espaço no arquivo executável; o SO zera a página na carga.};
+  \node[note, right=0.35cm of rodata] {Escrever aqui dispara \code{SIGSEGV} (proteção da MMU).};
+  \node[note, right=0.35cm of text]   {Executável, mas não gravável (proteção W\^{}X contra injeção de código).};
+\end{tikzpicture}
+\end{center}
+
+\subsection{Como funcionam os \emph{stack frames}}
+
+A pilha (\emph{stack}) é uma estrutura LIFO (\emph{Last In, First Out}) gerenciada por um único registrador da CPU: o
+\sigla{SP}{Stack Pointer} (\code{rsp} em x86-64, \code{sp} em ARM64). Toda vez que uma função é chamada, o prólogo da
+função simplesmente subtrai um número fixo do registrador \code{SP} — em \textbf{uma única instrução de CPU} — reservando
+um \termo{stack frame} (quadro de pilha) contendo o endereço de retorno, registradores salvos e todas as variáveis locais
+daquela chamada.
+
+Quando a função executa \code{return}, o epílogo soma o mesmo valor de volta a \code{SP}. Os bytes das variáveis locais
+\textbf{não são apagados} — eles apenas deixam de pertencer a você e serão sobrescritos na próxima chamada de função!
+
+Isso explica por que retornar o ponteiro para uma variável local (\termo{dangling pointer}, ou ponteiro pendente) é um dos
+erros mais catastróficos de C:
+
+\begin{ladoalado}
+\begin{errado}{Ponteiro pendente (UB!)}
+int *criar_valor(void) {
+    int local = 42;
+    return &local; // local morre no return!
+}
+// O chamador recebe um endereço para
+// memória de pilha já liberada!
+\end{errado}
+\begin{certo}{Retorno por valor ou \emph{heap}}
+int criar_valor(void) {
+    int local = 42;
+    return local; // retorna cópia segura
+}
+// Para blocos grandes, aloque no heap
+// (Capítulo 6) ou receba buffer do chamador.
+\end{certo}
+\end{ladoalado}
+
+\begin{emrust}[Em Rust: o \emph{borrow checker} bloqueia ponteiros pendentes na compilação]
+O mapa de memória de um binário Rust é idêntico ao de C (\code{.text}, \code{.rodata}, \code{.data}, \code{.bss},
+\emph{heap} e \emph{stack}). A diferença está em tempo de compilação: tentar escrever
+\code{fn criar\_valor() -> \&i32 \{ let local = 42; \&local \}} simplesmente \textbf{não compila} (erro \code{E0515}:
+\emph{cannot return reference to local variable}). O \emph{borrow checker} prova estaticamente que nenhuma referência
+sobrevive ao \emph{stack frame} onde o dado foi criado — eliminando \emph{dangling pointers} com zero custo em tempo de
+execução.
+\end{emrust}
+
+\begin{atencao}[Estouro de pilha (\emph{stack overflow})]
+A pilha tem tamanho limitado pelo sistema operacional (tipicamente 8~MiB no Linux e macOS, 1~MiB no Windows). Declarar um
+vetor enorme como variável local — por exemplo, \code{double matriz[2000][2000];} ($\approx 32$~MiB) — ou fazer recursão
+profunda sem caso-base ultrapassa o limite da pilha e derruba o programa imediatamente com \code{SIGSEGV}. Dados grandes ou
+de tamanho dinâmico pertencem ao \emph{heap}, tema do próximo capítulo.
+\end{atencao}
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Um ponteiro é uma variável de 8~bytes (em 64~bits) que guarda um endereço de memória; seu tipo diz ao compilador
+        quantos bytes acessar e o passo da aritmética (\code{p + 1} soma \code{sizeof(*p)} bytes).
+  \item Use a leitura da direita para a esquerda para dominar \code{const} com ponteiros (\code{const T *} protege o dado;
+        \code{T *const} fixa o endereço).
+  \item \code{a[i]} é sinônimo de \code{*(a + i)}. Ao passar um vetor para uma função, ele decai para ponteiro e perde o
+        tamanho: passe sempre o par \code{(const T *dados, size\_t n)}.
+  \item Strings em C terminam em \code{'\textbackslash 0'}; literais ficam em \code{.rodata} (imutáveis); prefira
+        \code{snprintf} e \code{memcpy} a funções inseguras sem limite de tamanho.
+  \item Ponteiros para funções permitem \emph{callbacks} (\code{qsort}) e tabelas de despacho em $O(1)$.
+  \item A memória de um processo divide-se em \code{.text}, \code{.rodata}, \code{.data}, \code{.bss}, \emph{heap} e
+        \emph{stack}. Nunca retorne o endereço de uma variável local na pilha.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+BSS     & \emph{Block Started by Symbol} — seção de variáveis globais/estáticas inicializadas com zero \\
+LIFO    & \emph{Last In, First Out} — política de último a entrar, primeiro a sair (pilha) \\
+SIGSEGV & \emph{Segmentation Fault} — sinal disparado pela MMU ao acessar endereço inválido ou protegido \\
+SP      & \emph{Stack Pointer} — registrador da CPU que aponta para o topo atual da pilha \\
+W\^{}X  & \emph{Write XOR Execute} — política de segurança onde uma página é gravável ou executável, nunca ambos \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva uma função \code{void trocar(int *a, int *b)} que troque os valores de duas variáveis usando ponteiros.
+        Explique o que acontece se você passar \code{trocar(\&x, \&x)} (o mesmo endereço nos dois parâmetros).
+  \item Reimplemente \code{size\_t meu\_strlen(const char *s)} usando apenas aritmética de ponteiros (sem índices
+        \code{s[i]}), subtraindo o ponteiro final do ponteiro inicial.
+  \item Escreva um programa que imprima o endereço de: (a) uma função (\code{main}), (b) uma string literal, (c) uma
+        variável global inicializada, (d) uma variável global igual a zero, e (e) uma variável local na pilha. Compare a
+        ordem dos endereços com o diagrama do mapa de memória deste capítulo.
+  \item Usando \code{qsort}, ordene um vetor de strings (\code{const char *nomes[]}) em ordem alfabética com \code{strcmp}.
+        Dica: preste atenção ao tipo que \code{qsort} entrega à sua função de comparação (é um ponteiro para um elemento do
+        vetor, ou seja, \code{const char * const *}).
+  \item Crie uma função \code{double aplicar(const double *v, size\_t n, double (*op)(double))} que calcule a soma de
+        \code{op(v[i])} para todos os elementos do vetor, e teste passando duas funções diferentes (por exemplo, elevar ao
+        quadrado e calcular o valor absoluto).
+\end{exercicios}

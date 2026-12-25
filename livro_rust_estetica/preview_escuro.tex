@@ -1,0 +1,64 @@
+\documentclass[11pt,twoside,openright]{book}
+\input{estilo_escuro.tex}
+
+\begin{document}
+
+\frontmatter
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{tikzpicture}[remember picture,overlay]
+  \fill[acento] (current page.north west) rectangle ([xshift=1.15cm]current page.south west);
+  \fill[azul] ([xshift=1.15cm]current page.north west) rectangle ([xshift=1.32cm]current page.south west);
+  \begin{scope}[shift={([xshift=-6.8cm,yshift=-7.6cm]current page.north east)}, opacity=0.14]
+    \draw[azul, step=0.65cm, line width=0.4pt] (0,0) grid (6.5,6.5);
+    \draw[acento, line width=1.6pt, smooth, domain=0:6.5, samples=60]
+      plot (\x, {3.1 + 1.8*sin(\x*58) * exp(-0.18*\x)});
+    \draw[azul, line width=1.1pt, dashed, smooth, domain=0:6.5, samples=60]
+      plot (\x, {2.8 + 1.2*cos(\x*45) * exp(-0.12*\x)});
+  \end{scope}
+  \draw[linhaSuave, line width=0.7pt]
+    ([xshift=2.8cm,yshift=3.4cm]current page.south west) --
+    ([xshift=-2.4cm,yshift=3.4cm]current page.south east);
+\end{tikzpicture}
+
+\raggedright
+\vspace*{2.2cm}
+{\sffamily\footnotesize\bfseries\color{acento}\addfontfeatures{LetterSpace=18.0}
+  COMPUTAÇÃO CIENTÍFICA · ENGENHARIA · DADOS\par}
+\vspace{1.2cm}
+{\sffamily\fontsize{38}{44}\selectfont\bfseries\color{tituloClaro}
+  Rust para Modelagem,\\[0.12em]
+  Dados e Bibliotecas\par}
+\vspace{0.9cm}
+{\color{acento}\rule{3.2cm}{2.2pt}\par}
+\vspace{0.9cm}
+{\fontsize{16}{23}\selectfont\itshape\color{ardosia}
+  Do primeiro {\upshape\ttfamily\color{acento}cargo new} à sua própria\\
+  rede neural, feita à mão\par}
+\vspace{2.4cm}
+\begin{tcolorbox}[
+  enhanced, width=12cm, colback=caixaAzul, colframe=azul!35!fundoPagina,
+  colupper=textoPagina,
+  borderline west={3pt}{0pt}{azul}, boxrule=0.45pt, arc=4pt,
+  left=12pt, right=12pt, top=10pt, bottom=10pt
+]
+  {\sffamily\footnotesize\bfseries\color{acento}\addfontfeatures{LetterSpace=12.0} PREVIEW — MODO ESCURO (DARK MODE)}\\[0.35em]
+  {\sffamily\large\bfseries\color{tituloClaro} Parte III: Capítulos 26 e 27}\\[0.25em]
+  {\small\color{ardosia} Leitura confortável em tela · Editor azul-ardósia × Terminal obsidiana}
+\end{tcolorbox}
+\vfill
+{\sffamily\small\color{ardosia}
+  \textbf{\color{tituloClaro}Versão de trabalho} \quad·\quad Amostra (~30 páginas) \quad·\quad Dezembro de 2026\par}
+\vspace*{0.6cm}
+\end{titlepage}
+
+\tableofcontents
+
+\mainmatter
+\setcounter{part}{2}
+\setcounter{chapter}{25}
+\part{Modelagem matemática e computação científica}
+\input{capitulos/26_flutuante.tex}
+\input{capitulos/27_algebra.tex}
+
+\end{document}

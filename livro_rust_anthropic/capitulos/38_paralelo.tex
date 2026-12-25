@@ -1,0 +1,230 @@
+\chapter{Paralelismo em memória compartilhada}
+\label{cap:paralelo}
+
+O capítulo~\capnum{concorrencia} ensinou as ferramentas (\emph{threads}, \code{Arc}, \code{Mutex}, \code{rayon}) e o que o
+compilador impede. Este trata de \emph{quando} paralelizar rende e de quanto, com quatro experimentos que respondem às perguntas
+que aparecem na prática: quanto se ganha com mais núcleos, quando o paralelismo atrapalha, o que fazer quando as tarefas têm
+tamanhos diferentes, e se o resultado continua o mesmo.
+
+%=====================================================================
+\section{Quanto se ganha: contas contra memória}
+%=====================================================================
+
+Dois problemas, com 1 a 6 \emph{threads} (um \code{ThreadPool} do \code{rayon} com o número de \emph{threads} fixado). O primeiro
+só faz contas: 200 iterações do mapa logístico para cada um de um milhão de valores iniciais. O segundo só move memória:
+$c = a + 2b$ em vetores de 64~MiB.
+
+\begin{codigo}
+/// Contas: para cada x, 200 iterações de um mapa logístico (quase nada de memória).
+fn contas(x: &[f64]) -> f64 {
+    x.par_iter()
+        .map(|&x0| {
+            let mut x = x0;
+            for _ in 0..200 { x = 3.9 * x * (1.0 - x); }
+            x
+        })
+        .sum()
+}
+
+/// Memória: c = a + 2b em vetores de 64 MiB.
+fn memoria(a: &[f64], b: &[f64], c: &mut [f64]) {
+    c.par_iter_mut().zip(a).zip(b).for_each(|((c, a), b)| *c = a + 2.0 * b);
+}
+
+for t in 1..=6 {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
+    pool.install(|| { /* mede contas e memoria */ });
+}
+\end{codigo}
+
+\begin{terminal}
+threads   contas (ms)   aceleração   memória (ms)   aceleração
+      1         224.5         1.00            4.0         1.00
+      2         112.8         1.99            3.7         1.10
+      3          95.6         2.35            4.0         1.01
+      4          82.4         2.72            4.1         0.99
+      5          73.3         3.06            4.0         1.01
+      6          66.0         3.40            4.0         1.02
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Contas}: com 2 \emph{threads}, 1,99 vez: perfeito. Os dois primeiros vão para os núcleos de desempenho. Da
+        terceira em diante, cada \emph{thread} nova cai num núcleo de eficiência e acrescenta cerca de 0,35 de um núcleo de
+        desempenho. Com 6: 3,4 vezes. É a mesma conta do capítulo~\capnum{hardware} (cerca de 4 vezes) e do pico de 176 contra
+        $6 \times 63{,}5$ do capítulo~\capnum{hpc-mapa}.
+  \item \textbf{Memória}: nenhum ganho. Um núcleo já satura a RAM (capítulo~\capnum{hpc-mapa}), e mais \emph{threads} só
+        disputam a mesma banda. Para um código à esquerda do \emph{roofline}, paralelizar nesta máquina é desperdício; num
+        servidor com muitos canais de memória, o ganho existiria até a banda do servidor se esgotar.
+\end{itemize}
+
+\begin{nota}[A lei de Amdahl]
+Se uma fração $s$ do programa é serial (não paraleliza), a aceleração com $p$ núcleos é no máximo $1/(s + (1 - s)/p)$. Com 5\%
+serial, nunca passa de 20, nem com mil núcleos. Num programa real, a parte serial inclui ler os dados, alocar, juntar os
+resultados. O \emph{profiler} (capítulo~\capnum{desempenho}) mostra quanto ela pesa antes de você investir em paralelizar o resto.
+\end{nota}
+
+%=====================================================================
+\section{Quando o paralelismo atrapalha: granularidade}
+%=====================================================================
+
+O \code{rayon} divide o trabalho em tarefas, distribui pelas \emph{threads} e junta os resultados. Isso custa alguns
+microssegundos. Com pouco trabalho, o custo é maior que o ganho:
+
+\begin{codigo}
+let s = medir(|| v.iter().map(|x| x.sqrt()).sum());
+let p = medir(|| v.par_iter().map(|x| x.sqrt()).sum());
+let g = medir(|| v.par_iter().with_min_len(4096).map(|x| x.sqrt()).sum());
+\end{codigo}
+
+\begin{terminal}
+   elementos   serial (µs)   rayon (µs)   rayon, mín. 4096 por tarefa (µs)
+        1000           2.8         12.2          2.1
+       10000          16.4         20.0         14.1
+      100000          98.5         30.5         24.9
+     1000000         536.4        152.5        150.4
+\end{terminal}
+
+\textbf{Com mil elementos, a versão paralela é 4 vezes mais lenta que a serial}; com dez mil, ainda perde. Só a partir de algumas
+dezenas de microssegundos de trabalho o paralelismo compensa. \code{with\_min\_len(4096)} diz ao \code{rayon} para não criar
+tarefas com menos de 4096 elementos: abaixo disso, ele simplesmente não divide, e a versão paralela fica tão rápida quanto a
+serial nos tamanhos pequenos, sem perder nada nos grandes.
+
+\begin{porque}[A regra prática]
+Paralelize o laço \emph{de fora}, o maior, e não o de dentro. Numa simulação com mil passos de tempo, cada um somando um
+vetor de mil elementos, \code{par\_iter} no laço de dentro cria mil divisões de 12~µs que não valem a pena; no laço de fora
+(se os passos fossem independentes) ou em várias simulações ao mesmo tempo, cada tarefa tem trabalho de sobra. E quando o
+laço paralelo está dentro de uma biblioteca, use \code{with\_min\_len}, porque você não sabe com que tamanho ela será chamada.
+\end{porque}
+
+%=====================================================================
+\section{Trabalho desigual: roubo de trabalho}
+%=====================================================================
+
+Muitos problemas têm tarefas de tamanhos diferentes: linhas de uma matriz triangular, pontos de uma integral adaptativa, nós de
+uma árvore. Um exemplo em que a linha $i$ custa proporcionalmente a $i$, resolvido de duas formas: dividindo as 2000 linhas em 6
+fatias iguais (uma por \emph{thread}, com \code{thread::scope}), e com o \code{rayon}:
+
+\begin{codigo}
+fn linha(i: usize) -> f64 {
+    (0..i * 50).map(|k| ((k as f64) * 1e-3).sin()).sum()
+}
+
+// fatias iguais: a thread 0 fica com as linhas 0..334, a thread 5 com 1667..2000
+let tam = n.div_ceil(partes);
+let total: f64 = thread::scope(|sc| {
+    let hs: Vec<_> = (0..partes).map(|p| sc.spawn(move || (p * tam..((p + 1) * tam).min(n)).map(linha).sum::<f64>())).collect();
+    hs.into_iter().map(|h| h.join().unwrap()).sum()
+});
+
+// rayon
+let total: f64 = (0..n).into_par_iter().map(linha).sum();
+\end{codigo}
+
+\begin{terminal}
+serial:                            287.6 ms
+6 fatias iguais (thread::scope):    122.1 ms  (2.36x)
+rayon (roubo de trabalho):           90.6 ms  (3.18x)
+\end{terminal}
+
+Com fatias iguais, a última \emph{thread} tem 11 vezes mais trabalho que a primeira (as linhas de 1667 a 2000 contra as de 0 a
+334), e o tempo total é o dela: as outras terminam e ficam paradas. Pior: quem ficou com a fatia mais pesada pode ter sido um
+núcleo de eficiência. O \code{rayon} divide o trabalho em muitas tarefas pequenas, e uma \emph{thread} que termina as suas
+\termo{rouba} tarefas da fila das outras (\emph{work stealing}, capítulo~\capnum{concorrencia}). Ninguém fica parado, e os
+núcleos rápidos acabam fazendo mais tarefas que os lentos, automaticamente. 3,18 vezes, contra o máximo de cerca de 3,4 que o
+primeiro experimento mostrou.
+
+Num processador com núcleos de tipos diferentes, como este, dividir em partes iguais é errado mesmo quando as tarefas são iguais:
+as \emph{threads} nos núcleos de eficiência terminam por último. O roubo de trabalho resolve os dois problemas de uma vez.
+
+%=====================================================================
+\section{O resultado continua o mesmo?}
+%=====================================================================
+
+Somar $10^7$ números em paralelo muda a ordem das somas, e com \code{f64} a ordem muda o resultado (capítulo~\capnum{flutuante}).
+A pergunta é se ele ao menos se repete:
+
+\begin{codigo}
+let serial: f64 = v.iter().sum();
+for t in [1, 2, 4, 6] {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
+    let r: Vec<f64> = (0..5).map(|_| pool.install(|| v.par_iter().sum())).collect();
+    // ...
+}
+\end{codigo}
+
+\begin{terminal}
+serial:             16.69531136585727182
+rayon, 1 threads:  16.69531136585850817  (5 execuções iguais? true; diferença do serial 1.2e-12)
+rayon, 2 threads:  16.69531136585908726  (5 execuções iguais? true; diferença do serial 1.8e-12)
+rayon, 4 threads:  16.69531136585923647  (5 execuções iguais? true; diferença do serial 2.0e-12)
+rayon, 6 threads:  16.69531136585919384  (5 execuções iguais? false; diferença do serial 1.9e-12)
+blocos fixos:       16.69531136585986886  (não depende do número de threads)
+\end{terminal}
+
+Três fatos, todos importantes para ciência:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{O resultado muda com o número de \emph{threads}}: quatro valores diferentes para 1, 2, 4 e 6. Rodar o mesmo
+        programa num computador com mais núcleos dá outro número.
+  \item \textbf{Com 6 \emph{threads}, mudou entre execuções}: o \code{rayon} divide o trabalho conforme as \emph{threads} ficam
+        livres (o roubo de trabalho da seção anterior), e a divisão depende de qual núcleo terminou primeiro.
+  \item \textbf{Todas as diferenças são da ordem de $10^{-12}$}, num resultado de 16,7: um erro relativo de $10^{-13}$, nenhum
+        valor ``mais certo'' que os outros. Mesmo a versão serial não é a ``exata''.
+\end{enumerate}
+
+Quando a reprodutibilidade exata importa (um teste que compara com \code{==}, um artigo, um \emph{bug} que só aparece às vezes),
+a solução é tornar a ordem das somas independente do escalonamento: \textbf{blocos de tamanho fixo}, cada um somado em série, e
+os resultados parciais somados em ordem.
+
+\begin{codigo}
+// determinístico: blocos fixos, cada um somado em série, e os parciais somados em ordem
+let blocos: Vec<f64> = v.par_chunks(65_536).map(|b| b.iter().sum::<f64>()).collect();
+let fixo: f64 = blocos.iter().sum();
+\end{codigo}
+
+\code{par\_chunks(65\_536)} divide sempre nos mesmos pontos, qualquer que seja o número de \emph{threads}; \code{collect} num
+\code{Vec} preserva a ordem dos blocos; e a soma final é serial. O resultado só depende dos dados, por construção. O custo é
+pequeno: os blocos são grandes o bastante para o paralelismo compensar, e a soma final tem só 153 parcelas. É o mesmo princípio
+do Monte Carlo do capítulo~\capnum{concorrencia} (um gerador por bloco), aplicado às somas.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Contas escalam (1,99 vez com 2 \emph{threads}, 3,4 com 6, pela mistura de núcleos); memória não escala nesta máquina.
+        Amdahl limita pela parte serial.
+  \item Trabalho pequeno demais perde para o serial (4 vezes mais lento com mil elementos); \code{with\_min\_len} e paralelizar
+        o laço de fora.
+  \item Tarefas desiguais (ou núcleos desiguais): roubo de trabalho, 3,18 vezes contra 2,36 das fatias iguais.
+  \item A soma paralela de \code{f64} muda com o número de \emph{threads} e até entre execuções; blocos fixos somados em ordem
+        tornam o resultado reprodutível.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+lei de Amdahl & a aceleração é limitada pela fração serial do programa (Gene Amdahl, 1967) \\
+granularidade & o tamanho de cada tarefa paralela \\
+\emph{work stealing} & roubo de trabalho: \emph{threads} livres pegam tarefas das ocupadas \\
+\code{ThreadPool} & conjunto de \emph{threads} reaproveitado entre tarefas \\
+\code{with\_min\_len} & tamanho mínimo de cada tarefa no \code{rayon} \\
+\code{par\_chunks} & divide uma fatia em pedaços de tamanho fixo, processados em paralelo \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Meça o primeiro experimento com 7, 8 e 12 \emph{threads}. Mais \emph{threads} que núcleos ajuda ou atrapalha?
+  \item Encontre, por busca binária no tamanho do vetor, o ponto em que \code{par\_iter().sum()} passa a ganhar da soma serial
+        nesta máquina. Ele muda se cada elemento custar mais (um \code{sin} em vez de \code{sqrt})?
+  \item No exemplo do trabalho desigual, divida em 60 fatias em vez de 6 (ainda com \code{thread::scope}, 10 por \emph{thread},
+        intercaladas). Quanto se aproxima do \code{rayon}?
+  \item Use \code{par\_chunks} com blocos fixos para tornar reprodutível o produto escalar paralelo. Confira que o resultado é
+        idêntico com 1, 2, 4 e 6 \emph{threads}.
+  \item Paralelize o \emph{bootstrap} do capítulo~\capnum{probabilidade} de forma que o resultado seja idêntico ao serial,
+        bit a bit, com qualquer número de \emph{threads}. (Dica: semente por reamostra, e não por \emph{thread}.)
+  \item \emph{(Para pensar.)} Em que tipo de programa a variação de $10^{-12}$ entre execuções seria um problema de verdade, e não
+        só um incômodo para os testes?
+\end{exercicios}

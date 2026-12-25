@@ -1,0 +1,181 @@
+\chapter[Checklist de desempenho]{\emph{Checklist} de desempenho}
+\label{cap:checklist}
+
+Este capítulo fecha a Parte~IV juntando tudo num procedimento, e o aplica, do começo ao fim, num programa novo: o \emph{k-means},
+o algoritmo de agrupamento mais usado em ciência de dados (e o assunto da Parte~V). A versão inicial foi escrita como muita gente
+escreveria da primeira vez; cada passo do \emph{checklist} muda uma coisa, mede, e confere que os rótulos continuam exatamente os
+mesmos.
+
+%=====================================================================
+\section{O \emph{checklist}}
+%=====================================================================
+
+\begin{enumerate}[leftmargin=1.8em]
+  \item \textbf{Defina ``rápido o bastante''} e a pergunta de medição: tempo de quê, com que dados, a frio ou a quente
+        (capítulo~\capnum{medir}). Escreva o teste que confere o resultado \emph{antes} de otimizar.
+  \item \textbf{Meça certo}: \code{--release}, \code{black\_box}, repetição, mínimo; o ambiente constante.
+  \item \textbf{Encontre onde está o tempo} com um \emph{profiler} (capítulo~\capnum{desempenho}). Não adivinhe.
+  \item \textbf{Algoritmo primeiro}: trabalho desnecessário (ordenar para achar um mínimo, recalcular, copiar), complexidade
+        (a FFT deu 19\,379 vezes, capítulo~\capnum{bibliotecas-hpc}).
+  \item \textbf{Alocações fora do laço quente}: \code{collect}, \code{clone}, \code{Vec::new} dentro de laços.
+  \item \textbf{Situe no \emph{roofline}} (capítulo~\capnum{hpc-mapa}): limitado pela memória ou pelo cálculo?
+  \item \textbf{Se pela memória}: dados contíguos, SoA, fusão de laços, blocos, \code{f32}, cuidado com potências de 2
+        (capítulo~\capnum{hpc-memoria}). Paralelizar ajuda pouco.
+  \item \textbf{Se pelo cálculo}: cadeias de dependência e acumuladores (capítulo~\capnum{processador}), vetorização
+        (capítulo~\capnum{simd}), e então paralelismo com tarefas grandes e reprodutível (capítulo~\capnum{paralelo}).
+  \item \textbf{Procure uma biblioteca} para o \emph{kernel} principal (BLAS, \code{faer}, FFT): ela pode usar hardware que o
+        seu código não alcança (capítulo~\capnum{bibliotecas-hpc}).
+  \item \textbf{Opções de compilação} por último, medindo (capítulo~\capnum{compilando}).
+  \item \textbf{Pare} quando atingir a meta, ou quando estiver perto do teto. E deixe a versão simples nos testes, como
+        referência.
+\end{enumerate}
+
+%=====================================================================
+\section{Aplicando: o \emph{k-means}}
+%=====================================================================
+
+O \emph{k-means} separa $n$ pontos em $K$ grupos. Começa com $K$ centros, e repete dois passos: \textbf{atribuir} cada ponto ao
+centro mais próximo, e \textbf{atualizar} cada centro para a média dos pontos atribuídos a ele. Os dados do teste: 200\,000
+pontos em 8 dimensões, gerados em torno de 16 centros verdadeiros, e 20 iterações.
+
+\subsection{A versão inicial}
+
+\begin{codigo}
+fn dist(a: &Vec<f64>, b: &Vec<f64>) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt()
+}
+
+fn kmeans_v0(pontos: &Vec<Vec<f64>>, iniciais: &Vec<Vec<f64>>) -> Vec<usize> {
+    let mut centros = iniciais.clone();
+    let mut rotulos = vec![0; pontos.len()];
+    for _ in 0..ITER {
+        // atribuição: cada ponto ao centro mais próximo
+        for (i, p) in pontos.iter().enumerate() {
+            let mut ds: Vec<(f64, usize)> = centros.iter().enumerate().map(|(k, c)| (dist(p, c), k)).collect();
+            ds.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            rotulos[i] = ds[0].1;
+        }
+        // atualização: cada centro vira a média dos seus pontos
+        let mut grupos: Vec<Vec<Vec<f64>>> = vec![Vec::new(); K];
+        for (i, p) in pontos.iter().enumerate() {
+            grupos[rotulos[i]].push(p.clone());
+        }
+        for (k, g) in grupos.iter().enumerate() {
+            if !g.is_empty() {
+                centros[k] = (0..D).map(|d| g.iter().map(|p| p[d]).sum::<f64>() / g.len() as f64).collect();
+            }
+        }
+    }
+    rotulos
+}
+\end{codigo}
+
+Está correta, e é a referência. O teste de cada versão nova é ela dar \emph{os mesmos rótulos} que esta.
+
+\subsection{Passo 3: onde está o tempo}
+
+O \code{sample} do macOS, com a versão inicial rodando 10 vezes, põe no topo as linhas 24 e 25 (criar um \code{Vec} de 16
+distâncias para \emph{cada} ponto, e ordená-lo para pegar o menor), seguidas por \code{malloc} e \code{free} (as alocações
+daquele \code{Vec} e dos \code{p.clone()} da atualização), e a linha 35 (a média recalculada percorrendo os grupos). (A soma das
+amostras por linha não pode ser lida como porcentagem neste perfil: o \code{sample} conta a mesma amostra em cada nível de
+chamadas aninhadas. A ordem de importância, sim.)
+
+\subsection{Passos 4 e 5: algoritmo e alocações}
+
+Tudo o que o \emph{profiler} apontou é trabalho desnecessário: ordenar 16 números para achar o menor (o erro do
+capítulo~\capnum{desempenho}, de novo), a raiz quadrada (comparar distâncias ao quadrado dá o mesmo vencedor), alocar um vetor
+por ponto, e copiar cada ponto para o seu grupo só para depois somá-lo. A versão 1 acumula as somas e as contagens diretamente:
+
+\begin{codigo}
+for (i, p) in pontos.iter().enumerate() {
+    let mut melhor = (f64::INFINITY, 0);
+    for (k, c) in centros.iter().enumerate() {
+        let d: f64 = p.iter().zip(c).map(|(x, y)| (x - y) * (x - y)).sum();
+        if d < melhor.0 { melhor = (d, k); }
+    }
+    rotulos[i] = melhor.1;
+}
+let mut somas = vec![vec![0.0; D]; K];
+let mut contagem = vec![0usize; K];
+for (p, &r) in pontos.iter().zip(&rotulos) {
+    for d in 0..D { somas[r][d] += p[d]; }
+    contagem[r] += 1;
+}
+\end{codigo}
+
+\subsection{Passo 7: memória}
+
+O \code{Vec<Vec<f64>>} vira \code{[[f64; 8]]} contíguo (capítulo~\capnum{hpc-memoria}), e os centros, \code{[[f64; 8]; 16]}: 1~KiB,
+sempre no L1, com tamanhos conhecidos na compilação, o que deixa o compilador desenrolar o laço das 8 coordenadas.
+
+\subsection{Passo 8: paralelismo}
+
+A atribuição de cada ponto é independente das outras: \code{par\_iter\_mut} com \code{with\_min\_len(4096)}. A atualização fica
+serial, de propósito: ela soma \code{f64}, e a soma em paralelo mudaria os centros nos últimos bits e, com eles, talvez algum
+rótulo (capítulo~\capnum{paralelo}). Como ela custa pouco perto da atribuição ($n \cdot D$ somas contra $n \cdot K \cdot D$), o
+preço da reprodutibilidade é pequeno.
+
+\begin{codigo}
+rotulos.par_iter_mut().zip(pontos).with_min_len(4096).for_each(|(r, p)| *r = atribuir(p, &centros));
+atualizar(pontos, &rotulos, &mut centros);
+\end{codigo}
+
+\subsection{O resultado}
+
+\begin{terminal}
+v0 ingênua                                    504.0 ms
+v1 algoritmo: sem ordenar, sem raiz, sem clonar    139.8 ms
+v2 memória: [f64; 8] contíguos                106.7 ms
+v3 paralelo: atribuição com rayon              36.6 ms
+acelerações: 3.6x  4.7x  13.8x
+mesmos rótulos nas quatro versões? true
+\end{terminal}
+
+\textbf{13,8 vezes, com os mesmos 200\,000 rótulos.} O padrão é o mesmo do capítulo~\capnum{desempenho} (vizinho mais próximo:
+algoritmo 7 vezes, memória 1,4, paralelismo 3,2), e é o padrão típico: \textbf{a maior parte do ganho veio de tirar trabalho
+desnecessário}, sem nenhuma técnica avançada; a memória deu um pouco mais; o paralelismo multiplicou o resto pelos núcleos. Não
+foram precisos intrínsecos, \code{unsafe}, nem opções de compilação.
+
+Onde parar? A atribuição faz $n K D \times 3 = 77$ milhões de operações por iteração; 20 iterações em 36,6~ms dão cerca de
+42~GFLOP/s, perto de um quarto do pico de 176 com todos os núcleos. O próximo passo, se a meta exigisse, seria escrever a
+atribuição como uma multiplicação de matrizes ($\|p - c\|^2 = \|p\|^2 - 2\,p \cdot c + \|c\|^2$, em que os produtos
+$p \cdot c$ de todos os pontos com todos os centros são uma GEMM) e chamar a BLAS: a mesma transformação que a biblioteca do
+algoritmo genético faz com o \emph{fitness}. Para 200\,000 pontos, 37~ms já é rápido o bastante para quase qualquer uso
+interativo: é hora de parar.
+
+%=====================================================================
+\section{O que a Parte~IV deixa}
+%=====================================================================
+
+Você pediu para saber ``a profundidade e o que é importante aprender''. Em resumo, medido nesta máquina:
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{X l}
+\toprule
+\cabtab{Técnica} & \cabtab{Ganho medido no livro} \\
+\midrule
+Algoritmo (FFT contra DFT; não ordenar para achar mínimo) & 19\,379$\times$; 7$\times$; 3,6$\times$ \\
+Ordem dos laços na matriz & 6$\times$ \\
+Acumuladores independentes & 4,5$\times$ (produto escalar); 17$\times$ (FMAs em cadeia contra 16 acumuladores) \\
+\emph{Layout} SoA; fusão de laços; tamanho não potência de 2 & 6--8$\times$; 2,1$\times$; 8,6$\times$ \\
+Paralelismo (contas; memória) & 3,4$\times$; nenhum \\
+Micro-\emph{kernel} + empacotamento + paralelismo na GEMM & 9$\times$ \\
+Biblioteca do fabricante (SME) & 2,6$\times$ sobre a melhor versão própria \\
+Opções de compilação; PGO & nada; 1,3--1,5$\times$ num caso \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+A ordem da tabela é, aproximadamente, a ordem em que vale a pena aprender e aplicar.
+
+\begin{exercicios}
+  \item Escreva a atribuição do \emph{k-means} como uma GEMM ($\|p\|^2 - 2\,P C^T + \|c\|^2$) usando \code{faer}, e meça contra a
+        v3. A partir de quantos centros $K$ a versão GEMM ganha?
+  \item Aplique o \emph{checklist} inteiro a um programa seu (o algoritmo genético, por exemplo, sem as \emph{features}
+        \code{accelerate} e \code{parallel}). Registre cada passo, com o tempo e o teste de igualdade.
+  \item Faça a atualização do \emph{k-means} em paralelo de forma reprodutível (somas por blocos fixos, capítulo~\capnum{paralelo})
+        e meça se compensa.
+  \item \emph{(Para pensar.)} O \emph{checklist} diz ``pare quando atingir a meta''. Como você definiria a meta para uma
+        biblioteca que outras pessoas vão usar, sem saber o tamanho dos dados delas?
+\end{exercicios}

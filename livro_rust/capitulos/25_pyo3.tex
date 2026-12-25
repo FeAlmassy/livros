@@ -1,0 +1,607 @@
+\chapter{Rust dentro do Python}
+\label{cap:pyo3}
+
+Você vai escrever bibliotecas em Rust, mas boa parte do trabalho de ciência de dados acontece em \emph{notebooks} Python,
+com NumPy e pandas. Não é preciso escolher: o mesmo núcleo em Rust pode ser chamado do Python como se fosse um pacote comum,
+importado com \code{import}. É assim que funcionam \code{polars}, \code{pydantic-core}, \code{tokenizers} (da Hugging Face),
+\code{ruff} e \code{uv}: escritos em Rust, usados do Python.
+
+As ferramentas são duas. O \termo{PyO3} é a \emph{crate} que faz a ponte: converte tipos, transforma erros em exceções e
+expõe funções e classes. O \termo{maturin} compila o projeto e gera o pacote Python (a \emph{wheel}). Este capítulo começa
+com um módulo pequeno, para ver cada peça e medir o custo de atravessar a fronteira entre as linguagens, e termina com o
+\code{genetic-classifier} em Rust usado do Python com a mesma interface do pacote original, comparado com ele nos mesmos
+dados.
+
+%=====================================================================
+\section{O primeiro módulo}
+%=====================================================================
+
+\subsection{Preparando o ambiente}
+
+O maturin instala o módulo compilado num ambiente virtual Python. Um ambiente só para isto, com as bibliotecas que vamos usar:
+
+\begin{terminal}
+$ python3 -m venv .venv
+$ .venv/bin/pip install maturin numpy pandas openpyxl
+$ .venv/bin/pip list | grep -iE "maturin|numpy"
+maturin         1.17.0
+numpy           2.5.5
+$ .venv/bin/maturin new --bindings pyo3 estat_py
+  Done! New project created estat_py
+\end{terminal}
+
+O \code{maturin new} cria um projeto Rust com dois manifestos:
+
+\begin{terminal}
+estat_py/
+├── .github/workflows/CI.yml    gera as wheels para Linux, macOS e Windows
+├── .gitignore
+├── Cargo.toml                  o lado Rust
+├── pyproject.toml              o lado Python
+└── src/lib.rs
+\end{terminal}
+
+\begin{codigotoml}
+# Cargo.toml
+[lib]
+name = "estat_py"
+crate-type = ["cdylib"]
+
+[dependencies]
+numpy = "0.30.0"
+pyo3 = "0.30"
+\end{codigotoml}
+
+\code{crate-type = ["cdylib"]} pede uma biblioteca dinâmica no formato do C (\emph{C dynamic library}): o arquivo
+\code{.so} (\code{.pyd} no Windows) que o Python carrega no \code{import}, pela mesma ABI do C do capítulo~\capnum{unsafe}.
+
+\begin{atencao}[As versões precisam combinar]
+O modelo do \code{maturin new} vinha com \code{pyo3 = "0.29.0"}, e a \emph{crate} \code{numpy} mais nova (0.30) exige o
+PyO3 0.30. O resultado foi \code{failed to select a version for `pyo3` which could resolve this conflict}. A \emph{crate}
+\code{numpy} acompanha o PyO3 de perto: a versão menor das duas deve ser a mesma.
+\end{atencao}
+
+\subsection{Funções, erros e classes}
+
+\begin{codigo}
+//! Funções de estatística em Rust, chamáveis do Python.
+use numpy::PyReadonlyArray1;
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+
+/// Média de uma lista Python. A lista é copiada para um Vec<f64>.
+#[pyfunction]
+fn media_lista(x: Vec<f64>) -> PyResult<f64> {
+    if x.is_empty() {
+        return Err(PyValueError::new_err("a média de uma lista vazia não existe"));
+    }
+    Ok(x.iter().sum::<f64>() / x.len() as f64)
+}
+
+/// Média de um array NumPy, lido direto da memória do NumPy (sem cópia).
+#[pyfunction]
+fn media_numpy(x: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
+    let x = x.as_slice()?; // &[f64] apontando para os dados do NumPy
+    if x.is_empty() {
+        return Err(PyValueError::new_err("a média de um array vazio não existe"));
+    }
+    Ok(x.iter().sum::<f64>() / x.len() as f64)
+}
+
+/// Acumula estatísticas sem guardar os valores (algoritmo de Welford).
+#[pyclass]
+struct Acumulador {
+    n: u64,
+    media: f64,
+    m2: f64,
+}
+
+#[pymethods]
+impl Acumulador {
+    #[new]
+    fn new() -> Self {
+        Self { n: 0, media: 0.0, m2: 0.0 }
+    }
+
+    /// Acrescenta um valor.
+    fn adicionar(&mut self, x: f64) {
+        self.n += 1;
+        let delta = x - self.media;
+        self.media += delta / self.n as f64;
+        self.m2 += delta * (x - self.media);
+    }
+
+    /// Variância amostral, ou None com menos de 2 valores.
+    fn variancia(&self) -> Option<f64> {
+        (self.n >= 2).then(|| self.m2 / (self.n - 1) as f64)
+    }
+
+    #[getter]
+    fn n(&self) -> u64 {
+        self.n
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Acumulador(n={}, media={:.6})", self.n, self.media)
+    }
+}
+
+/// Estatística descritiva escrita em Rust.
+#[pymodule]
+fn estat_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(media_lista, m)?)?;
+    m.add_function(wrap_pyfunction!(media_numpy, m)?)?;
+    m.add_class::<Acumulador>()?;
+    Ok(())
+}
+\end{codigo}
+
+Cada atributo é uma macro procedural (capítulo~\capnum{macros}) que gera o código da ponte:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\#[pyfunction]}: a função vira chamável do Python. Os parâmetros são convertidos automaticamente: uma lista
+        Python vira \code{Vec<f64>}, \code{None} vira \code{Option}, e o contrário na volta.
+  \item \code{PyResult<T>} é \code{Result<T, PyErr>}: um \code{Err} vira uma \textbf{exceção Python}, com a mensagem dada.
+        \code{PyValueError} é o \code{ValueError} do Python.
+  \item \code{\#[pyclass]} transforma a \emph{struct} numa classe Python; \code{\#[pymethods]} expõe os métodos;
+        \code{\#[new]} é o construtor (\code{\_\_init\_\_}); \code{\#[getter]} cria um atributo de leitura; métodos com
+        nomes especiais (\code{\_\_repr\_\_}, \code{\_\_len\_\_}\ldots) funcionam como em Python.
+  \item O comentário \code{///} vira a \emph{docstring}: \code{help(estat\_py.media\_lista)} no Python mostra o texto.
+  \item \code{\#[pymodule]} define o módulo, com o mesmo nome do \code{[lib]}.
+\end{itemize}
+
+\subsection{Compilando e usando}
+
+\begin{terminal}
+$ source .venv/bin/activate
+$ maturin develop --release
+Built wheel for CPython 3.14 to .../estat_py-0.1.0-cp314-cp314-macosx_11_0_arm64.whl
+Installed estat_py-0.1.0
+\end{terminal}
+
+\code{maturin develop} compila e instala no ambiente ativo, num passo. (\code{--release}, como sempre: sem ele, o módulo é
+compilado sem otimização, até dezenas de vezes mais lento.) Do Python:
+
+\begin{codigopy}
+import numpy as np
+import estat_py
+
+print(estat_py.media_lista([1.0, 2.0, 6.0]))
+print(estat_py.media_numpy(np.array([1.0, 2.0, 6.0])))
+print(estat_py.media_lista.__doc__)
+
+try:
+    estat_py.media_lista([])
+except ValueError as e:
+    print("ValueError:", e)
+
+try:
+    estat_py.media_lista(["um", "dois"])
+except TypeError as e:
+    print("TypeError:", e)
+
+try:
+    estat_py.media_numpy(np.array([1, 2, 3]))      # inteiros, não f64
+except TypeError as e:
+    print("TypeError:", e)
+
+acc = estat_py.Acumulador()
+for v in [2, 4, 4, 4, 5, 5, 7, 9]:
+    acc.adicionar(v)
+print(acc, acc.n, acc.variancia())
+\end{codigopy}
+
+\begin{terminal}
+3.0
+3.0
+Média de uma lista Python. A lista é copiada para um Vec<f64>.
+ValueError: a média de uma lista vazia não existe
+TypeError: must be real number, not str
+TypeError: type mismatch:
+ from=int64, to=float64
+Acumulador(n=8, media=5.000000) 8 4.571428571428571
+\end{terminal}
+
+Os erros de tipo saíram de graça: o PyO3 sabe que \code{media\_lista} espera números, e \code{media\_numpy} espera
+\code{float64}, e gera o \code{TypeError} antes de o seu código rodar. É a assinatura Rust fazendo a validação que, em
+Python, você escreveria à mão. (A variância $32/7 \approx 4{,}571$ é a mesma do capítulo~\capnum{testes}.)
+
+%=====================================================================
+\section{O custo de atravessar a fronteira}
+%=====================================================================
+
+Chamar Rust do Python não é de graça: os dados precisam chegar do outro lado. Média de 10 milhões de valores, por cinco
+caminhos (melhor de 5 execuções):
+
+\begin{codigopy}
+x = np.random.default_rng(0).random(10_000_000)
+lista = x.tolist()
+for nome, f in [
+    ("numpy: x.mean()", lambda: x.mean()),
+    ("Rust, array NumPy (sem cópia)", lambda: estat_py.media_numpy(x)),
+    ("Rust, NumPy, 8 acumuladores", lambda: estat_py.media_numpy_rapida(x)),
+    ("Rust, lista Python (copia)", lambda: estat_py.media_lista(lista)),
+    ("Python puro: sum(lista)/len", lambda: sum(lista) / len(lista)),
+]:
+    t = min(timeit.repeat(f, number=1, repeat=5))
+    print(f"{nome:<32} {t * 1e3:8.2f} ms")
+\end{codigopy}
+
+\begin{terminal}
+numpy: x.mean()                      1.39 ms
+Rust, array NumPy (sem cópia)        5.35 ms
+Rust, NumPy, 8 acumuladores          1.19 ms
+Rust, lista Python (copia)          56.13 ms
+Python puro: sum(lista)/len         25.62 ms
+\end{terminal}
+
+Quatro lições, todas contra a intuição de que ``Rust é sempre mais rápido'':
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Passar uma lista Python custa caro.} Uma lista Python é um vetor de ponteiros para objetos \code{float}
+        espalhados no \emph{heap} (capítulo~\capnum{memoria}). Convertê-la em \code{Vec<f64>} visita os 10 milhões de
+        objetos, um a um: 56~ms, o dobro do próprio \code{sum} do Python. \emph{Atravessar} a fronteira custou mais que
+        \emph{calcular}.
+  \item \textbf{Um array NumPy atravessa de graça.} Ele já guarda os números como um bloco contíguo de \code{f64}, o mesmo
+        formato de uma fatia Rust. \code{PyReadonlyArray1} com \code{as\_slice()} dá um \code{\&[f64]} apontando para a
+        memória do NumPy: nenhum byte copiado.
+  \item \textbf{O NumPy é bom.} A soma simples em Rust (5,35~ms) perdeu para \code{x.mean()} (1,39~ms). O motivo é o do
+        capítulo~\capnum{unsafe}: a soma em fila não vetoriza, e o NumPy soma por blocos (\emph{pairwise summation}), com
+        instruções SIMD.
+  \item \textbf{Com a técnica certa, Rust empata ou passa.} A versão com 8 acumuladores (o código do capítulo~\capnum{unsafe},
+        sobre a mesma fatia) leva 1,19~ms. A diferença para o NumPy é de $1 \times 10^{-14}$ na média: arredondamento,
+        porque as somas são feitas em ordens diferentes.
+\end{enumerate}
+
+\begin{porque}[Então, quando vale a pena levar código para Rust?]
+Não para operações que o NumPy já faz com um único comando (\code{mean}, \code{sum}, \code{dot}): elas já rodam em C
+otimizado, e o ganho é pequeno ou nenhum. Vale para \textbf{laços que o NumPy não consegue expressar}: um algoritmo
+genético, uma simulação passo a passo, uma busca com condições, qualquer coisa em que o Python precisaria de um \code{for}
+sobre os elementos. Aí a diferença é de 10 a 100 vezes, como a seção seguinte mostra.
+\end{porque}
+
+Uma restrição do acesso sem cópia: o array precisa ser \termo{contíguo}. Uma fatia com passo, como \code{x[::2]}, aponta
+para elementos alternados da memória original, e não pode virar \code{\&[f64]}:
+
+\begin{terminal}
+TypeError: The given array is not contiguous or is misaligned.
+\end{terminal}
+
+Para aceitar esses casos, use \code{x.as\_array()}, que devolve uma visão do \code{ndarray} (Parte~V) que entende passos, ou
+peça ao usuário um \code{np.ascontiguousarray(x)}.
+
+%=====================================================================
+\section{O \code{genetic-classifier} no Python, com núcleo em Rust}
+%=====================================================================
+
+Agora o objetivo real: o pacote \code{genetic\_classifier\_rs}, com a mesma interface do \code{GeneticClassifier} Python,
+treinado pela biblioteca Rust do capítulo~\capnum{github}. Um projeto separado, que depende da biblioteca pelo caminho:
+
+\begin{codigotoml}
+[package]
+name = "genetic_classifier_py"
+version = "3.1.0"
+edition = "2024"
+
+[lib]
+name = "genetic_classifier_rs"   # o nome do módulo no Python: import genetic_classifier_rs
+crate-type = ["cdylib"]
+
+[dependencies]
+genetic-classifier = { path = "../../cap24/genetic-classifier", features = ["parallel"] }
+numpy = "0.30"
+pyo3 = "0.30"
+\end{codigotoml}
+
+\subsection{Os erros: a regra do órfão}
+
+A primeira ideia para transformar os erros da biblioteca em exceções Python seria implementar \code{From}, para usar
+\code{?} diretamente:
+
+\begin{codigo}
+impl From<genetic_classifier::Error> for PyErr {
+    fn from(e: genetic_classifier::Error) -> PyErr {
+        pyo3::exceptions::PyValueError::new_err(e.to_string())
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of
+the crate
+  |
+  | ^^^^^-------------------------------^^^^^-----
+  |      |                                   |
+  |      |                                   `pyo3::PyErr` is not defined in the current crate
+  |      this is not defined in the current crate because this is a foreign trait
+  |
+  = note: impl doesn't have any local type before any uncovered type parameters
+  = note: define and implement a trait or new type instead
+\end{terminal}
+
+\begin{porque}[A regra do órfão]
+Uma \emph{crate} só pode implementar um \emph{trait} para um tipo se o \emph{trait} ou o tipo for dela. Aqui, \code{From}
+é da biblioteca padrão, \code{PyErr} é do PyO3 e \code{genetic\_classifier::Error} é da biblioteca: nada é desta
+\emph{crate}. A regra existe para impedir conflitos: se duas \emph{crates} diferentes pudessem implementar o mesmo
+\emph{trait} para o mesmo tipo, um programa que usasse as duas não saberia qual escolher. (Chama-se ``regra do órfão''
+porque proíbe implementações sem ``pai'' local.) As saídas são as que a nota sugere: um \emph{newtype} local, ou,
+mais simples, uma função de conversão.
+\end{porque}
+
+\begin{codigo}
+use genetic_classifier as gc;
+
+/// Converte o erro da biblioteca numa exceção Python (a regra do órfão impede `impl From`).
+fn para_py(e: gc::Error) -> PyErr {
+    match e {
+        gc::Error::NotFitted => PyRuntimeError::new_err(e.to_string()),
+        _ => PyValueError::new_err(e.to_string()),
+    }
+}
+\end{codigo}
+
+E \code{.map\_err(para\_py)?} em cada chamada. (A outra saída seria a própria biblioteca ter uma \emph{feature}
+\code{python} que implementa a conversão; aí o tipo é dela, e a regra permite.)
+
+\subsection{A classe}
+
+\begin{codigo}
+/// Copia um array NumPy 2D (amostras × variáveis) para a Matrix da biblioteca.
+fn para_matrix(x: &PyReadonlyArray2<'_, f64>) -> PyResult<gc::Matrix> {
+    let v = x.as_array();
+    let (n_linhas, n_colunas) = v.dim();
+    let dados: Vec<f64> = v.iter().copied().collect(); // percorre na ordem das linhas
+    gc::Matrix::from_vec(dados, n_linhas, n_colunas).map_err(para_py)
+}
+
+/// Classificador linear treinado por algoritmo genético (núcleo em Rust).
+#[pyclass(name = "GeneticClassifier")]
+struct Classificador {
+    interno: gc::GeneticClassifier,
+}
+
+#[pymethods]
+impl Classificador {
+    #[new]
+    #[pyo3(signature = (n_chromosomes=30, n_generations=1000, target_fitness=1.0, seed=None))]
+    fn new(n_chromosomes: usize, n_generations: usize, target_fitness: f64, seed: Option<u64>) -> Self {
+        let mut c = gc::GeneticClassifier::new()
+            .n_chromosomes(n_chromosomes)
+            .n_generations(n_generations)
+            .target_fitness(target_fitness);
+        if let Some(s) = seed {
+            c = c.seed(s);
+        }
+        Self { interno: c }
+    }
+
+    /// Treina com X (n_amostras × n_variáveis, float64) e y (classes inteiras).
+    fn fit<'py>(
+        mut slf: PyRefMut<'py, Self>,
+        py: Python<'py>,
+        x: PyReadonlyArray2<'py, f64>,
+        y: PyReadonlyArray1<'py, i64>,
+    ) -> PyResult<PyRefMut<'py, Self>> {
+        let x = para_matrix(&x)?;
+        let y: Vec<usize> = y
+            .as_array()
+            .iter()
+            .map(|&c| usize::try_from(c).map_err(|_| PyValueError::new_err(format!("classe negativa: {c}"))))
+            .collect::<PyResult<_>>()?;
+        let interno = &mut slf.interno;
+        // solta o GIL durante o treino: outras threads Python continuam rodando
+        py.detach(|| interno.fit(&x, &y).map(|_| ())).map_err(para_py)?;
+        Ok(slf)
+    }
+
+    /// Classes previstas para X, como array NumPy.
+    fn predict<'py>(&self, py: Python<'py>, x: PyReadonlyArray2<'py, f64>) -> PyResult<Bound<'py, PyArray1<i64>>> {
+        let x = para_matrix(&x)?;
+        let previsto = self.interno.predict(&x).map_err(para_py)?;
+        Ok(previsto.into_iter().map(|c| c as i64).collect::<Vec<_>>().into_pyarray(py))
+    }
+
+    /// Fitness do melhor cromossomo no treino (None antes do fit).
+    #[getter]
+    fn fitness_(&self) -> Option<f64> {
+        self.interno.model().map(|m| m.fitness)
+    }
+}
+\end{codigo}
+
+As partes novas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\#[pyo3(signature = (...))]} dá ao construtor \textbf{argumentos nomeados com valores padrão}, como no Python:
+        \code{GeneticClassifier(n\_generations=500, seed=0)}. Do lado Rust, eles alimentam o \emph{builder} do
+        capítulo~\capnum{api}. A ponte é o lugar certo para imitar as convenções do Python; a biblioteca Rust continua
+        idiomática em Rust.
+  \item \code{\#[pyclass(name = "GeneticClassifier")]}: no Python, a classe tem o nome do original; em Rust, outro, para
+        não colidir com \code{gc::GeneticClassifier}.
+  \item \code{fit} recebe \code{slf: PyRefMut<Self>} e o devolve, para que \code{c.fit(X, y).predict(X)} funcione como no
+        \code{scikit-learn}, em que \code{fit} devolve o próprio objeto.
+  \item A \code{Matrix} da biblioteca é dona dos dados, então aqui há \textbf{uma cópia} de \code{X} por chamada. Com
+        milhares de linhas, é desprezível diante do treino; uma biblioteca que aceitasse \code{\&[f64]} com o formato
+        evitaria até essa.
+  \item \code{y} chega como \code{int64} (o tipo padrão dos inteiros do NumPy) e é convertido para \code{usize} com
+        \code{try\_from}, que recusa negativos com uma exceção clara em vez de dar a volta para um número gigante
+        (capítulo~\capnum{fundamentos}).
+\end{itemize}
+
+\subsection{O GIL e o \code{py.detach}}
+
+O \termo{GIL} (\emph{global interpreter lock}, trava global do interpretador) é a trava que garante que só uma
+\emph{thread} execute código Python por vez. Enquanto uma função Rust roda segurando o GIL, nenhuma outra \emph{thread}
+Python avança: a interface de um \emph{notebook} congela, um servidor para de responder. \code{py.detach(|| ...)} solta o GIL
+durante o treino, que não toca em nenhum objeto Python, e o pega de volta no fim.
+
+O compilador ajuda aqui também: a \emph{closure} passada a \code{detach} precisa ser \code{Send} (capítulo~\capnum{concorrencia}),
+e um objeto Python (\code{Bound<'py, ...>}) não é. Usar o array NumPy dentro dela não compila:
+
+\begin{terminal}
+error[E0277]: `*mut pyo3::Python<'static>` cannot be shared between threads safely
+note: required because it appears within the type `pyo3::marker::NotSend`
+\end{terminal}
+
+(O PyO3 marca os tipos que dependem do GIL com um campo \code{NotSend}, que contém um ponteiro cru, e ponteiros crus não são
+\code{Send} nem \code{Sync}.) Por isso a conversão para \code{Matrix} acontece antes. A regra ``não tocar em objetos Python sem o GIL'', que em C é uma fonte
+clássica de falhas misteriosas, vira um erro de tipo.
+
+%=====================================================================
+\section{Comparação: o pacote original e o núcleo em Rust}
+%=====================================================================
+
+O mesmo \emph{script}, os mesmos dados, a mesma divisão treino/teste; só muda a classe. O pacote Python original é
+importado direto da pasta \code{src/} do repositório, sem instalar:
+
+\begin{codigopy}
+"""Mesmo problema, mesma interface: pacote Python original x núcleo em Rust."""
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, "/Users/almassy/modelagens/algoritmogenetico/src")   # o pacote Python, sem instalar
+import genetic_classifier as gc_py
+import genetic_classifier_rs as gc_rs
+
+pasta = "/Users/almassy/modelagens/algoritmogenetico/examples"
+casos = [
+    ("binary", f"{pasta}/example_binary/binary_data_1.xlsx"),
+    ("heart", f"{pasta}/heart_disease_classification/heart_data.xlsx"),
+    ("mushroom", f"{pasta}/mushroom_classification/mushroom_data.xlsx"),
+]
+for nome, caminho in casos:
+    X, y = gc_py.read_excel(caminho)
+    X = np.ascontiguousarray(X, dtype=np.float64)
+    y = np.asarray(y, dtype=np.int64)
+    X_tr, X_te, y_tr, y_te = gc_py.train_test_split(X, y, train_size=0.8, stratify=True, seed=0)
+    for rotulo, Classe in [("Python", gc_py.GeneticClassifier), ("Rust  ", gc_rs.GeneticClassifier)]:
+        tempos, acertos = [], []
+        for semente in range(5):
+            c = Classe(n_chromosomes=30, n_generations=1000, target_fitness=1.0, seed=semente)
+            t = time.perf_counter()
+            c.fit(X_tr, y_tr)
+            tempos.append(time.perf_counter() - t)
+            acertos.append(np.mean(c.predict(X_te) == y_te))
+        # ... impressão
+\end{codigopy}
+
+\begin{terminal}
+Python: 3.1.0 | Rust: 3.1.0
+binary    Python  fit    557.3 ms   acurácia no teste 0.852 ± 0.021   (431 amostras, 18 variáveis)
+binary    Rust    fit     30.5 ms   acurácia no teste 0.856 ± 0.017   (431 amostras, 18 variáveis)
+heart     Python  fit    601.7 ms   acurácia no teste 0.856 ± 0.004   (734 amostras, 21 variáveis)
+heart     Rust    fit     54.8 ms   acurácia no teste 0.868 ± 0.006   (734 amostras, 21 variáveis)
+mushroom  Python  fit   2001.0 ms   acurácia no teste 0.976 ± 0.040   (6499 amostras, 116 variáveis)
+mushroom  Rust    fit    963.1 ms   acurácia no teste 0.985 ± 0.025   (6499 amostras, 116 variáveis)
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Velocidade}: 18 vezes mais rápido no \code{binary}, 11 no \code{heart}, 2 no \code{mushroom}, chamado do
+        Python, com conversão de dados e tudo. É a mesma proporção do relatório de \emph{benchmarks} da primeira parte deste
+        trabalho: no \code{mushroom}, com 116 variáveis, o \emph{fitness} do Python é uma multiplicação de matrizes que o
+        NumPy entrega ao BLAS (o Accelerate, no macOS), e aí há pouco a ganhar. Nos conjuntos menores, o custo do Python
+        está no laço de gerações, e é ali que o Rust ganha.
+  \item \textbf{Qualidade}: as acurácias são compatíveis. Não são idênticas porque os dois usam geradores de números
+        aleatórios diferentes (o Mersenne Twister global do NumPy, ligado por \code{np.random.seed} no \code{core.py}, e o
+        \code{StdRng} do Rust), então a mesma semente gera populações diferentes.
+        As diferenças estão dentro de um desvio padrão; a verificação de 40 sementes no \code{mushroom}, feita no relatório,
+        não mostrou diferença de qualidade.
+  \item \textbf{Para quem usa}, nada mudou além do \code{import}.
+\end{itemize}
+
+E os erros chegam como exceções Python, com as mensagens da biblioteca:
+
+\begin{terminal}
+GeneticClassifier(n_chromosomes=30, n_generations=1000)
+fitness_ antes do fit: None
+RuntimeError: the classifier was not trained yet, call fit() first
+ValueError: classe negativa: -1
+fitness_: 0.9938 | cromossomo: (117,)
+\end{terminal}
+
+%=====================================================================
+\section{Distribuindo: \emph{wheels}}
+%=====================================================================
+
+Uma \termo{wheel} é o formato de pacote Python já compilado. \code{maturin build --release} gera uma:
+
+\begin{terminal}
+$ maturin build --release
+Built wheel for CPython 3.14 to .../target/wheels/genetic_classifier_rs-3.1.0-cp314-cp314-macosx_11_0_arm64.whl
+$ unzip -l target/wheels/*.whl
+      167  genetic_classifier_rs/__init__.py
+   794992  genetic_classifier_rs/genetic_classifier_rs.cpython-314-darwin.so
+      115  genetic_classifier_rs-3.1.0.dist-info/METADATA
+      ...
+\end{terminal}
+
+O nome do arquivo diz onde ele funciona: \code{cp314} (CPython 3.14), \code{macosx\_11\_0\_arm64} (macOS 11 ou mais novo, em
+processadores ARM). Dentro, o módulo compilado tem 795~KB, sem dependência nenhuma além do NumPy: quem instala não precisa
+de Rust. \code{pip install arquivo.whl} instala em qualquer máquina compatível.
+
+Para publicar no PyPI, é preciso uma \emph{wheel} para cada combinação de sistema, processador e versão do Python. Ninguém
+faz isso à mão: o \code{.github/workflows/CI.yml} que o \code{maturin new} gerou compila todas no GitHub Actions (Linux,
+Windows e macOS, x86 e ARM) e publica com \code{maturin publish}, com o mesmo \emph{Trusted Publishing} que o seu
+\code{publish.yml} do pacote Python já usa. Um detalhe que facilita: o mesmo repositório pode publicar o núcleo no
+crates.io e a ponte no PyPI, no \emph{workspace} do capítulo~\capnum{github}.
+
+\begin{nota}[No Jupyter]
+Num \emph{notebook}, nada muda: com o \emph{kernel} apontando para o ambiente virtual em que o \code{maturin develop} instalou
+o módulo, \code{import genetic\_classifier\_rs} funciona como qualquer pacote. Ao mudar o código Rust, rode
+\code{maturin develop --release} de novo e \emph{reinicie o kernel}: um módulo compilado não pode ser recarregado com
+\code{importlib.reload}, porque a biblioteca dinâmica já está carregada no processo.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item PyO3 faz a ponte (\code{\#[pyfunction]}, \code{\#[pyclass]}, \code{\#[pymethods]}, \code{\#[pymodule]});
+        maturin compila e instala (\code{maturin develop --release}) ou gera \emph{wheels} (\code{maturin build}).
+  \item Tipos convertidos automaticamente; \code{Err} vira exceção; \code{///} vira \emph{docstring};
+        \code{\#[pyo3(signature)]} dá argumentos nomeados com padrão.
+  \item Listas Python são caras de converter (56~ms para 10 milhões, mais que o próprio \code{sum}); arrays NumPy contíguos
+        chegam sem cópia (\code{PyReadonlyArray}, \code{as\_slice}).
+  \item Não leve para Rust o que o NumPy faz num comando (\code{x.mean()} venceu a soma simples); leve os laços. O algoritmo
+        genético: 18$\times$, 11$\times$ e 2$\times$ mais rápido, mesma qualidade, mesma interface.
+  \item Regra do órfão (E0117): use uma função de conversão de erros. \code{py.detach} solta o GIL; o compilador impede
+        tocar em objetos Python sem ele.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+PyO3 & \emph{Python + oxide}: a ponte entre Rust e Python \\
+maturin & a ferramenta que compila e empacota projetos PyO3 \\
+\code{cdylib} & \emph{C dynamic library}: biblioteca dinâmica com a ABI do C \\
+\emph{wheel} & ``roda'': pacote Python pré-compilado (\code{.whl}) \\
+GIL & \emph{global interpreter lock}: trava global do interpretador Python \\
+\code{cp314} & \emph{CPython 3.14}, a implementação padrão do Python, versão 3.14 \\
+\emph{orphan rule} & regra do órfão: \emph{trait} ou tipo precisa ser da \emph{crate} que implementa \\
+\emph{docstring} & o texto de documentação de uma função ou classe Python \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Acrescente \code{media\_numpy\_rapida} ao seu \code{estat\_py} e meça você mesmo. Depois faça uma versão com
+        \code{rayon} (capítulo~\capnum{concorrencia}). Ela ganha do NumPy? A partir de que tamanho de array?
+  \item Exponha no \code{genetic\_classifier\_rs} os parâmetros que faltam (\code{n\_mutated\_genes}, \code{n\_offspring},
+        \code{thresholds}\ldots) e teste o exemplo multiclasse do repositório Python com a classe Rust.
+  \item Escreva um arquivo \code{genetic\_classifier\_rs.pyi} (\emph{stub} de tipos) com as assinaturas da classe, para que o
+        editor complete os nomes e o \code{mypy} verifique os tipos.
+  \item Rode o \code{fit} da versão Rust numa \emph{thread} Python separada (\code{threading.Thread}) e confirme que a
+        \emph{thread} principal continua respondendo. Remova o \code{py.detach} e repita.
+  \item Faça \code{para\_matrix} aceitar arrays em ordem de colunas (\code{np.asfortranarray(X)}). O resultado do treino muda?
+        Deveria?
+  \item No pacote Python, o \code{split.py} usa \code{np.random.default\_rng(seed)} (um gerador próprio), mas o
+        \code{core.py} usa \code{np.random.seed(seed)}, que altera o estado aleatório \emph{global} do NumPy: treinar um
+        classificador muda os números sorteados depois em qualquer outra parte do programa do usuário. Corrija o
+        \code{core.py} para usar um gerador próprio, como a versão Rust já faz.
+  \item \emph{(Para pensar.)} Os dois pacotes dão acurácias compatíveis, mas não idênticas, com a mesma semente. Para
+        reproduzir exatamente um resultado publicado com a versão Python, o que seria preciso fazer na versão Rust?
+\end{exercicios}

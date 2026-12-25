@@ -1,0 +1,10 @@
+$ mkdir "minha pasta"
+$ ls
+contar_v1.sh    contar.sh       minha pasta     poema.txt       projeto         seguro.sh
+$ cd minha pasta
+cd: string not in pwd: minha
+$ cd "minha pasta"
+$ pwd
+/Users/almassy/modelagens/livro_terminal/lab/minha pasta
+$ cd ..
+$ rmdir minha\ pasta

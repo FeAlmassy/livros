@@ -1,0 +1,536 @@
+\documentclass[11pt]{article}
+\usepackage{fontspec}
+\usepackage[brazil]{babel}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{HTML}{B7410E}
+\definecolor{partcolor}{HTML}{3572A5}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.4em}
+
+\newcounter{cap}
+\newcommand{\parte}[2]{\vspace{1.2em}{\Large\bfseries\color{partcolor} Parte #1 \,---\, #2\par}\vspace{0.3em}}
+\newcommand{\capitulo}[2]{\stepcounter{cap}\vspace{0.6em}{\large\bfseries\color{accent}\thecap.\ #1\par}{\itshape #2\par}}
+\newenvironment{secoes}{\begin{itemize}[leftmargin=1.6em,itemsep=0pt,topsep=2pt]}{\end{itemize}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\begin{document}
+
+\begin{center}
+{\Huge\bfseries\color{accent} Computação Científica do Zero\par}
+\vspace{0.3em}
+{\Large Do primeiro \code{cargo new} à sua própria rede neural, feita à mão\par}
+\vspace{0.8em}
+{\large Sumário detalhado, proposta para aprovação\par}
+\end{center}
+
+\begin{tcolorbox}[colback=orange!4,colframe=accent!70,title=Como o livro é escrito,fonttitle=\bfseries]
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+  \item \textbf{Nada é induzido}: toda regra vem com o problema que ela resolve e o que daria errado sem ela.
+  \item \textbf{Errado $\times$ certo, lado a lado}: código que não compila (ou compila e dá errado) à esquerda,
+        a versão correta à direita, com a mensagem real do compilador e a explicação.
+  \item \textbf{Toda sigla é expandida na primeira vez}: \code{pub} = \emph{public}, \code{fn} = \emph{function},
+        \code{mut} = \emph{mutable}, \code{impl} = \emph{implementation}, \code{Rc} = \emph{reference counted}\ldots{}
+        e todas ficam reunidas no glossário (Apêndice A).
+  \item \textbf{Todo código compila}: cada trecho do livro existe num repositório que acompanha o livro (um
+        \emph{workspace} Cargo), testado com \code{cargo test}.
+  \item \textbf{Exercícios no fim de cada capítulo}, com soluções no repositório.
+  \item \textbf{Base}: a progressão de \emph{The Rust Programming Language}, \emph{Rust by Example},
+        \emph{Programming Rust} (Blandy, Orendorff, Tindall) e \emph{Rust for Rustaceans} (Gjengset), com texto original.
+  \item \textbf{Seus projetos como fio condutor}: \code{mmq}, \code{integral} e o algoritmo genético viram capítulos.
+\end{itemize}
+\end{tcolorbox}
+
+%==========================================================
+\parte{I}{A linguagem Rust}
+%==========================================================
+
+\capitulo{Por que Rust e como instalar}{O problema que Rust resolve e o ambiente de trabalho.}
+\begin{secoes}
+  \item Memória: como C, Python e Rust a gerenciam (e o custo de cada escolha)
+  \item Compilado $\times$ interpretado; o que é LLVM e AOT (\emph{ahead-of-time})
+  \item \code{rustup}, \code{rustc}, \code{cargo}; canais \emph{stable}/\emph{beta}/\emph{nightly}; edições
+  \item Editor: VS Code + \code{rust-analyzer}; ler mensagens de erro do compilador
+  \item Primeiro programa, linha por linha
+\end{secoes}
+
+\capitulo{Cargo e a anatomia de um projeto}{O que é cada arquivo que o \code{cargo new} cria e por quê.}
+\begin{secoes}
+  \item \emph{Package}, \emph{crate}, \emph{binary crate}, \emph{library crate}: diferenças
+  \item \code{Cargo.toml} campo a campo; \code{Cargo.lock}; versionamento semântico (SemVer)
+  \item \code{target/}, perfis \code{dev} e \code{release}, \code{cargo build/run/check/test/doc/clean}
+  \item Adicionando dependências; crates.io e docs.rs
+\end{secoes}
+
+\capitulo{Bits, bytes e memória}{O que acontece por baixo de cada variável.}
+\begin{secoes}
+  \item Bits, bytes, binário e hexadecimal; unidades (kB $\times$ KiB); a palavra de 64 bits
+  \item Inteiros por dentro: complemento de dois, estouro, operações com bits, \emph{endianness}
+  \item Ponto flutuante por dentro: sinal, expoente e mantissa; por que $0{,}1$ não é exato
+  \item Texto em bytes: ASCII, Unicode e UTF-8
+  \item A memória de um processo: endereços, pilha, \emph{heap}, dados estáticos, memória virtual
+  \item Tamanho, alinhamento e layout de \emph{structs} (\code{repr(C)})
+  \item Vendo a memória com o depurador LLDB
+  \item A hierarquia de memória (\emph{caches}), medida: linhas $\times$ colunas
+\end{secoes}
+
+\capitulo{O computador por dentro}{Um panorama de quem trabalha com os dados: CPU, memória e GPU.}
+\begin{secoes}
+  \item O que o processador faz num ciclo: buscar, decodificar, executar; frequência (GHz) e IPC (instruções por ciclo)
+  \item Núcleos e \emph{threads}; SMT (\emph{simultaneous multithreading}, o \emph{hyper-threading}); núcleos de desempenho e de eficiência
+  \item Cache L1, L2, L3, RAM e disco: tamanho, velocidade e para que serve cada nível
+  \item GPU: milhares de núcleos simples; quando ganha e quando perde da CPU; memória da GPU
+  \item Lendo a ficha técnica de um processador e de uma GPU: o que cada número quer dizer
+  \item Curiosidades verificadas (o \emph{cache} enorme dos processadores atuais e o que dá para fazer com ele, entre outras)
+\end{secoes}
+
+\capitulo{Fundamentos}{Variáveis, tipos, funções e controle de fluxo.}
+\begin{secoes}
+  \item \code{let}, \code{mut}, \emph{shadowing}, \code{const} e \code{static}: quando cada um
+  \item Inteiros (\code{i32} = \emph{integer} 32 bits, \code{usize} = \emph{unsigned size}\ldots), \code{f64}, \code{bool}, \code{char}
+  \item \emph{Overflow}: por que Rust não ignora (errado $\times$ certo); \code{checked\_}, \code{wrapping\_}, \code{saturating\_}
+  \item Conversões: \code{as}, \code{From}/\code{Into}, \code{TryFrom}: por que não há conversão implícita
+  \item Funções, expressões $\times$ instruções, retorno implícito
+  \item \code{if}, \code{loop}, \code{while}, \code{for}, intervalos, rótulos em laços
+  \item Comentários e comentários de documentação
+\end{secoes}
+
+\capitulo{\emph{Ownership}}{O conceito central: quem é dono de cada valor.}
+\begin{secoes}
+  \item Pilha (\emph{stack}) e monte (\emph{heap}), desenhados
+  \item As três regras; \emph{move}; \code{Copy}; \code{Clone}; \code{Drop} e RAII (\emph{Resource Acquisition Is Initialization})
+  \item \emph{Ownership} em chamadas de função (errado $\times$ certo)
+  \item Por que isso elimina \emph{use-after-free} e \emph{double free}
+\end{secoes}
+
+\capitulo{Referências e empréstimos}{Usar um valor sem tomar posse dele.}
+\begin{secoes}
+  \item \code{\&T} e \code{\&mut T}; a regra ``vários leitores ou um escritor'' e o porquê
+  \item O \emph{borrow checker} e os NLL (\emph{non-lexical lifetimes})
+  \item Referências pendentes: por que não compilam
+  \item \emph{Slices}: \code{\&[T]} e \code{\&str}; \code{String} $\times$ \code{\&str}
+\end{secoes}
+
+\capitulo{\emph{Structs} e métodos}{Agrupar dados e comportamento.}
+\begin{secoes}
+  \item \emph{Struct} com campos, \emph{tuple struct}, \emph{unit struct}, padrão \emph{newtype}
+  \item \code{impl}; \code{self}, \code{\&self}, \code{\&mut self}: o que cada um permite
+  \item Funções associadas (\code{new}), \code{Self}, \code{\#[derive(...)]}
+\end{secoes}
+
+\capitulo{Enums e \emph{pattern matching}}{Tipos que podem ser ``uma coisa ou outra''.}
+\begin{secoes}
+  \item \code{enum} (\emph{enumeration}) com dados; \code{Option<T>} no lugar de \code{null}
+  \item \code{match} exaustivo; \code{if let}, \code{let else}, \code{while let}, \code{matches!}
+  \item Padrões: desestruturação, \emph{guards}, \code{@}, \code{..}
+\end{secoes}
+
+\capitulo{Coleções}{Guardar muitos valores.}
+\begin{secoes}
+  \item \code{Vec<T>} (\emph{vector}): capacidade, realocação, por que \code{with\_capacity}
+  \item \code{String} e UTF-8 (\emph{Unicode Transformation Format}): por que não se indexa \code{s[0]}
+  \item \code{HashMap}, \code{BTreeMap}, \code{HashSet}, \code{VecDeque}; API \code{entry}
+  \item Tabela: qual coleção para qual problema (com custo de cada operação)
+\end{secoes}
+
+\capitulo{Tratamento de erros}{Erros recuperáveis e irrecuperáveis.}
+\begin{secoes}
+  \item \code{panic!} $\times$ \code{Result<T, E>}; \code{unwrap} e \code{expect}: quando são aceitáveis
+  \item Operador \code{?}; conversão automática com \code{From}
+  \item Tipo de erro próprio para biblioteca; \code{Box<dyn Error>}; crates \code{thiserror} e \code{anyhow}
+  \item Erros em biblioteca $\times$ erros em aplicação
+\end{secoes}
+
+\capitulo{Genéricos, \emph{traits} e \emph{lifetimes}}{Escrever código uma vez para muitos tipos.}
+\begin{secoes}
+  \item Genéricos e monomorfização (por que não custam nada em execução)
+  \item \emph{Traits}: definição, métodos padrão, \emph{bounds}, \code{where}, \code{impl Trait}, \code{dyn Trait} (\emph{dynamic})
+  \item \emph{Traits} da biblioteca padrão: \code{Debug}, \code{Display}, \code{Clone}, \code{PartialEq}/\code{Eq},
+        \code{PartialOrd}/\code{Ord} (e por que \code{f64} não é \code{Ord}), \code{Hash}, \code{Default}, \code{From}, \code{AsRef}
+  \item Sobrecarga de operadores (\code{Add}, \code{Mul}, \code{Index}): base da álgebra linear das partes III e V
+  \item \emph{Lifetimes}: anotação, elisão, \code{'static}, \emph{lifetimes} em \emph{structs}
+\end{secoes}
+
+\capitulo{\emph{Closures} e iteradores}{Programação funcional sem custo.}
+\begin{secoes}
+  \item \emph{Closures}, captura, \code{move}; \code{Fn}, \code{FnMut}, \code{FnOnce}
+  \item O \emph{trait} \code{Iterator}; adaptadores (\code{map}, \code{filter}, \code{zip}\ldots) e consumidores
+  \item Implementando o próprio iterador
+  \item Iterador $\times$ laço com índice: o que o compilador gera (\emph{zero-cost abstractions})
+\end{secoes}
+
+\capitulo{Módulos, \emph{crates} e organização de arquivos}{Como separar o código em arquivos e importar um no outro (capítulo central).}
+\begin{secoes}
+  \item A árvore de módulos: \code{mod} (\emph{module}) declara, \code{use} importa: a diferença que mais confunde
+  \item \code{arquivo.rs} $\times$ \code{pasta/mod.rs} $\times$ \code{pasta.rs + pasta/}
+  \item Visibilidade: \code{pub}, \code{pub(crate)}, \code{pub(super)}, \code{pub(in caminho)}, campos privados
+  \item Caminhos: \code{crate::}, \code{self::}, \code{super::}; reexportação com \code{pub use}; \emph{prelude}
+  \item \code{main.rs} + \code{lib.rs} no mesmo pacote: o padrão recomendado para quem faz bibliotecas
+  \item Vários executáveis em \code{src/bin/}; \emph{workspaces} com várias \emph{crates}
+  \item Caso real: o seu \code{integral/} (\code{fn pub} $\to$ \code{pub fn}, \code{engine.rs} fora de \code{src/}), corrigido passo a passo
+\end{secoes}
+
+\capitulo{Testes}{Provar que o código faz o que diz.}
+\begin{secoes}
+  \item Testes de unidade (\code{\#[cfg(test)]}, \emph{configuration}), de integração (\code{tests/}) e de documentação
+  \item \code{assert!}, \code{assert\_eq!}, \code{\#[should\_panic]}; testes que retornam \code{Result}
+  \item Comparar números de ponto flutuante: por que \code{==} falha e como testar com tolerância
+  \item Testes de propriedade (\code{proptest}); testes contra valores de referência (como a paridade com o Python)
+\end{secoes}
+
+\capitulo{Documentação e qualidade}{Código que outros conseguem usar.}
+\begin{secoes}
+  \item \code{///} e \code{//!}; seções \emph{Examples}, \emph{Errors}, \emph{Panics}, \emph{Safety}; \code{cargo doc}
+  \item \code{rustfmt} (\emph{format}), \code{clippy} e \emph{lints}; configurando para o projeto
+\end{secoes}
+
+\capitulo{Ponteiros inteligentes}{Quando a posse única não basta.}
+\begin{secoes}
+  \item \code{Box<T>}; \code{Rc<T>} (\emph{reference counted}) e \code{Weak<T>}; \code{Arc<T>} (\emph{atomically reference counted})
+  \item Mutabilidade interior: \code{Cell}, \code{RefCell} e o \emph{borrow} verificado em execução
+  \item \code{Deref} e \code{Drop}; ciclos de referência e vazamentos
+  \item Quando \textbf{não} usar (errado $\times$ certo); preparação para o grafo do \emph{autograd} (Parte V)
+\end{secoes}
+
+\capitulo{Concorrência}{Usar todos os núcleos sem corridas de dados.}
+\begin{secoes}
+  \item \emph{Threads}, \code{move}, \code{join}; \emph{scoped threads}
+  \item Canais (\code{mpsc} = \emph{multiple producer, single consumer}), \code{Mutex} (\emph{mutual exclusion}), \code{RwLock}, atômicos
+  \item \code{Send} e \code{Sync}: o que significam e por que o compilador os exige
+  \item Paralelismo de dados com \code{rayon}; noção de \code{async}/\code{await} (e por que não é para cálculo numérico)
+\end{secoes}
+
+\capitulo{Macros}{Código que escreve código.}
+\begin{secoes}
+  \item \code{macro\_rules!}: padrões e repetições; macros de \code{derive}; quando uma função basta
+\end{secoes}
+
+\capitulo{\code{unsafe}, FFI e SIMD}{Os superpoderes e suas responsabilidades.}
+\begin{secoes}
+  \item O que \code{unsafe} libera (e o que não libera); comentários \code{SAFETY}
+  \item Ponteiros brutos; FFI (\emph{Foreign Function Interface}): chamando C e BLAS (\emph{Basic Linear Algebra Subprograms})
+  \item SIMD (\emph{Single Instruction, Multiple Data}) com \code{std::arch}: o \emph{kernel} da biblioteca do AG explicado
+\end{secoes}
+
+\capitulo{Por dentro do compilador}{O caminho do texto ao executável, etapa por etapa, com a saída real do \code{rustc}.}
+\begin{secoes}
+  \item Análise léxica e sintática: \emph{tokens} e AST (\emph{abstract syntax tree}); de onde vêm os erros de sintaxe
+  \item Expansão de macros: o que \code{println!} e \code{\#[derive(Debug)]} realmente geram (\code{cargo expand})
+  \item Resolução de nomes e inferência de tipos; resolução de \emph{traits}
+  \item MIR e o \emph{borrow checker}: o MIR de uma função pequena, lido linha a linha
+  \item Monomorfização: o custo dos genéricos em tempo de compilação e tamanho do executável
+  \item LLVM IR e as otimizações principais (\emph{inlining}, propagação de constantes, eliminação de código morto, vetorização), vistas no \emph{assembly}
+  \item Ligação (\emph{linking}); por que compilar Rust é lento e como acelerar (incremental, \code{check}, dividir em \emph{crates})
+\end{secoes}
+
+\capitulo{Desempenho e medição}{Medir antes de otimizar (introdução; a Parte IV aprofunda).}
+\begin{secoes}
+  \item Perfis, LTO (\emph{link-time optimization}), \code{codegen-units}, \code{target-cpu}
+  \item \emph{Benchmarks} com \code{criterion}; \emph{profiling} com \code{samply} e \emph{flamegraphs}
+  \item \emph{Cache}, layout de memória, alocações, \code{clone} desnecessário: exemplos medidos
+\end{secoes}
+
+%==========================================================
+\parte{II}{Bibliotecas e projetos profissionais}
+%==========================================================
+
+\capitulo{Projetando a API de uma biblioteca}{Interfaces fáceis de usar certo e difíceis de usar errado.}
+\begin{secoes}
+  \item \emph{Rust API Guidelines}: nomes, conversões, \code{Default}, \emph{builder}, \emph{newtype}
+  \item Tornar estados inválidos impossíveis com tipos (errado $\times$ certo)
+  \item \emph{Features} opcionais, MSRV (\emph{minimum supported Rust version}), compatibilidade SemVer
+\end{secoes}
+
+\capitulo{O projeto no GitHub}{A estrutura de pastas e arquivos de um bom repositório.}
+\begin{secoes}
+  \item Estrutura recomendada (\code{src/}, \code{tests/}, \code{examples/}, \code{benches/}, \code{docs/}) e por que cada pasta
+  \item Análise do seu \code{algoritmogenetico}: o que está certo, o que mudar e por quê
+  \item \code{README}, \code{LICENSE}, \code{CHANGELOG}, \code{.gitignore}, \code{rustfmt.toml}, \code{CONTRIBUTING}
+  \item CI (\emph{continuous integration}) com GitHub Actions: \code{test}, \code{clippy}, \code{fmt}, \code{doc}; \emph{badges}
+  \item Publicando no crates.io; docs.rs; \emph{tags} e \emph{releases}
+\end{secoes}
+
+\capitulo{Rust dentro do Python}{Usar a sua biblioteca Rust a partir de notebooks.}
+\begin{secoes}
+  \item PyO3 e \code{maturin}; convertendo \code{numpy} $\leftrightarrow$ Rust sem cópia
+  \item Exemplo: o \code{genetic-classifier} Rust importado no Jupyter
+\end{secoes}
+
+%==========================================================
+\parte{III}{Modelagem matemática e computação científica}
+%==========================================================
+
+\capitulo{Números de ponto flutuante}{O que o computador realmente guarda.}
+\begin{secoes}
+  \item IEEE 754 (\emph{Institute of Electrical and Electronics Engineers}), \code{f32}/\code{f64}, \emph{epsilon}, \code{NaN}, $\pm\infty$
+  \item Cancelamento catastrófico; soma compensada de Kahan; ordem das operações
+\end{secoes}
+
+\capitulo{Álgebra linear do zero}{Construindo o seu tipo \code{Matrix}.}
+\begin{secoes}
+  \item Armazenamento por linhas/colunas; índices; operadores com \emph{traits}
+  \item Multiplicação de matrizes: ingênua $\to$ ordem de laços $\to$ blocos (medido)
+  \item Eliminação de Gauss, decomposição LU, sistemas lineares, condicionamento
+  \item As crates de verdade: \code{nalgebra}, \code{ndarray}, \code{faer}: comparadas
+\end{secoes}
+
+\capitulo{Mínimos quadrados}{O seu projeto \code{mmq}, refeito como biblioteca.}
+\begin{secoes}
+  \item Regressão linear, equações normais, ajuste polinomial
+  \item Por que as equações normais são instáveis; decomposição QR
+  \item Organizando \code{mmq} em biblioteca + exemplos + testes
+\end{secoes}
+
+\capitulo{Integração e derivação numérica}{O seu projeto \code{integral}, refeito.}
+\begin{secoes}
+  \item Funções como parâmetros: \code{fn}, \emph{closures}, genéricos sobre \code{Fn(f64) -> f64}
+  \item Retângulos, trapézios, Simpson, quadratura de Gauss; ordem de convergência medida
+  \item Diferenças finitas e a escolha do passo $h$
+\end{secoes}
+
+\capitulo{Equações diferenciais}{Simular sistemas que mudam no tempo.}
+\begin{secoes}
+  \item Euler, Runge--Kutta de 4ª ordem, passo adaptativo
+  \item Um \emph{trait} para sistemas dinâmicos; modelos: queda livre, pêndulo, predador--presa, SIR epidemiológico
+\end{secoes}
+
+\capitulo{Raízes e otimização}{Encontrar zeros e mínimos.}
+\begin{secoes}
+  \item Bisseção, Newton, secante; critérios de parada
+  \item Gradiente descendente; Nelder--Mead; algoritmo genético (ponte com a sua biblioteca)
+\end{secoes}
+
+\capitulo{Probabilidade e simulação}{Aleatoriedade reprodutível.}
+\begin{secoes}
+  \item \code{rand}: geradores, sementes, distribuições; Monte Carlo e sua taxa de convergência
+\end{secoes}
+
+%==========================================================
+\parte{IV}{Computação de alto desempenho (HPC)}
+%==========================================================
+
+\begin{tcolorbox}[colback=blue!3,colframe=partcolor!70,title=Por que esta parte e quanto aprofundar,fonttitle=\bfseries]
+HPC (\emph{High-Performance Computing}) é a arte de chegar perto do limite físico da máquina. A ordem
+desta parte é a ordem de importância: \textbf{1)} o algoritmo certo (ganhos de $100\times$ ou mais);
+\textbf{2)} acessar a memória do jeito certo ($10\times$); \textbf{3)} usar todos os núcleos (até o
+número de núcleos); \textbf{4)} vetorizar com SIMD ($2$--$8\times$); \textbf{5)} ajustes finos (10--30\%).
+O capítulo~1 desta parte ensina a decidir onde parar: na maior parte dos problemas, os níveis 1--3 bastam.
+\end{tcolorbox}
+
+\capitulo{O que é desempenho e o que importa aprender}{Um mapa antes de entrar nos detalhes.}
+\begin{secoes}
+  \item Latência, vazão, FLOPS (\emph{floating-point operations per second}); complexidade $\times$ constante
+  \item Os cinco níveis de otimização e o ganho típico de cada um; roteiro de estudo por objetivo
+  \item Lei de Amdahl e lei de Gustafson: o limite de qualquer aceleração
+\end{secoes}
+
+\capitulo{O processador visto pelo programador}{O que acontece quando o seu laço roda.}
+\begin{secoes}
+  \item \emph{Pipeline}, execução superescalar e fora de ordem, previsão de desvios (e por que \code{if} custa)
+  \item Registradores, unidades FMA (\emph{fused multiply-add}), latência $\times$ vazão de cada instrução
+  \item Hierarquia de memória: \emph{cache} L1/L2/L3, linha de \emph{cache}, TLB (\emph{translation lookaside buffer}), RAM
+  \item Núcleos de desempenho e de eficiência; NUMA (\emph{non-uniform memory access}) em servidores
+  \item Calculando o pico teórico da sua máquina (FLOPS e GB/s)
+\end{secoes}
+
+\capitulo{Medir antes de mudar}{Sem medição, otimização é chute.}
+\begin{secoes}
+  \item \emph{Benchmarks} estatisticamente corretos com \code{criterion}; armadilhas (código eliminado, aquecimento, ruído)
+  \item \emph{Profilers}: \code{samply}, \code{perf}, Instruments; \emph{flamegraphs}; contadores de hardware
+  \item Lendo \emph{assembly}: \code{cargo-show-asm} e Compiler Explorer, sem medo
+  \item O modelo \emph{roofline} e a intensidade aritmética: seu código é limitado por cálculo ou por memória?
+\end{secoes}
+
+\capitulo{Memória primeiro}{Onde está a maior parte do ganho que sobra depois do algoritmo.}
+\begin{secoes}
+  \item Acesso contíguo $\times$ com saltos (medido); ordem dos laços em matrizes
+  \item AoS $\times$ SoA (\emph{array of structures} $\times$ \emph{structure of arrays})
+  \item \emph{Blocking}/\emph{tiling}; alinhamento; \emph{prefetch}
+  \item Alocações: reutilizar \emph{buffers}, arenas, alocadores alternativos (\code{mimalloc})
+\end{secoes}
+
+\capitulo{Vetorização (SIMD)}{Várias contas por instrução.}
+\begin{secoes}
+  \item Autovetorização: quando o compilador consegue e por que falha (associatividade de \code{f64}, \emph{aliasing}, verificação de limites, desvios)
+  \item Técnicas que ajudam: \code{chunks\_exact}, múltiplos acumuladores, iteradores, \code{assert} de tamanho
+  \item \code{std::simd} (SIMD portátil) e \code{std::arch} (intrínsecos NEON, AVX2, AVX-512 \emph{Advanced Vector Extensions})
+  \item \code{\#[target\_feature]}, detecção em tempo de execução e múltiplas versões da mesma função
+\end{secoes}
+
+\capitulo{Paralelismo em memória compartilhada}{Usar todos os núcleos.}
+\begin{secoes}
+  \item \code{rayon}: \emph{work stealing}, granularidade, balanceamento de carga
+  \item \emph{False sharing} (medido) e como evitar; reduções paralelas e reprodutibilidade numérica
+  \item Escalonamento: medindo a eficiência paralela; núcleos P e E
+\end{secoes}
+
+\capitulo{Estudo de caso: multiplicação de matrizes perto do pico}{O \emph{kernel} mais importante da computação científica.}
+\begin{secoes}
+  \item Versão ingênua $\to$ ordem de laços $\to$ blocos $\to$ \emph{packing} $\to$ \emph{micro-kernel} SIMD $\to$ \emph{threads}
+  \item Medindo cada passo contra o pico teórico; a abordagem de Goto e BLIS (\emph{BLAS-like Library Instantiation Software})
+  \item Comparação com \code{faer}, OpenBLAS e Accelerate
+\end{secoes}
+
+\capitulo{Kernels da computação científica}{Os padrões que aparecem em quase todo modelo.}
+\begin{secoes}
+  \item Matrizes esparsas: CSR (\emph{compressed sparse row}) e SpMV (\emph{sparse matrix-vector product})
+  \item Estênceis: equação do calor 2D por diferenças finitas, otimizada passo a passo
+  \item FFT (\emph{fast Fourier transform}) com \code{rustfft}; problema de N corpos
+  \item Precisão $\times$ velocidade: \code{f32} $\times$ \code{f64}, precisão mista, FMA, custo de Kahan
+\end{secoes}
+
+\capitulo{Usando bibliotecas otimizadas}{Quando não escrever o seu.}
+\begin{secoes}
+  \item BLAS e LAPACK (\emph{Linear Algebra PACKage}) a partir do Rust; \code{faer}; MKL (\emph{Math Kernel Library}), OpenBLAS, Accelerate
+  \item Critérios para decidir entre escrever e usar
+\end{secoes}
+
+\capitulo{Compilando para o máximo}{As alavancas do compilador.}
+\begin{secoes}
+  \item \code{opt-level}, LTO, \code{codegen-units}, \code{panic = "abort"}, \code{target-cpu=native} (e o custo em portabilidade)
+  \item PGO (\emph{profile-guided optimization}) e BOLT; verificações de \emph{overflow} e de limites
+\end{secoes}
+
+\capitulo{GPU}{Milhares de núcleos simples.}
+\begin{secoes}
+  \item Arquitetura SIMT (\emph{single instruction, multiple threads}); quando compensa (o custo da transferência)
+  \item \emph{Compute shaders} com \code{wgpu} (funciona no Mac via Metal); CUDA (\emph{Compute Unified Device Architecture}) com \code{cudarc}
+  \item Exemplo: multiplicação de matrizes e a rede neural da Parte VI na GPU
+\end{secoes}
+
+\capitulo{Além de uma máquina}{Noções de computação distribuída.}
+\begin{secoes}
+  \item MPI (\emph{Message Passing Interface}) com \code{rsmpi}; decomposição de domínio; quando vale a pena
+\end{secoes}
+
+\capitulo{\emph{Checklist} de desempenho}{O procedimento para qualquer código lento.}
+\begin{secoes}
+  \item Do perfil à correção, passo a passo, com um código real do livro; o que estudar depois
+\end{secoes}
+
+%==========================================================
+\parte{V}{Ciência de dados}
+%==========================================================
+
+\capitulo{Lendo e escrevendo dados}{Do arquivo para a memória.}
+\begin{secoes}
+  \item CSV com \code{csv} + \code{serde} (\emph{serialize/deserialize}); Excel com \code{calamine}; JSON; Parquet
+  \item Dados faltantes e malformados: tratando com \code{Option} e \code{Result}
+\end{secoes}
+
+\capitulo{Estatística descritiva do zero}{Entender os dados antes de modelar.}
+\begin{secoes}
+  \item Média, variância (algoritmo de Welford e por que), mediana, quantis, correlação, histogramas
+\end{secoes}
+
+\capitulo{\emph{DataFrames} com Polars}{O ``pandas'' do Rust.}
+\begin{secoes}
+  \item \emph{Series}, \emph{DataFrame}, expressões, \emph{lazy API}, \code{group\_by}, \emph{joins}
+  \item Mesma análise em pandas e Polars, comparada em código e em tempo
+\end{secoes}
+
+\capitulo{Visualização}{Gráficos com \code{plotters}.}
+\begin{secoes}
+  \item Linhas, dispersão, histogramas, gráficos múltiplos; PNG e SVG (\emph{Scalable Vector Graphics})
+\end{secoes}
+
+\capitulo{Do dado ao modelo}{Um projeto completo de análise.}
+\begin{secoes}
+  \item Limpeza $\to$ exploração $\to$ divisão treino/teste $\to$ modelo $\to$ métricas
+  \item Acurácia, precisão, \emph{recall}, F1, matriz de confusão, validação cruzada; visão geral da crate \code{linfa}
+\end{secoes}
+
+%==========================================================
+\parte{VI}{Projeto final: a sua biblioteca de \emph{machine learning}, feita à mão}
+%==========================================================
+
+\capitulo{O que é aprender com dados}{Para quem nunca ouviu falar.}
+\begin{secoes}
+  \item Programar regras $\times$ aprender regras a partir de exemplos
+  \item Dados, modelo, parâmetros, função de perda, treino, previsão; regressão $\times$ classificação
+  \item Generalização, \emph{overfitting}, por que separar treino e teste
+\end{secoes}
+
+\capitulo{A matemática necessária, do zero}{Só o que for usado, com intuição e números.}
+\begin{secoes}
+  \item Vetores, matrizes, produto escalar, multiplicação de matrizes (com desenhos)
+  \item Derivada como ``sensibilidade''; regra da cadeia; derivadas parciais e gradiente
+\end{secoes}
+
+\capitulo{O primeiro modelo: regressão linear com gradiente descendente}{Aprender uma reta, à mão.}
+\begin{secoes}
+  \item Perda quadrática, derivando à mão, atualizando parâmetros; taxa de aprendizado (o que dá errado se for grande ou pequena)
+\end{secoes}
+
+\capitulo{O neurônio}{De uma reta para uma decisão.}
+\begin{secoes}
+  \item Perceptron; regressão logística; sigmoide; entropia cruzada (e por que não usar erro quadrático)
+  \item O que um neurônio não consegue aprender (XOR) e por que precisamos de camadas
+\end{secoes}
+
+\capitulo{O seu \code{Tensor}}{A estrutura de dados de toda a biblioteca.}
+\begin{secoes}
+  \item \emph{Shape}, \emph{strides}, \emph{broadcasting}, operações elemento a elemento, \code{matmul}
+\end{secoes}
+
+\capitulo{\emph{Autograd}: derivadas automáticas}{O coração de PyTorch, construído por você.}
+\begin{secoes}
+  \item Grafo computacional; derivação automática em modo reverso, com um exemplo calculado à mão
+  \item Implementação: nós com \code{Rc<RefCell<...>>}, operações que registram gradientes, ordenação topológica, \code{backward()}
+  \item Verificando o \emph{autograd} contra diferenças finitas (\emph{gradient check})
+\end{secoes}
+
+\capitulo{Camadas e redes}{Montando a rede neural.}
+\begin{secoes}
+  \item Camada linear; ativações ReLU (\emph{rectified linear unit}), \code{tanh}, \code{softmax}
+  \item \emph{Trait} \code{Module}; \code{Sequential}; inicialização de Xavier e He (e o que acontece sem ela)
+  \item Resolvendo o XOR com a sua rede
+\end{secoes}
+
+\capitulo{Perdas e otimizadores}{Como a rede melhora.}
+\begin{secoes}
+  \item MSE (\emph{mean squared error}), entropia cruzada; SGD (\emph{stochastic gradient descent}), \emph{momentum}, Adam (\emph{adaptive moment estimation})
+\end{secoes}
+
+\capitulo{Treinando de verdade}{O laço de treino completo.}
+\begin{secoes}
+  \item Mini-\emph{batches}, épocas, embaralhamento; curvas de perda
+  \item Regularização (L2, \emph{dropout}), \emph{early stopping}; diagnosticando treinos que não convergem
+\end{secoes}
+
+\capitulo{MNIST: reconhecendo dígitos escritos à mão}{O resultado para mostrar.}
+\begin{secoes}
+  \item Formato IDX, normalização; rede de duas camadas ocultas
+  \item Treino, acurácia de teste ($\sim$98\%), matriz de confusão, exemplos que a rede erra
+  \item Salvando e carregando o modelo com \code{serde}
+\end{secoes}
+
+\capitulo{Deixando rápido}{Aplicando a Parte IV na sua biblioteca.}
+\begin{secoes}
+  \item \emph{Profiling} do treino; \code{matmul} em blocos com \emph{micro-kernel}, \code{rayon}, SIMD, \code{f32}
+  \item Medição contra NumPy e PyTorch na mesma máquina, com o modelo \emph{roofline}
+\end{secoes}
+
+\capitulo{Publicando a sua biblioteca}{Repositório, documentação e o post.}
+\begin{secoes}
+  \item Estrutura final do repositório, \code{README} com resultados, exemplos, CI, crates.io
+  \item Como escrever o post ``montei a minha rede neural à mão em Rust'': o que mostrar e como provar
+\end{secoes}
+
+%==========================================================
+\parte{}{Apêndices}
+%==========================================================
+\begin{itemize}[leftmargin=1.6em]
+  \item[\textbf{A.}] Glossário de siglas e palavras-chave (\code{fn}, \code{pub}, \code{mut}, \code{impl}, \code{dyn}, \code{enum}, \code{struct}, \code{Vec}, \code{Rc}, \code{Arc}, \code{std}, FFI, SIMD, LLVM, RAII\ldots)
+  \item[\textbf{B.}] Os erros de compilação mais comuns: como ler e como resolver (E0382, E0499, E0502, E0106, E0277\ldots)
+  \item[\textbf{C.}] Referência rápida do Cargo
+  \item[\textbf{D.}] Bibliografia comentada (e o que tirar de cada livro)
+\end{itemize}
+
+\end{document}

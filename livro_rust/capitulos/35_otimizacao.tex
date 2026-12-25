@@ -1,0 +1,475 @@
+\chapter{Raízes e otimização}
+\label{cap:otimizacao}
+
+Dois problemas atravessam toda a modelagem. \textbf{Encontrar raízes}: o $x$ em que $f(x) = 0$, como a taxa de juros que zera
+um fluxo de caixa ou o ponto de equilíbrio de um sistema. \textbf{Encontrar mínimos}: o $x$ que minimiza $f(x)$, como os
+parâmetros que melhor ajustam um modelo aos dados, ou os pesos de uma rede neural. Os dois se ligam: o mínimo de uma função
+suave é uma raiz da sua derivada.
+
+Este capítulo constrói a biblioteca \code{otimiza} com os métodos clássicos de raízes (bisseção, Newton, secante) e de
+minimização (gradiente descendente, Nelder--Mead e um algoritmo genético com as mesmas etapas da sua biblioteca). Mede a
+velocidade de convergência de cada um, mostra como cada um falha, e termina com a pergunta que importa em problemas reais:
+o que fazer quando a função tem muitos mínimos.
+
+%=====================================================================
+\section{Raízes}
+%=====================================================================
+
+\subsection{O resultado de um método iterativo}
+
+Métodos iterativos não ``terminam'': param por algum critério. Quem chama precisa saber \emph{qual} critério os parou.
+Devolver só o número esconderia a diferença entre ``convergiu'' e ``desisti depois de 50 tentativas'':
+
+\begin{codigo}
+/// Por que um método iterativo parou.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Parada {
+    /// Atingiu a tolerância pedida.
+    Convergiu,
+    /// Fez o número máximo de iterações sem atingir a tolerância.
+    LimiteDeIteracoes,
+    /// A derivada ficou zero (ou não finita): o próximo passo não existe.
+    DerivadaNula,
+}
+
+/// Resultado de uma busca de raiz, com o histórico para análise.
+#[derive(Debug, Clone)]
+pub struct Raiz {
+    /// Última aproximação.
+    pub x: f64,
+    /// Todas as aproximações, em ordem.
+    pub historico: Vec<f64>,
+    /// Motivo da parada.
+    pub parada: Parada,
+}
+\end{codigo}
+
+O histórico serve para estudar a convergência (a seção seguinte); numa biblioteca de produção, seria opcional.
+
+\subsection{Os três métodos}
+
+\begin{codigo}
+/// Bisseção em [a, b], com f(a) e f(b) de sinais opostos. Para quando o intervalo fica menor que `tol`.
+pub fn bissecao(f: impl Fn(f64) -> f64, mut a: f64, mut b: f64, tol: f64, max_iter: usize) -> Option<Raiz> {
+    let mut fa = f(a);
+    if fa * f(b) > 0.0 {
+        return None;
+    }
+    let mut historico = Vec::new();
+    for _ in 0..max_iter {
+        let m = f64::midpoint(a, b);
+        historico.push(m);
+        let fm = f(m);
+        if (b - a) / 2.0 < tol || fm == 0.0 {
+            return Some(Raiz { x: m, historico, parada: Parada::Convergiu });
+        }
+        if fa * fm < 0.0 {
+            b = m;
+        } else {
+            a = m;
+            fa = fm;
+        }
+    }
+    Some(Raiz { x: f64::midpoint(a, b), historico, parada: Parada::LimiteDeIteracoes })
+}
+
+/// Newton: x ← x - f(x)/f'(x). Para quando o passo relativo fica menor que `tol`.
+pub fn newton(f: impl Fn(f64) -> f64, df: impl Fn(f64) -> f64, mut x: f64, tol: f64, max_iter: usize) -> Raiz {
+    let mut historico = vec![x];
+    for _ in 0..max_iter {
+        let d = df(x);
+        if d == 0.0 || !d.is_finite() {
+            return Raiz { x, historico, parada: Parada::DerivadaNula };
+        }
+        let passo = f(x) / d;
+        x -= passo;
+        historico.push(x);
+        if passo.abs() <= tol * x.abs().max(1.0) {
+            return Raiz { x, historico, parada: Parada::Convergiu };
+        }
+    }
+    Raiz { x, historico, parada: Parada::LimiteDeIteracoes }
+}
+
+/// Secante: Newton com a derivada trocada pela inclinação entre as duas últimas aproximações.
+pub fn secante(f: impl Fn(f64) -> f64, mut x0: f64, mut x1: f64, tol: f64, max_iter: usize) -> Raiz {
+    let mut historico = vec![x0, x1];
+    let (mut f0, mut f1) = (f(x0), f(x1));
+    for _ in 0..max_iter {
+        if f1 == f0 {
+            return Raiz { x: x1, historico, parada: Parada::DerivadaNula };
+        }
+        let x2 = x1 - f1 * (x1 - x0) / (f1 - f0);
+        historico.push(x2);
+        if (x2 - x1).abs() <= tol * x2.abs().max(1.0) {
+            return Raiz { x: x2, historico, parada: Parada::Convergiu };
+        }
+        (x0, f0, x1) = (x1, f1, x2);
+        f1 = f(x1);
+    }
+    Raiz { x: x1, historico, parada: Parada::LimiteDeIteracoes }
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item A \textbf{bisseção} devolve \code{Option}: sem troca de sinal em $[a, b]$, não há garantia de raiz, e \code{None} diz
+        isso no tipo. O ponto médio usa \code{f64::midpoint}, a sugestão do \code{clippy} no capítulo~\capnum{documentacao}.
+  \item \textbf{Newton} segue a reta tangente até o eixo: $x_{k+1} = x_k - f(x_k)/f'(x_k)$. Precisa da derivada. O teste de
+        \code{d == 0.0} aqui é legítimo (o passo seria uma divisão por zero); o de convergência usa tolerância
+        \emph{relativa}, \code{tol * x.abs().max(1.0)}, para funcionar com raízes perto de 0 e de $10^{10}$.
+  \item A \textbf{secante} troca a tangente pela reta que passa pelos dois últimos pontos. Não precisa de $f'$, e avalia $f$
+        uma vez por iteração (Newton avalia $f$ e $f'$). \code{(x0, f0, x1) = (x1, f1, x2)} é uma \termo{atribuição por
+        desestruturação}: atualiza as três variáveis de uma vez, sem temporárias.
+\end{itemize}
+
+\subsection{A velocidade, medida}
+
+Se o erro segue $e_{k+1} \approx C e_k^p$, o expoente $p$ é a \termo{ordem de convergência}, estimada pelo histórico:
+\[
+  p \approx \frac{\ln(e_{k+1}/e_k)}{\ln(e_k/e_{k-1})}.
+\]
+Para $\sqrt{2}$, raiz de $x^2 - 2$:
+
+\begin{terminal}
+bisseção: 50 iterações até 1e-15; erro após 8: 3.76e-3
+
+Newton (7 iterações):
+    0: x = 1.0000000000000000   erro 4.14e-1
+    1: x = 1.5000000000000000   erro 8.58e-2
+    2: x = 1.4166666666666667   erro 2.45e-3   p ≈ 2.26
+    3: x = 1.4142156862745099   erro 2.12e-6   p ≈ 1.98
+    4: x = 1.4142135623746899   erro 1.59e-12   p ≈ 2.00
+    5: x = 1.4142135623730951   erro 0.00e0
+    6: x = 1.4142135623730949   erro 2.22e-16
+secante (9 iterações):
+    ...
+    4: x = 1.4146341463414633   erro 4.21e-4   p ≈ 2.02
+    5: x = 1.4142114384748701   erro 2.12e-6   p ≈ 1.50
+    6: x = 1.4142135620573204   erro 3.16e-10   p ≈ 1.67
+    7: x = 1.4142135623730954   erro 2.22e-16   p ≈ 1.61
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Bisseção}: o intervalo cai pela metade a cada iteração (ordem 1, com $C = 1/2$): 50 iterações para 15 dígitos,
+        cerca de 3,3 por dígito. Lenta, mas \emph{garantida}: com troca de sinal, sempre converge.
+  \item \textbf{Newton}: ordem 2, \termo{convergência quadrática}. O número de dígitos corretos \emph{dobra} a cada iteração:
+        2, 5, 11, 16. Com 4 iterações, a precisão máxima do \code{f64}.
+  \item \textbf{Secante}: $p \approx 1{,}6$, o número de ouro $(1 + \sqrt{5})/2 = 1{,}618$, como a teoria prevê. Mais iterações
+        que Newton, mas cada uma custa uma avaliação só.
+  \item O \code{p} estimado só faz sentido na fase final: no começo (o $-5{,}71$ da secante, omitido aqui) os erros ainda não
+        estão no regime assintótico; no fim, o erro bate em $\epsilon$ e a estimativa vira ruído.
+\end{itemize}
+
+\subsection{Como Newton falha}
+
+A convergência quadrática de Newton vale \emph{perto} da raiz. Longe dela, ou com raízes especiais, ele falha de três formas:
+
+\begin{terminal}
+ciclo:      LimiteDeIteracoes, primeiras iterações [0.0, 1.0, 0.0, 1.0, 0.0, 1.0]
+divergência: LimiteDeIteracoes, 1.500e0 → -1.694e0 → 2.321e0 → -5.114e0 → 3.230e1 → -1.575e3 → 3.895e6 → -2.383e13 → 8.920e26
+             a partir de 1.3: Convergiu em 7 iterações, x = 0.00e0
+raiz dupla: Convergiu em 40 iterações, erro 9.09e-13
+raiz simples, para comparar: 6 iterações
+\end{terminal}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Ciclo}: para $x^3 - 2x + 2$ a partir de 0, a tangente em 0 leva a 1, e a tangente em 1 leva de volta a 0. Para
+        sempre. A raiz real ($x \approx -1{,}77$) nunca é encontrada.
+  \item \textbf{Divergência}: $\arctan x$ tem raiz em 0, mas a partir de 1,5 cada passo vai mais longe, alternando de lado,
+        até $10^{26}$. A partir de 1,3, converge em 7 iterações. A fronteira entre os dois comportamentos fica em torno de
+        1,39: o mesmo método, a mesma função, e um ponto de partida 15\% diferente separa o sucesso do desastre.
+  \item \textbf{Raiz múltipla}: em $(x-1)^2$, $f'$ também se anula na raiz, e a convergência cai para ordem 1: 40 iterações
+        contra 6 numa raiz simples.
+\end{enumerate}
+
+Em todos os casos, o \code{Parada} devolvido diz o que aconteceu. As bibliotecas robustas (como o método de Brent) combinam
+os dois mundos: guardam um intervalo com troca de sinal, como a bisseção, e tentam passos rápidos dentro dele, voltando à
+bisseção quando o passo rápido sai do intervalo.
+
+%=====================================================================
+\section{Minimização}
+%=====================================================================
+
+Para funções de várias variáveis, um teste clássico é a função de Rosenbrock,
+\[
+  f(x, y) = (1 - x)^2 + 100(y - x^2)^2,
+\]
+com mínimo $f = 0$ em $(1, 1)$, no fundo de um vale estreito e curvo em forma de banana. Achar o vale é fácil; andar por
+ele até o mínimo, não.
+
+\subsection{Gradiente descendente}
+
+O gradiente $\nabla f$ aponta para onde $f$ cresce mais depressa. Andar no sentido oposto, com um passo proporcional (a
+\termo{taxa de aprendizado}), desce:
+\[
+  x_{k+1} = x_k - \eta \nabla f(x_k).
+\]
+É o método que treina as redes neurais (Parte~VI), e por isso vale entendê-lo bem.
+
+\begin{codigo}
+/// Gradiente descendente com passo fixo `taxa`: x ← x - taxa · ∇f(x).
+pub fn gradiente<const N: usize>(
+    f: impl Fn(&[f64; N]) -> f64,
+    grad: impl Fn(&[f64; N]) -> [f64; N],
+    mut x: [f64; N],
+    taxa: f64,
+    tol: f64,
+    max_iter: usize,
+) -> Minimo<N> {
+    let mut avaliacoes = 0;
+    for it in 0..max_iter {
+        let g = grad(&x);
+        avaliacoes += 1;
+        let norma = g.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if norma < tol || !norma.is_finite() {
+            return Minimo { x, valor: f(&x), iteracoes: it, avaliacoes };
+        }
+        for i in 0..N {
+            x[i] -= taxa * g[i];
+        }
+    }
+    Minimo { x, valor: f(&x), iteracoes: max_iter, avaliacoes }
+}
+\end{codigo}
+
+O ponto é um \code{[f64; N]}, como o estado das EDOs (capítulo~\capnum{edo}). Partindo de $(-1{,}2;\ 1)$, o ponto padrão para
+esse teste, com quatro taxas:
+
+\begin{terminal}
+Rosenbrock, a partir de (-1.2, 1), mínimo em (1, 1):
+  gradiente, taxa 1e-4: x = (  0.99986,   0.99972), f = 1.95e-8, 200000 iterações
+  gradiente, taxa 1e-3: x = (  1.00000,   1.00000), f = 1.25e-16, 43605 iterações
+  gradiente, taxa 2e-3: x = (  1.00041,   0.99730), f = 1.25e-3, 200000 iterações
+  gradiente, taxa 3e-3: x = (  0.73928,   0.59738), f = 3.27e-1, 200000 iterações
+\end{terminal}
+
+A escolha da taxa decide tudo. Pequena demais ($10^{-4}$): depois de 200 mil iterações, ainda não chegou. Certa ($10^{-3}$):
+chega em 43 mil. Um pouco maior ($2 \times 10^{-3}$ e $3 \times 10^{-3}$): o passo atravessa o vale estreito de um lado para
+o outro, oscila e nunca desce até o fundo. E mesmo a taxa boa precisou de 43 mil iterações num problema de 2 variáveis.
+
+\begin{porque}[Por que o gradiente é tão lento num vale estreito]
+No vale de Rosenbrock, a curvatura transversal (atravessando o vale) é cerca de 2500 vezes maior que a longitudinal (ao
+longo dele): são os autovalores da hessiana no mínimo, 1001,6 e 0,40. A taxa precisa ser pequena para não oscilar na direção curva, e com essa taxa o avanço na direção plana é minúsculo.
+A razão entre as curvaturas é o número de condição da matriz hessiana, o mesmo $\kappa$ do capítulo~\capnum{algebra}, e o
+número de iterações do gradiente cresce com ele. Os otimizadores das redes neurais (\emph{momentum}, Adam) existem para
+contornar exatamente isso, como a Parte~VI mostra.
+\end{porque}
+
+\subsection{Nelder--Mead: sem derivadas}
+
+Quando não há gradiente (a função é uma simulação, ou tem degraus), o método de Nelder--Mead (1965) usa um \termo{simplex}:
+$N+1$ pontos (um triângulo, em 2D). A cada iteração, ele tenta trocar o pior ponto pelo seu \emph{reflexo} através do centro
+dos outros; se o reflexo for muito bom, \emph{expande} na mesma direção; se for ruim, \emph{contrai}; se nada funcionar,
+\emph{encolhe} o triângulo todo em direção ao melhor ponto. O triângulo ``rola'' morro abaixo, se alonga nos vales e encolhe
+perto do mínimo.
+
+\begin{codigo}
+let centro: [f64; N] = std::array::from_fn(|i| pontos[..N].iter().map(|p| p.0[i]).sum::<f64>() / N as f64);
+let xp = pontos[N].0;
+let refl = comb(&centro, &xp, -1.0);
+let fr = f(&refl);
+if fr < pontos[0].1 {
+    let exp = comb(&centro, &xp, -2.0);
+    let fe = f(&exp);
+    pontos[N] = if fe < fr { (exp, fe) } else { (refl, fr) };
+} else if fr < pontos[N - 1].1 {
+    pontos[N] = (refl, fr);
+} else {
+    // contração (ou encolhimento): ver o código completo
+}
+\end{codigo}
+
+(\code{comb(a, b, t)} é o ponto $a + t(b - a)$: $t = -1$ reflete $b$ através de $a$, $t = -2$ vai o dobro.) No Rosenbrock:
+
+\begin{terminal}
+  Nelder–Mead:           x = (  1.00000,   1.00000), f = 1.26e-28, 294 avaliações
+\end{terminal}
+
+294 avaliações, contra 43 mil do gradiente com a melhor taxa, e sem nenhuma derivada. Em poucas dimensões, Nelder--Mead é
+excelente; com dezenas de variáveis, fica lento e pode parar em pontos que não são mínimos.
+
+%=====================================================================
+\section{Muitos mínimos: a função de Rastrigin}
+%=====================================================================
+
+Gradiente e Nelder--Mead são \termo{métodos locais}: descem até o mínimo mais próximo do ponto de partida. A função de
+Rastrigin,
+\[
+  f(x) = 2A + \sum_{i=1}^{2} \left(x_i^2 - A \cos(2\pi x_i)\right), \quad A = 10,
+\]
+é uma tigela coberta de ondulações: um mínimo global $f = 0$ em $(0, 0)$ e um mínimo local em quase todo ponto de
+coordenadas inteiras, cerca de 100 só em $[-5, 5]^2$. Partindo de 10 pontos espalhados no quadrado:
+
+\begin{terminal}
+Rastrigin, mínimo global 0 em (0, 0), 10 pontos de partida em [-5, 5]²:
+  gradiente:   achou o global em 1/10 partidas (pior valor final 40.79)
+  Nelder–Mead: achou o global em 1/10 partidas (pior valor final 40.79)
+\end{terminal}
+
+Cada um desceu para o buraco mais perto e parou lá. Só a partida que já estava na bacia do mínimo global o encontrou.
+
+\subsection{Um algoritmo genético}
+
+Um \termo{algoritmo genético} trabalha com uma \emph{população} de pontos, e não com um só: os melhores se combinam para gerar
+novos, com pequenas mudanças aleatórias. É um \termo{método global}: explora o domínio inteiro. As etapas são as mesmas da sua
+biblioteca \code{genetic-classifier}, em que cada cromossomo é um vetor de pesos de um classificador; aqui, cada indivíduo é um
+ponto $x \in [\min, \max]^N$ e o \emph{fitness} é $f(x)$ (quanto menor, melhor):
+
+\begin{codigo}
+/// Minimiza `f` no retângulo [min, max]^N.
+pub fn minimizar<const N: usize>(f: impl Fn(&[f64; N]) -> f64, min: f64, max: f64, op: &Opcoes) -> Minimo<N> {
+    let mut rng = StdRng::seed_from_u64(op.semente);
+    // criação: indivíduos uniformes no domínio
+    let mut pop: Vec<([f64; N], f64)> = (0..op.populacao)
+        .map(|_| {
+            let x: [f64; N] = std::array::from_fn(|_| rng.random_range(min..max));
+            (x, f(&x))
+        })
+        .collect();
+    let mut avaliacoes = op.populacao;
+    let sigma = op.mutacao * (max - min);
+
+    for _ in 0..op.geracoes {
+        // seleção por torneio: o melhor de dois sorteados
+        let torneio = |rng: &mut StdRng, pop: &[([f64; N], f64)]| {
+            let (a, b) = (rng.random_range(0..pop.len()), rng.random_range(0..pop.len()));
+            if pop[a].1 < pop[b].1 { pop[a].0 } else { pop[b].0 }
+        };
+        let mut filhos = Vec::with_capacity(op.populacao);
+        for _ in 0..op.populacao {
+            let (p1, p2) = (torneio(&mut rng, &pop), torneio(&mut rng, &pop));
+            // cruzamento aritmético + mutação gaussiana aproximada (soma de uniformes)
+            let filho: [f64; N] = std::array::from_fn(|i| {
+                let w: f64 = rng.random();
+                let ruido = sigma * (rng.random::<f64>() + rng.random::<f64>() + rng.random::<f64>() - 1.5) * 2.0;
+                (w * p1[i] + (1.0 - w) * p2[i] + ruido).clamp(min, max)
+            });
+            filhos.push((filho, f(&filho)));
+        }
+        avaliacoes += op.populacao;
+        // atualização (elitismo): junta pais e filhos e fica com os melhores
+        pop.extend(filhos);
+        pop.sort_by(|a, b| a.1.total_cmp(&b.1));
+        pop.truncate(op.populacao);
+    }
+    Minimo { x: pop[0].0, valor: pop[0].1, iteracoes: op.geracoes, avaliacoes }
+}
+\end{codigo}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Etapa} & \textbf{Aqui} & \textbf{Na sua biblioteca} \\
+\midrule
+criação & pontos uniformes em $[\min, \max]^N$ & \code{creation}: cromossomos com genes em \code{[gene\_min, gene\_max]} \\
+\emph{fitness} & $f(x)$, menor é melhor & \code{fitness}: acurácia de classificação, maior é melhor \\
+seleção & torneio entre dois & \code{selection} \\
+cruzamento & média ponderada aleatória dos pais & \code{crossover} \\
+mutação & ruído com desvio de 5\% do domínio & \code{mutation}: \code{n\_mutated\_genes} genes trocados \\
+atualização & pais + filhos, ficam os melhores & \code{update}: os piores trocados pelos melhores filhos \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O torneio é uma \emph{closure} que recebe \code{rng} e \code{pop} como parâmetros, em vez de capturá-los. A primeira versão
+capturava, e não compilou:
+
+\begin{terminal}
+error[E0499]: cannot borrow `rng` as mutable more than once at a time
+  --> src/genetico.rs:51:55
+   |
+43 |         let mut torneio = || {
+   |                           -- first mutable borrow occurs here
+44 |             let (a, b) = (rng.random_range(0..pop.len()), rng.random_range(0..pop.len()));
+   |                           --- first borrow occurs due to use of `rng` in closure
+...
+49 |             let (p1, p2) = (torneio(), torneio());
+   |                             ------- first borrow later used here
+50 |             // cruzamento aritmético + mutação gaussiana aproximada (soma de uniformes)
+51 |             let filho: [f64; N] = std::array::from_fn(|i| {
+   |                                                       ^^^ second mutable borrow occurs here
+\end{terminal}
+
+Uma \emph{closure} que captura \code{rng} e o altera segura um empréstimo mutável dele enquanto ela existir; a segunda
+\emph{closure}, a do cruzamento, também precisa de \code{rng} mutável, e duas não podem coexistir (o E0499 do
+capítulo~\capnum{referencias}). Passando \code{rng} como parâmetro, cada chamada empresta e devolve. A semente fixa torna cada execução reprodutível (capítulo~\capnum{concorrencia}).
+
+\subsection{Os resultados}
+
+\begin{terminal}
+  genético, valor final nas 10 sementes:  2e-2 4e-3 5e-3 4e-4 3e-3 8e-3 2e-3 5e-3 7e-4 3e-2
+  genético + Nelder–Mead:                 7e-15 0e0 0e0 0e0 0e0 0e0 0e0 0e0 0e0 0e0  (18165 avaliações)
+\end{terminal}
+
+Nas 10 sementes, o genético terminou \textbf{na bacia do mínimo global}: valores entre $4 \times 10^{-4}$ e $3 \times
+10^{-2}$, todos perto de $(0, 0)$, nunca preso nos mínimos locais de valor 1, 2, 4\ldots{} Mas não chegou a $10^{-6}$: a
+mutação aleatória é boa para explorar e ruim para refinar. Por isso a combinação que se usa na prática é a última linha: o
+genético encontra a bacia, e um método local (Nelder--Mead, partindo do melhor indivíduo) desce até o fundo. As 10 sementes
+chegaram a zero, ou a $7 \times 10^{-15}$.
+
+E o custo: 18 mil avaliações, contra 294 do Nelder--Mead no Rosenbrock. No Rosenbrock, o genético sozinho chega a
+$f = 3{,}6 \times 10^{-4}$ com as mesmas 18 mil. Não há método melhor em tudo:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Método} & \textbf{Use quando} & \textbf{Evite quando} \\
+\midrule
+Bisseção & precisa de garantia; tem troca de sinal & precisa de velocidade \\
+Newton & tem a derivada e um bom ponto de partida & a derivada é cara, ou o ponto de partida é ruim \\
+Secante & não tem a derivada; função suave & a função tem saltos \\
+Gradiente & muitas variáveis (milhões, numa rede neural); gradiente barato & o problema é mal condicionado (sem ajustes) \\
+Nelder--Mead & poucas variáveis, sem derivadas & muitas variáveis \\
+Genético & muitos mínimos locais; função ruidosa ou discreta & a função é suave e tem um mínimo só \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Métodos iterativos devolvem o motivo da parada (\code{enum Parada}); tolerâncias relativas.
+  \item Ordens medidas em $\sqrt{2}$: bisseção 1 (50 iterações), secante 1,6 (o número de ouro), Newton 2 (dígitos dobram:
+        4 iterações).
+  \item Newton cicla ($x^3 - 2x + 2$), diverge ($\arctan$ a partir de 1,5, até $10^{26}$) e fica lento em raízes múltiplas.
+  \item Gradiente descendente: a taxa decide tudo; num vale estreito, 43 mil iterações. Nelder--Mead: 294 avaliações, sem
+        derivadas.
+  \item Rastrigin: métodos locais acharam o global em 1 de 10 partidas; o genético achou a bacia em 10 de 10, e com
+        Nelder--Mead refinando, chegou a 0. As etapas são as da sua biblioteca.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+ordem de convergência & $p$ em $e_{k+1} \approx C e_k^p$ \\
+convergência quadrática & $p = 2$: os dígitos corretos dobram a cada iteração \\
+$\nabla f$ & gradiente: o vetor das derivadas parciais \\
+hessiana & a matriz das segundas derivadas \\
+$\eta$ & taxa de aprendizado (\emph{learning rate}) \\
+simplex & $N+1$ pontos em $N$ dimensões (triângulo em 2D) \\
+mínimo local/global & menor valor numa vizinhança / no domínio inteiro \\
+elitismo & manter sempre os melhores indivíduos entre as gerações \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Implemente o método de Brent (ou uma versão simples: secante protegida por bisseção) e teste nas três funções em que
+        Newton falhou.
+  \item Encontre, por bisseção sobre o ponto de partida, a fronteira exata entre convergir e divergir para Newton em
+        $\arctan x$. (Dica: na fronteira, $x_1 = -x_0$.)
+  \item Acrescente \emph{momentum} ao gradiente descendente ($v \leftarrow \beta v - \eta \nabla f$, $x \leftarrow x + v$, com
+        $\beta = 0{,}9$) e meça as iterações no Rosenbrock.
+  \item Use \code{otimiza::genetico::minimizar} para ajustar os parâmetros $\beta$ e $\gamma$ do modelo SIR
+        (capítulo~\capnum{edo}) a uma curva de infectados gerada com valores conhecidos. Recupera os valores?
+  \item Teste o genético em Rastrigin com $N = 10$ (\code{[f64; 10]}). Quantas gerações são necessárias? E o Nelder--Mead?
+  \item Paralelize a avaliação dos filhos no genético com \code{rayon} (\code{par\_iter} sobre os filhos já gerados). O resultado
+        continua reprodutível? Por quê?
+  \item \emph{(Para pensar.)} O teste de convergência do Nelder--Mead compara o melhor e o pior valor do simplex. Que função
+        faria esse teste parar longe do mínimo? (Dica: um platô.)
+\end{exercicios}

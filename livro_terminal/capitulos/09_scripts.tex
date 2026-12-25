@@ -1,0 +1,163 @@
+\chapter{Scripts}
+\label{cap:scripts}
+
+Um \emph{script} é um arquivo com comandos de shell. Tudo o que se digita no terminal pode ir para um \emph{script}, e então
+repetir uma tarefa vira rodar um arquivo. Este capítulo escreve um \emph{script} completo, mostra a linha que deve abrir todo
+\emph{script} sério, e trata das aspas, a causa da maioria dos \emph{bugs} de shell.
+
+%=====================================================================
+\section{A primeira linha e a execução}
+%=====================================================================
+
+\begin{codigo}
+#!/bin/zsh
+\end{codigo}
+
+A primeira linha, o \termo{shebang} (de \emph{hash}, \code{\#}, e \emph{bang}, \code{!}), diz ao sistema com que programa
+interpretar o arquivo. Ao rodar \code{./contar.sh}, o sistema lê esses dois caracteres e executa \code{/bin/zsh contar.sh}. Pode
+ser \code{\#!/bin/bash}, \code{\#!/usr/bin/env python3} (o \code{env} procura o \code{python3} no \code{PATH}), qualquer
+interpretador. Para rodar com \code{./}, o arquivo precisa da permissão \code{x} (capítulo~\capnum{permissoes}); sem ela, o shell
+devolve o código 126 e \code{permission denied}.
+
+%=====================================================================
+\section{Um \emph{script} completo}
+%=====================================================================
+
+\transcricao{blocos/c09_script.txt}
+
+A primeira linha da transcrição é uma falha real, de quando este livreto foi escrito: a primeira versão do \emph{script} usava
+uma variável chamada \code{status}, e o zsh recusou, porque \code{status} é, no zsh, um nome reservado para o código de saída
+(o mesmo que \code{\$?}), de leitura apenas. No bash, o mesmo \emph{script} funcionaria. A versão corrigida usa \code{falhas}. A
+lição vale para qualquer linguagem: nomes genéricos (\code{status}, \code{path}, \code{home}) colidem com nomes do sistema. No
+zsh, \code{path} (em minúsculas) também é especial: é o \code{PATH} na forma de lista.
+
+As partes do \emph{script}:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Argumentos}: \code{\$1}, \code{\$2}\ldots{} são os argumentos; \code{\$\#}, quantos são; \code{"\$@"}, todos, cada
+        um como uma palavra (mesmo os que têm espaços); \code{\$0}, o nome do \emph{script}.
+  \item \textbf{Testes}: \code{[[ \ldots{} ]]} avalia uma condição: \code{\$\# -eq 0} (número igual a 0), \code{-f arquivo}
+        (existe e é arquivo comum), \code{-d} (é pasta), \code{-z "\$x"} (texto vazio), \code{"\$a" == "\$b"} (textos iguais).
+        Para números, \code{-eq}, \code{-ne}, \code{-lt}, \code{-gt}; ou \code{(( a < b ))}.
+  \item \textbf{Mensagens de erro vão para o canal 2}: \code{echo "\ldots" >\&2} (capítulo~\capnum{pipes}). Assim quem
+        redireciona a saída do \emph{script} ainda vê os erros.
+  \item \textbf{Códigos de saída com sentido}: 2 para uso errado (sem argumentos), 1 para ``algum arquivo não existia'', 0 para
+        sucesso. Quem chama o \emph{script} (outro \emph{script}, o CI, um \code{\&\&}) decide pelo código.
+  \item \textbf{Substituição de comando}: \code{linhas=\$(wc -l < "\$arquivo")} guarda a saída do \code{wc} na variável.
+  \item \code{printf} formata como o do C (\code{\%-28s}: texto alinhado à esquerda em 28 colunas; \code{\%6d}: inteiro em 6). É
+        mais previsível que o \code{echo}, cujo comportamento varia entre shells.
+\end{itemize}
+
+As estruturas de controle, para referência:
+
+\begin{codigo}
+if [[ -f config.toml ]]; then
+    echo "achei"
+elif [[ -d config ]]; then
+    echo "é uma pasta"
+else
+    echo "não achei"
+fi
+
+for arquivo in *.csv; do
+    echo "processando $arquivo"
+done
+
+n=0
+while (( n < 3 )); do
+    echo "volta $n"
+    n=$(( n + 1 ))
+done
+
+case "$1" in
+    -h|--help) echo "uso: ..." ;;
+    *)         echo "opção desconhecida: $1" >&2; exit 2 ;;
+esac
+\end{codigo}
+
+%=====================================================================
+\section{\code{set -euo pipefail}}
+%=====================================================================
+
+Por padrão, um \emph{script} \textbf{continua depois de um erro}. A transcrição mostra a consequência:
+
+\transcricao{blocos/c09_seguro.txt}
+
+Sem a linha \code{set -euo pipefail}, o \code{cp} falhou, o \emph{script} seguiu, imprimiu ``terminei'' e devolveu \textbf{0}:
+sucesso. Quem chamou acha que deu tudo certo. Com a linha, ele parou no erro e devolveu 1. As três opções:
+
+\begin{description}[leftmargin=1.5em]
+  \item[\code{-e}] (\emph{errexit}) sai no primeiro comando que falhar.
+  \item[\code{-u}] (\emph{nounset}) trata o uso de uma variável não definida como erro, em vez de usá-la vazia (um erro de
+        digitação no nome de uma variável vira uma mensagem, e não um texto vazio silencioso).
+  \item[\code{-o pipefail}] faz um \emph{pipe} falhar se \emph{qualquer} parte falhar, e não só a última:
+        \code{grep x arquivo\_que\_nao\_existe | sort} ``daria certo'' sem ela, porque o \code{sort} dá certo.
+\end{description}
+
+É o equivalente, no shell, do \code{?} do Rust ou de deixar exceções subirem: um erro não tratado interrompe, em vez de seguir com
+dados errados.
+
+%=====================================================================
+\section{Aspas, de novo, e o maior perigo dos \emph{scripts}}
+%=====================================================================
+
+\transcricao{blocos/c09_aspas.txt}
+
+Três lições numa transcrição:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{zsh e bash diferem nas variáveis sem aspas.} No zsh, \code{ls -d \$arquivo} funcionou: o zsh não quebra o valor
+        de uma variável nos espaços. No bash, a mesma linha virou \code{ls -d minha pasta}, dois argumentos, e falhou. Com
+        aspas (\code{"\$arquivo"}), funciona nos dois. Regra para \emph{scripts}: \textbf{toda variável entre aspas duplas},
+        sempre, a menos que você queira de propósito que ela se quebre.
+  \item \textbf{Uma variável vazia pode virar a raiz.} Com \code{PASTA} vazia, \code{"\$PASTA"/*} virou \code{/*}: a lista de
+        tudo o que está na raiz do sistema. Com \code{rm -rf} no lugar do \code{echo}, seria a destruição do sistema (ou de
+        tudo o que o seu usuário pode apagar). \code{"\$\{PASTA:?\}"} faz o shell parar com erro se a variável estiver vazia ou
+        não definida, e o comando nem chega a rodar. Use-o em todo \code{rm} com variável.
+  \item \code{set -u} (do bash) acusa uma variável que nunca foi definida.
+\end{enumerate}
+
+\begin{porque}[Quando um \emph{script} de shell deixa de ser a ferramenta certa]
+Shell é ótimo para ligar programas: rodar comandos em sequência, mover arquivos, encadear \emph{pipes}. É ruim para lógica: as
+contas são só com inteiros, as estruturas de dados são pobres, e as regras de aspas e de expansão são armadilhas. Uma regra
+prática: quando o \emph{script} passa de umas cem linhas, ou precisa de listas, dicionários e contas com decimais, reescreva em
+Python ou Rust. O shell fica como a cola entre os programas.
+\end{porque}
+
+\begin{nota}[\code{shellcheck}]
+O \code{shellcheck} (instalável com \code{brew install shellcheck} ou pelo gerenciador do Linux) lê um \emph{script} e aponta
+variáveis sem aspas, testes mal escritos e dezenas de outras armadilhas, cada uma com uma explicação. É o \code{clippy} do shell
+(capítulo~\caprust{cargo} do livro principal).
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{\#!/bin/zsh} ou \code{\#!/bin/bash}; \code{chmod +x}; \code{./script}.
+  \item \code{\$1}, \code{\$\#}, \code{"\$@"}; \code{[[ -f \ldots{} ]]}; erros para \code{>\&2}; códigos de saída com sentido.
+  \item \code{set -euo pipefail} em todo \emph{script}: sem ele, um erro no meio é ignorado e o \emph{script} devolve sucesso.
+  \item Variáveis sempre entre aspas; \code{"\$\{VAR:?\}"} antes de \code{rm}; \code{shellcheck}.
+  \item Nomes reservados: \code{status} e \code{path} no zsh.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{shebang} & a primeira linha \code{\#!}, que diz qual programa interpreta o arquivo \\
+\code{"\$@"} & todos os argumentos, cada um preservado como uma palavra \\
+\emph{errexit}, \emph{nounset} & as opções \code{-e} e \code{-u} do \code{set} \\
+\code{pipefail} & um \emph{pipe} falha se qualquer parte falhar \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Acrescente ao \code{contar.sh} uma opção \code{-h} que mostre o uso e saia com 0 (use \code{case}).
+  \item Escreva um \emph{script} que receba uma pasta e faça um \code{tar.gz} dela com a data no nome
+        (\code{tar czf "pasta-\$(date +\%F).tar.gz" "\$1"}). Ele deve recusar uma pasta que não existe.
+  \item Rode o \code{shellcheck} no \code{contar.sh} e no \code{seguro.sh}. Ele aponta algo?
+  \item Converta o \code{contar.sh} para Python, com o mesmo comportamento e os mesmos códigos de saída. Qual ficou mais curto?
+\end{exercicios}

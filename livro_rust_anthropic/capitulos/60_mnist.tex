@@ -1,0 +1,176 @@
+\chapter{MNIST: reconhecendo dígitos}
+\label{cap:mnist}
+
+O MNIST (\emph{Modified National Institute of Standards and Technology database}) é o ``olá, mundo'' das redes neurais: 70 mil
+imagens de algarismos escritos à mão, de $28 \times 28$ pixels em tons de cinza, cada uma com o algarismo correto (0 a 9). Foi
+montado por LeCun, Cortes e Burges em 1998, misturando duas bases do NIST: uma escrita por funcionários do censo americano e
+outra por estudantes do ensino médio. É pequeno o
+bastante para treinar em segundos num notebook, e difícil o bastante para que métodos simples errem bastante. Este capítulo lê o
+formato do arquivo, treina a rede, e olha onde ela erra.
+
+%=====================================================================
+\section{Os arquivos: o formato IDX}
+%=====================================================================
+
+São quatro arquivos: imagens e rótulos de treino (60 mil) e de teste (10 mil). A página original de LeCun nem sempre está acessível;
+as cópias mais estáveis estão em espelhos públicos, como o do Google Cloud (\code{storage.googleapis.com/cvdf-datasets/mnist/}).
+Baixados e descompactados:
+
+\begin{terminal}
+-rw-r--r--  7840016  t10k-images-idx3-ubyte
+-rw-r--r--    10008  t10k-labels-idx1-ubyte
+-rw-r--r-- 47040016  train-images-idx3-ubyte
+-rw-r--r--    60008  train-labels-idx1-ubyte
+\end{terminal}
+
+O formato \termo{IDX} é o mais simples possível: um cabeçalho de inteiros de 32 bits em ordem \emph{big-endian} (o byte mais
+significativo primeiro, capítulo~\capnum{memoria}), seguido dos dados crus, um byte por pixel. Os primeiros 8 bytes de cada arquivo,
+em hexadecimal:
+
+\begin{terminal}
+t10k-images-idx3-ubyte:  00000803 00002710
+t10k-labels-idx1-ubyte:  00000801 00002710
+train-images-idx3-ubyte: 00000803 0000ea60
+train-labels-idx1-ubyte: 00000801 0000ea60
+\end{terminal}
+
+O primeiro inteiro é o \emph{número mágico}: \code{0x803} = 2051 para imagens (o 3 final é o número de dimensões: quantidade,
+linhas, colunas), \code{0x801} = 2049 para rótulos (uma dimensão). O segundo é a quantidade: \code{0x2710} = 10\,000 e
+\code{0xea60} = 60\,000. Nas imagens, seguem mais dois inteiros (28 e 28) e os pixels: $16 + 60\,000 \times 784 = 47\,040\,016$
+bytes, exatamente o tamanho do arquivo.
+
+\begin{codigo}
+/// Lê um arquivo IDX de imagens (magic 2051): devolve (n, linhas, colunas, pixels 0..255).
+pub fn ler_imagens_idx(caminho: &str) -> std::io::Result<(usize, usize, usize, Vec<u8>)> {
+    let mut b = vec![];
+    std::fs::File::open(caminho)?.read_to_end(&mut b)?;
+    let u = |i: usize| u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as usize;
+    assert_eq!(u(0), 2051, "não é um arquivo IDX de imagens");
+    let (n, l, c) = (u(4), u(8), u(12));
+    Ok((n, l, c, b[16..16 + n * l * c].to_vec()))
+}
+\end{codigo}
+
+\code{u32::from\_be\_bytes} faz a conversão \emph{big-endian}; numa máquina \emph{little-endian} como o ARM ou o x86, ler os 4
+bytes direto como \code{u32} daria \code{0x03080000} em vez de 2051. A verificação do número mágico pega o erro mais comum: passar
+o arquivo de rótulos no lugar do de imagens, ou um arquivo ainda compactado (\code{.gz}).
+
+Os pixels viram \code{f32} entre 0 e 1 (dividindo por 255), e cada imagem vira uma linha de 784 números: a rede densa não sabe que
+os pixels formam uma grade, só recebe uma lista.
+
+\begin{codigo}
+(Tensor::de_vec(n, l * c, px.iter().map(|&p| p as f32 / 255.0).collect()), r.iter().map(|&v| v as usize).collect())
+\end{codigo}
+
+%=====================================================================
+\section{A rede e o treino}
+%=====================================================================
+
+A rede clássica: 784 entradas, uma camada escondida de 128 neurônios com ReLU, 10 saídas (uma por algarismo), entropia cruzada,
+Adam com taxa $10^{-3}$, lotes de 64.
+
+\begin{codigo}
+let modelo = Sequencial::new(vec![
+    Box::new(Linear::new(784, 128, &mut rng)), Box::new(Relu),
+    Box::new(Linear::new(128, 10, &mut rng)),
+]);
+let mut otim = Adam::new(modelo.parametros(), 1e-3);
+for epoca in 1..=epocas {
+    for idx in &lotes(y_treino.len(), 64, &mut rng) {
+        let xb = Var::constante(x_treino.linhas_de(idx));
+        let yb: Vec<usize> = idx.iter().map(|&i| y_treino[i]).collect();
+        otim.zerar();
+        let perda = modelo.frente(&xb).entropia_cruzada(&yb);
+        perda.retropropagar();
+        otim.passo();
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+treino (60000, 784), teste (10000, 784), lidos em 64 ms
+rede 784 → 128 → 10: 101770 parâmetros; acurácia antes de treinar: 0.034
+época 1: perda média 0.2923, acurácia no teste 0.9515, 0.7 s
+época 2: perda média 0.1278, acurácia no teste 0.9669, 0.7 s
+época 3: perda média 0.0884, acurácia no teste 0.9727, 0.7 s
+época 4: perda média 0.0676, acurácia no teste 0.9772, 0.8 s
+época 5: perda média 0.0537, acurácia no teste 0.9737, 0.8 s
+\end{terminal}
+
+São $784 \cdot 128 + 128 + 128 \cdot 10 + 10 = 101\,770$ parâmetros. Antes de treinar, 3,4\% de acerto (abaixo dos 10\% do acaso,
+por azar do sorteio inicial). \textbf{Depois de uma época, 95\%; depois de quatro, 97,7\%.} A época 5 caiu um pouco (0,9737): a
+oscilação de época para época que o capítulo~\capnum{treino} mostrou, e o motivo para escolher a época pela validação, não pelo
+teste. (Aqui o teste é impresso a cada época só para ilustrar; a versão com validação e parada antecipada, com duas camadas
+escondidas de 256, deu 0,9811 no teste, capítulo~\capnum{treino}.) Os tempos são da versão serial da biblioteca, antes do
+capítulo~\capnum{ml-rapido}.
+
+Para pôr em perspectiva: a tabela da página do MNIST lista um classificador linear com 7,6\% a 12\% de erro, $k$-NN sem pré-processamento com cerca de
+3\% a 5\%, e redes de duas camadas com 1,6\% a 4,7\%. A sua rede, escrita do zero, com o seu \emph{autograd}, tem
+2,3\% de erro em quatro épocas, e 1,9\% com a rede maior, na faixa das redes densas da época.
+
+%=====================================================================
+\section{Onde a rede erra}
+%=====================================================================
+
+A acurácia resume tudo num número; a \termo{matriz de confusão} mostra o quê. Para cada par (algarismo real, algarismo previsto),
+quantas imagens do teste caíram ali. Os quatro pares errados mais comuns:
+
+\begin{codigo}
+let prev = modelo.frente(&Var::constante(x_teste.clone())).valor().argmax_linhas();
+let mut confusao = [[0usize; 10]; 10];
+for (p, r) in prev.iter().zip(&y_teste) { confusao[*r][*p] += 1; }
+\end{codigo}
+
+\begin{terminal}
+confusões mais comuns (real → previsto): 4→9 (21), 3→8 (18), 3→9 (13), 3→5 (12)
+\end{terminal}
+
+São os erros que uma pessoa também cometeria com letra ruim: \textbf{4 lido como 9} (um 4 com o topo fechado é um 9), 3 lido como
+8 (um 3 com as pontas encostando na esquerda), 3 e 5 (mesma metade de baixo). A rede não aprendeu nada sobre a forma dos
+algarismos que não estivesse nos pixels; aprendeu quais pixels acesos costumam andar juntos em cada classe, e erra onde as classes
+se sobrepõem.
+
+\begin{nota}[O próximo passo: convoluções]
+Uma rede densa trata o pixel (3, 5) e o pixel (3, 6) como entradas sem relação; se o algarismo for deslocado dois pixels para o
+lado, para ela é uma imagem totalmente diferente. As \termo{redes convolucionais} (CNNs, \emph{Convolutional Neural Networks})
+aplicam o mesmo pequeno filtro ($3 \times 3$, por exemplo) em todas as posições da imagem, o que embute na arquitetura a ideia de
+que um traço é um traço em qualquer lugar. Com elas, o erro no MNIST cai para menos de 1\%. Implementar uma camada convolucional na
+\code{aprendiz} é um bom projeto depois deste livro: é mais uma operação no \code{enum Op}, com a sua regra da cadeia e a sua
+verificação de gradiente.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item MNIST: 60 mil + 10 mil imagens $28 \times 28$ de dígitos. Formato IDX: cabeçalho \emph{big-endian} e bytes crus.
+  \item Rede $784 \to 128 \to 10$, 101\,770 parâmetros, Adam: 95\% em uma época, 97,7\% em quatro.
+  \item As confusões mais comuns (4/9, 3/8, 3/5) são as de letra ruim.
+  \item A próxima etapa natural são as convoluções, que exploram a estrutura de grade da imagem.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+MNIST & \emph{Modified National Institute of Standards and Technology database} \\
+IDX & formato de arquivo do MNIST: cabeçalho de inteiros \emph{big-endian} e dados crus \\
+\emph{big-endian} & ordem de bytes com o mais significativo primeiro \\
+matriz de confusão & tabela com a contagem de cada par (classe real, classe prevista) \\
+CNN & \emph{Convolutional Neural Network}: rede convolucional \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Salve como PNG (com \code{plotters} ou escrevendo um PGM à mão, que é só um cabeçalho de texto e os bytes) as 16 imagens
+        do teste em que a rede erra com mais confiança. Você acertaria?
+  \item Imprima a matriz de confusão inteira ($10 \times 10$). Qual algarismo a rede mais acerta? E qual mais erra?
+  \item Desloque todas as imagens de teste dois pixels para a direita (preenchendo com zero). Quanto cai a acurácia? Isso confirma o
+        que a nota sobre convoluções afirma?
+  \item Treine com só 1000 imagens (100 por classe) em vez de 60 mil. Qual a acurácia no teste? E a do $k$-NN do
+        capítulo~\capnum{projeto-dados} com as mesmas 1000?
+  \item \emph{(Para pensar.)} A rede recebe os 784 pixels numa ordem fixa. Se você embaralhar a ordem dos pixels (a mesma
+        permutação em todas as imagens), a rede densa treina igualmente bem? E uma rede convolucional?
+\end{exercicios}

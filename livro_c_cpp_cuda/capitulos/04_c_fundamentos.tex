@@ -1,0 +1,601 @@
+\chapter{Por que C e os fundamentos da linguagem}
+\label{cap:c-fundamentos}
+
+Na Parte~I você percorreu o caminho inteiro do transistor até a instrução de máquina executada pelo processador. Viu que a
+CPU não sabe o que é uma ``lista'', um ``objeto'' ou uma ``string'': ela só conhece registradores de tamanho fixo,
+endereços de memória, operações aritméticas e saltos condicionais. Também viu, no Capítulo~\capnum{elo}, que escrever
+programas inteiros diretamente em \emph{assembly} é tedioso e amarrado a uma única arquitetura de processador.
+
+A linguagem \textbf{C} nasceu exatamente para ocupar o degrau logo acima do \emph{assembly}. Ela não tenta esconder a
+máquina atrás de abstrações pesadas; ao contrário, ela oferece uma janela quase transparente para o silício, com a
+portabilidade de uma linguagem de alto nível. Entender C com profundidade é o alicerce indispensável para dominar C++
+moderno (Parte~III) e CUDA (Parte~IV) — e, mais amplamente, para entender como qualquer sistema operacional, banco de
+dados ou interpretador realmente funciona.
+
+%----------------------------------------------------------------
+\section{História e filosofia: um assembler portável}
+
+Entre 1972 e 1973, nos laboratórios Bell (\emph{Bell Labs}), Dennis Ritchie criou C enquanto reescrevia o sistema
+operacional \textbf{Unix} junto com Ken Thompson. Até então, sistemas operacionais eram escritos quase inteiramente em
+\emph{assembly}, o que significava que portar o sistema de um computador PDP-11 para outra máquina exigia reescrevê-lo do
+zero. A ideia de Ritchie era radicalmente pragmática: criar uma linguagem pequena o bastante para que um compilador
+simples gerasse código de máquina quase tão rápido quanto o \emph{assembly} escrito à mão, mas expressiva o suficiente
+para portar o Unix inteiro recompilando o mesmo código-fonte.
+
+Dessa origem nasceram os três pilares da filosofia de C:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Zero custo oculto.} Nenhuma operação em C dispara alocação de memória, coleta de lixo (\emph{garbage
+        collection}), checagem de limites de vetor ou despacho dinâmico sem que você peça explicitamente. Se você lê
+        \code{a + b}, a CPU executa uma instrução \code{add}.
+  \item \textbf{Confiança total no programador.} C assume que você sabe o que está fazendo. Se você mandar escrever no
+        índice 500 de um vetor de 10 elementos, a linguagem não vai impedi-lo em tempo de execução — ela simplesmente calcula
+        o endereço e grava os bytes na memória. Essa liberdade dá desempenho máximo, mas transfere toda a responsabilidade
+        pela segurança para você.
+  \item \textbf{Pequena e próxima do hardware.} A especificação inteira de C tem pouco mais de trinta palavras-chave. Os
+        tipos de dados correspondem diretamente ao que os registradores e a ALU do processador manipulam nativamente, e os
+        ponteiros expõem o espaço de endereçamento virtual visto no Capítulo~\capnum{elo}.
+\end{enumerate}
+
+\begin{porque}[Por que C ainda domina a infraestrutura do mundo?]
+Mais de cinquenta anos depois, o núcleo do Linux, o núcleo do Windows e do macOS, bancos de dados como PostgreSQL e SQLite,
+servidores como Nginx, e os próprios interpretadores de Python (CPython), Lua e Ruby continuam escritos em C. Mais do que
+isso: a \sigla{ABI}{Application Binary Interface} de C — o conjunto de regras de como funções recebem argumentos em
+registradores e retornam valores — tornou-se a \textbf{língua franca} da computação. Quando Python chama NumPy ou PyTorch,
+quando Rust conversa com o sistema operacional, ou quando C++ chama um \emph{driver} de GPU CUDA, a fronteira entre eles
+fala o protocolo de C.
+\end{porque}
+
+%----------------------------------------------------------------
+\section{Compilando do jeito certo}
+
+Um programa C válido e mínimo tem este aspecto:
+
+\begin{codigoc}
+#include <stdio.h>
+
+int main(void) {
+    printf("Olá, máquina!\n");
+    return 0;
+}
+\end{codigoc}
+
+A diretiva \code{\#include <stdio.h>} traz as declarações das funções de entrada e saída padrão (como \code{printf}). A
+função \code{main} é o ponto de entrada lógico do seu programa; o inteiro que ela devolve (\code{0} por convenção quando
+tudo correu bem) é entregue ao sistema operacional como código de saída (\emph{exit status}). Note o \code{void} dentro
+dos parênteses de \code{main(void)}: em C (diferente de C++), escrever \code{int main()} com parênteses vazios antes do
+padrão C23 significava ``aceita um número não especificado de argumentos'', enquanto \code{int main(void)} declara
+explicitamente ``não aceita nenhum argumento''.
+
+O erro mais comum de quem começa em C é compilar assim: \code{clang programa.c}. Sem \emph{flags}, o compilador fica
+silencioso diante de dezenas de armadilhas perigosas, desliga otimizações e não inclui símbolos de depuração. Acostume-se
+desde o primeiro dia a usar um conjunto disciplinado de opções:
+
+\begin{terminal}
+$ clang -std=c17 -Wall -Wextra -Wpedantic -O0 -g -fsanitize=address,undefined ola.c -o ola
+$ ./ola
+Olá, máquina!
+\end{terminal}
+
+Entenda exatamente o papel de cada \emph{flag}:
+
+\begin{itemize}[leftmargin=1.4em]
+  \item \code{-std=c17}: fixa a versão da norma ISO da linguagem (C17 é a versão amplamente suportada hoje; C23 está
+        chegando aos compiladores modernos). Sem ela, o compilador pode aceitar extensões proprietárias sem avisar.
+  \item \code{-Wall -Wextra -Wpedantic}: ativa quase todos os avisos úteis do compilador — variáveis não usadas, comparações
+        suspeitas entre tipos com e sem sinal, conversões perigosas e desvios da norma ISO. Trate avisos como erros
+        (em projetos profissionais, adiciona-se até \code{-Werror}).
+  \item \code{-g}: embute informações de depuração (\emph{debug symbols}, formato DWARF) no binário, mapeando instruções de
+        máquina de volta para arquivos e números de linha. Indispensável para depuradores e \emph{sanitizers}.
+  \item \code{-O0}, \code{-O2}, \code{-O3}: controlam o nível de otimização. \code{-O0} desativa otimizações, deixando a
+        tradução quase um-para-um com o código-fonte (ideal para depurar). \code{-O2} é o padrão de produção: ativa
+        otimizações agressivas e seguras que frequentemente deixam o código $5\times$ a $20\times$ mais rápido. \code{-O3}
+        adiciona vetorização automática agressiva e desenrolamento de laços (\emph{loop unrolling}).
+  \item \code{-fsanitize=address,undefined}: instrumenta o binário gerado com verificações em tempo de execução contra
+        estouros de memória, uso de memória liberada (\sigla{ASan}{AddressSanitizer}) e comportamento indefinido
+        (\sigla{UBSan}{UndefinedBehaviorSanitizer}). O programa fica cerca de $2\times$ mais lento durante o
+        desenvolvimento, mas pega \emph{bugs} invisíveis no instante exato em que acontecem.
+\end{itemize}
+
+\begin{atencao}[Nunca faça benchmark em \code{-O0}]
+Medir o desempenho de código compilado com \code{-O0} não mede a velocidade do seu algoritmo — mede a velocidade de gravar
+e reler todas as variáveis locais na pilha a cada instrução. Para desenvolvimento e testes, use \code{-O1 -g
+-fsanitize=address,undefined}; para medir desempenho ou gerar binários de produção, compile com \code{-O2} ou \code{-O3}
+(sem os \emph{sanitizers}).
+\end{atencao}
+
+\begin{emrust}[Em Rust: \code{cargo} já ativa o que em C você passa na mão]
+No ecossistema Rust, \code{cargo build} equivale a compilar com \code{-O0 -g}, mas já liga automaticamente checagens de
+estouro de inteiros e limites de vetores em tempo de execução. Para produção e \emph{benchmarks}, \code{cargo build --release}
+ativa \code{-O3} no \emph{backend} LLVM (o mesmo usado pelo \code{clang}). Já o equivalente disciplinado a
+\code{-Wall -Wextra -Wpedantic -Werror} em Rust é o \emph{linter} oficial \code{cargo clippy -- -D warnings}. Quando você
+chama \code{rustc} diretamente, as \emph{flags} de otimização são \code{-C opt-level=3} e \code{-g}.
+\end{emrust}
+
+%----------------------------------------------------------------
+\section{Tipos primitivos e tamanhos exatos}
+
+No Capítulo~\capnum{silicio}, você viu como números inteiros são representados em complemento de dois e números reais no
+padrão IEEE~754. Em C, cada variável tem um tipo estático que informa ao compilador duas coisas essenciais: \textbf{quantos
+bytes} reservar na memória e \textbf{quais instruções de máquina} usar (soma inteira com sinal, divisão sem sinal, soma em
+ponto flutuante \code{fadd}, etc.).
+
+Por razões históricas, a norma de C \textbf{não fixa o tamanho exato} dos tipos inteiros tradicionais (\code{short},
+\code{int}, \code{long}). Ela garante apenas relações mínimas:
+\[
+  1 = \texttt{sizeof(char)} \le \texttt{sizeof(short)} \le \texttt{sizeof(int)} \le \texttt{sizeof(long)} \le \texttt{sizeof(long long)}.
+\]
+Na prática, isso cria uma armadilha famosa entre sistemas operacionais de 64~bits. Linux e macOS adotam o modelo
+\sigla{LP64}{Long and Pointers are 64-bit}, onde \code{long} tem 8~bytes. Já o Windows 64~bits adota o modelo
+\sigla{LLP64}{Long Long and Pointers are 64-bit}, onde \code{long} continua tendo apenas \textbf{4~bytes} para manter
+compatibilidade com código antigo da API Win32!
+
+\begin{center}
+\begin{tikzpicture}[
+  font=\small,
+  cell/.style={draw=azul!70!corpotexto, minimum height=0.72cm, align=center},
+  hdr/.style={cell, fill=acento!15!fundopagina, font=\small\bfseries},
+  lp/.style={cell, fill=azul!10!fundopagina},
+  llp/.style={cell, fill=amarelo!12!fundopagina},
+  diff/.style={cell, fill=vermelho!12!fundopagina, draw=vermelho!80!corpotexto, font=\small\bfseries}
+]
+  \node[hdr, minimum width=3.0cm] (h0) at (0,0) {Modelo / SO};
+  \node[hdr, minimum width=1.8cm, right=0pt of h0] (h1) {\code{int}};
+  \node[hdr, minimum width=2.2cm, right=0pt of h1] (h2) {\code{long}};
+  \node[hdr, minimum width=2.4cm, right=0pt of h2] (h3) {\code{long long}};
+  \node[hdr, minimum width=2.2cm, right=0pt of h3] (h4) {Ponteiro};
+
+  \node[lp, minimum width=3.0cm, below=0pt of h0] (r10) {LP64 (Linux/macOS)};
+  \node[lp, minimum width=1.8cm, right=0pt of r10] (r11) {4 bytes};
+  \node[diff, minimum width=2.2cm, right=0pt of r11] (r12) {8 bytes};
+  \node[lp, minimum width=2.4cm, right=0pt of r12] (r13) {8 bytes};
+  \node[lp, minimum width=2.2cm, right=0pt of r13] (r14) {8 bytes};
+
+  \node[llp, minimum width=3.0cm, below=0pt of r10] (r20) {LLP64 (Windows 64)};
+  \node[llp, minimum width=1.8cm, right=0pt of r20] (r21) {4 bytes};
+  \node[diff, minimum width=2.2cm, right=0pt of r21] (r22) {4 bytes};
+  \node[llp, minimum width=2.4cm, right=0pt of r22] (r23) {8 bytes};
+  \node[llp, minimum width=2.2cm, right=0pt of r23] (r24) {8 bytes};
+\end{tikzpicture}
+\end{center}
+
+Se você escreve um protocolo de rede, lê um formato de arquivo binário ou manipula registradores de hardware usando
+\code{long}, seu código pode funcionar perfeitamente no Linux e corromper dados silenciosamente no Windows.
+
+A solução definitiva veio no padrão C99 com o cabeçalho \code{<stdint.h>} (e \code{<stddef.h>}): tipos com largura em bits
+explícita no próprio nome. Use-os sempre que o tamanho importar.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l c l X}
+\toprule
+\textbf{Tipo} & \textbf{Tamanho} & \textbf{Cabeçalho} & \textbf{Uso recomendado} \\
+\midrule
+\code{int8\_t}, \code{uint8\_t}   & 1 byte  & \code{<stdint.h>}  & Bytes brutos, pixels, canais de cor, pequenos campos \\
+\code{int16\_t}, \code{uint16\_t} & 2 bytes & \code{<stdint.h>}  & Áudio PCM, portas TCP/UDP, índices compactos \\
+\code{int32\_t}, \code{uint32\_t} & 4 bytes & \code{<stdint.h>}  & Inteiros de largura fixa, máscaras de bits, protocolos \\
+\code{int64\_t}, \code{uint64\_t} & 8 bytes & \code{<stdint.h>}  & Contadores grandes, \emph{timestamps}, identificadores \\
+\code{size\_t}                    & 8 bytes* & \code{<stddef.h>} & Tamanhos em bytes, retorno de \code{sizeof}, índices de vetores \\
+\code{ptrdiff\_t}                 & 8 bytes* & \code{<stddef.h>} & Diferença com sinal entre dois ponteiros \\
+\code{uintptr\_t}                 & 8 bytes* & \code{<stdint.h>} & Guardar um endereço de memória como inteiro sem sinal \\
+\code{bool}                       & 1 byte  & \code{<stdbool.h>} & Valores lógicos \code{true} e \code{false} \\
+\code{float}                      & 4 bytes & nativo             & Ponto flutuante IEEE~754 precisão simples (muito usado em GPU) \\
+\code{double}                     & 8 bytes & nativo             & Ponto flutuante IEEE~754 precisão dupla (padrão científico em CPU) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+{\footnotesize *Em arquiteturas de 64~bits (4~bytes em arquiteturas de 32~bits).}
+
+O operador \code{sizeof} devolve o tamanho de um tipo ou de uma expressão em bytes, como um valor do tipo \code{size\_t}.
+Um detalhe fundamental: \code{sizeof} é avaliado \textbf{em tempo de compilação} (exceto para vetores de comprimento
+variável, que raramente usamos). Ele não custa nenhuma instrução de CPU em tempo de execução. Para imprimir um
+\code{size\_t} com \code{printf}, use o especificador \code{\%zu}; para tipos de \code{<stdint.h>}, o cabeçalho
+\code{<inttypes.h>} fornece macros portáteis como \code{PRId64} e \code{PRIu64}:
+
+\begin{codigoc}
+#include <stdio.h>
+#include <stdint.h>
+#include <inttypes.h>
+
+int main(void) {
+    uint64_t ciclos = 3500000000ULL;
+    printf("sizeof(double) = %zu bytes\n", sizeof(double));
+    printf("ciclos = %" PRIu64 "\n", ciclos);
+    return 0;
+}
+\end{codigoc}
+
+\begin{nota}[O tipo \code{char} tem sinal ou não?]
+Surpreendentemente, a norma de C deixa a critério da arquitetura se um \code{char} simples é com sinal (\code{signed char},
+de $-128$ a $127$) ou sem sinal (\code{unsigned char}, de $0$ a $255$). No x86-64 Linux, \code{char} costuma ter sinal; no
+ARM64 Linux, costuma ser sem sinal! Por isso, use \code{char} apenas para texto, e sempre use \code{uint8\_t} ou
+\code{unsigned char} quando estiver manipulando bytes brutos.
+\end{nota}
+
+\begin{ladoalado}
+\begin{comparac}[Em C (\texttt{<stdint.h>})]
+#include <stdint.h>
+#include <stddef.h>
+
+int32_t  delta  = -42;
+uint8_t  byte   = 255;
+size_t   tam    = sizeof(double);
+ptrdiff_t dist  = -8;
+double   pi     = 3.14159265;
+// char tem 1 byte (sinal depende da ABI)
+\end{comparac}
+\begin{compararust}[Em Rust (largura fixa nativa)]
+use std::mem::size_of;
+
+let delta: i32   = -42;
+let byte:  u8    = 255;
+let tam:   usize = size_of::<f64>();
+let dist:  isize = -8;
+let pi:    f64   = 3.14159265;
+// Atenção: char em Rust é Unicode (4 B)!
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{Conversões implícitas e a armadilha do sem sinal}
+
+Como a ALU da CPU opera sobre registradores de largura fixa, C precisa decidir qual tipo usar quando você mistura operandos
+de tipos diferentes numa mesma expressão — por exemplo, somar um \code{uint8\_t} com um \code{int}, ou comparar um
+\code{int} negativo com um \code{size\_t}. Essas regras têm dois nomes oficiais:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Promoção inteira (\emph{integer promotion}):} qualquer tipo menor que \code{int} (como \code{char},
+        \code{short}, \code{int8\_t}, \code{uint16\_t}) é automaticamente promovido para \code{int} antes de qualquer
+        operação aritmética. Se você somar dois \code{uint8\_t} valendo \code{200}, o resultado intermediário é um \code{int}
+        valendo \code{400}, e não um \emph{overflow} de 8~bits.
+  \item \textbf{Conversões aritméticas usuais (\emph{usual arithmetic conversions}):} quando dois operandos têm tipos
+        diferentes após a promoção, o compilador converte ambos para um tipo comum. A regra mais traiçoeira ocorre quando
+        você mistura um inteiro \textbf{com sinal} e um inteiro \textbf{sem sinal} de mesma ou maior largura: \textbf{o
+        valor com sinal é convertido para sem sinal!}
+\end{enumerate}
+
+Veja o desastre silencioso que isso provoca quando misturamos \code{int} com \code{size\_t} (que é sem sinal):
+
+\begin{ladoalado}
+\begin{errado}{Comparação \code{int} vs. \code{size\_t}}
+int x = -1;
+size_t tam = 10;
+
+// -1 vira 18446744073709551615!
+if (x < tam) {
+    printf("menor\n");
+} else {
+    printf("MAIOR?!\n"); // EXECUTA ISTO!
+}
+\end{errado}
+\begin{certo}{Tipos compatíveis ou checagem explícita}
+int x = -1;
+size_t tam = 10;
+
+if (x < 0 || (size_t)x < tam) {
+    printf("menor\n"); // executa isto!
+} else {
+    printf("maior ou igual\n");
+}
+\end{certo}
+\end{ladoalado}
+
+No código da esquerda, o valor \code{-1} em complemento de dois de 64~bits tem todos os 64~bits iguais a \code{1}
+(\code{0xFFFFFFFFFFFFFFFF}). Quando o compilador o reinterpreta como \code{size\_t} sem sinal, ele se transforma em
+$2^{64} - 1 \approx 1{,}84 \times 10^{19}$, que é obviamente maior que \code{10}! Com \code{-Wall -Wextra}, o compilador
+emite o aviso \code{comparison of integers of different signs} — mais uma prova de por que você nunca deve compilar sem
+avisos ligados.
+
+Outra armadilha clássica com tipos sem sinal é o laço decrescente:
+
+\begin{codigoc}
+// CUIDADO: laço infinito!
+for (size_t i = n - 1; i >= 0; --i) {
+    // quando i chega a 0 e fazemos --i, ele dá a volta para SIZE_MAX!
+}
+\end{codigoc}
+
+Como \code{size\_t} nunca pode ser negativo, a condição \code{i >= 0} é \textbf{sempre verdadeira}. Ao decrementar
+\code{0}, um inteiro sem sinal sofre aritmética modular bem definida ($\bmod 2^{64}$) e salta para \code{SIZE\_MAX},
+transformando o laço em um acesso fora dos limites infinito. Para percorrer um vetor de trás para frente usando
+\code{size\_t}, escreva:
+
+\begin{codigoc}
+for (size_t i = n; i-- > 0; ) {
+    // i percorre n-1, n-2, ..., 1, 0 e para exatamente em 0
+}
+\end{codigoc}
+
+\begin{ladoalado}
+\begin{comparac}[Em C (conversão implícita)]
+uint8_t a = 200, b = 200;
+int soma = a + b; // promoção p/ int: 400
+
+int x = -1;
+size_t tam = 10;
+// Compila! -1 vira SIZE_MAX silenciosamente
+if (x < tam) { /* ... */ }
+
+for (size_t i = n; i-- > 0; ) {
+    /* laço reverso seguro em C */
+}
+\end{comparac}
+\begin{compararust}[Em Rust (conversão explícita)]
+let (a, b): (u8, u8) = (200, 200);
+// Sem promoção: a + b seria overflow de u8
+let soma = a as i32 + b as i32; // 400
+
+let x: i32 = -1;
+let tam: usize = 10;
+// if x < tam {} -> ERRO de compilação!
+if usize::try_from(x).is_ok_and(|u| u < tam)
+    || x < 0 { /* seguro e explícito */ }
+
+for i in (0..n).rev() { /* sem underflow */ }
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{Comportamento indefinido (\emph{Undefined Behavior})}
+
+Se existe um único conceito que separa quem ``escreve código que parece funcionar'' de quem domina C e C++ de verdade, é
+o \sigla{UB}{Undefined Behavior} — comportamento indefinido.
+
+Muitos iniciantes acham que comportamento indefinido significa ``o programa vai travar'' ou ``o resultado depende do
+processador''. \textbf{Não é isso.} Na especificação de C, comportamento indefinido significa que a norma não impõe
+\textbf{nenhuma restrição} ao compilador. O programa pode travar, retornar um número aleatório, funcionar perfeitamente na
+sua máquina e falhar no servidor do cliente, ou — o caso mais surpreendente — \textbf{o compilador pode assumir
+matematicamente que aquele caminho nunca acontece e apagar código inteiro durante a otimização}.
+
+\begin{porque}[Por que o compilador usa UB para otimizar?]
+Considere um laço simples: \code{for (int i = 0; i <= n; ++i)}. Em C, o estouro (\emph{overflow}) de um inteiro \textbf{com
+sinal} é comportamento indefinido (diferente de inteiros sem sinal, que têm aritmética modular garantida). Por quê? Porque
+se o compilador puder assumir que \code{i + 1} nunca estoura e volta a ser negativo, ele consegue provar que o laço sempre
+termina, transformar o índice em um registrador de 64~bits sem conversões extras e vetorizar o laço com instruções SIMD. Se
+tivesse de preservar \emph{wrap-around} em 32~bits para \code{int}, perderia otimizações vitais em laços numéricos.
+\end{porque}
+
+Veja um exemplo concreto de como UB engana até programadores experientes:
+
+\begin{codigoc}
+#include <stdio.h>
+#include <limits.h>
+
+int estourou(int x) {
+    // TENTATIVA ERRADA de detectar overflow!
+    return (x + 1) < x;
+}
+
+int main(void) {
+    printf("%d\n", estourou(INT_MAX));
+    return 0;
+}
+\end{codigoc}
+
+Você poderia esperar que, para \code{x = INT\_MAX} ($2\,147\,483\,647$), a expressão \code{x + 1} desse a volta para
+$-2\,147\,483\,648$ e a função retornasse \code{1}. Em \code{-O0}, isso provavelmente acontece. Mas em \code{-O2}, o
+compilador raciocina assim: ``\code{x} é \code{int} com sinal; \emph{overflow} de inteiro com sinal é UB, logo nunca ocorre
+em um programa válido; portanto, \code{x + 1} é \textbf{sempre} maior que \code{x}''. Resultado: o compilador substitui a
+função inteira por \code{return 0;}! A checagem de segurança que você escreveu simplesmente evaporou do binário.
+
+Se compilarmos o estouro de inteiro com \code{-fsanitize=undefined}, o UBSan acusa o erro na hora com arquivo e linha
+exatos:
+
+\begin{terminal}
+$ clang -std=c17 -Wall -Wextra -g -fsanitize=undefined cap04_ub.c -o cap04_ub
+$ ./cap04_ub
+cap04_ub.c:6:15: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior cap04_ub.c:6:15
+\end{terminal}
+
+A lista dos comportamentos indefinidos mais frequentes em C que você deve evitar a todo custo:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Estouro de inteiro com sinal:} somar, subtrair ou multiplicar \code{int}/\code{int64\_t} além de seus
+        limites (incluindo \code{-INT\_MIN}, que não cabe em um \code{int} positivo!).
+  \item \textbf{Ler variável local não inicializada:} variáveis locais na pilha nascem com quaisquer bytes que sobraram de
+        chamadas anteriores. Ler antes de atribuir é UB.
+  \item \textbf{Divisão ou módulo por zero:} \code{a / 0} e \code{a \% 0} (e também \code{INT\_MIN / -1}).
+  \item \textbf{Deslocamento de bits (\emph{shift}) inválido:} deslocar por quantidade negativa ou maior ou igual à largura
+        do tipo (ex.: \code{1 << 32} em um \code{int} de 32~bits).
+  \item \textbf{Acesso fora dos limites de um vetor e desreferência de ponteiro nulo ou inválido:} que exploraremos em
+        profundidade nos Capítulos~\capnum{c-ponteiros} e~\capnum{c-memoria}.
+\end{enumerate}
+
+O jeito correto de testar se \code{x + 1} vai estourar é verificar \textbf{antes} de fazer a operação — por exemplo,
+\code{if (x == INT\_MAX)} ou, de forma geral para \code{a + b} com \code{b > 0}, \code{if (a > INT\_MAX - b)}.
+
+\begin{ladoalado}
+\begin{comparac}[Em C (overflow e não-inic. = UB)]
+int lixo; // UB se lido antes de gravar!
+
+int estourou(int x) {
+    // Em -O2, o compilador apaga isto!
+    return (x + 1) < x;
+}
+
+// Checagem manual antes da operação:
+if (x <= INT_MAX - 1) {
+    int y = x + 1;
+}
+\end{comparac}
+\begin{compararust}[Em Rust (sem UB em código seguro)]
+let lixo: i32;
+// println!("{lixo}"); -> ERRO de compilação!
+
+// Em debug: panic! no overflow.
+// Em release: wrap-around definido (sem UB).
+// Para deixar a intenção explícita:
+let opt: Option<i32> = x.checked_add(1);
+let wrap: i32        = x.wrapping_add(1);
+let sat:  i32        = x.saturating_add(1);
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{Controle de fluxo, funções e escopo}
+
+As estruturas de controle de fluxo de C (\code{if}/\code{else}, \code{switch}, \code{while}, \code{do-while}, \code{for})
+mapeiam diretamente para comparações e instruções de salto condicional (\code{cmp}, \code{jne}, \code{b.lt}) que você
+estudou no Capítulo~\capnum{elo}. Alguns detalhes merecem atenção especial:
+
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Verdadeiro e falso:} qualquer valor diferente de zero é tratado como verdadeiro em condições; apenas
+        \code{0} (ou \code{NULL} para ponteiros) é falso. Os operadores \code{\&\&} e \code{||} usam avaliação em
+        \termo{curto-circuito}: em \code{p != NULL \&\& *p > 0}, se \code{p} for nulo, o lado direito \textbf{nunca} é
+        avaliado.
+  \item \textbf{Queda (\emph{fallthrough}) no \code{switch}:} os blocos \code{case} em C não terminam sozinhos. Sem um
+        \code{break} (ou \code{return}), a execução continua diretamente para o \code{case} seguinte — exatamente como
+        rótulos sequenciais em \emph{assembly}.
+  \item \textbf{Operadores bit a bit \emph{vs.} lógicos:} nunca confunda \code{\&} (E bit a bit, instrução \code{and}) com
+        \code{\&\&} (E lógico), nem \code{|} com \code{||}. Quando você manipula registradores de hardware ou máscaras de
+        \emph{flags}, usa \code{\&}, \code{|}, \code{\^}, \code{\~{}}, \code{<<} e \code{>>}.
+\end{itemize}
+
+\begin{emrust}[Em Rust: \code{bool} estrito e \code{match} sem \emph{fallthrough}]
+Em Rust, \code{if} e \code{while} aceitam exclusivamente \code{bool} — escrever \code{if x} para um inteiro ou ponteiro é
+erro de compilação. O equivalente do \code{switch} é o \code{match}, que \textbf{não} tem \emph{fallthrough} acidental
+(cada braço termina sozinho) e exige exaustividade em tempo de compilação. Por fim, o operador de negação bit a bit em Rust
+é \code{!} (não \code{\~{}}), aplicado tanto a \code{bool} quanto a inteiros (\code{!0u32 == u32::MAX}).
+\end{emrust}
+
+\subsection{Funções e passagem por valor}
+
+Em C, \textbf{todo argumento de função é passado por valor} — sem exceções. Quando você chama \code{dobrar(x)}, a CPU
+copia o valor de \code{x} para um registrador de argumento (ou para a pilha) e a função recebe uma \textbf{cópia}
+independente. Modificar o parâmetro dentro da função não altera a variável original do chamador:
+
+\begin{codigoc}
+void tentar_dobrar(int v) {
+    v = v * 2; // altera apenas a cópia local 'v'
+}
+
+int dobrar(int v) {
+    return v * 2; // devolve o novo valor ao chamador
+}
+\end{codigoc}
+
+``Mas e quando quero que uma função modifique uma variável externa ou preencha um vetor?'' Você ainda passa \textbf{por
+valor} — só que o valor passado é o \textbf{endereço de memória} daquela variável (um ponteiro), assunto do
+Capítulo~\capnum{c-ponteiros}.
+
+\subsection{Escopo e tempo de vida (\emph{storage duration})}
+
+Cada variável em C tem duas propriedades ortogonais: \textbf{escopo} (onde o nome é visível no código-fonte) e
+\textbf{duração de armazenamento} (quanto tempo os bytes dela existem na memória).
+
+\begin{center}
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw=acento!80!corpotexto, rounded corners=3pt, minimum height=1.15cm, text width=3.9cm, align=center, inner sep=4pt}
+]
+  \node[box, fill=azul!10!fundopagina] (auto) at (0,0) {\textbf{Automática (pilha)}\\ Variáveis locais comuns.\\ Nasce ao entrar no bloco,\\ morre ao sair.};
+  \node[box, fill=verde!10!fundopagina, right=0.5cm of auto] (stat) {\textbf{Estática (\code{.data}/\code{.bss})}\\ Globais e locais \code{static}.\\ Existe durante toda a\\ execução do programa.};
+  \node[box, fill=amarelo!12!fundopagina, right=0.5cm of stat] (dyn) {\textbf{Dinâmica (\emph{heap})}\\ Criada com \code{malloc}.\\ Vive até você chamar\\ \code{free} explicitamente.};
+\end{tikzpicture}
+\end{center}
+
+Uma variável local declarada como \code{static} dentro de uma função é um híbrido interessante: seu \textbf{escopo} continua
+restrito àquela função, mas sua \textbf{duração} é estática (ela fica na seção \code{.data} ou \code{.bss}, é inicializada
+uma única vez com zero se você não especificar valor, e preserva seu conteúdo entre chamadas). Tenha cuidado: variáveis
+estáticas mutáveis dificultam reentrância e tornam funções inseguras para múltiplas \emph{threads} (veremos isso na
+Parte~III).
+
+\begin{codigoc}
+#include <stdio.h>
+
+uint32_t proximo_id(void) {
+    static uint32_t contador = 0; // inicializado uma única vez
+    return ++contador;
+}
+
+int main(void) {
+    printf("%u, %u, %u\n", proximo_id(), proximo_id(), proximo_id());
+    return 0; // imprime: 1, 2, 3
+}
+\end{codigoc}
+
+\begin{ladoalado}
+\begin{comparac}[Em C (\texttt{const} e \texttt{static})]
+const int MAX_N = 1024; // variável read-only
+
+uint32_t proximo_id(void) {
+    // Escopo local, duração estática (.bss)
+    // Inseguro em múltiplas threads!
+    static uint32_t contador = 0;
+    return ++contador;
+}
+\end{comparac}
+\begin{compararust}[Em Rust (\texttt{let}, \texttt{const}, \texttt{static})]
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const MAX_N: usize = 1024; // inlined em comp.
+static CONTADOR: AtomicU32 = AtomicU32::new(0);
+
+fn proximo_id() -> u32 {
+    // static mut exige unsafe; Atomic é seguro
+    CONTADOR.fetch_add(1, Ordering::Relaxed) + 1
+}
+\end{compararust}
+\end{ladoalado}
+
+\subsection{Declaração \emph{vs.} definição}
+
+O compilador de C lê um arquivo de cima para baixo, em uma única passagem lógica. Se \code{main} chama uma função
+\code{somar}, o compilador precisa conhecer a assinatura de \code{somar} (tipos dos parâmetros e tipo de retorno) antes da
+chamada. Por isso distinguimos:
+
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Declaração (protótipo):} informa ao compilador que a função existe e qual é sua assinatura, sem gerar
+        código de máquina: \code{int somar(int a, int b);}.
+  \item \textbf{Definição:} fornece o corpo completo entre chaves \code{\{ ... \}} e efetivamente gera as instruções de
+        máquina da função.
+\end{itemize}
+
+Essa separação entre interface (declarações) e implementação (definições) é a base da compilação modular que veremos no
+Capítulo~\capnum{c-projetos}.
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item C foi projetada como uma linguagem mínima, sem custos ocultos e próxima do hardware; sua ABI serve de ponte entre
+        quase todas as linguagens modernas.
+  \item Compile sempre com \code{-std=c17 -Wall -Wextra -Wpedantic}; use \code{-g -fsanitize=address,undefined} durante o
+        desenvolvimento e \code{-O2}/\code{-O3} para produção e \emph{benchmarks}.
+  \item Evite depender do tamanho de \code{long}; prefira tipos de largura explícita de \code{<stdint.h>}
+        (\code{int32\_t}, \code{uint64\_t}) e \code{size\_t} para tamanhos e índices.
+  \item Misturar tipos com sinal e sem sinal converte o valor negativo em um número positivo gigantesco.
+  \item Comportamento indefinido (UB) não é ``erro de execução'': é uma permissão para o compilador otimizar assumindo que
+        o caso nunca ocorre.
+  \item Em C, todos os argumentos são passados por valor; para modificar dados externos, precisamos de ponteiros.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+ABI   & \emph{Application Binary Interface} — convenção binária de chamadas e layout entre código compilado \\
+ASan  & \emph{AddressSanitizer} — detector em tempo de execução de erros de memória \\
+LP64  & Modelo de dados onde \code{long} e ponteiros têm 64~bits (Linux, macOS) \\
+LLP64 & Modelo de dados onde \code{long long} e ponteiros têm 64~bits, mas \code{long} tem 32~bits (Windows 64) \\
+UB    & \emph{Undefined Behavior} — comportamento indefinido pela norma da linguagem \\
+UBSan & \emph{UndefinedBehaviorSanitizer} — detector em tempo de execução de comportamento indefinido \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva um programa que imprima o resultado de \code{sizeof} para \code{char}, \code{short}, \code{int},
+        \code{long}, \code{long long}, \code{float}, \code{double}, \code{size\_t} e \code{void *}. Identifique se sua
+        máquina usa LP64 ou LLP64.
+  \item Compile o exemplo da função \code{estourou(INT\_MAX)} com \code{-O0} e depois com \code{-O2}. Compare a saída dos
+        dois binários e inspecione o \emph{assembly} gerado com \code{clang -O2 -S} para ver a otimização com os próprios
+        olhos.
+  \item Escreva uma função \code{bool soma\_segura(int32\_t a, int32\_t b, int32\_t *res)} (ou retornando apenas um
+        \code{bool} que indica se \code{a + b} estoura \code{int32\_t}) \textbf{sem} causar comportamento indefinido. Teste
+        com \code{INT32\_MAX}, \code{INT32\_MIN} e \code{-fsanitize=undefined}.
+  \item Crie um programa com o erro de misturar \code{int} negativo e \code{size\_t} em um \code{if}. Compile primeiro sem
+        \emph{flags} e depois com \code{-Wall -Wextra}. Observe a diferença nos avisos emitidos pelo compilador.
+  \item Implemente uma função que conte quantos bits \code{1} existem em um \code{uint32\_t} usando apenas operadores bit
+        a bit (\code{\&}, \code{>>}). Depois descubra o truque \code{x \&= (x - 1)} (algoritmo de Brian Kernighan) e
+        explique por que ele executa um número de iterações igual apenas à quantidade de bits \code{1}.
+\end{exercicios}

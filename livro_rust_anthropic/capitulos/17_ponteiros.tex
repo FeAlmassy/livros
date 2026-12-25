@@ -1,0 +1,461 @@
+\chapter{Ponteiros inteligentes}
+\label{cap:ponteiros}
+
+As regras de \emph{ownership} (um dono por valor) e de empréstimo (vários leitores ou um escritor) resolvem a grande
+maioria dos programas. Algumas estruturas, porém, não cabem nelas diretamente:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item um tipo que contém a si mesmo, como uma árvore de expressões matemáticas, teria tamanho infinito;
+  \item um valor que precisa de \emph{vários donos}, como os nós de um grafo, em que um nó é usado por vários outros;
+  \item um valor que precisa ser alterado por vários caminhos, como os gradientes acumulados num grafo de cálculo.
+\end{itemize}
+
+Para esses casos, a biblioteca padrão tem os \termo{ponteiros inteligentes} (\emph{smart pointers}): \code{Box},
+\code{Rc}, \code{Arc}, \code{RefCell} e \code{Cell}. São \emph{structs} comuns, escritas em Rust, que guardam um ponteiro e
+acrescentam uma regra (posse no \emph{heap}, contagem de donos, verificação de empréstimos em tempo de execução). Este
+capítulo mostra cada um com o problema que resolve. Ele é a base técnica do projeto final do livro: o grafo de
+diferenciação automática da Parte~VI é feito de \code{Rc<RefCell<...>>}.
+
+%=====================================================================
+\section{\code{Box<T>}: um valor no \emph{heap}}
+%=====================================================================
+
+\code{Box::new(valor)} põe o valor no \emph{heap} e guarda na pilha só o ponteiro. A \code{Box} é dona do valor: quando
+ela sai de escopo, o valor é liberado.
+
+\begin{codigo}
+let x = Box::new(42.0_f64);
+println!("valor {x}, endereço no heap {:p}, tamanho da Box {} bytes",
+         &*x, std::mem::size_of::<Box<f64>>());
+let grande = Box::new([0.0_f64; 1_000_000]);
+println!("{} bytes no heap, {} na pilha", std::mem::size_of_val(&*grande), std::mem::size_of_val(&grande));
+\end{codigo}
+
+\begin{terminal}
+valor 42, endereço no heap 0x105641940, tamanho da Box 8 bytes
+8000000 bytes no heap, 8 na pilha
+\end{terminal}
+
+Uma \code{Box} tem sempre o tamanho de um ponteiro (8 bytes), qualquer que seja o valor dentro. Usá-la para um único
+\code{f64} não faz sentido; ela serve para três situações:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{valores grandes} que não devem morar na pilha (um array de 8~MB estouraria a pilha, que costuma ter
+        poucos megabytes) ou que não devem ser copiados ao mudar de dono: mover uma \code{Box} copia 8 bytes;
+  \item \textbf{objetos de \emph{trait}}: o \code{Box<dyn Forma>} do capítulo~\capnum{traits}, em que o tamanho do tipo concreto
+        não é conhecido na compilação;
+  \item \textbf{tipos recursivos}, a seção seguinte.
+\end{enumerate}
+
+\subsection{Tipos recursivos}
+
+Uma expressão matemática é naturalmente uma árvore: $x \cdot \sin(x)$ é um produto entre $x$ e o seno de $x$. Como
+\emph{enum}:
+
+\begin{codigo}
+enum Expr {
+    Numero(f64),
+    Soma(Expr, Expr),
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0072]: recursive type `Expr` has infinite size
+ --> recursivo_erro.rs:1:1
+  |
+1 | enum Expr {
+  | ^^^^^^^^^
+2 |     Numero(f64),
+3 |     Soma(Expr, Expr),
+  |          ---- recursive without indirection
+  |
+help: insert some indirection (e.g., a `Box`, `Rc`, or `&`) to break the cycle
+\end{terminal}
+
+\begin{porque}[Por que ``tamanho infinito''?]
+Um valor de \code{Expr} fica guardado diretamente onde é declarado, com tamanho conhecido na compilação
+(capítulo~\capnum{memoria}). Uma \code{Soma} conteria duas \code{Expr} inteiras, cada uma podendo ser outra \code{Soma} com
+mais duas, e assim por diante: o tamanho de \code{Expr} teria de ser maior que duas vezes ele mesmo. Com
+\code{Box<Expr>}, a \code{Soma} guarda dois \emph{ponteiros} de 8 bytes para expressões que ficam no \emph{heap}; o
+tamanho fica fixo. Em Python, isso nunca aparece porque \emph{toda} variável já é um ponteiro para um objeto no
+\emph{heap}.
+\end{porque}
+
+\subsection{Projeto: derivada simbólica}
+
+Com \code{Box}, uma árvore de expressões e duas funções recursivas: uma que avalia a expressão num ponto e outra que
+calcula a derivada pelas regras do cálculo (soma, produto, cadeia).
+
+\begin{codigo}
+/// Uma expressão matemática como árvore.
+#[derive(Debug, Clone)]
+enum Expr {
+    Numero(f64),
+    X,
+    Soma(Box<Expr>, Box<Expr>),
+    Produto(Box<Expr>, Box<Expr>),
+    Sen(Box<Expr>),
+    Cos(Box<Expr>),
+}
+
+use Expr::*;
+
+fn avaliar(e: &Expr, x: f64) -> f64 {
+    match e {
+        Numero(c) => *c,
+        X => x,
+        Soma(a, b) => avaliar(a, x) + avaliar(b, x),
+        Produto(a, b) => avaliar(a, x) * avaliar(b, x),
+        Sen(a) => avaliar(a, x).sin(),
+        Cos(a) => avaliar(a, x).cos(),
+    }
+}
+
+/// Derivada simbólica, pelas regras do cálculo.
+fn derivar(e: &Expr) -> Expr {
+    match e {
+        Numero(_) => Numero(0.0),
+        X => Numero(1.0),
+        Soma(a, b) => Soma(Box::new(derivar(a)), Box::new(derivar(b))),
+        // regra do produto: (ab)' = a'b + ab'
+        Produto(a, b) => Soma(
+            Box::new(Produto(Box::new(derivar(a)), b.clone())),
+            Box::new(Produto(a.clone(), Box::new(derivar(b)))),
+        ),
+        // regra da cadeia: sen(a)' = cos(a) a',  cos(a)' = -sen(a) a'
+        Sen(a) => Produto(Box::new(Cos(a.clone())), Box::new(derivar(a))),
+        Cos(a) => Produto(
+            Box::new(Produto(Box::new(Numero(-1.0)), Box::new(Sen(a.clone())))),
+            Box::new(derivar(a)),
+        ),
+    }
+}
+
+fn main() {
+    // f(x) = x · sen(x)
+    let f = Produto(Box::new(X), Box::new(Sen(Box::new(X))));
+    let df = derivar(&f);
+    let x = 1.0_f64;
+    println!("f(1)  = {:.10}", avaliar(&f, x));
+    println!("f'(1) = {:.10} (derivada simbólica)", avaliar(&df, x));
+    println!("f'(1) = {:.10} (à mão: sen x + x cos x)", x.sin() + x * x.cos());
+    println!("df = {df:?}");
+}
+\end{codigo}
+
+\begin{terminal}
+f(1)  = 0.8414709848
+f'(1) = 1.3817732907 (derivada simbólica)
+f'(1) = 1.3817732907 (à mão: sen x + x cos x)
+df = Soma(Produto(Numero(1.0), Sen(X)), Produto(X, Produto(Cos(X), Numero(1.0))))
+tamanho de Expr: 24 bytes
+\end{terminal}
+
+A derivada calculada pela árvore bate com a feita à mão. O \code{df} impresso mostra a árvore resultante:
+$1 \cdot \sin x + x \cdot (\cos x \cdot 1)$, correta mas não simplificada (simplificar $1 \cdot a$ para $a$ seria mais
+uma função recursiva, exercício no fim do capítulo).
+
+Alguns detalhes de Rust:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{match e} com \code{e: \&Expr} dá, em cada ramo, referências aos campos: \code{a} e \code{b} são
+        \code{\&Box<Expr>}. Como \code{Box} implementa \code{Deref} (seção~\ref{sec:deref}), \code{avaliar(a, x)} aceita
+        \code{a} onde se espera \code{\&Expr}.
+  \item \code{b.clone()} copia a subárvore inteira (\code{\#[derive(Clone)]} clona recursivamente). Na regra do produto, a
+        expressão original aparece duas vezes na derivada, e com \code{Box} cada aparição precisa da sua cópia: uma
+        \code{Box} tem um dono só. Com expressões grandes, isso gasta memória e tempo. A solução, compartilhar
+        subárvores, é o \code{Rc} da próxima seção.
+  \item \code{Expr} ocupa 24 bytes: o discriminante mais o maior conteúdo (dois ponteiros de 8 bytes), com alinhamento.
+\end{itemize}
+
+\begin{nota}[Derivada simbólica e derivada automática]
+Este é o primeiro passo em direção ao projeto final. A Parte~VI constrói \termo{diferenciação automática}: em vez de
+montar a fórmula da derivada (que cresce rápido: derivar de novo a expressão acima duplica o tamanho), ela calcula o
+\emph{valor} da derivada num ponto, junto com o da função, passando pela mesma árvore de operações. É a técnica que
+treina redes neurais, e usa \code{Rc<RefCell<...>>} para os nós.
+\end{nota}
+
+%=====================================================================
+\section{\code{Rc<T>}: vários donos}
+%=====================================================================
+
+\code{Rc<T>} (\emph{reference counted}, ``com contagem de referências'') permite que um valor tenha vários donos. Ele
+guarda no \emph{heap} o valor e um contador. Cada \code{Rc::clone} cria mais um dono e soma 1 ao contador, \emph{sem copiar
+o valor}; cada \code{Rc} que sai de escopo subtrai 1; quando o contador chega a zero, o valor é liberado. É exatamente o
+mecanismo do Python (capítulo~1), só que opcional e explícito.
+
+\begin{codigo}
+use std::rc::Rc;
+
+#[derive(Debug)]
+struct Dados {
+    valores: Vec<f64>,
+}
+
+let compartilhado = Rc::new(Dados { valores: vec![1.0, 2.0, 3.0] });
+println!("contagem: {}", Rc::strong_count(&compartilhado));          // 1
+let modelo_a = Rc::clone(&compartilhado);
+let modelo_b = Rc::clone(&compartilhado);
+println!("contagem: {}", Rc::strong_count(&compartilhado));          // 3
+println!("mesmo endereço? {}", std::ptr::eq(&*modelo_a, &*modelo_b)); // true
+drop(modelo_a);
+println!("contagem depois de um drop: {}", Rc::strong_count(&compartilhado));   // 2
+\end{codigo}
+
+\begin{terminal}
+contagem: 1
+contagem: 3
+mesmo endereço? true
+contagem depois de um drop: 2
+[1.0, 2.0, 3.0]
+\end{terminal}
+
+A convenção é escrever \code{Rc::clone(\&x)} em vez de \code{x.clone()}: as duas fazem o mesmo, mas a primeira deixa claro,
+para quem lê, que é a cópia barata de um ponteiro e não um \code{clone} profundo dos dados.
+
+\subsection{\code{Rc} só lê}
+
+Um \code{Rc} dá acesso imutável ao valor. Alterar não compila:
+
+\begin{codigo}
+let v = Rc::new(vec![1.0, 2.0]);
+let w = Rc::clone(&v);
+v.push(3.0);          // ERRO
+\end{codigo}
+
+\begin{terminal}
+error[E0596]: cannot borrow data in an `Rc` as mutable
+ --> rc_mut_erro.rs:5:5
+  |
+5 |     v.push(3.0);
+  |     ^ cannot borrow as mutable
+  |
+  = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for
+    `Rc<Vec<f64>>`
+\end{terminal}
+
+\begin{porque}[Por que \code{Rc} não deixa alterar?]
+Porque vários donos alterando o mesmo valor é exatamente a situação que a regra ``vários leitores ou um escritor''
+(capítulo~\capnum{referencias}) proíbe. \code{v} e \code{w} apontam para o mesmo vetor; se \code{v.push} realocasse o vetor
+enquanto alguém lia por \code{w}, voltaríamos ao \emph{use-after-free}. \code{Rc} sozinho dá muitos leitores; para alterar,
+é preciso combinar com \code{RefCell}.
+\end{porque}
+
+%=====================================================================
+\section{\code{RefCell<T>}: empréstimos verificados ao rodar}
+%=====================================================================
+
+\code{RefCell<T>} move a verificação de empréstimos da compilação para a execução. Em vez de \code{\&} e \code{\&mut}, usa-se
+\code{.borrow()} (um leitor) e \code{.borrow\_mut()} (um escritor). O \code{RefCell} conta quantos empréstimos estão ativos
+e, se a regra for violada, entra em pânico. Isso permite alterar algo através de uma referência imutável (por exemplo,
+através de um \code{Rc}), o que se chama \termo{mutabilidade interior}.
+
+\begin{codigo}
+use std::cell::RefCell;
+use std::rc::Rc;
+
+let v = Rc::new(RefCell::new(vec![1.0, 2.0]));
+let w = Rc::clone(&v);
+v.borrow_mut().push(3.0);
+println!("w vê a mudança: {:?}", w.borrow());   // [1.0, 2.0, 3.0]
+
+let leitura = v.borrow();
+let escrita = v.borrow_mut();                    // leitor ainda vivo
+\end{codigo}
+
+\begin{terminal}
+w vê a mudança: [1.0, 2.0, 3.0]
+
+thread 'main' panicked at refcell.rs:11:21:
+RefCell already borrowed
+\end{terminal}
+
+\code{Rc<RefCell<T>>} é a combinação ``vários donos, e qualquer um pode alterar (um de cada vez)'': o comportamento de um
+objeto comum do Python, mas com a regra de empréstimo verificada a cada acesso. O preço é duplo: um pequeno custo a cada
+\code{borrow} (atualizar o contador) e, principalmente, a perda da garantia em compilação. Um erro de empréstimo que antes
+não compilava agora vira um \emph{panic} ao rodar.
+
+\begin{atencao}[Use \code{RefCell} só quando necessário]
+\code{Rc<RefCell<T>>} é tentador para quem vem de Python ou Java, porque ``faz as coisas funcionarem'' sem brigar com o
+\emph{borrow checker}. Mas cada uso troca uma garantia da compilação por uma verificação na execução. Antes, tente: um
+dono só com empréstimos; índices num \code{Vec} em vez de ponteiros entre objetos (muito comum em grafos e árvores
+numéricas); passar \code{\&mut} explicitamente. Use \code{RefCell} quando a estrutura realmente precisar de vários donos
+que alteram, como o grafo do \emph{autograd}.
+\end{atencao}
+
+\subsection{\code{Cell<T>}: para valores \code{Copy}}
+
+Para um valor pequeno e \code{Copy} (um contador, uma \emph{flag}), \code{Cell} é mais simples: não empresta nada, só
+troca o valor inteiro com \code{.get()} e \code{.set()}, e nunca entra em pânico.
+
+\begin{codigo}
+use std::cell::Cell;
+
+struct Contador { chamadas: Cell<u32> }
+
+impl Contador {
+    fn avaliar(&self, x: f64) -> f64 {         // &self, e mesmo assim altera o contador
+        self.chamadas.set(self.chamadas.get() + 1);
+        x * x
+    }
+}
+
+let c = Contador { chamadas: Cell::new(0) };
+let s: f64 = (0..10).map(|i| c.avaliar(i as f64)).sum();
+println!("soma {s}, avaliações: {}", c.chamadas.get());   // soma 285, avaliações: 10
+\end{codigo}
+
+Útil para instrumentar código: contar quantas vezes um otimizador avaliou a função objetivo, sem mudar as assinaturas
+para \code{\&mut self}.
+
+%=====================================================================
+\section{Ciclos: o vazamento possível, e \code{Weak}}
+%=====================================================================
+
+A contagem de referências tem um ponto fraco conhecido: se \code{a} aponta para \code{b} e \code{b} aponta para \code{a},
+os dois contadores nunca chegam a zero. É um \termo{ciclo de referências}, e a memória vaza:
+
+\begin{codigo}
+struct No {
+    nome: &'static str,
+    outro: RefCell<Option<Rc<No>>>,
+}
+impl Drop for No {
+    fn drop(&mut self) { println!("liberando {}", self.nome); }
+}
+
+let a = Rc::new(No { nome: "a", outro: RefCell::new(None) });
+let b = Rc::new(No { nome: "b", outro: RefCell::new(Some(Rc::clone(&a))) });
+*a.outro.borrow_mut() = Some(Rc::clone(&b));
+println!("a: {} referências, b: {} referências", Rc::strong_count(&a), Rc::strong_count(&b));
+println!("fim de main");
+\end{codigo}
+
+\begin{terminal}
+a: 2 referências, b: 2 referências
+fim de main
+\end{terminal}
+
+Nenhum ``liberando'' foi impresso: no fim de \code{main}, as variáveis \code{a} e \code{b} saem de escopo e cada contador
+cai de 2 para 1, mas não para 0, porque cada nó continua apontando para o outro. (O sistema operacional recupera tudo
+quando o programa termina, mas num programa que roda por muito tempo, criando ciclos em laço, a memória só cresce.) O
+Python resolve isso com o coletor de ciclos; Rust não tem coletor, e deixa a solução com você.
+
+A solução é \code{Weak<T>}, uma referência \termo{fraca}: aponta para o valor sem contar como dono. Numa árvore, os filhos
+são donos (\code{Rc}) e o \emph{link} para o pai é fraco (\code{Weak}):
+
+\begin{codigo}
+use std::rc::{Rc, Weak};
+
+struct No {
+    nome: &'static str,
+    filhos: RefCell<Vec<Rc<No>>>,
+    pai: RefCell<Weak<No>>,
+}
+
+let raiz = Rc::new(No { nome: "raiz", filhos: RefCell::new(vec![]), pai: RefCell::new(Weak::new()) });
+let folha = Rc::new(No { nome: "folha", filhos: RefCell::new(vec![]), pai: RefCell::new(Weak::new()) });
+raiz.filhos.borrow_mut().push(Rc::clone(&folha));
+*folha.pai.borrow_mut() = Rc::downgrade(&raiz);
+println!("pai da folha: {}", folha.pai.borrow().upgrade().map(|p| p.nome).unwrap_or("nenhum"));
+println!("raiz: {} fortes, {} fracas", Rc::strong_count(&raiz), Rc::weak_count(&raiz));
+\end{codigo}
+
+\begin{terminal}
+pai da folha: raiz
+raiz: 1 fortes, 1 fracas
+liberando raiz
+liberando folha
+\end{terminal}
+
+\code{Rc::downgrade} cria uma \code{Weak}; \code{weak.upgrade()} devolve \code{Option<Rc<T>>}: \code{Some} se o valor ainda
+existe, \code{None} se já foi liberado. A raiz tem 1 dono forte (a variável) e 1 referência fraca (da folha); no fim, os
+dois nós são liberados normalmente.
+
+%=====================================================================
+\section{\code{Deref} e \code{Drop}: o que faz um ponteiro ser ``inteligente''}
+\label{sec:deref}
+%=====================================================================
+
+Dois \emph{traits} fazem essas \emph{structs} se comportarem como ponteiros:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{Deref}: define o que \code{*x} devolve. Com ele, uma \code{Box<Expr>} pode ser usada onde se espera
+        \code{\&Expr}, e um método de \code{Vec} pode ser chamado direto num \code{Rc<Vec<f64>>}: o compilador insere
+        os \code{*} necessários sozinho, a \termo{coerção de desreferência} (\emph{deref coercion}). É a mesma regra que
+        transforma \code{\&Vec<f64>} em \code{\&[f64]} e \code{\&String} em \code{\&str} (capítulo~\capnum{referencias}).
+  \item \code{Drop}: o código que roda na liberação (capítulo~\capnum{ownership}). Para \code{Box}, libera o bloco do
+        \emph{heap}; para \code{Rc}, subtrai do contador e libera se chegar a zero.
+\end{itemize}
+
+\subsection{Quanto custa cada um}
+
+\begin{terminal}
+Box<f64> 8  Rc<f64> 8  Arc<f64> 8  Rc<RefCell<f64>> 8  RefCell<f64> 16
+\end{terminal}
+
+Todos os ponteiros têm 8 bytes na pilha. \code{Rc} guarda os contadores no \emph{heap}, junto do valor; \code{RefCell}
+acrescenta o contador de empréstimos ao lado do valor (por isso \code{RefCell<f64>} tem 16 bytes).
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X X}
+\toprule
+\cabtab{Tipo} & \cabtab{Resolve} & \cabtab{Custo} \\
+\midrule
+\code{Box<T>} & um dono, valor no \emph{heap}; tipos recursivos; \code{dyn Trait} & uma alocação \\
+\code{Rc<T>} & vários donos, só leitura, numa \emph{thread} & alocação + contador a cada \code{clone}/\code{drop} \\
+\code{Arc<T>} & o mesmo, entre \emph{threads} (capítulo~\capnum{concorrencia}) & contador atômico, mais caro \\
+\code{RefCell<T>} & alterar através de referência imutável & verificação a cada \code{borrow}; \emph{panic} se violar \\
+\code{Cell<T>} & o mesmo, para valores \code{Copy} & quase nenhum \\
+\code{Weak<T>} & referências que não seguram o valor; quebra ciclos & \code{upgrade} devolve \code{Option} \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{Box<T>} põe um valor no \emph{heap} com um dono só; resolve tipos recursivos (como árvores de expressões) e
+        objetos \code{dyn}.
+  \item \code{Rc<T>} conta donos e libera no último; \code{Rc::clone} copia só o ponteiro. Só permite leitura.
+  \item \code{RefCell<T>} verifica empréstimos ao rodar (\code{borrow}, \code{borrow\_mut}) e entra em pânico se violados;
+        \code{Rc<RefCell<T>>} = vários donos que alteram. \code{Cell<T>} para valores \code{Copy}.
+  \item Ciclos de \code{Rc} vazam memória; quebre-os com \code{Weak} (\code{downgrade}/\code{upgrade}).
+  \item \code{Deref} e \code{Drop} fazem esses tipos agirem como ponteiros. Prefira, nesta ordem: um dono com empréstimos,
+        índices num \code{Vec}, e só então \code{Rc<RefCell<T>>}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{Box} & ``caixa'': um valor no \emph{heap} com um dono \\
+\code{Rc} & \emph{reference counted}: com contagem de referências \\
+\code{Arc} & \emph{atomically reference counted}: contagem atômica, segura entre \emph{threads} \\
+\code{RefCell} & célula com empréstimos (\emph{references}) verificados ao rodar \\
+\code{Cell} & célula: troca de valores \code{Copy} sem empréstimo \\
+\code{Weak} & referência fraca: não conta como dono \\
+\code{Deref}, \code{DerefMut} & o que \code{*x} devolve, para leitura / escrita \\
+\emph{interior mutability} & mutabilidade interior: alterar através de uma referência imutável \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Acrescente a \code{Expr} as variantes \code{Exp(Box<Expr>)} e \code{Potencia(Box<Expr>, f64)}, com avaliação e
+        derivada. Teste com $e^{x^2}$.
+  \item Escreva \code{fn simplificar(e: \&Expr) -> Expr} que aplica $0 + a = a$, $1 \cdot a = a$, $0 \cdot a = 0$ e
+        avalia operações entre números. Simplifique a derivada de $x \cdot \sin x$.
+  \item Escreva \code{fn imprimir(e: \&Expr) -> String} que mostra a expressão em notação matemática, com parênteses só
+        quando necessários.
+  \item Derive $x \cdot \sin x$ cinco vezes seguidas e conte os nós da árvore a cada vez (uma função recursiva). Como o
+        tamanho cresce? Isso motiva a diferenciação automática da Parte~VI.
+  \item Reescreva a árvore com \code{Rc<Expr>} no lugar de \code{Box<Expr>}, para que a regra do produto compartilhe as
+        subárvores em vez de cloná-las. Compare o número de alocações.
+  \item Use \code{Cell} para contar quantas vezes o método de Newton do capítulo~\capnum{enums} avalia $f$ e $f'$.
+  \item \emph{(Para pensar.)} Por que \code{Rc} não pode ser usado entre \emph{threads}, e \code{Arc} pode? (Dica: o que
+        acontece se duas \emph{threads} atualizam o contador ao mesmo tempo?)
+\end{exercicios}

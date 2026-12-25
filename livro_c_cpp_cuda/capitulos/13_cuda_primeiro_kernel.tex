@@ -1,0 +1,397 @@
+\chapter{Seu primeiro kernel CUDA: grid, blocos e threads}
+\label{cap:cuda-kernel}
+
+Agora que você conhece a anatomia de um SM e o conceito de warp, chegou a hora de colocar a mão no código. Um programa CUDA tem uma particularidade fascinante: o mesmo arquivo fonte (\code{.cu}) contém código que rodará na CPU (\termo{host}) e código que rodará na GPU (\termo{device}). Neste capítulo, você vai entender como o compilador \code{nvcc} separa esses dois mundos, como funciona a hierarquia lógica de execução (\termo{grid}, blocos e threads), como escrever e verificar erros no seu primeiro \termo{kernel} completo e como combinar CUDA com o RAII do C++ moderno.
+
+%----------------------------------------------------------------
+\section{Compilação heterogênea com \code{nvcc}}
+
+Quando você compila um programa C++ tradicional com \code{g++} ou \code{clang++}, o compilador gera código de máquina para uma única arquitetura (x86-64 ou ARM64). Já um arquivo \code{.cu} precisa produzir código de máquina para \textbf{dois processadores completamente diferentes} e empacotá-los no mesmo executável final.
+
+Essa orquestração é feita pelo \sigla{nvcc}{NVIDIA CUDA Compiler Driver}. Ao receber um arquivo \code{programa.cu}, o \code{nvcc} divide o código em duas trilhas:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Trilha do Host}: todo o código C++ comum (sua função \code{main}, classes, STL, chamadas à API CUDA) é encaminhado para o compilador C++ do sistema (\code{g++} no Linux, \code{cl.exe} no Windows).
+  \item \textbf{Trilha do Device}: as funções marcadas para rodar na GPU são compiladas primeiro para \sigla{PTX}{Parallel Thread Execution}, uma linguagem assembly virtual de baixo nível, independente do modelo específico de GPU. Em seguida, o montador \code{ptxas} traduz o PTX para \sigla{SASS}{Streaming Assembler}, o código de máquina binário real da arquitetura alvo que você informou com a flag \code{-arch=sm\_XX} (por exemplo, \code{sm\_86} para RTX~30xx, \code{sm\_89} para RTX~40xx ou \code{sm\_90} para H100).
+\end{enumerate}
+
+Por fim, o \code{nvcc} embute o binário SASS (e opcionalmente o PTX, para compatibilidade futura via compilação \termo{JIT} feita pelo driver) dentro do arquivo objeto do host e chama o \termo{linker} do sistema para gerar o executável final.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  node distance=0.8cm and 1.1cm,
+  box/.style={draw, thick, minimum height=0.75cm, align=center, font=\footnotesize, inner sep=5pt},
+  arr/.style={->, >=Stealth, thick}
+]
+  \node[box, fill=acento!10!fundopagina] (src) {\texttt{programa.cu}\\(Host + Device)};
+  \node[box, fill=amarelo!12!fundopagina, right=0.8cm of src] (split) {\texttt{nvcc}\\(separação)};
+
+  \node[box, fill=azul!10!fundopagina, above right=0.45cm and 1.0cm of split] (host) {Compilador Host\\(\texttt{g++} / \texttt{clang++})};
+  \node[box, fill=verde!10!fundopagina, below right=0.45cm and 1.0cm of split] (ptx) {Código PTX\\(assembly virtual)};
+  \node[box, fill=verde!10!fundopagina, right=0.8cm of ptx] (sass) {Binário SASS\\(\texttt{ptxas -arch=sm\_XX})};
+
+  \node[box, fill=acento!10!fundopagina, right=3.8cm of split] (bin) {Executável final\\(Host + fatbinary GPU)};
+
+  \draw[arr] (src) -- (split);
+  \draw[arr] (split) |- (host);
+  \draw[arr] (split) |- (ptx);
+  \draw[arr] (ptx) -- (sass);
+  \draw[arr] (host) -| (bin);
+  \draw[arr] (sass) -| (bin);
+\end{tikzpicture}
+\caption{Fluxo simplificado de compilação heterogênea conduzido pelo \code{nvcc}.}
+\label{fig:nvcc-pipeline}
+\end{figure}
+
+%----------------------------------------------------------------
+\section{Qualificadores de função: quem chama e onde executa}
+
+Para que o \code{nvcc} saiba em qual trilha colocar cada função, CUDA adiciona três qualificadores de espaço de execução:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l l l X}
+\toprule
+\textbf{Qualificador} & \textbf{Executa em} & \textbf{Chamado de} & \textbf{Uso típico} \\
+\midrule
+\code{\_\_global\_\_} & Device (GPU) & Host (ou Device*) & Define um \textbf{kernel}; deve retornar \code{void} e é lançado com \code{<<<...>>>}. \\
+\code{\_\_device\_\_} & Device (GPU) & Device (GPU) & Função auxiliar que roda dentro de um kernel (geralmente \termo{inlined}). \\
+\code{\_\_host\_\_} & Host (CPU) & Host (CPU) & Função C/C++ comum (é o padrão quando nenhum qualificador é escrito). \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Você também pode combinar \code{\_\_host\_\_ \_\_device\_\_} na mesma função! Nesse caso, o \code{nvcc} compila duas versões idênticas — uma para a CPU e outra para a GPU. Isso é extremamente útil para pequenos utilitários matemáticos (como uma \code{struct Vec3} com operadores de soma e produto escalar) que você quer usar tanto na preparação dos dados na CPU quanto dentro do kernel na GPU.
+
+\begin{atencao}[Kernels \code{\_\_global\_\_} sempre retornam \code{void}]
+Um kernel é lançado de forma \textbf{assíncrona}: a CPU envia o comando para a fila da GPU e continua executando imediatamente, sem esperar o kernel terminar. Por isso, não faz sentido um kernel retornar um \code{int} ou \code{float} pelo comando \code{return}; os resultados são sempre gravados em ponteiros de memória da GPU passados como argumentos.
+\end{atencao}
+
+%----------------------------------------------------------------
+\section{A hierarquia lógica: Grid, Blocos e Threads}
+
+Você não diz à GPU ``execute isso no SM 3, núcleo 17''. Se fizesse isso, seu código quebraria ou subutilizaria qualquer placa com um número diferente de SMs. Em vez disso, CUDA oferece uma abstração de três níveis que desacopla o seu algoritmo do tamanho físico da GPU:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Thread}: a menor unidade de execução. Cada thread executa o corpo da função \code{\_\_global\_\_} com seu próprio índice único \code{threadIdx} (\code{.x}, \code{.y}, \code{.z}).
+  \item \textbf{Bloco de threads (\termo{Thread Block})}: um grupo cooperativo de threads (até 1\,024 threads por bloco nas GPUs modernas). As dimensões do bloco vêm em \code{blockDim}, e o índice do bloco dentro do grid vem em \code{blockIdx}. Threads do \textbf{mesmo bloco} podem compartilhar memória rápida (\code{\_\_shared\_\_}) e se sincronizar com \code{\_\_syncthreads()}.
+  \item \textbf{Grid}: a grade completa de todos os blocos lançados por uma chamada de kernel, com dimensões dadas por \code{gridDim}.
+\end{enumerate}
+
+Tanto a dimensão do grid quanto a dimensão de cada bloco podem ser 1D, 2D ou 3D usando o tipo \code{dim3} (uma struct simples com campos \code{x}, \code{y}, \code{z} que valem 1 por padrão). Para vetores usamos grids 1D; para imagens ou matrizes, grids 2D (\code{dim3(16, 16)}); para simulações volumétricas 3D, grids 3D (\code{dim3(8, 8, 8)}).
+
+\subsection{Como o hardware mapeia blocos nos SMs}
+
+A regra de ouro da escalabilidade em CUDA é simples: \textbf{cada bloco de threads é atribuído inteiro a um único SM e nunca migra para outro SM até terminar}. Além disso, os blocos de um grid são completamente independentes entre si — o escalonador de hardware pode executá-los em qualquer ordem, em paralelo ou em série.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  blk/.style={draw, thick, fill=verde!10!fundopagina, minimum width=1.15cm, minimum height=0.72cm, font=\scriptsize\bfseries, align=center},
+  sm/.style={draw, thick, fill=azul!10!fundopagina, minimum width=2.9cm, minimum height=1.8cm, align=center},
+  arr/.style={->, >=Stealth, thick}
+]
+  % Grid
+  \draw[thick, fill=fundopagina] (0, 0.3) rectangle (4.5, 4.3);
+  \node[font=\small\bfseries] at (2.25, 3.98) {Grid (6 blocos)};
+  \node[blk] (b0) at (0.95, 3.1) {Bloco 0};
+  \node[blk] (b1) at (2.25, 3.1) {Bloco 1};
+  \node[blk] (b2) at (3.55, 3.1) {Bloco 2};
+  \node[blk] (b3) at (0.95, 1.9) {Bloco 3};
+  \node[blk] (b4) at (2.25, 1.9) {Bloco 4};
+  \node[blk] (b5) at (3.55, 1.9) {Bloco 5};
+  \node[font=\scriptsize, align=center] at (2.25, 0.9) {Cada bloco tem $N$ threads\\(divididas em warps de 32)};
+
+  % GPU pequena (2 SMs)
+  \draw[thick, fill=fundopagina] (5.8, 2.55) rectangle (12.6, 4.3);
+  \node[font=\footnotesize\bfseries, anchor=west] at (6.0, 4.0) {GPU pequena (2 SMs) — 3 ondas};
+  \node[draw, fill=azul!10!fundopagina, minimum width=2.8cm, minimum height=1.0cm, font=\scriptsize, align=center] at (7.45, 3.2) {\textbf{SM 0}\\B0 $\to$ B2 $\to$ B4};
+  \node[draw, fill=azul!10!fundopagina, minimum width=2.8cm, minimum height=1.0cm, font=\scriptsize, align=center] at (10.85, 3.2) {\textbf{SM 1}\\B1 $\to$ B3 $\to$ B5};
+
+  % GPU grande (6 SMs)
+  \draw[thick, fill=fundopagina] (5.8, 0.3) rectangle (12.6, 2.15);
+  \node[font=\footnotesize\bfseries, anchor=west] at (6.0, 1.85) {GPU grande (6 SMs) — 1 onda};
+  \foreach \i/\x in {0/6.35, 1/7.4, 2/8.45, 3/9.5, 4/10.55, 5/11.6} {
+    \node[draw, fill=azul!10!fundopagina, minimum width=0.9cm, minimum height=1.05cm, font=\tiny, align=center] at (\x, 1.02) {\textbf{SM \i}\\B\i};
+  }
+
+  \draw[arr] (4.55, 3.1) -- (5.75, 3.4);
+  \draw[arr] (4.55, 1.6) -- (5.75, 1.2);
+\end{tikzpicture}
+\caption{Escalabilidade automática em CUDA: o mesmo grid de blocos roda em várias ondas numa GPU pequena e em uma única onda numa GPU com mais SMs, sem alterar uma linha de código.}
+\label{fig:grid-sms}
+\end{figure}
+
+Quando o bloco chega ao SM, o hardware divide suas threads automaticamente em warps de 32 threads consecutivas (por exemplo, um bloco de 256 threads vira exatamente $256 / 32 = 8$ warps). Por isso, \textbf{escolha sempre tamanhos de bloco múltiplos de 32} (os valores clássicos mais usados são 128, 256 ou 512). Se você escolher um bloco de 40 threads, o SM ainda alocará 2 warps (64 slots), deixando 24 threads permanentemente desperdiçadas!
+
+%----------------------------------------------------------------
+\section{Seu primeiro programa CUDA completo: SAXPY}
+
+Vamos implementar um clássico da computação científica: \textbf{SAXPY} (\termo{Single-Precision $A \cdot X$ Plus $Y$}), que calcula $y_i \leftarrow a \cdot x_i + y_i$ para $N$ elementos \code{float}.
+
+Para um grid 1D, o índice global único de cada thread é:
+\[
+  i = \code{blockIdx.x} \times \code{blockDim.x} + \code{threadIdx.x}
+\]
+E se $N$ não for múltiplo exato de \code{blockDim.x}? Usamos a fórmula de divisão inteira arredondada para cima (\termo{teto}):
+\[
+  \text{numBlocos} = \frac{N + \text{tamBloco} - 1}{\text{tamBloco}}
+\]
+Como o último bloco terá algumas threads com índice $i \ge N$, colocamos uma guarda de fronteira \code{if (i < n)} no início do kernel para evitar escrita fora dos limites da memória.
+
+Veja o programa completo em \code{saxpy.cu}:
+
+\begin{codigocuda}
+#include <cuda_runtime.h>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+#define CUDA_CHECK(chamada)                                             \
+    do {                                                                \
+        cudaError_t err = (chamada);                                    \
+        if (err != cudaSuccess) {                                       \
+            std::fprintf(stderr, "Erro CUDA em %s:%d: %s\n",            \
+                         __FILE__, __LINE__, cudaGetErrorString(err));  \
+            std::exit(EXIT_FAILURE);                                    \
+        }                                                               \
+    } while (0)
+
+__global__ void saxpy_kernel(int n, float a, const float* x, float* y) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) {
+        y[i] = a * x[i] + y[i];
+    }
+}
+
+int main() {
+    const int n = 1 << 20; // 1.048.576 elementos (~4 MB por vetor)
+    const size_t bytes = n * sizeof(float);
+    const float a = 2.5f;
+
+    // 1. Aloca e inicializa vetores no Host (CPU)
+    std::vector<float> h_x(n, 1.0f);
+    std::vector<float> h_y(n, 2.0f);
+
+    // 2. Aloca memoria no Device (VRAM da GPU)
+    float* d_x = nullptr;
+    float* d_y = nullptr;
+    CUDA_CHECK(cudaMalloc(&d_x, bytes));
+    CUDA_CHECK(cudaMalloc(&d_y, bytes));
+
+    // 3. Copia dados de entrada Host -> Device (via PCIe)
+    CUDA_CHECK(cudaMemcpy(d_x, h_x.data(), bytes, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_y, h_y.data(), bytes, cudaMemcpyHostToDevice));
+
+    // 4. Configura e lanca o kernel na GPU
+    const int tamBloco = 256;
+    const int numBlocos = (n + tamBloco - 1) / tamBloco;
+    saxpy_kernel<<<numBlocos, tamBloco>>>(n, a, d_x, d_y);
+
+    // Verifica erros de configuracao no lancamento e erros de execucao
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaDeviceSynchronize());
+
+    // 5. Copia o resultado Device -> Host
+    CUDA_CHECK(cudaMemcpy(h_y.data(), d_y, bytes, cudaMemcpyDeviceToHost));
+
+    // 6. Confere e libera recursos da GPU
+    std::printf("h_y[0] = %.2f, h_y[n-1] = %.2f (esperado: 4.50)\n",
+                h_y[0], h_y[n - 1]);
+    CUDA_CHECK(cudaFree(d_x));
+    CUDA_CHECK(cudaFree(d_y));
+    return 0;
+}
+\end{codigocuda}
+
+Para compilar e executar no terminal (ajustando \code{sm\_86} para a arquitetura da sua GPU, ou usando \code{-arch=native} nas versões recentes do CUDA Toolkit):
+
+\begin{terminal}
+$ nvcc -O3 -arch=native saxpy.cu -o saxpy
+$ ./saxpy
+h_y[0] = 4.50, h_y[n-1] = 4.50 (esperado: 4.50)
+\end{terminal}
+
+Observe a convenção de nomenclatura muito adotada na comunidade CUDA: prefixo \code{h\_} para ponteiros e vetores no \termo{host} (\code{h\_x}, \code{h\_y}) e prefixo \code{d\_} para ponteiros no \termo{device} (\code{d\_x}, \code{d\_y}). Como ambos têm o mesmo tipo C++ (\code{float*}), o compilador não impede que você desreferencie \code{d\_x[0]} na CPU ou passe \code{h\_x.data()} para um kernel — e ambos causam falha de segmentação ou acesso ilegal imediato! O prefixo evita confusões dispendiosas.
+
+%----------------------------------------------------------------
+\section{O padrão profissional: \termo{grid-stride loops}}
+
+No exemplo acima, lançamos exatamente uma thread por elemento do vetor (modelo \termo{monolithic kernel}). Esse padrão funciona bem para exemplos didáticos, mas apresenta limitações reais em produção:
+\begin{itemize}
+  \item Se o vetor tiver $N$ gigantesco, você pode esbarrar no limite de tamanho do grid ou pagar custo extra de criação/destruição de blocos.
+  \item Fica mais difícil reutilizar o kernel com um número fixo de blocos calibrado para o número de SMs da GPU.
+\end{itemize}
+
+A alternativa recomendada pela própria engenharia da NVIDIA é o \textbf{grid-stride loop}: cada thread começa no seu índice global e avança em saltos iguais ao número total de threads no grid (\code{gridDim.x * blockDim.x}).
+
+\begin{ladoalado}
+\begin{errado}{1 thread fixa por elemento}
+__global__ void saxpy_simples(
+    int n, float a,
+    const float* x, float* y)
+{
+    int i = blockIdx.x * blockDim.x
+          + threadIdx.x;
+    if (i < n) {
+        y[i] = a * x[i] + y[i];
+    }
+}
+// Se numBlocos for menor que
+// ceil(n / tamBloco), elementos
+// do fim ficam sem processar!
+\end{errado}
+\begin{certo}{Grid-stride loop}
+__global__ void saxpy_stride(
+    int n, float a,
+    const float* x, float* y)
+{
+    int inicio = blockIdx.x * blockDim.x
+               + threadIdx.x;
+    int passo  = blockDim.x * gridDim.x;
+    for (int i = inicio; i < n; i += passo) {
+        y[i] = a * x[i] + y[i];
+    }
+}
+// Funciona para QUALQUER n e
+// QUALQUER numero de blocos!
+\end{certo}
+\end{ladoalado}
+
+O \termo{grid-stride loop} traz três vantagens imediatas: (1) seu código funciona corretamente mesmo que você lance apenas \code{<<<1, 1>>>} para depurar sequencialmente na GPU; (2) ele amortiza o custo de criação de threads e cálculos de configuração inicial quando uma thread processa vários elementos; e (3) mantém acesso perfeitamente contíguo entre threads vizinhas do mesmo warp em cada iteração (o que, como veremos no próximo capítulo, é vital para a banda de memória).
+
+%----------------------------------------------------------------
+\section{Grids 2D na prática: convertendo uma imagem para escala de cinza}
+
+Embora vetores 1D sejam excelentes para começar, grande parte dos problemas em GPU — imagens, matrizes, tabuleiros de simulação física — tem estrutura naturalmente bidimensional. Usando \code{dim3}, você mapeia cada pixel $(x, y)$ diretamente para \code{(col, linha)} sem fazer divisões inteiras dentro do kernel:
+
+\begin{codigocuda}
+struct RGB {
+    unsigned char r, g, b;
+};
+
+__global__ void rgb_para_cinza(const RGB* __restrict__ entrada,
+                               unsigned char* __restrict__ saida,
+                               int largura, int altura) {
+    int col   = blockIdx.x * blockDim.x + threadIdx.x;
+    int linha = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (col < largura && linha < altura) {
+        int idx = linha * largura + col;
+        RGB p = entrada[idx];
+        // Formula padrao Rec. 601 de luminancia perceptual
+        float cinza = 0.299f * p.r + 0.587f * p.g + 0.114f * p.b;
+        saida[idx] = static_cast<unsigned char>(cinza);
+    }
+}
+
+void converter_imagem_gpu(const RGB* d_in, unsigned char* d_out,
+                          int largura, int altura) {
+    dim3 tamBloco(16, 16); // 256 threads por bloco (8 warps)
+    dim3 numBlocos((largura + tamBloco.x - 1) / tamBloco.x,
+                   (altura  + tamBloco.y - 1) / tamBloco.y);
+    rgb_para_cinza<<<numBlocos, tamBloco>>>(d_in, d_out, largura, altura);
+    CUDA_CHECK(cudaGetLastError());
+}
+\end{codigocuda}
+
+Repare na ordem dos índices: associamos \code{threadIdx.x} à \textbf{coluna} (a dimensão que varia de 1 em 1 na memória linear \code{linha * largura + col}) e \code{threadIdx.y} à \textbf{linha}. Essa escolha não é cosmética — como as threads de um warp são numeradas primeiro ao longo de \code{threadIdx.x}, fazer \code{col} depender de \code{threadIdx.x} garante que threads vizinhas do mesmo warp acessem pixels adjacentes na VRAM! Se você invertesse \code{x} e \code{y}, destruiria a coalescência de memória que vamos estudar em detalhe no Capítulo~\capnum{cuda-memoria}.
+
+%----------------------------------------------------------------
+\section{Tratamento de erros, Unified Memory e RAII em C++}
+
+\subsection{Erros síncronos versus assíncronos}
+
+Em CUDA, quase todas as funções da API (\code{cudaMalloc}, \code{cudaMemcpy}, \code{cudaFree}) retornam um \code{cudaError\_t}. Mas o lançamento de kernel \code{kernel<<<...>>>(...)} tem sintaxe especial e não retorna nada! Como saber se ele falhou?
+
+Há dois momentos distintos em que um kernel pode falhar:
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Erro síncrono de lançamento}: você pediu 2\,048 threads por bloco (o máximo é 1\,024) ou memória compartilhada maior do que o SM suporta. A chamada \code{cudaGetLastError()} logo após o lançamento captura esse erro imediatamente.
+  \item \textbf{Erro assíncrono de execução}: o kernel foi lançado corretamente, mas 5 milissegundos depois uma thread acessou memória fora dos limites (\code{cudaErrorIllegalAddress}). Como o lançamento é assíncrono, esse erro só aparecerá na próxima chamada sincronizadora — como \code{cudaDeviceSynchronize()} ou o próximo \code{cudaMemcpy}.
+\end{enumerate}
+
+Durante o desenvolvimento e testes, sempre combine \code{cudaGetLastError()} + \code{cudaDeviceSynchronize()} (e rode seu binário sob a ferramenta \code{compute-sanitizer ./programa}, o equivalente ao Valgrind/AddressSanitizer para GPU). Em código de produção de alto desempenho, você remove o \code{cudaDeviceSynchronize()} extra entre kernels para não quebrar o paralelismo entre CPU e GPU.
+
+\subsection{Unified Memory: conveniência com custo}
+
+Se você achou verboso alocar \code{h\_x} e \code{d\_x} separadamente e chamar \code{cudaMemcpy}, CUDA oferece a \textbf{Memória Unificada} (\termo{Unified Memory}):
+
+\begin{codigocuda}
+float* x = nullptr;
+CUDA_CHECK(cudaMallocManaged(&x, bytes));
+// A CPU pode escrever diretamente em x[i]:
+for (int i = 0; i < n; ++i) x[i] = 1.0f;
+// A GPU tambem pode ler/escrever o mesmo ponteiro x:
+saxpy_stride<<<numBlocos, tamBloco>>>(n, a, x, y);
+CUDA_CHECK(cudaDeviceSynchronize());
+// Depois de sincronizar, a CPU le o resultado diretamente de y[i]!
+CUDA_CHECK(cudaFree(x));
+\end{codigocuda}
+
+Por baixo dos panos, o driver e o hardware de memória virtual migram páginas sob demanda entre a RAM da CPU e a VRAM da GPU quando ocorrem \termo{page faults}. É excelente para prototipagem rápida e para conjuntos de dados que excedem a VRAM da placa. Porém, em código voltado a desempenho máximo, o controle explícito com \code{cudaMalloc}/\code{cudaMemcpy} (ou dicas de pré-busca com \code{cudaMemPrefetchAsync}) ainda é superior porque evita a sobrecarga das faltas de página durante a execução do kernel.
+
+\subsection{Aplicando RAII do C++ para ponteiros da GPU}
+
+No Capítulo~\capnum{cpp-raii}, você aprendeu que gerenciar recursos manualmente com pares \code{malloc}/\code{free} é receita para vazamentos quando uma função retorna cedo ou lança uma exceção. O mesmo vale para \code{cudaMalloc}/\code{cudaFree}!
+
+Usando \code{std::unique\_ptr} com um \termo{deleter} customizado, transformamos um ponteiro bruto da GPU em um recurso seguro com custo zero em tempo de execução:
+
+\begin{codigocuda}
+#include <cuda_runtime.h>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+struct CudaDeleter {
+    void operator()(void* ptr) const noexcept {
+        if (ptr) cudaFree(ptr);
+    }
+};
+
+template <typename T>
+using DevicePtr = std::unique_ptr<T[], CudaDeleter>;
+
+template <typename T>
+DevicePtr<T> alocar_device(size_t n) {
+    T* ptr = nullptr;
+    cudaError_t err = cudaMalloc(&ptr, n * sizeof(T));
+    if (err != cudaSuccess) {
+        throw std::runtime_error(
+            std::string("cudaMalloc falhou: ") + cudaGetErrorString(err));
+    }
+    return DevicePtr<T>(ptr);
+}
+\end{codigocuda}
+
+Com apenas 20 linhas de C++ moderno, você pode escrever \code{auto d\_x = alocar\_device<float>(n);} e ter certeza absoluta de que \code{cudaFree} será chamado automaticamente ao sair do escopo — mesmo se uma exceção for lançada no meio do programa.
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}
+  \item O compilador \code{nvcc} separa o arquivo \code{.cu} em código \termo{host} (compilado pelo compilador C++ do sistema) e código \termo{device} (compilado para PTX virtual e depois para SASS binário da arquitetura alvo).
+  \item \code{\_\_global\_\_} define kernels (chamados do host, executam no device, retornam \code{void}); \code{\_\_device\_\_} define auxiliares na GPU; \code{\_\_host\_\_ \_\_device\_\_} gera código para ambos.
+  \item A hierarquia \textbf{Grid $\rightarrow$ Blocos $\rightarrow$ Threads} garante escalabilidade automática: blocos independentes são distribuídos pelos SMs disponíveis e nunca migram. Escolha \code{blockDim} múltiplo de 32.
+  \item Use a fórmula de teto \code{(n + tamBloco - 1) / tamBloco} com guarda \code{if (i < n)}, ou adote \textbf{grid-stride loops} para kernels mais flexíveis e profissionais.
+  \item Sempre verifique erros com \code{CUDA\_CHECK}, \code{cudaGetLastError()} e \code{cudaDeviceSynchronize()}, e encapsule \code{cudaMalloc}/\code{cudaFree} com RAII (\code{std::unique\_ptr}).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+nvcc & \emph{NVIDIA CUDA Compiler Driver} — orquestrador de compilação heterogênea \\
+PTX & \emph{Parallel Thread Execution} — assembly virtual portável da plataforma CUDA \\
+SASS & \emph{Streaming Assembler} — código de máquina nativo de uma arquitetura GPU específica \\
+JIT & \emph{Just-In-Time} — compilação em tempo de execução feita pelo driver a partir do PTX \\
+SAXPY & \emph{Single-Precision $A \cdot X$ Plus $Y$} — operação vetorial $y \leftarrow a x + y$ \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Qual é a diferença entre PTX e SASS? Por que embutir o PTX no executável (além do SASS) permite que um programa compilado hoje continue rodando em uma GPU lançada daqui a cinco anos?
+  \item Escreva a fórmula do índice global 2D \code{(linha, coluna)} para uma imagem de largura \code{W} e altura \code{H} processada por um grid 2D de blocos \code{dim3(16, 16)}, incluindo as guardas de fronteira corretas e a expressão linear \code{linha * W + coluna}.
+  \item Por que chamar \code{saxpy\_kernel<<<100, 256>>>(...)} e imediatamente ler \code{h\_y[0]} sem chamar \code{cudaMemcpy} (ou sem \code{cudaDeviceSynchronize()} no caso de Unified Memory) produz resultados incorretos ou comportamento indefinido?
+  \item Modifique o exemplo de SAXPY deste capítulo para usar um \termo{grid-stride loop} e o wrapper RAII \code{DevicePtr<float>}. Teste-o (mentalmente ou em uma GPU) com \code{numBlocos = 1} e \code{tamBloco = 32} para um vetor de 1\,000 elementos, verificando quantas iterações do laço cada thread executa.
+  \item Qual erro ocorre se você passar um ponteiro de host (\code{h\_x.data()}) como argumento para um kernel \code{\_\_global\_\_}? Em qual momento do programa esse erro será detectado se você não colocar \code{cudaDeviceSynchronize()} logo após o lançamento?
+\end{exercicios}

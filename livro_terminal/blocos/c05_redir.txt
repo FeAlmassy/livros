@@ -1,0 +1,22 @@
+$ echo "primeira" > saida.txt
+$ echo "segunda" >> saida.txt
+$ cat saida.txt
+primeira
+segunda
+$ ls poema.txt nao_existe > lista.txt
+ls: nao_existe: No such file or directory
+$ cat lista.txt
+poema.txt
+$ ls poema.txt nao_existe > lista.txt 2> erros.txt
+$ cat erros.txt
+ls: nao_existe: No such file or directory
+$ ls poema.txt nao_existe > tudo.txt 2>&1
+$ cat tudo.txt
+ls: nao_existe: No such file or directory
+poema.txt
+$ ls nao_existe 2> /dev/null
+$ echo $?
+1
+$ wc -l < poema.txt
+       4
+$ rm saida.txt lista.txt erros.txt tudo.txt

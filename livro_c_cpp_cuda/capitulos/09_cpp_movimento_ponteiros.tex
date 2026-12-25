@@ -1,0 +1,472 @@
+\chapter{Semântica de movimento e ponteiros inteligentes}
+\label{cap:cpp-movimento}
+
+No capítulo anterior vimos que C++23 prefere \termo{semântica de valor}: em vez de espalhar ponteiros crus pelo programa, mantemos objetos como \code{std::vector} ou \code{Buffer} na pilha, com posse clara e destruição automática por RAII. Mas essa escolha levanta imediatamente uma objeção de desempenho muito justa: se uma função constrói um \code{std::vector<double>} com 10 milhões de elementos (80~MB) e o retorna por valor, o programa vai mesmo alocar outros 80~MB e copiar tudo byte a byte só para entregar o resultado ao chamador?
+
+A solução do C++ moderno chama-se \termo{semântica de movimento} (\emph{move semantics}): em vez de clonar um recurso que pertence a um objeto prestes a morrer, simplesmente \textbf{roubamos seu ponteiro interno} em tempo $O(1)$. Junto com os \termo{ponteiros inteligentes} (\emph{smart pointers}), a semântica de movimento fecha o ciclo do gerenciamento de memória sem coletor de lixo, sem \code{new}/\code{delete} manuais e sem vazamentos.
+
+\section{O problema das cópias caras e categorias de valor}
+
+Imagine um objeto \code{Vetor} na pilha que contém apenas três campos de 8 bytes cada: um ponteiro \code{dados\_} para o \emph{heap}, um \code{tamanho\_} e uma \code{capacidade\_}. Quando fazemos \code{Vetor b = a;}, existem duas situações completamente diferentes:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Se \code{a} ainda vai ser usado depois dessa linha, precisamos de uma \textbf{cópia profunda} (\emph{deep copy}): alocar um novo bloco de $N$ bytes no \emph{heap} para \code{b} e copiar todos os elementos, para que modificar \code{b} não corrompa \code{a}.
+  \item Se a origem é um \textbf{temporário} que vai ser destruído no ponto e vírgula (por exemplo, o resultado de \code{criar\_vetor(10000000)}), copiar 80~MB para logo em seguida liberar os 80~MB originais é um desperdício absurdo.
+\end{itemize}
+
+Para que o compilador consiga distinguir esses dois casos em tempo de compilação, C++ classifica toda expressão em \termo{categorias de valor}. Para o dia a dia, dois conceitos bastam:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\emph{lvalue}} (\emph{locator value}): uma expressão que identifica um objeto persistente na memória, com nome ou endereço que você pode consultar com \code{\&}. Exemplos: uma variável \code{x}, um elemento \code{v[i]}, um campo \code{obj.dados}.
+  \item \textbf{\emph{rvalue}} (\emph{right-hand value}): um valor temporário ou literal sem identidade persistente, prestes a expirar. Exemplos: o literal \code{42}, a soma \code{a + b}, ou o retorno por valor de uma função \code{criar\_vetor()}.
+\end{itemize}
+
+Com essa distinção, C++ define a \termo{referência de rvalue}, escrita com dois ``e'' comerciais: \code{T\&\&}. Enquanto uma referência constante \code{const T\&} aceita tanto \emph{lvalues} quanto \emph{rvalues}, uma referência \code{T\&\&} vincula-se \textbf{exclusivamente a \emph{rvalues}} --- sinalizando ao compilador: ``este objeto está de saída; você tem permissão para saquear seus recursos internos''.
+
+\begin{emrust}[Em Rust: mover é o padrão, copiar é explícito]
+C++ e Rust fizeram escolhas opostas para o caso padrão de \code{b = a}: em C++23, atribuir um \emph{lvalue} \textbf{copia por padrão} e mover exige pedir explicitamente \code{std::move(a)}. Em Rust, para qualquer tipo dono de recurso (como \code{Vec<f64>} ou \code{String}), \code{let b = a;} \textbf{move por padrão} em $O(1)$; se você realmente quiser uma cópia profunda de 80~MB, precisa escrever \code{let b = a.clone();}. Apenas tipos triviais que implementam \code{Copy} (como \code{i32} ou \code{f64}) são copiados bit a bit implicitamente.
+\end{emrust}
+
+\section{Cópia profunda versus movimento em $O(1)$}
+
+Para enxergar o que acontece por baixo dos panos dentro de um contêiner como \code{std::vector}, vamos implementar uma classe didática \code{Vetor}. Em código de produção em C++23 você nunca escreveria \code{new[]}/\code{delete[]} à mão (usaria \code{std::vector} ou \code{std::make\_unique}), mas abrir o capô uma única vez mostra a diferença dramática entre o construtor de cópia (\code{const Vetor\&}) e o construtor de movimento (\code{Vetor\&\&}):
+
+\begin{codigocpp}
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+
+class Vetor {
+public:
+    explicit Vetor(size_t n)
+        : dados_(n > 0 ? new double[n]{} : nullptr), tamanho_(n) {}
+
+    ~Vetor() { delete[] dados_; }
+
+    // 1. Construtor de CÓPIA: O(N) -- aloca e copia tudo
+    Vetor(const Vetor& outro)
+        : dados_(outro.tamanho_ > 0 ? new double[outro.tamanho_] : nullptr),
+          tamanho_(outro.tamanho_) {
+        std::copy_n(outro.dados_, tamanho_, dados_);
+    }
+
+    // 2. Construtor de MOVIMENTO: O(1) -- rouba o ponteiro!
+    Vetor(Vetor&& outro) noexcept
+        : dados_(std::exchange(outro.dados_, nullptr)),
+          tamanho_(std::exchange(outro.tamanho_, 0)) {}
+
+    // 3. Atribuição de cópia e de movimento (idiomático: copy-and-swap)
+    Vetor& operator=(Vetor outro) noexcept {
+        std::swap(dados_, outro.dados_);
+        std::swap(tamanho_, outro.tamanho_);
+        return *this;
+    }
+
+    size_t tamanho() const { return tamanho_; }
+
+private:
+    double* dados_;
+    size_t tamanho_;
+};
+\end{codigocpp}
+
+Repare no uso elegante de \code{std::exchange(outro.dados\_, nullptr)}: ele lê o ponteiro antigo e grava \code{nullptr} em uma única expressão. Nenhuma alocação no \emph{heap}, nenhum \code{memcpy}, nenhum laço. Quer o vetor tenha 10 elementos ou 100 milhões, o movimento custa cerca de quatro instruções de máquina. Zerar \code{outro.dados\_} é fundamental porque em C++ o objeto temporário \code{outro} \textbf{ainda terá seu destrutor executado}: \code{delete[] nullptr} é garantidamente uma operação nula segura (em vez de um \emph{double free} catastrófico).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  obj/.style={draw=azul!75!corpotexto, thick, rounded corners=3pt, fill=acento!10!fundopagina, minimum width=3.1cm, minimum height=0.85cm, align=center},
+  heap/.style={draw=verde!75!corpotexto, thick, rounded corners=3pt, fill=verde!10!fundopagina, minimum width=3.6cm, minimum height=0.85cm, align=center},
+  arr/.style={-{Stealth[length=2.3mm]}, thick}
+]
+  % Parte superior: Cópia profunda
+  \node[font=\bfseries\color{vermelho!85!corpotexto}, anchor=west] at (-0.2, 4.4) {Cópia profunda (\code{Vetor b = a;}) --- $O(N)$};
+  \node[obj] (a1) at (1.5, 3.5) {\code{a}\\ \footnotesize \code{dados\_: 0x7f10}, \code{n: 10M}};
+  \node[obj] (b1) at (1.5, 2.1) {\code{b}\\ \footnotesize \code{dados\_: 0x9a40}, \code{n: 10M}};
+  \node[heap] (h1) at (7.5, 3.5) {Bloco \code{0x7f10}\\ \footnotesize 80 MB originais};
+  \node[heap, fill=amarelo!12!fundopagina, draw=amarelo!80!corpotexto] (h2) at (7.5, 2.1) {Bloco \code{0x9a40}\\ \footnotesize 80 MB copiados};
+
+  \draw[arr, color=acento] (a1.east) -- (h1.west);
+  \draw[arr, color=acento] (b1.east) -- (h2.west);
+  \draw[arr, color=vermelho!80!corpotexto, dashed] (h1.south) -- node[right, font=\footnotesize] {\code{memcpy} (80 MB)} (h2.north);
+
+  % Linha divisória
+  \draw[draw=bordacodigo, thick] (-0.2, 1.25) -- (9.6, 1.25);
+
+  % Parte inferior: Movimento
+  \node[font=\bfseries\color{verde!80!corpotexto}, anchor=west] at (-0.2, 0.75) {Movimento (\code{Vetor b = std::move(a);}) --- $O(1)$};
+  \node[obj, fill=fundopagina, draw=comentario] (a2) at (1.5, -0.15) {\code{a} (esvaziado)\\ \footnotesize \code{dados\_: nullptr}, \code{n: 0}};
+  \node[obj] (b2) at (1.5, -1.55) {\code{b}\\ \footnotesize \code{dados\_: 0x7f10}, \code{n: 10M}};
+  \node[heap] (h3) at (7.5, -0.85) {Bloco \code{0x7f10}\\ \footnotesize Mesmos 80 MB (intocados!)};
+
+  \draw[arr, color=verde!80!corpotexto] (b2.east) -- node[below right, font=\footnotesize, pos=0.45] {ponteiro transferido} (h3.west);
+\end{tikzpicture}
+\caption{Cópia profunda versus semântica de movimento: copiar duplica 80~MB no \emph{heap}; mover apenas transfere o ponteiro e zera a origem.}
+\label{fig:copia-vs-movimento}
+\end{figure}
+
+\begin{porque}[Por que marcar o construtor de movimento como \code{noexcept}?]
+Quando um \code{std::vector<Vetor>} cresce e precisa realocar seu \emph{buffer} interno, ele tem de transferir todos os elementos antigos para o novo endereço. Para garantir segurança forte contra exceções (não deixar o vetor pela metade caso algo lance exceção), \code{std::vector} \textbf{só usa o construtor de movimento se ele for declarado \code{noexcept}}. Se você esquecer \code{noexcept}, o compilador cai silenciosamente na cópia $O(N)$!
+\end{porque}
+
+\section{O que \code{std::move} realmente faz (e a diferença para Rust)}
+
+Um dos maiores equívocos entre iniciantes em C++ é achar que \code{std::move(x)} move bytes na memória. \textbf{\code{std::move} não move absolutamente nada em tempo de execução.} Ele não gera nenhuma instrução de CPU. Sua implementação na biblioteca padrão é essencialmente um único \emph{cast}:
+
+\begin{codigocpp}
+template <typename T>
+constexpr std::remove_reference_t<T>&& move(T&& t) noexcept {
+    return static_cast<std::remove_reference_t<T>&&>(t);
+}
+\end{codigocpp}
+
+Tudo o que \code{std::move(a)} faz é dizer ao compilador: ``eu sei que \code{a} tem nome (é um \emph{lvalue}), mas não preciso mais do seu valor atual; trate-o como um \emph{rvalue} para que a resolução de sobrecarga escolha o construtor ou operador de movimento''. Quem realmente executa a transferência é o construtor de movimento do objeto destino. E se a classe não tiver construtor de movimento (ou se \code{a} for \code{const}), o compilador silenciosamente chama o construtor de cópia!
+
+Aqui surge a \textbf{diferença arquitetural mais importante entre movimento em C++ e movimento em Rust}:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Movimento não-destrutivo em C++23}: após \code{auto b = std::move(a);}, o objeto \code{a} \textbf{continua existindo na memória} em um estado \termo{válido, porém não especificado} (\emph{moved-from state}), e seu destrutor \code{\~{}T()} \textbf{ainda será chamado} ao fim do escopo. Você pode reatribuir \code{a} ou destruí-lo, mas usar o conteúdo antigo de \code{a} é um bug lógico (o compilador permite compilar!).
+  \item \textbf{Movimento destrutivo em Rust}: após \code{let b = a;}, o compilador marca \code{a} como \textbf{não-inicializado}. Tentar usar \code{a} em qualquer linha seguinte é \textbf{erro de compilação} (\emph{use of moved value}), e o destrutor \code{drop} \textbf{nunca} é chamado em \code{a} --- eliminando a necessidade de deixar objetos em estado ``vazio zumbi''.
+\end{itemize}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \emph{move} não-destrutivo]
+std::vector<int> a = {1, 2, 3};
+auto b = std::move(a);
+
+// Compila! 'a' ainda vive (vazio)
+// e ~vector() será chamado em 'a':
+std::println("a.size() = {}", a.size());
+\end{comparac}
+\begin{compararust}[Em Rust: \emph{move} destrutivo]
+let a = vec![1, 2, 3];
+let b = a; // move em O(1)
+
+// ERRO DE COMPILAÇÃO:
+// borrow of moved value: `a`
+// println!("{}", a.len());
+// drop(a) NÃO será chamado!
+\end{compararust}
+\end{ladoalado}
+
+\subsection{Elisão de cópia: RVO e NRVO}
+
+Melhor ainda do que mover um objeto em $O(1)$ é \textbf{não mover nem copiar nada}. Quando uma função retorna um objeto local por valor, compiladores modernos aplicam \sigla{RVO}{Return Value Optimization} (e \sigla{NRVO}{Named Return Value Optimization}): o compilador constrói o objeto \textbf{diretamente na memória reservada pelo chamador}. A elisão de cópia para temporários puros (como \code{return Vetor(1000);}) é garantida pelo padrão.
+
+Isso leva a uma armadilha clássica: escrever \code{return std::move(resultado);} ao retornar uma variável local. Em vez de acelerar o código, esse \code{std::move} \textbf{impede o compilador de aplicar NRVO}, forçando um movimento onde antes havia custo estritamente zero!
+
+\begin{ladoalado}
+\begin{errado}{Bloqueia NRVO}
+std::vector<double> gerar(size_t n) {
+    std::vector<double> res(n);
+    // preenche res...
+    return std::move(res); // PIOR!
+}
+\end{errado}
+\begin{certo}{Permite NRVO (custo zero)}
+std::vector<double> gerar(size_t n) {
+    std::vector<double> res(n);
+    // preenche res...
+    return res; // construído no destino
+}
+\end{certo}
+\end{ladoalado}
+
+\section{Regra dos Três, Regra dos Cinco e Regra dos Zero}
+
+Se você cria uma classe de baixíssimo nível que gerencia manualmente um recurso cru (como \code{double* dados\_} na nossa classe didática \code{Vetor}), o destrutor padrão gerado pelo compilador não sabe liberá-lo, e a cópia padrão apenas copiaria o ponteiro cru (\emph{shallow copy}), causando \emph{double free} na saída do escopo. Além disso, no operador de atribuição de movimento escrito manualmente, é preciso proteger contra \termo{auto-atribuição} (\code{v = std::move(v)}), liberar o recurso antigo antes de assumir o novo e zerar a origem:
+
+\begin{codigocpp}
+Vetor& operator=(Vetor&& outro) noexcept {
+    if (this != &outro) {
+        delete[] dados_;                                 // 1. libera atual
+        dados_ = std::exchange(outro.dados_, nullptr);   // 2. rouba e zera
+        tamanho_ = std::exchange(outro.tamanho_, 0);
+    }
+    return *this;
+}
+\end{codigocpp}
+
+Percebeu quantos detalhes sutis existem para gerenciar um único ponteiro cru? Daí surgem as famosas regras de projeto de C++:
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+\textbf{Função especial} & \textbf{Assinatura típica} & \textbf{Papel na vida do objeto} \\
+\midrule
+Destrutor & \code{\~{}T()} & Libera o recurso ao sair do escopo. \\
+Construtor de cópia & \code{T(const T\&)} & Cria novo objeto clonando o recurso ($O(N)$). \\
+Atribuição de cópia & \code{T\& operator=(const T\&)} & Substitui recurso existente por clone ($O(N)$). \\
+Construtor de movimento & \code{T(T\&\&) noexcept} & Cria novo objeto roubando o recurso ($O(1)$). \\
+Atribuição de movimento & \code{T\& operator=(T\&\&) noexcept} & Libera atual e rouba recurso da origem ($O(1)$). \\
+\bottomrule
+\end{tabularx}
+\caption{As cinco funções especiais da Regra dos Cinco em C++23.}
+\label{tab:regra-cinco}
+\end{table}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Regra dos Três} (histórica): se você precisou escrever um destrutor, construtor de cópia ou operador de atribuição de cópia, quase certamente precisa escrever os três.
+  \item \textbf{Regra dos Cinco}: com a semântica de movimento, se você define qualquer uma das cinco operações especiais da Tabela~\ref{tab:regra-cinco}, deve declarar explicitamente sua intenção para todas as cinco (implementando, usando \code{= default} ou proibindo com \code{= delete}). Note uma regra sutil do compilador: se você declarar um destrutor manual (mesmo vazio!), o compilador \textbf{deixa de gerar automaticamente} o construtor e a atribuição de movimento, fazendo a classe cair silenciosamente em cópias caras.
+  \item \textbf{Regra dos Zero} (o padrão em C++23): \textbf{classes de domínio nunca devem gerenciar recursos crus diretamente.} Em vez disso, componha suas classes usando membros que já aplicam RAII (\code{std::vector}, \code{std::string}, \code{std::unique\_ptr}) e \textbf{não escreva nenhum} dos cinco métodos especiais! O compilador gera automaticamente cópia, movimento e destruição corretos e eficientes para você.
+\end{itemize}
+
+\begin{codigocpp}
+#include <string>
+#include <vector>
+
+// Regra dos Zero: nenhum destrutor, nenhuma cópia/movimento manual!
+struct Malha3D {
+    std::string nome;
+    std::vector<float> vertices;
+    std::vector<unsigned int> indices;
+};
+// Malha3D já é copiável, movível em O(1) e 100% livre de vazamentos!
+\end{codigocpp}
+
+\begin{emrust}[Em Rust: a Regra dos Zero é a única regra]
+Como o movimento em Rust é sempre uma cópia rasa de bits seguida da invalidação da origem, Rust \textbf{não possui} construtores de movimento, construtores de cópia nem operadores de atribuição sobrecarregáveis. Uma \code{struct Malha3D} composta por \code{String} e \code{Vec<f32>} ganha movimento em $O(1)$ e destruição automática de graça; se quiser clonagem explícita, basta anotar \code{\#[derive(Clone)]}.
+\end{emrust}
+
+A Regra dos Zero separa responsabilidades de forma limpa: você escreve a Regra dos Cinco apenas em meia dúzia de classes utilitárias de baixo nível (como um invólucro para \code{cudaMalloc} ou um manipulador de arquivo do sistema operacional), e todo o resto do seu projeto segue a Regra dos Zero.
+
+\begin{nota}[\code{push\_back} \emph{versus} \code{emplace\_back}]
+Quando você insere um objeto num \code{std::vector<Malha3D>}, escrever \code{v.push\_back(Malha3D\{...\})} cria um objeto temporário e depois o \emph{move} para dentro do vetor. Já \code{v.emplace\_back(args...)} encaminha os argumentos diretamente (\termo{perfect forwarding}) e constrói o objeto \textbf{no próprio espaço interno do vetor}, eliminando até o movimento temporário.
+\end{nota}
+
+\section{Ponteiros inteligentes: posse expressa no sistema de tipos}
+
+Quando você precisa de alocação dinâmica de objetos individuais --- por exemplo, para polimorfismo (Capítulo~\capnum{cpp-templates}), estruturas em grafo/árvore ou objetos grandes demais para a pilha ---, um ponteiro cru \code{T*} esconde uma pergunta crucial: \textbf{quem é o dono desse objeto e quem deve liberá-lo?}
+
+O cabeçalho \code{<memory>} resolve essa ambiguidade codificando a política de posse diretamente no tipo do ponteiro. São três ponteiros inteligentes, cada um com custo e semântica muito bem definidos --- e \textbf{nunca} exigem \code{new} nem \code{delete} no seu código.
+
+\subsection{\code{std::unique\_ptr<T>}: posse exclusiva a custo zero}
+
+\code{std::unique\_ptr<T>} representa \textbf{posse única e exclusiva}: existe exatamente um dono para o recurso. Por isso, ele \textbf{não pode ser copiado} (tentar copiar gera erro de compilação!), mas \textbf{pode ser movido} com \code{std::move} para transferir a posse para outra função ou contêiner. Quando o \code{unique\_ptr} sai de escopo, ele destrói e libera o objeto automaticamente.
+
+Crie-o sempre com \code{std::make\_unique<T>(args...)}. Na máquina, \code{std::unique\_ptr<T>} tem exatamente o \textbf{mesmo tamanho e desempenho de um ponteiro cru} (\code{sizeof(std::unique\_ptr<int>) == sizeof(int*)}). Ele também aceita um \termo{deleter} customizado, tornando trivial encapsular APIs em C ou CUDA:
+
+\begin{codigocpp}
+#include <cstdio>
+#include <memory>
+#include <print>
+
+struct FecharArquivo {
+    void operator()(std::FILE* f) const noexcept {
+        if (f) std::fclose(f);
+    }
+};
+
+using ArquivoPtr = std::unique_ptr<std::FILE, FecharArquivo>;
+
+int main() {
+    auto p = std::make_unique<int>(42);
+    auto q = std::move(p); // transfere a posse; p agora é nullptr
+
+    if (!p && q) {
+        std::println("Valor movido: {}", *q);
+    }
+
+    // RAII para FILE* sem escrever construtor/destrutor manual:
+    ArquivoPtr log(std::fopen("saida.txt", "w"));
+    if (log) {
+        std::fputs("RAII com custo zero!\n", log.get());
+    }
+} // aqui q é liberado e log é fechado automaticamente
+\end{codigocpp}
+
+Note o uso de \code{log.get()}: quando você precisa apenas \emph{emprestar} o endereço para uma função que não assume posse (como \code{std::fputs}), passa um ponteiro cru ou uma referência. Ponteiros crus em C++23 continuam existindo, mas apenas como \textbf{observadores sem posse}.
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{std::unique\_ptr<T>}]
+auto p = std::make_unique<int>(42);
+auto q = std::move(p);
+// p agora é nullptr (precisa checar)
+std::println("{}", *q);
+\end{comparac}
+\begin{compararust}[Em Rust: \code{Box<T>}]
+let p = Box::new(42);
+let q = p; // posse transferida!
+// p não pode mais ser usado
+println!("{}", *q);
+\end{compararust}
+\end{ladoalado}
+
+\code{Box<T>} em Rust é o irmão gêmeo de \code{std::unique\_ptr<T>}: ambos ocupam exatamente 8 bytes (um ponteiro para o \emph{heap}), têm posse exclusiva e custo zero. A diferença é que \code{Box<T>} nunca é nulo (se precisar de nulidade, envolve-se em \code{Option<Box<T>>}, que graças à otimização de nicho do compilador continua ocupando os mesmos 8 bytes!).
+
+\subsection{\code{std::shared\_ptr<T>} e \code{std::weak\_ptr<T>}: posse compartilhada}
+
+Às vezes, vários componentes precisam manter um recurso vivo e ninguém sabe de antemão qual deles terminará por último (por exemplo, um \emph{cache} de texturas ou nós compartilhados entre tarefas assíncronas). Para esses casos existe \code{std::shared\_ptr<T>}.
+
+Um \code{shared\_ptr} mantém, além do ponteiro para o objeto, um segundo ponteiro para um \termo{bloco de controle} (\emph{control block}) alocado no \emph{heap}. Esse bloco armazena dois contadores atômicos: a contagem de referências fortes (\code{strong\_count}) e a contagem de referências fracas (\code{weak\_count}). Cada cópia do \code{shared\_ptr} incrementa \code{strong\_count} atomicamente; cada destruição decrementa. Quando \code{strong\_count} chega a zero, o objeto gerenciado é destruído.
+
+Use sempre \code{std::make\_shared<T>(args...)}, porque ele faz \textbf{uma única alocação} juntando o bloco de controle e o objeto lado a lado na memória --- melhorando localidade de \emph{cache} e cortando pela metade o número de chamadas ao alocador.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  ptr/.style={draw=azul!75!corpotexto, thick, rounded corners=3pt, fill=acento!10!fundopagina, minimum width=2.8cm, minimum height=0.8cm, align=center},
+  ctrl/.style={draw=amarelo!80!corpotexto, thick, rounded corners=3pt, fill=amarelo!12!fundopagina, minimum width=3.2cm, minimum height=1.2cm, align=center},
+  obj/.style={draw=verde!75!corpotexto, thick, rounded corners=3pt, fill=verde!10!fundopagina, minimum width=2.8cm, minimum height=1.0cm, align=center},
+  arr/.style={-{Stealth[length=2.3mm]}, thick}
+]
+  % unique_ptr
+  \node[font=\bfseries\color{acento}, anchor=west] at (-0.2, 3.2) {\code{std::unique\_ptr<T>} (8 bytes)};
+  \node[ptr] (up) at (1.5, 2.3) {\code{ptr\_}};
+  \node[obj] (uobj) at (7.0, 2.3) {Objeto \code{T}\\ \footnotesize (no \emph{heap})};
+  \draw[arr, color=acento] (up.east) -- (uobj.west);
+
+  % divisória
+  \draw[draw=bordacodigo, thick] (-0.2, 1.45) -- (9.2, 1.45);
+
+  % shared_ptr
+  \node[font=\bfseries\color{acento}, anchor=west] at (-0.2, 0.95) {\code{std::shared\_ptr<T>} (16 bytes cada cópia)};
+  \node[ptr] (sp1) at (1.5, 0.0) {\code{sp1}: \code{ptr\_} | \code{ctrl\_}};
+  \node[ptr] (sp2) at (1.5, -1.2) {\code{sp2}: \code{ptr\_} | \code{ctrl\_}};
+  \node[ctrl] (cb) at (5.5, -0.6) {Bloco de controle\\ \footnotesize \code{strong: 2} (atômico)\\ \footnotesize \code{weak: 1}};
+  \node[obj] (sobj) at (9.2, -0.6) {Objeto \code{T}\\ \footnotesize (junto com \code{ctrl}\\ \footnotesize se \code{make\_shared})};
+
+  \draw[arr, color=amarelo!85!corpotexto] (sp1.east) -- (cb.north west);
+  \draw[arr, color=amarelo!85!corpotexto] (sp2.east) -- (cb.south west);
+  \draw[arr, color=verde!80!corpotexto] (cb.east) -- (sobj.west);
+\end{tikzpicture}
+\caption{Layout de memória: \code{unique\_ptr} custa 1 ponteiro (8 bytes); \code{shared\_ptr} custa 2 ponteiros (16 bytes) mais o bloco de controle com contadores atômicos.}
+\label{fig:smart-pointers}
+\end{figure}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{std::shared\_ptr<T>}]
+auto a = std::make_shared<int>(99);
+auto b = a; // strong == 2 (atômico)
+std::println("{}", *b);
+\end{comparac}
+\begin{compararust}[Em Rust: \code{Arc<T>} (e \code{Rc<T>})]
+use std::sync::Arc;
+let a = Arc::new(99);
+let b = Arc::clone(&a); // atômico
+println!("{}", *b);
+\end{compararust}
+\end{ladoalado}
+
+Em Rust, \code{std::sync::Arc<T>} (\emph{Atomically Reference Counted}) é o equivalente exato de \code{std::shared\_ptr<T>} (e já aloca bloco de controle e objeto juntos como \code{make\_shared}, custando apenas 8 bytes na pilha!). Rust ainda oferece \code{std::rc::Rc<T>} para código \emph{single-thread}, evitando o custo das instruções atômicas quando não há concorrência.
+
+Qual é a armadilha clássica de \code{shared\_ptr}? \textbf{Ciclos de referência.} Se o nó \code{A} guarda um \code{shared\_ptr} para \code{B}, e \code{B} guarda um \code{shared\_ptr} para \code{A}, a contagem de ambos nunca cai para zero mesmo quando todas as variáveis externas desaparecem --- gerando um vazamento permanente.
+
+A solução é \code{std::weak\_ptr<T>}: uma referência não-proprietária que observa um objeto gerenciado por \code{shared\_ptr} sem incrementar \code{strong\_count}. Para acessar o objeto com segurança (mesmo em código multithread), você chama \code{wp.lock()}, que devolve um \code{shared\_ptr} temporário se o objeto ainda estiver vivo, ou um \code{shared\_ptr} nulo se ele já tiver sido destruído:
+
+\begin{codigocpp}
+#include <memory>
+#include <print>
+
+void observar(const std::weak_ptr<int>& obs) {
+    if (auto vivo = obs.lock()) { // promove temporariamente para shared_ptr
+        std::println("Ainda vivo: {}", *vivo);
+    } else {
+        std::println("Objeto já foi destruído.");
+    }
+}
+
+int main() {
+    std::weak_ptr<int> obs;
+    {
+        auto dono = std::make_shared<int>(99);
+        obs = dono;
+        observar(obs); // imprime: Ainda vivo: 99
+    } // dono sai de escopo e destrói o int
+    observar(obs); // imprime: Objeto já foi destruído.
+}
+\end{codigocpp}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{std::weak\_ptr<T>}]
+std::weak_ptr<int> obs = dono;
+if (auto vivo = obs.lock()) {
+    std::println("{}", *vivo);
+}
+\end{comparac}
+\begin{compararust}[Em Rust: \code{std::sync::Weak<T>}]
+let obs = Arc::downgrade(&dono);
+if let Some(vivo) = obs.upgrade() {
+    println!("{}", *vivo);
+}
+\end{compararust}
+\end{ladoalado}
+
+\begin{ladoalado}
+\begin{errado}{Ciclo com \code{shared\_ptr}: vaza!}
+struct No {
+    std::shared_ptr<No> proximo;
+    std::shared_ptr<No> anterior;
+};
+
+void exemplo() {
+    auto a = std::make_shared<No>();
+    auto b = std::make_shared<No>();
+    a->proximo = b;
+    b->anterior = a; // strong == 2!
+} // NENHUM dos dois é destruído!
+\end{errado}
+\begin{certo}{Quebrando ciclo com \code{weak\_ptr}}
+struct No {
+    std::shared_ptr<No> proximo;
+    std::weak_ptr<No> anterior;
+};
+
+void exemplo() {
+    auto a = std::make_shared<No>();
+    auto b = std::make_shared<No>();
+    a->proximo = b;
+    b->anterior = a; // não soma strong
+} // Ambos destruídos corretamente!
+\end{certo}
+\end{ladoalado}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\linewidth}{l l l X}
+\toprule
+\textbf{Tipo} & \textbf{Tamanho (64b)} & \textbf{Posse} & \textbf{Custo e uso típico} \\
+\midrule
+\code{T*} / \code{T\&} & 8 bytes & Nenhuma & Zero sobrecarga. Apenas observar ou emprestar. \\
+\code{std::unique\_ptr<T>} & 8 bytes & Exclusiva & Custo zero. Padrão para alocação dinâmica (\code{Box<T>} em Rust). \\
+\code{std::shared\_ptr<T>} & 16 bytes & Compartilhada & Contador atômico + bloco de controle (\code{Arc<T>} em Rust). \\
+\code{std::weak\_ptr<T>} & 16 bytes & Observador & Quebra ciclos e verifica se objeto ainda vive (\code{Weak<T>} em Rust). \\
+\bottomrule
+\end{tabularx}
+\caption{Resumo comparativo dos ponteiros em C++23.}
+\label{tab:ponteiros-inteligentes}
+\end{table}
+
+\begin{atencao}[Não use \code{std::shared\_ptr} como padrão preguiçoso]
+Como \code{shared\_ptr} atualiza seu contador com instruções atômicas da CPU (que sincronizam linhas de \emph{cache} entre núcleos, Capítulo~\capnum{cpp-concorrencia}), copiar \code{shared\_ptr} dentro de laços quentes ou em código multithread pode degradar severamente o desempenho. A hierarquia de preferência em C++23 é clara: (1) valor direto na pilha ou \code{std::vector}; (2) \code{std::unique\_ptr}; (3) \code{std::shared\_ptr} apenas quando a posse compartilhada for genuinamente necessária.
+\end{atencao}
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{\emph{lvalues}} têm identidade persistente; \textbf{\emph{rvalues}} são temporários. Referências \code{T\&\&} permitem capturar \emph{rvalues} e roubar seus recursos em $O(1)$.
+  \item \code{std::move} é apenas um \emph{cast} para \code{T\&\&} e em C++23 o movimento é \textbf{não-destrutivo} (o objeto movido ainda existe e roda seu destrutor), ao contrário do movimento destrutivo do Rust. Não use \code{return std::move(local);} para não bloquear NRVO.
+  \item Marque construtores e atribuições de movimento como \code{noexcept} para que \code{std::vector} possa usá-los ao realocar.
+  \item Busque a \textbf{Regra dos Zero} em classes de domínio, delegando recursos para tipos RAII sem \code{new}/\code{delete} manuais.
+  \item Use \code{std::make\_unique} (custo zero) como padrão para posse dinâmica exclusiva, \code{std::make\_shared} para posse compartilhada e \code{std::weak\_ptr} para quebrar ciclos.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+NRVO & \emph{Named Return Value Optimization} --- elisão de cópia ao retornar variável local nomeada \\
+RVO & \emph{Return Value Optimization} --- construção do valor de retorno diretamente na memória do chamador \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+\item Instrumente a classe \code{Vetor} deste capítulo imprimindo uma mensagem com \code{std::println} no construtor padrão, no construtor de cópia, no construtor de movimento e no destrutor. Crie um \code{std::vector<Vetor>} e insira 5 elementos com \code{push\_back} (sem \code{reserve}): primeiro com \code{noexcept} no construtor de movimento, depois removendo \code{noexcept}. Compare quantas cópias profundas acontecem em cada caso.
+\item Escreva uma função em C++23 que retorna um \code{Vetor} local e verifique na prática a diferença entre \code{return v;} (NRVO) e \code{return std::move(v);} observando as mensagens impressas pelos construtores.
+\item Meça o tempo de copiar \emph{vs.} mover um \code{std::vector<int>} com 50 milhões de elementos usando \code{std::chrono::steady\_clock} e imprima a razão com \code{std::println}.
+\item Crie um tipo \code{MemoriaMalloc} usando \code{std::unique\_ptr<void, Deleter>} que encapsule \code{std::malloc} e \code{std::free} com \code{sizeof(MemoriaMalloc) == sizeof(void*)}. (Dica: um \emph{deleter} sem estado como \code{struct FreeDeleter \{ void operator()(void* p) const \{ std::free(p); \} \};} aproveita a otimização de base vazia e ocupa 0 bytes!)
+\item Monte o exemplo de ciclo com \code{std::shared\_ptr} entre dois nós \code{A} e \code{B}, compile com \code{-std=c++23 -fsanitize=address} e observe o detector reportar o vazamento. Em seguida, troque \code{anterior} para \code{std::weak\_ptr} e confirme que o vazamento desaparece.
+\end{exercicios}

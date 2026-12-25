@@ -1,0 +1,171 @@
+\chapter{Bibliotecas e ferramentas}
+\label{cap:ecossistema}
+
+Escrever \emph{kernels} é a parte de CUDA que mais aparece nos tutoriais e a que menos se faz na prática. A maior parte do
+trabalho em GPU usa bibliotecas que a NVIDIA mantém e ajusta para cada geração. Este capítulo diz quais existem e para que servem,
+mostra o caminho de um programa rápido com a biblioteca de algoritmos paralelos, e apresenta as ferramentas que encontram os
+erros que a compilação não pega e mostram onde o tempo vai.
+
+%=====================================================================
+\section{As bibliotecas}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Biblioteca} & \textbf{Para quê} \\
+\midrule
+cuBLAS & álgebra linear densa (GEMM e companhia, capítulo~\capnum{gemm}); cuBLASLt para GEMMs com mais controle \\
+cuSOLVER & fatorações e sistemas lineares (LU, QR, Cholesky, autovalores): a LAPACK da GPU \\
+cuSPARSE & matrizes esparsas (produto matriz esparsa por vetor, por exemplo) \\
+cuFFT & transformada rápida de Fourier \\
+cuRAND & geração de números aleatórios, na CPU ou direto na GPU \\
+Thrust & algoritmos paralelos no estilo da biblioteca padrão do C++: \code{sort}, \code{reduce}, \code{transform}, \code{scan} \\
+CUB & os blocos de construção: reduções, \emph{scans} e ordenações de warp, de bloco e da placa inteira \\
+cuDNN & as operações de redes neurais (convoluções, normalizações, atenção); é o que o PyTorch usa por baixo \\
+NCCL & comunicação entre várias GPUs e várias máquinas (soma de gradientes no treino distribuído) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, Thrust e CUB vêm com o CUDA Toolkit (Thrust e CUB fazem parte da CCCL, a
+\emph{CUDA C++ Core Libraries}); cuDNN e NCCL são baixados à parte. Todas seguem o padrão do cuBLAS: um objeto de contexto
+(\emph{handle}) criado uma vez, funções que recebem ponteiros para a memória da GPU, e um código de retorno a conferir.
+
+\subsection{Thrust: o caminho curto}
+
+Para operações gerais sobre vetores, o Thrust dispensa escrever qualquer \emph{kernel}. A redução inteira do
+capítulo~\capnum{sincronizacao}, e uma ordenação, ficam assim:
+
+\begin{codigo}
+#include <thrust/device_vector.h>
+#include <thrust/reduce.h>
+#include <thrust/sort.h>
+
+thrust::device_vector<float> x(1 << 26, 1.0f);     // aloca e preenche na GPU
+float total = thrust::reduce(x.begin(), x.end());  // a redução, ajustada para a placa
+thrust::sort(x.begin(), x.end());                  // ordenação paralela
+\end{codigo}
+
+\begin{nota}[Este trecho não foi conferido]
+Ao contrário dos programas da pasta \code{codigo/}, este trecho não passou pela verificação do livreto: o Thrust é uma biblioteca
+de \emph{templates} que só compila com os seus próprios cabeçalhos, que vêm com o CUDA Toolkit. As chamadas são as da documentação
+do Thrust.
+\end{nota}
+
+\code{device\_vector} é o \code{std::vector} da GPU: guarda os dados na memória da placa e a libera sozinho no destrutor (o
+RAII do C++, o \code{Drop} do Rust). Antes de escrever um \emph{kernel} de redução, de \emph{scan} ou de ordenação, procure no
+Thrust ou no CUB: eles são escritos pela própria NVIDIA e ajustados para cada geração.
+
+%=====================================================================
+\section{As opções do \code{nvcc} que importam}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Opção} & \textbf{Efeito} \\
+\midrule
+\code{-O3} & otimização do código da CPU (o da GPU já é otimizado por padrão) \\
+\code{-arch=sm\_80} & gera código para a capacidade 8.0 (capítulo~\capnum{primeiro}); \code{-arch=native} detecta a placa \\
+\code{-lineinfo} & guarda a correspondência com as linhas do código-fonte, para as ferramentas, sem perder otimização \\
+\code{-G} & código da GPU para depuração (sem otimização: muito mais lento) \\
+\code{-Xptxas -v} & mostra registradores, memória compartilhada e \emph{spill} de cada \emph{kernel} (capítulo~\capnum{memoria}) \\
+\code{-ptx} & gera só o PTX, para ler (o que este livreto mostra) \\
+\code{-use\_fast\_math} & funções matemáticas aproximadas e mais rápidas (\code{\_\_expf} no lugar de \code{expf}) \\
+\code{-lcublas}, \code{-lcufft}\ldots & liga as bibliotecas \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{atencao}[\code{-use\_fast\_math} muda os resultados]
+As funções rápidas têm erro maior, e a opção também desliga o tratamento exato de números subnormais. Para gráficos e redes
+neurais, costuma ser aceitável; para simulação científica, é uma decisão a tomar comparando resultados, como no
+capítulo~\caprust{flutuante} do livro principal.
+\end{atencao}
+
+%=====================================================================
+\section{As ferramentas}
+%=====================================================================
+
+\subsection{\code{compute-sanitizer}: os erros que a compilação não pega}
+
+A verificação deste livreto confere tipos e sintaxe. Os erros de execução, como um índice fora do vetor, uma leitura de memória
+não inicializada ou uma condição de corrida na memória compartilhada, precisam de uma ferramenta que observe o programa rodando:
+
+\begin{terminal}
+$ compute-sanitizer ./soma                      # acessos inválidos à memória (memcheck, o padrão)
+$ compute-sanitizer --tool racecheck ./prog     # corridas na memória compartilhada
+$ compute-sanitizer --tool synccheck ./prog     # __syncthreads() mal usado (em desvios)
+$ compute-sanitizer --tool initcheck ./prog     # leitura de memória global não inicializada
+\end{terminal}
+
+O \code{racecheck} acharia, por exemplo, a segunda barreira esquecida do capítulo~\capnum{gemm}; o \code{synccheck}, a barreira
+dentro do \code{if} do capítulo~\capnum{sincronizacao}. O programa roda muito mais devagar sob a ferramenta: use entradas pequenas.
+É o papel do Miri no livro principal (capítulo~\caprust{unsafe}), com a diferença de que em CUDA \emph{todo} o código da GPU é,
+do ponto de vista do Rust, \code{unsafe}.
+
+\subsection{Nsight Systems: onde o tempo do programa vai}
+
+\begin{terminal}
+$ nsys profile -o relatorio ./prog
+$ nsys stats relatorio.nsys-rep
+\end{terminal}
+
+Gera a linha do tempo do programa inteiro: chamadas da CPU, cópias, \emph{kernels}, \emph{streams}. É a primeira ferramenta a usar,
+porque responde à pergunta de cima: o tempo está nos \emph{kernels}, nas cópias, ou na CPU esperando? A sobreposição do
+capítulo~\capnum{host} aparece (ou não) ali, desenhada.
+
+\subsection{Nsight Compute: o que acontece dentro de um \emph{kernel}}
+
+\begin{terminal}
+$ ncu --set full -o kernel ./prog
+\end{terminal}
+
+Analisa \emph{kernels} individuais: banda da memória usada, ocupação obtida, eficiência dos acessos (setores por requisição, a
+coalescência do capítulo~\capnum{memoria}), conflitos de banco, e um gráfico de teto (\emph{roofline}) que diz se o \emph{kernel} é
+limitado pela memória ou pelas contas. É o equivalente, para a GPU, do perfilador e do modelo de teto da Parte~IV do livro de
+Rust.
+
+\begin{porque}[A ordem de uso]
+A mesma do capítulo~\caprust{checklist} do livro principal: primeiro a linha do tempo (Nsight Systems), para saber se o problema
+está mesmo no \emph{kernel}; depois a análise do \emph{kernel} (Nsight Compute), para saber se ele está limitado pela memória ou
+pelas contas; só então mudar o código. E antes de tudo, com entradas pequenas, o \code{compute-sanitizer}: um \emph{kernel}
+rápido e errado não serve.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Bibliotecas antes de \emph{kernels}: cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, Thrust e CUB (no Toolkit), cuDNN e NCCL.
+  \item \code{nvcc}: \code{-arch}, \code{-lineinfo}, \code{-Xptxas -v}, \code{-ptx}; cuidado com \code{-use\_fast\_math}.
+  \item \code{compute-sanitizer} para erros de execução; Nsight Systems para a linha do tempo; Nsight Compute para dentro de um
+        \emph{kernel}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+cuSOLVER, cuSPARSE, cuFFT, cuRAND & as bibliotecas de sistemas lineares, matrizes esparsas, FFT e números aleatórios \\
+cuDNN & \emph{CUDA Deep Neural Network library} \\
+NCCL & \emph{NVIDIA Collective Communications Library} \\
+CCCL & \emph{CUDA C++ Core Libraries}: Thrust, CUB e libcu++ \\
+\emph{handle} & objeto de contexto de uma biblioteca, criado uma vez e passado a cada chamada \\
+RAII & \emph{Resource Acquisition Is Initialization}: liberar o recurso no destrutor \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Reescreva \code{06\_reducao.cu} com \code{thrust::reduce} e compare o tempo com a melhor das três versões.
+  \item Rode \code{compute-sanitizer} no \code{01\_soma.cu} sem o \code{if (i < n)} e com \code{n = 1000}. Qual linha a ferramenta
+        aponta?
+  \item Tire a segunda \code{\_\_syncthreads()} de \code{gemm\_ladrilhos} e rode com \code{--tool racecheck}. O resultado da
+        multiplicação muda sempre? E o \code{racecheck} acusa sempre?
+  \item Compile \code{07\_gemm.cu} com \code{-Xptxas -v}. Quantos registradores cada \emph{kernel} usa? Há \emph{spill}?
+\end{exercicios}

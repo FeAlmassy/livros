@@ -1,0 +1,816 @@
+\chapter{Módulos, \emph{crates} e organização de arquivos}
+\label{cap:modulos}
+
+Todos os exemplos até aqui couberam num arquivo só. Uma biblioteca de verdade não cabe: a do algoritmo genético
+tem 14 arquivos, um por responsabilidade (criação, \emph{fitness}, seleção, cruzamento\ldots). Este capítulo
+ensina a dividir o código em arquivos e a fazer um usar o outro, que é o que você vai fazer em todo projeto:
+separar as funções auxiliares do \code{main}, organizar uma biblioteca em partes, controlar o que é público e o
+que é interno.
+
+O sistema de módulos de Rust é diferente do \code{import} do Python e costuma confundir no começo, por um
+motivo só: \textbf{em Rust, declarar que um módulo existe (\code{mod}) e importar nomes dele (\code{use}) são duas
+coisas diferentes}. Entendida essa distinção, o resto é mecânico. No fim do capítulo, o seu projeto
+\code{integral} é corrigido e reorganizado passo a passo.
+
+%=====================================================================
+\section{\code{mod} declara, \code{use} importa}
+%=====================================================================
+
+Em Python, \code{import geometria} faz duas coisas ao mesmo tempo: procura o arquivo \code{geometria.py} e torna
+o nome \code{geometria} disponível. Em Rust, essas duas coisas são separadas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{mod geometria;} \textbf{declara} que o módulo \code{geometria} faz parte da \emph{crate}. É isso que faz
+        o compilador ler o arquivo \code{geometria.rs}. Sem um \code{mod}, o arquivo é \textbf{ignorado}, mesmo
+        estando na pasta \code{src/}. Cada módulo é declarado \textbf{uma única vez}, no módulo ``pai''.
+  \item \code{use geometria::area\_circulo;} \textbf{importa um nome}: cria um atalho para não precisar escrever o
+        caminho completo \code{geometria::area\_circulo} toda vez. O \code{use} não carrega nada; é só um apelido.
+\end{itemize}
+
+\begin{porque}[Por que separar?]
+Porque em Rust a estrutura da \emph{crate} é uma árvore declarada explicitamente no código, e não deduzida dos
+arquivos que existem na pasta. Isso tem duas vantagens: um arquivo esquecido ou de teste na pasta não entra no
+programa por acidente, e a árvore de módulos fica legível lendo só os \code{mod} de \code{lib.rs} ou
+\code{main.rs}. E como o \code{use} é só um atalho, ele pode aparecer em qualquer arquivo, quantas vezes for
+preciso, sem nenhum custo.
+\end{porque}
+
+Os dois erros mais comuns vêm de confundir os dois:
+
+\textbf{1. \code{mod} sem o arquivo:}
+
+\begin{codigo}
+// src/main.rs
+mod geometria;
+fn main() { println!("{}", geometria::area_circulo(1.0)); }
+\end{codigo}
+
+\begin{terminal}
+error[E0583]: file not found for module `geometria`
+ --> src/main.rs:1:1
+  |
+1 | mod geometria;
+  | ^^^^^^^^^^^^^^
+  |
+  = help: to create the module `geometria`, create file "src/geometria.rs" or "src/geometria/mod.rs"
+  = note: if there is a `mod geometria` elsewhere in the crate already, import it with `use crate::...`
+    instead
+\end{terminal}
+
+O compilador diz exatamente onde procurou: \code{src/geometria.rs} ou \code{src/geometria/mod.rs}.
+
+\textbf{2. \code{use} sem \code{mod}} (o erro de quem vem do Python):
+
+\begin{codigo}
+// src/main.rs  (o arquivo src/geometria.rs existe)
+use geometria::area_circulo;
+fn main() { println!("{}", area_circulo(1.0)); }
+\end{codigo}
+
+\begin{terminal}
+error[E0432]: unresolved import `geometria`
+ --> src/main.rs:1:5
+  |
+1 | use geometria::area_circulo;
+  |     ^^^^^^^^^ use of unresolved module or unlinked crate `geometria`
+  |
+help: to make use of source file src/geometria.rs, use `mod geometria` in this file to declare the module
+  |
+1 + mod geometria;
+\end{terminal}
+
+O arquivo existe, mas ninguém declarou o módulo, então para o compilador ele não faz parte do programa. A
+correção é a da mensagem: \code{mod geometria;} (e depois, se quiser, o \code{use}).
+
+\begin{ladoalado}
+\begin{errado}{Errado: import do Python}
+// src/main.rs
+use geometria::area_circulo;
+
+fn main() {
+    area_circulo(1.0);
+}
+\end{errado}
+\begin{certo}{Certo: declara e depois importa}
+// src/main.rs
+mod geometria;
+use geometria::area_circulo;
+
+fn main() {
+    area_circulo(1.0);
+}
+\end{certo}
+\end{ladoalado}
+
+%=====================================================================
+\section{Arquivos e pastas}
+%=====================================================================
+
+Um módulo pode estar em três lugares:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Dentro do próprio arquivo}, entre chaves: \code{mod testes \{ ... \}}. Usado para módulos
+        pequenos, como os testes de unidade (\code{\#[cfg(test)] mod tests}, capítulo~\capnum{cargo}).
+  \item \textbf{Num arquivo com o nome do módulo}: \code{mod geometria;} em \code{src/main.rs} lê
+        \code{src/geometria.rs}.
+  \item \textbf{Numa pasta com o nome do módulo}, para módulos que têm submódulos.
+\end{enumerate}
+
+Para um módulo com submódulos, há duas formas de organizar os arquivos. As duas funcionam; a primeira é a
+recomendada desde a edição 2018:
+
+\noindent\begin{minipage}[t]{0.485\textwidth}
+\textbf{Recomendado}
+\begin{terminal}
+src/
+├── lib.rs        pub mod metodos;
+├── metodos.rs    pub mod auxiliares;
+└── metodos/
+    └── auxiliares.rs
+\end{terminal}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\textwidth}
+\textbf{Estilo antigo (ainda válido)}
+\begin{terminal}
+src/
+├── lib.rs        pub mod metodos;
+└── metodos/
+    ├── mod.rs    pub mod auxiliares;
+    └── auxiliares.rs
+\end{terminal}
+\end{minipage}
+
+A regra que vale para as duas: \textbf{os submódulos de \code{metodos} são declarados dentro do arquivo de
+\code{metodos}} (\code{metodos.rs} ou \code{metodos/mod.rs}), e os arquivos deles ficam na pasta
+\code{metodos/}. O estilo antigo tem um problema prático: num projeto grande, o editor fica cheio de abas
+chamadas \code{mod.rs}, e não dá para saber qual é qual.
+
+A árvore de módulos segue a árvore de \code{mod}. Para o projeto \code{integral} reorganizado (seção
+\ref{sec:integral}):
+
+\begin{center}
+\begin{tikzpicture}[
+  every node/.style={font=\small\ttfamily,draw=acento!60!fundopagina,fill=acento!5!fundopagina,rounded corners=2pt,inner sep=4pt},
+  level distance=1.1cm, sibling distance=3.4cm,
+  edge from parent/.style={draw,acento!60!fundopagina,thick}]
+\node {crate (src/lib.rs)}
+  child {node {funcoes}}
+  child {node {metodos}
+    child {node {auxiliares}}};
+\end{tikzpicture}
+\end{center}
+
+Os caminhos completos são \code{integral::\allowbreak funcoes::\allowbreak f}, \code{integral::\allowbreak metodos::\allowbreak trapezio},
+\code{integral::\allowbreak metodos::\allowbreak auxiliares::\allowbreak passo}: o nome da \emph{crate} e depois um nome por nível.
+
+%=====================================================================
+\section{Visibilidade: \code{pub} e seus níveis}
+%=====================================================================
+
+\textbf{Tudo é privado por padrão}: funções, \emph{structs}, campos, constantes, módulos. Um item privado só pode
+ser usado dentro do módulo onde foi definido (e nos submódulos dele). Para que outro módulo o use, ele precisa
+ser marcado com \code{pub} (de \emph{public}). Tirando o \code{pub} de uma função usada por \code{main}:
+
+\begin{terminal}
+error[E0603]: function `integral` is private
+  --> main.rs:2:13
+   |
+ 2 | use engine::integral;
+   |             ^^^^^^^^ private function
+   |
+note: the function `integral` is defined here
+  --> engine.rs:10:1
+   |
+10 | fn integral(a: f64, b: f64, amt_rec: i32) -> f64 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+\end{terminal}
+
+\begin{porque}[Por que privado por padrão?]
+Porque tudo o que é público vira um compromisso. Numa biblioteca, quem a usa pode passar a depender de qualquer
+item público; mudá-lo depois quebra o código dessas pessoas (e exige uma versão MAIOR nova, pelo SemVer do
+capítulo~\capnum{cargo}). Itens privados podem ser mudados, renomeados ou apagados à vontade. Começar com tudo
+privado e abrir só o necessário mantém pequena a parte da biblioteca que você precisa manter estável. Em
+Python, a privacidade é uma convenção (o \code{\_} no começo do nome, que ninguém é obrigado a respeitar); em
+Rust, é verificada pelo compilador.
+\end{porque}
+
+\subsection{Níveis intermediários}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Visibilidade} & \textbf{Quem pode usar} \\
+\midrule
+(nada) & o próprio módulo e seus submódulos \\
+\code{pub(super)} & também o módulo pai \\
+\code{pub(crate)} & qualquer módulo da mesma \emph{crate}, mas não quem usa a biblioteca \\
+\code{pub} & todo mundo, inclusive outras \emph{crates} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\code{pub(crate)} é muito útil em bibliotecas: funções auxiliares que vários módulos internos usam, mas que não
+fazem parte da interface pública. A biblioteca do algoritmo genético usa isso para as versões sem verificação
+dos operadores (\code{mutate\_in\_place}, \code{crossover\_into}): o \code{train} usa, o usuário não vê.
+
+\subsection{Campos de \emph{structs}}
+
+Uma \emph{struct} pública pode ter campos privados. Cada campo tem a sua visibilidade:
+
+\begin{codigo}
+// src/geometria.rs
+pub struct Ponto {
+    pub x: f64,
+    y: f64,          // privado
+}
+
+impl Ponto {
+    pub fn new(x: f64, y: f64) -> Self { Self { x, y } }
+    pub fn y(&self) -> f64 { self.y }
+}
+\end{codigo}
+
+\begin{codigo}
+// src/main.rs
+let p = geometria::Ponto { x: 1.0, y: 2.0 };   // ERRO
+\end{codigo}
+
+\begin{terminal}
+error[E0451]: field `y` of struct `Ponto` is private
+ --> src/main.rs:3:40
+  |
+3 |     let p = geometria::Ponto { x: 1.0, y: 2.0 };
+  |                                        ^ private field
+\end{terminal}
+
+Com um campo privado, quem está fora do módulo não consegue criar a \emph{struct} diretamente; precisa passar por
+\code{Ponto::new}. Isso é útil sempre que os campos precisam respeitar uma regra (uma \termo{invariante}): uma
+\code{Matrix} cujo vetor de dados tem de ter exatamente \code{linhas * colunas} elementos, uma distribuição de
+probabilidade cujos pesos somam 1. Se os campos fossem públicos, qualquer um poderia quebrar a regra; com eles
+privados, o \code{new} verifica uma vez e todos os métodos podem confiar. A \code{Matrix} da biblioteca do
+algoritmo genético é assim: \code{data}, \code{n\_rows} e \code{n\_cols} são privados, e \code{Matrix::from\_vec}
+devolve um erro se os tamanhos não baterem.
+
+%=====================================================================
+\section{Caminhos}
+%=====================================================================
+
+Para chegar a um item, escreve-se o caminho até ele, com \code{::} separando os níveis. Há três pontos de partida:
+
+\begin{center}
+\small
+\begin{tabular}{l l}
+\toprule
+\textbf{Começa com} & \textbf{A partir de} \\
+\midrule
+\code{crate::} & a raiz da \emph{crate} atual (\code{lib.rs} ou \code{main.rs}) \\
+\code{self::} & o módulo atual \\
+\code{super::} & o módulo pai \\
+um nome de \emph{crate} (\code{std::}, \code{rand::}, \code{integral::}) & aquela \emph{crate} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Um exemplo com um submódulo que usa uma constante do módulo pai:
+
+\begin{codigo}
+// src/fisica.rs
+pub mod cinematica;
+pub(crate) const G: f64 = 9.80665;
+\end{codigo}
+
+\begin{codigo}
+// src/fisica/cinematica.rs
+use super::G;                       // o módulo "de cima": fisica
+use crate::fisica::G as GRAVIDADE;  // o mesmo item, pelo caminho a partir da raiz
+
+pub fn altura(t: f64) -> f64 {
+    assert_eq!(G, GRAVIDADE);
+    100.0 - 0.5 * G * t * t
+}
+\end{codigo}
+
+\begin{codigo}
+// src/main.rs
+mod fisica;
+fn main() {
+    println!("{:.2}", fisica::cinematica::altura(2.0));   // 80.39
+}
+\end{codigo}
+
+\subsection{As formas do \code{use}}
+
+\begin{codigo}
+use std::collections::HashMap;                    // um item
+use std::collections::{HashMap, BTreeMap};        // vários do mesmo módulo
+use std::io::{self, Read};                        // o módulo io e o trait Read
+use std::f64::consts::PI as PI_F64;               // renomeando
+use crate::metodos::*;                            // tudo (evite fora de testes e preludes)
+\end{codigo}
+
+A convenção da comunidade: para funções, importe o \emph{módulo} e chame \code{metodos::trapezio(...)}, deixando claro
+de onde vem a função; para tipos (\emph{structs}, \emph{enums}, \emph{traits}), importe o próprio tipo
+(\code{use std::collections::HashMap}). O \code{*} esconde de onde vêm os nomes e pode causar conflitos; é aceito
+em \code{use super::*} dentro de testes.
+
+\subsection{Reexportando com \code{pub use}}
+
+\code{pub use} importa um nome \emph{e} o torna público a partir do módulo atual. É assim que bibliotecas oferecem
+caminhos curtos para os itens mais usados, sem mudar a organização interna:
+
+\begin{codigo}
+// src/lib.rs
+pub mod funcoes;
+pub mod metodos;
+
+// reexporta o que quem usa a biblioteca mais precisa, para encurtar o `use`
+pub use metodos::{retangulos, trapezio};
+\end{codigo}
+
+Com isso, quem usa a biblioteca escreve \code{use integral::\allowbreak trapezio} em vez de
+\code{use integral::\allowbreak metodos::\allowbreak trapezio}. A biblioteca do algoritmo genético faz exatamente isso no seu
+\code{lib.rs}: os módulos ficam organizados por etapa, mas \code{train}, \code{predict} e
+\code{GeneticClassifier} estão disponíveis direto na raiz, como no \code{\_\_init\_\_.py} da versão Python.
+
+%=====================================================================
+\section{Caso real: reorganizando o projeto \code{integral}}
+\label{sec:integral}
+%=====================================================================
+
+O projeto \code{integral} na sua pasta \code{modelagens/} tem esta estrutura:
+
+\begin{terminal}
+integral/
+├── benchmarks/       (vazia)
+├── engine.rs
+├── main.rs
+└── src/
+    └── integral      (um executável de 511 KB, de uma compilação anterior)
+\end{terminal}
+
+E estes dois arquivos:
+
+\begin{codigo}
+// main.rs
+mod engine;
+use engine::integral;
+use engine::f;
+
+
+fn pub main() {
+
+    println!("{}", integral(0.0, 3.14, 100));
+}
+\end{codigo}
+
+\begin{codigo}
+// engine.rs
+fn pub f(x: f64) -> f64 {
+      4.0 * x.powi(3) - 3.0 * x.powi(2)
+          + 2.0 * x.sin() * x.cos()
+          + (x / 2.0).exp()
+          + 1.0 / (1.0 + x * x)
+          + (x + 1.0).sqrt()
+  }
+
+
+fn pub integral(a: f64, b: f64, amt_rec: i32) -> f64 {
+    let dx = (b - a) / amt_rec as f64;
+    let mut soma = 0.0;
+
+    for rec in 0..amt_rec {
+        let area = f(a + rec as f64 * dx) * dx;
+        soma = soma + area;
+    }
+
+    return soma
+}
+\end{codigo}
+
+A ideia está certa: separar a função e o método de integração (\code{engine.rs}) do programa que os usa
+(\code{main.rs}), com \code{mod engine;} e \code{use}. Faltam alguns ajustes, que vamos fazer um de cada vez,
+compilando a cada passo (numa cópia: o original fica como está).
+
+\subsection{Passo 1: \code{fn pub} $\to$ \code{fn}}
+
+\begin{terminal}
+$ rustc main.rs
+error: expected identifier, found keyword `pub`
+ --> main.rs:6:4
+  |
+6 | fn pub main() {
+  |    ^^^ expected identifier, found keyword
+
+error: missing parameters for function definition
+ --> main.rs:6:7
+  |
+6 | fn pub main() {
+  |       ^
+  |
+help: add a parameter list
+  |
+6 | fn pub() main() {
+  |       ++
+
+error: expected one of `->`, `<`, `where`, or `{`, found `main`
+ --> main.rs:6:8
+  |
+6 | fn pub main() {
+  |        ^^^^ expected one of `->`, `<`, `where`, or `{`
+\end{terminal}
+
+A ordem é \code{pub fn}, não \code{fn pub}: o \code{pub} é um modificador que vem \emph{antes} do item, como em
+\code{pub struct}, \code{pub mod}, \code{pub const}. Depois de \code{fn}, o compilador espera o nome da função, e
+\code{pub} é uma palavra reservada, não um nome; daí o primeiro erro. Os outros dois são consequência (ele tenta
+entender \code{pub} como o nome e se perde), o caso clássico de ``corrija o primeiro erro primeiro'' do
+capítulo~1. O \code{help} sugerindo \code{fn pub() main()} é o compilador tentando adivinhar e errando: nem
+toda sugestão serve, e é por isso que vale entender a mensagem em vez de aplicar o \code{help} cegamente.
+
+E \code{main} não precisa de \code{pub}: ela é chamada pelo sistema, não por outro módulo. A correção é
+\code{fn main()}.
+
+\subsection{Passo 2: \code{fn pub} $\to$ \code{pub fn} em \code{engine.rs}}
+
+Com \code{main} corrigida, o compilador chega em \code{engine.rs} e encontra o mesmo erro:
+
+\begin{terminal}
+error: expected identifier, found keyword `pub`
+ --> engine.rs:1:4
+  |
+1 | fn pub f(x: f64) -> f64 {
+  |    ^^^ expected identifier, found keyword
+\end{terminal}
+
+Aqui o \code{pub} é necessário (\code{main} usa as duas funções), só está no lugar errado: \code{pub fn f} e
+\code{pub fn integral}. Com isso, compila e roda:
+
+\begin{terminal}
+warning: unused import: `engine::f`
+ --> main.rs:3:5
+  |
+3 | use engine::f;
+  |     ^^^^^^^^^
+78.54420268788591
+\end{terminal}
+
+O aviso diz que \code{use engine::f} não é usado em \code{main.rs}: quem chama \code{f} é \code{integral}, dentro
+de \code{engine.rs}, que já a enxerga sem \code{use} (estão no mesmo módulo). O \code{use} pode sair.
+
+\subsection{Passo 3: um projeto Cargo, com biblioteca}
+
+O código agora funciona com \code{rustc main.rs}, mas ainda não é um projeto Cargo: falta o \code{Cargo.toml}, os
+arquivos estão fora de \code{src/}, e o executável compilado está dentro de \code{src/} (onde ficaria misturado
+com o código e iria para o git). Aproveitando a mudança, três melhorias que este livro já justificou:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{biblioteca + executável} (capítulo~\capnum{cargo}): o cálculo vai para \code{src/lib.rs} e seus
+        módulos; \code{src/main.rs} só usa a biblioteca;
+  \item \textbf{a função a integrar vira parâmetro} (capítulo~\capnum{iteradores}): \code{integral} só integrava a
+        \code{f} fixa; com \code{impl Fn(f64) -> f64}, integra qualquer função;
+  \item \textbf{nomes e tipos}: \code{engine} vira \code{metodos}, e \code{amt\_rec: i32} vira \code{n: usize}
+        (um número de intervalos nunca é negativo, e é \code{usize} que conta coisas).
+\end{itemize}
+
+Mais um método (o trapézio, para comparar) e a primitiva de $f$, para medir o erro. A estrutura final:
+
+\begin{terminal}
+integral/
+├── Cargo.toml
+├── src/
+│   ├── lib.rs              a raiz da biblioteca: declara os módulos
+│   ├── funcoes.rs          f e a primitiva de f
+│   ├── metodos.rs          retangulos e trapezio
+│   ├── metodos/
+│   │   └── auxiliares.rs   funções internas dos métodos (privado)
+│   ├── main.rs             o programa principal
+│   └── bin/
+│       └── tabela.rs       um segundo programa
+└── tests/
+    └── exatidao.rs         testes de integração
+\end{terminal}
+
+\begin{codigo}
+// src/lib.rs
+//! Integração numérica: funções de teste e métodos de integração.
+
+pub mod funcoes;
+pub mod metodos;
+
+// reexporta o que quem usa a biblioteca mais precisa, para encurtar o `use`
+pub use metodos::{retangulos, trapezio};
+\end{codigo}
+
+\begin{codigo}
+// src/funcoes.rs
+//! Funções de teste para os métodos de integração.
+
+/// A função do projeto original.
+pub fn f(x: f64) -> f64 {
+    4.0 * x.powi(3) - 3.0 * x.powi(2)
+        + 2.0 * x.sin() * x.cos()
+        + (x / 2.0).exp()
+        + 1.0 / (1.0 + x * x)
+        + (x + 1.0).sqrt()
+}
+
+/// Primitiva de `f`, para conferir os resultados: F(b) - F(a) é a integral exata.
+pub fn primitiva_f(x: f64) -> f64 {
+    x.powi(4) - x.powi(3) + x.sin().powi(2) + 2.0 * (x / 2.0).exp() + x.atan()
+        + 2.0 / 3.0 * (x + 1.0).powf(1.5)
+}
+\end{codigo}
+
+\begin{codigo}
+// src/metodos.rs
+//! Métodos de integração numérica.
+
+mod auxiliares; // privado: só os métodos usam
+
+/// Soma de retângulos pela esquerda, com `n` intervalos.
+pub fn retangulos(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+    let h = auxiliares::passo(a, b, n);
+    (0..n).map(|i| f(a + i as f64 * h)).sum::<f64>() * h
+}
+
+/// Regra do trapézio, com `n` intervalos.
+pub fn trapezio(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+    let h = auxiliares::passo(a, b, n);
+    let interior: f64 = (1..n).map(|i| f(a + i as f64 * h)).sum();
+    (0.5 * (f(a) + f(b)) + interior) * h
+}
+\end{codigo}
+
+\begin{codigo}
+// src/metodos/auxiliares.rs
+//! Funções internas dos métodos.
+
+/// Largura de cada intervalo.
+pub(crate) fn passo(a: f64, b: f64, n: usize) -> f64 {
+    assert!(n > 0, "o número de intervalos precisa ser positivo");
+    (b - a) / n as f64
+}
+\end{codigo}
+
+\begin{codigo}
+// src/main.rs
+use integral::funcoes::{f, primitiva_f};
+use integral::{retangulos, trapezio};
+
+fn main() {
+    let (a, b) = (0.0, 3.14);
+    let exato = primitiva_f(b) - primitiva_f(a);
+    println!("exato:                {exato:.10}");
+    for n in [100, 1000, 10000] {
+        let r = retangulos(f, a, b, n);
+        let t = trapezio(f, a, b, n);
+        println!("n = {n:>5}: retângulos {r:.10} (erro {:.1e}), trapézio {t:.10} (erro {:.1e})",
+                 (r - exato).abs(), (t - exato).abs());
+    }
+}
+\end{codigo}
+
+Repare nos três níveis de visibilidade trabalhando juntos: \code{funcoes} e \code{metodos} são \code{pub mod}
+(parte da interface); \code{auxiliares} é \code{mod} sem \code{pub} (ninguém fora de \code{metodos} o vê); e
+\code{passo} é \code{pub(crate)} dentro dele (\code{metodos} precisa chamá-la, mas ela não aparece para quem usa
+a biblioteca). E \code{main.rs} usa a biblioteca pelo nome do pacote, \code{integral::}, nunca com \code{mod}.
+
+\begin{terminal}
+$ cargo run
+exato:                80.0774503081
+n =   100: retângulos 78.5442026879 (erro 1.5e0), trapézio 80.0857546382 (erro 8.3e-3)
+n =  1000: retângulos 79.9233781563 (erro 1.5e-1), trapézio 80.0775333514 (erro 8.3e-5)
+n = 10000: retângulos 80.0620356190 (erro 1.5e-2), trapézio 80.0774511385 (erro 8.3e-7)
+\end{terminal}
+
+O valor do seu programa original (78,544 com 100 retângulos) está ali, e agora dá para saber quanto ele erra:
+1,5 unidade, quase 2\%. Os números mostram também a diferença entre os métodos: multiplicar $n$ por 10 divide o
+erro dos retângulos por 10 (primeira ordem) e o do trapézio por 100 (segunda ordem). Com o mesmo número de
+avaliações de $f$, o trapézio é milhares de vezes mais preciso. A Parte~III continua daqui.
+
+%=====================================================================
+\section{Vários executáveis, exemplos e testes}
+%=====================================================================
+
+\subsection{\code{src/bin/}}
+
+Cada arquivo em \code{src/bin/} é um executável a mais no mesmo pacote, que também usa a biblioteca:
+
+\begin{codigo}
+// src/bin/tabela.rs
+//! Segundo executável do mesmo pacote: `cargo run --bin tabela`.
+use integral::funcoes::f;
+
+fn main() {
+    for i in 0..=4 {
+        let x = i as f64 * 0.5;
+        println!("f({x:.1}) = {:.4}", f(x));
+    }
+}
+\end{codigo}
+
+Com dois executáveis, \code{cargo run} não sabe qual rodar:
+
+\begin{terminal}
+$ cargo run
+error: `cargo run` could not determine which binary to run. Use the `--bin` option to specify a binary,
+or the `default-run` manifest key.
+available binaries: integral, tabela
+\end{terminal}
+
+As duas soluções estão na mensagem: \code{cargo run --bin tabela}, ou indicar o padrão no \code{Cargo.toml}:
+
+\begin{codigotoml}
+[package]
+name = "integral"
+version = "0.1.0"
+edition = "2024"
+default-run = "integral"
+\end{codigotoml}
+
+\begin{terminal}
+$ cargo run --bin tabela
+f(0.0) = 3.0000
+f(0.5) = 3.9002
+f(1.0) = 5.4722
+f(1.5) = 10.8970
+f(2.0) = 23.8935
+\end{terminal}
+
+\subsection{\code{examples/} e \code{tests/}}
+
+Duas pastas especiais na raiz do pacote, ao lado de \code{src/}:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{examples/}: cada arquivo é um programa de exemplo, rodado com
+        \code{cargo run --example nome}. É onde ficam os exemplos de uso de uma biblioteca (os
+        \emph{notebooks} da versão Python do algoritmo genético viraram \code{examples/} na versão Rust).
+  \item \code{tests/}: \termo{testes de integração}. Cada arquivo é compilado como uma \emph{crate} separada que usa a
+        biblioteca de fora, como um usuário usaria; por isso só enxerga o que é \code{pub}.
+\end{itemize}
+
+\begin{codigo}
+// tests/exatidao.rs
+use integral::{retangulos, trapezio};
+
+#[test]
+fn trapezio_integra_reta_exatamente() {
+    let r = trapezio(|x| 2.0 * x + 1.0, 0.0, 1.0, 1);
+    assert!((r - 2.0).abs() < 1e-12);
+}
+
+#[test]
+fn retangulos_converge() {
+    let r = retangulos(|x| x * x, 0.0, 1.0, 100_000);
+    assert!((r - 1.0 / 3.0).abs() < 1e-4);
+}
+\end{codigo}
+
+\begin{terminal}
+$ cargo test
+...
+running 2 tests
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+\end{terminal}
+
+O capítulo~\capnum{testes} trata de testes em detalhe.
+
+%=====================================================================
+\section{\emph{Workspaces}: várias \emph{crates} juntas}
+%=====================================================================
+
+Quando um projeto cresce para várias bibliotecas que evoluem juntas (uma de álgebra linear, uma de estatística, uma
+de redes neurais que usa as duas), o Cargo oferece o \termo{workspace}: uma pasta com um \code{Cargo.toml} que só
+lista os membros.
+
+\begin{codigotoml}
+# meu_workspace/Cargo.toml
+[workspace]
+resolver = "3"
+members = ["estatistica", "analise"]
+\end{codigotoml}
+
+\begin{terminal}
+meu_workspace/
+├── Cargo.toml          o workspace
+├── Cargo.lock          um só, para todos os membros
+├── target/             uma só, compartilhada
+├── estatistica/        uma biblioteca
+│   ├── Cargo.toml
+│   └── src/lib.rs
+└── analise/            um programa que usa a biblioteca
+    ├── Cargo.toml
+    └── src/main.rs
+\end{terminal}
+
+O programa declara a biblioteca como dependência por caminho (capítulo~\capnum{cargo}), com
+\code{cargo add --path ../estatistica}:
+
+\begin{codigotoml}
+# analise/Cargo.toml
+[dependencies]
+estatistica = { version = "0.1.0", path = "../estatistica" }
+\end{codigotoml}
+
+\begin{terminal}
+$ cargo run -p analise
+média = 3
+\end{terminal}
+
+(\code{-p}, de \emph{package}, escolhe o membro. \code{resolver = "3"} é a versão mais recente do algoritmo que o
+Cargo usa para escolher versões de dependências.) As vantagens: um \code{Cargo.lock} e uma pasta \code{target/}
+para tudo (as dependências comuns são compiladas uma vez só), \code{cargo test} na raiz testa todos os membros, e
+mudanças numa biblioteca aparecem imediatamente nas outras. O repositório de código deste livro é um
+\emph{workspace}, com um membro por capítulo.
+
+%=====================================================================
+\section{Recomendações de organização}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Situação} & \textbf{Organização} \\
+\midrule
+Um programa pequeno & \code{src/main.rs} com módulos ao lado (\code{src/funcoes.rs}\ldots) \\
+Uma biblioteca, ou um programa que pode virar uma & \code{src/lib.rs} com os módulos; \code{src/main.rs} pequeno, usando a \emph{crate} pelo nome \\
+Vários programas sobre a mesma biblioteca & \code{src/bin/um.rs}, \code{src/bin/outro.rs} \\
+Exemplos de uso & \code{examples/} \\
+Testes de uso externo & \code{tests/}; testes de detalhes internos ficam em \code{\#[cfg(test)] mod tests} no próprio arquivo \\
+Várias bibliotecas que evoluem juntas & um \emph{workspace} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Três regras práticas para dividir em módulos:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Um módulo por responsabilidade}, com um nome que diga qual (\code{fitness}, \code{selection},
+        \code{reading}). Se você não consegue dar um nome claro ao módulo, ele provavelmente faz coisas demais.
+  \item \textbf{Comece privado.} Abra com \code{pub} só o que outro módulo realmente usa; use \code{pub(crate)}
+        para o que é interno à biblioteca; reexporte com \code{pub use} na raiz o que o usuário mais usa.
+  \item \textbf{Prefira \code{nome.rs} + \code{nome/} a \code{nome/mod.rs}.}
+\end{enumerate}
+
+\begin{nota}[E a biblioteca do algoritmo genético?]
+A versão Rust do seu algoritmo genético segue tudo isso, com uma exceção feita de propósito: a raiz da biblioteca
+é \code{src/genetic\_classifier/lib.rs}, e não \code{src/lib.rs}, para espelhar a pasta
+\code{src/genetic\_classifier/} da versão Python. Isso exige uma linha a mais no \code{Cargo.toml}
+(\code{[lib] path = "src/genetic\_classifier/lib.rs"}) e foge do que outros programadores Rust esperam encontrar.
+Para um projeto novo, use a estrutura padrão: \code{src/lib.rs} com \code{src/fitness.rs},
+\code{src/selection.rs}\ldots{} lado a lado. O capítulo~\capnum{github} volta à organização do repositório inteiro.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{mod nome;} declara um módulo (e faz o compilador ler \code{nome.rs} ou \code{nome/mod.rs}), uma vez,
+        no módulo pai; \code{use} só cria atalhos para nomes. Arquivo sem \code{mod} é ignorado.
+  \item Submódulos de \code{metodos} são declarados em \code{metodos.rs}, e seus arquivos ficam em \code{metodos/}.
+  \item Tudo é privado por padrão; \code{pub}, \code{pub(crate)} e \code{pub(super)} abrem aos poucos. Campos
+        privados protegem invariantes e obrigam a passar por \code{new}.
+  \item Caminhos começam em \code{crate::}, \code{self::}, \code{super::} ou no nome de uma \emph{crate}; \code{pub use}
+        reexporta.
+  \item \code{main.rs} usa a biblioteca pelo nome do pacote; \code{src/bin/}, \code{examples/} e \code{tests/} criam
+        mais executáveis, exemplos e testes; \emph{workspaces} juntam várias \emph{crates}.
+  \item É \code{pub fn}, não \code{fn pub}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{mod} & \emph{module}: módulo \\
+\code{use} & ``usar'': criar um atalho para um caminho \\
+\code{pub} & \emph{public}: público \\
+\code{pub(crate)}, \code{pub(super)} & visível na \emph{crate} inteira / no módulo pai \\
+\code{crate::}, \code{self::}, \code{super::} & caminhos a partir da raiz / do módulo atual / do módulo pai \\
+\code{-p} & \emph{package}: escolhe o membro de um \emph{workspace} \\
+\code{bin} & \emph{binary}: executável \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Pegue o programa da bola caindo do capítulo~\capnum{structs} e divida-o em \code{src/lib.rs} (com a
+        \code{Particula} num módulo \code{particula}) e \code{src/main.rs}. Quais itens precisaram de \code{pub}?
+  \item No projeto \code{integral}, acrescente um módulo \code{metodos/simpson.rs} com a regra de Simpson (para $n$
+        par: $\frac{h}{3}[f_0 + 4f_1 + 2f_2 + 4f_3 + \cdots + f_n]$), reexporte-o em \code{lib.rs} e compare o erro com
+        o trapézio. Qual é a ordem do método de Simpson?
+  \item Torne \code{auxiliares} um \code{pub mod} e tente usar \code{integral::\allowbreak metodos::\allowbreak auxiliares::\allowbreak passo} em
+        \code{main.rs}. O que o compilador diz? Por quê?
+  \item Crie uma \emph{struct} \code{Intervalo \{ a: f64, b: f64 \}} com campos privados e um
+        \code{new(a, b) -> Option<Intervalo>} que devolve \code{None} se \code{a >= b}. Por que os campos precisam
+        ser privados para essa garantia valer?
+  \item Monte um \emph{workspace} com duas bibliotecas (\code{vetores} e \code{fisica}, em que \code{fisica} usa
+        \code{vetores}) e um programa que usa as duas. Rode \code{cargo test} na raiz.
+  \item Reorganize os seus exercícios da pasta \code{modelagens/mmq} (\code{ex1.rs} a \code{ex7.rs}, hoje compilados um a um
+        com \code{rustc}) como um pacote Cargo: as funções (\code{c\_to\_f}, \code{even}, \code{factorial}\ldots) numa
+        biblioteca, com testes, e um arquivo por exercício em \code{examples/}.
+  \item \emph{(Para pensar.)} Em Python, \code{from modulo import *} é desaconselhado pelos mesmos motivos que
+        \code{use modulo::*} em Rust. Quais? Por que o \code{use super::*} dentro de \code{mod tests} é uma exceção
+        aceita?
+\end{exercicios}

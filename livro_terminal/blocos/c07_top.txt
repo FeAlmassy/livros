@@ -1,0 +1,21 @@
+$ sysctl -n hw.ncpu hw.memsize
+6
+8589934592
+$ uptime
+14:20  up 61 days,  7:46, 2 users, load averages: 2,08 2,09 2,25
+$ ps -A -o pid,%cpu,%mem,comm -r | head -5
+  PID  %CPU %MEM COMM
+64034  54,9  5,8 /System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent
+66193  17,6  6,8 claude
+  404  14,6  0,6 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+66123   3,4  0,4 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+$ top -l 1 -n 0 | head -9
+Processes: 601 total, 3 running, 598 sleeping, 2577 threads
+2026/12/25 14:20:52
+Load Avg: 2.08, 2.09, 2.25
+CPU usage: 10.0% user, 17.27% sys, 72.72% idle
+SharedLibs: 299M resident, 61M data, 55M linkedit.
+MemRegions: 263675 total, 2110M resident, 106M private, 1129M shared.
+PhysMem: 7511M used (1892M wired, 1455M compressor), 211M unused.
+VM: 262T vsize, 6144M framework vsize, 5727592(0) swapins, 8459491(0) swapouts.
+Networks: packets: 162555311/163G in, 38890694/13G out.

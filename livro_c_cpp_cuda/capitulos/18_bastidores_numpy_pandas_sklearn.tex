@@ -1,0 +1,421 @@
+\chapter{Por trás das câmeras: anatomia de NumPy, pandas e scikit-learn}
+\label{cap:bastidores-ml}
+
+No Capítulo~\capnum{py-nativo}, descobrimos \emph{como} Python consegue saltar para código compilado em C, C++23 e Rust com compartilhamento de memória \termo{zero-copy}. Agora vamos abrir o capô dos três pilares da ciência de dados e do aprendizado de máquina em Python — \textbf{NumPy}, \textbf{pandas} e \textbf{scikit-learn} — baseados em seus repositórios reais no GitHub.
+
+Antes de mergulhar em cada biblioteca, há uma grande lição arquitetural que atravessa todas elas e explica como atingem simultaneamente ergonomia e velocidade extrema:
+
+\begin{porque}[A regra de ouro da engenharia científica: POO na fachada, DOD no motor]
+Quase toda biblioteca científica bem-sucedida em Python divide-se em duas filosofias de projeto opostas — e complementares:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Na camada Python (a fachada):} \textbf{Programação Orientada a Objetos (POO)} clássica brilha. Classes, mixins, herança e polimorfismo oferecem interfaces limpas, previsíveis e componíveis (\code{df.groupby(...).agg(...)}, \code{Pipeline([...]).fit(X, y)}).
+  \item \textbf{No motor numérico (C, C++, Cython, Rust):} quase nenhum laço quente (\termo{hot loop}) usa hierarquias profundas de classes com métodos \code{virtual}. Em vez disso, domina o \sigla{DOD}{Data-Oriented Design}: \code{struct}s planas e contíguas em memória, vetores densos de índices inteiros em vez de ponteiros espalhados, tabelas de ponteiros de função, templates em tempo de compilação e vetorização SIMD.
+\end{itemize}
+\end{porque}
+
+Entender \emph{onde} essas bibliotecas usam POO e \emph{onde} abandonam completamente a POO em favor de dados contíguos e amigáveis ao cache L1/L2 é o divisor de águas entre apenas \emph{usar} ciência de dados e saber \emph{construir} ferramentas de alto desempenho.
+
+%----------------------------------------------------------------
+\section{NumPy: o coração matricial em C e C++ moderno}
+
+O repositório oficial do NumPy (\code{github.com/numpy/numpy}, arquitetura da série 2.x) é uma aula viva de engenharia de sistemas em C e C++. Sua árvore de código-fonte nativo concentra-se em \code{numpy/\_core/src/}:
+
+\begin{itemize}[leftmargin=1.6em]
+  \item \code{numpy/\_core/src/multiarray/}: implementa o tipo \code{ndarray}, indexação, fatiamento, alocação, conversão de tipos e iteração (\code{NpyIter}).
+  \item \code{numpy/\_core/src/umath/}: implementa as \textbf{ufuncs} (\termo{universal functions} como \code{np.add}, \code{np.exp}, \code{np.sin}) e os laços vetorizados (\code{loops\_*.dispatch.cpp}).
+  \item \code{numpy/\_core/src/common/}: infraestrutura de baixo nível, incluindo \code{cpu\_dispatch.c} e cabeçalhos de detecção de instruções SIMD em tempo de execução.
+  \item \code{numpy/\_core/src/npysort/}: algoritmos de ordenação vetorizados em C++ (incluindo o \textbf{VQSort} do Google Highway, que usa instruções SIMD para ordenar inteiros e floats muito mais rápido que \code{std::sort} escalar).
+\end{itemize}
+
+Desde o NumPy 1.26/2.0, o antigo sistema de compilação baseado em \code{distutils} foi substituído pelo \textbf{Meson} (integrado ao \code{pip} via \code{meson-python}), permitindo compilar o mesmo arquivo-fonte múltiplas vezes com diferentes flags de arquitetura SIMD de forma limpa e reprodutível.
+
+%----------------------------------------------------------------
+\subsection{\code{PyArrayObject}: como visões e transposições custam $O(1)$}
+
+Um \code{numpy.ndarray} não é apenas um ponteiro para números. No código C do NumPy, ele é um \code{PyObject} estendido pela estrutura \code{PyArrayObject\_fields}:
+
+\begin{codigoc}
+// Estrutura conceitual de um ndarray no nucleo C do NumPy
+typedef struct tagPyArrayObject_fields {
+    PyObject_HEAD              // ob_refcnt + ob_type (compatibilidade CPython)
+    char            *data;     // Ponteiro cru para o primeiro byte do buffer
+    int              nd;       // Numero de dimensoes (ndim)
+    npy_intp        *dimensions; // Array de tamanho nd com o shape (ex.: [3, 4])
+    npy_intp        *strides;  // Bytes a saltar para avancar +1 em cada eixo!
+    PyObject        *base;     // Objeto dono do buffer (se este array for uma visao)
+    PyArray_Descr   *descr;    // Descritor do dtype (float64, int32, struct...)
+    int              flags;    // Bits: C_CONTIGUOUS, F_CONTIGUOUS, WRITEABLE...
+} PyArrayObject_fields;
+\end{codigoc}
+
+O segredo que torna operações como \code{A.T} (transposição), \code{A[::2, ::-1]} (fatiamento com passo e inversão) e \code{A.reshape(...)} instantâneas está na fórmula de endereço usando \textbf{\code{strides}} (passos em bytes). Para acessar o elemento $(i, j)$ de uma matriz 2D, o NumPy calcula:
+\[
+  \text{endereço}(i, j) = \code{data} + i \cdot \code{strides}[0] + j \cdot \code{strides}[1]
+\]
+
+Suponha uma matriz $A$ de forma $(3, 4)$ com elementos \code{float64} (8 bytes cada), armazenada por linhas (\termo{row-major}). Para avançar uma coluna ($j \to j+1$), saltamos 8 bytes; para avançar uma linha ($i \to i+1$), saltamos $4 \times 8 = 32$ bytes. Portanto, \code{shape = (3, 4)} e \code{strides = (32, 8)}.
+
+O que o NumPy faz quando você executa \code{B = A.T}? Ele \textbf{não copia um único byte}! Ele aloca apenas um novo cabeçalho \code{PyArrayObject} (~100 bytes), aponta \code{B.data = A.data}, define \code{B.base = A} (mantendo \code{A} vivo na memória) e simplesmente \textbf{troca os pares}: \code{B.shape = (4, 3)} e \code{B.strides = (8, 32)}! A operação custa $O(1)$ mesmo para uma matriz de 10 gigabytes (Figura~\ref{fig:numpy-strides}).
+
+\begin{figure}[ht]
+\centering
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[
+  hdr/.style={draw=acento!80!fundopagina, fill=acento!7!fundopagina, thick, align=left, font=\scriptsize, inner sep=5pt},
+  hdr2/.style={draw=verde!80!fundopagina, fill=verde!7!fundopagina, thick, align=left, font=\scriptsize, inner sep=5pt},
+  cell/.style={draw=azul!70!fundopagina, fill=azul!8!fundopagina, minimum width=0.82cm, minimum height=0.65cm, font=\tiny, align=center}
+]
+  % Cabecalho A
+  \node[hdr] (A) at (0, 2.5) {
+    \textbf{\texttt{A} (original)}\\
+    \texttt{shape = (3, 4)}\\
+    \texttt{strides = (32, 8)}\\
+    \texttt{flags = C\_CONTIGUOUS}
+  };
+
+  % Cabecalho B = A.T
+  \node[hdr2] (B) at (7.4, 2.5) {
+    \textbf{\texttt{B = A.T} (visão $O(1)$)}\\
+    \texttt{shape = (4, 3)}\\
+    \texttt{strides = (8, 32)}\\
+    \texttt{base = A} (zero bytes copiados!)
+  };
+
+  % Buffer contiguo em RAM
+  \node[font=\scriptsize\bfseries] at (3.7, 0.95) {Mesmo buffer contíguo na RAM (\texttt{float64}, 8 bytes/elemento)};
+  \foreach \k/\lbl in {0/0{,}0, 1/0{,}1, 2/0{,}2, 3/0{,}3, 4/1{,}0, 5/1{,}1, 6/1{,}2, 7/1{,}3, 8/2{,}0, 9/2{,}1, 10/2{,}2, 11/2{,}3} {
+    \node[cell] (c\k) at (-0.8 + \k*0.82, 0.2) {\lbl};
+  }
+  \draw[->, >=Stealth, thick, acento] (A.south) |- (c0.north west) node[pos=0.35, left, font=\tiny] {\texttt{data}};
+  \draw[->, >=Stealth, thick, verde] (B.south) -- (7.4, 1.45) -- (-0.8, 1.45) -- (c0.north) node[pos=0.1, above, font=\tiny] {\texttt{data} (mesmo endereço!)};
+
+  % Destaque dos saltos
+  \draw[->, >=Stealth, thick, acento, bend right=30] (c0.south) to node[below, font=\tiny] {\texttt{A}: +8\,B ($j+1$)} (c1.south);
+  \draw[->, >=Stealth, thick, verde, bend right=28] (c0.south) to node[below, font=\tiny, yshift=-6pt] {\texttt{B = A.T}: +32\,B ($j+1$)} (c4.south);
+\end{tikzpicture}}
+\caption{Anatomia de \code{PyArrayObject} no NumPy: \code{A} e sua transposta \code{A.T} apontam para o exato mesmo bloco de RAM, diferindo apenas nos metadados \code{shape} e \code{strides}.}
+\label{fig:numpy-strides}
+\end{figure}
+
+O mesmo truque genial explica o \termo{fatiamento reverso} \code{A[::-1]}: o NumPy apenas move \code{data} para o último elemento e coloca um \textbf{stride negativo} (\code{-32} bytes)! E explica também o \textbf{\termo{broadcasting}}: quando você soma uma matriz $M$ de forma $(1000, 64)$ com um vetor $v$ de forma $(64,)$, o NumPy \textbf{não replica} o vetor $v$ mil vezes na memória! Ele cria uma visão virtual de $v$ com \code{shape = (1000, 64)} e \textbf{\code{strides = (0, 8)}}. Como o stride da linha é zero, toda iteração $i$ lê o mesmo vetor de 64 elementos — que permanece quente no cache L1!
+
+Você pode comprovar esse comportamento diretamente no interpretador Python:
+
+\begin{codigopy}
+import numpy as np
+
+A = np.arange(12, dtype=np.float64).reshape(3, 4)
+print(A.strides)                 # (32, 8)
+print(A.T.strides)               # (8, 32)
+print(A[::2, ::-1].strides)      # (64, -8) -- passo 2 nas linhas, reverso nas colunas!
+print(np.shares_memory(A, A.T))  # True (zero bytes copiados!)
+
+v = np.ones(4, dtype=np.float64)
+bv = np.broadcast_to(v, (1000, 4))
+print(bv.shape, bv.strides)      # (1000, 4) (0, 8) -- stride 0 evita replicar memoria!
+\end{codigopy}
+
+%----------------------------------------------------------------
+\subsection{Ufuncs, \code{ArrayMethod}, NEP 54 e despacho SIMD com Google Highway}
+
+Quando você executa \code{c = a + b} no NumPy, a sobrecarga de operador chama a \textbf{ufunc} \code{np.add}. O motor de ufuncs não usa herança OOP com métodos virtuais para cada tipo de dado; ele usa uma arquitetura orientada a dados baseada em:
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Resolução de tipo (\code{ArrayMethod}):} uma tabela de despacho consulta os \code{dtype}s de entrada (por exemplo, \code{float64} + \code{float64}) e seleciona um ponteiro de função C/C++ especializado — o \termo{strided loop}.
+  \item \textbf{Iteração unificada (\code{NpyIter}):} cuida do \termo{broadcasting} (via \code{stride = 0}), coalescência de eixos contíguos e particionamento em pequenos blocos (\termo{buffers} de alguns kilobytes) que cabem inteiramente no cache L1 antes de invocar o \termo{strided loop} com o GIL liberado.
+  \item \textbf{Despacho SIMD em tempo de execução (NEP 54 + Google Highway):} historicamente, o NumPy mantinha sua própria camada de macros SIMD em C (\code{NPYV}). Com a \textbf{NEP 54} (NumPy Enhancement Proposal 54), o projeto passou a adotar \textbf{C++ moderno + biblioteca Google Highway} dentro de arquivos com sufixo \code{.dispatch.cpp}. Durante o build com Meson, o compilador gera múltiplas versões do mesmo laço (por exemplo, uma compilada com AVX2, outra com AVX-512 em x86-64, ou NEON e SVE em ARM64). No instante em que você faz \code{import numpy}, o módulo consulta o registrador \code{CPUID} do processador e aponta os ponteiros de função das ufuncs para a versão mais rápida suportada pela sua CPU!
+\end{enumerate}
+
+Veja como um único laço SIMD escrito com Google Highway compila automaticamente para AVX2, AVX-512, NEON ou SVE sem repetir código por arquitetura:
+
+\begin{codigocpp}
+// Exemplo ilustrativo do estilo NEP 54 (.dispatch.cpp com Google Highway)
+#include <hwy/highway.h>
+namespace hn = hwy::HWY_NAMESPACE;
+
+void add_f64_simd(const double* a, const double* b, double* out, std::size_t n) {
+    const hn::ScalableTag<double> d;      // Largura do registrador da CPU alvo!
+    const std::size_t lanes = hn::Lanes(d);
+    std::size_t i = 0;
+    for (; i + lanes <= n; i += lanes) {
+        auto va = hn::LoadU(d, a + i);
+        auto vb = hn::LoadU(d, b + i);
+        hn::StoreU(hn::Add(va, vb), d, out + i);
+    }
+    for (; i < n; ++i) {                  // Cauda escalar para o resto
+        out[i] = a[i] + b[i];
+    }
+}
+\end{codigocpp}
+
+O núcleo do NumPy, portanto, não usa POO tradicional: ele combina \code{struct}s C planas, tabelas de ponteiros de função e templates C++ (via Highway) resolvidos em tempo de compilação.
+
+%----------------------------------------------------------------
+\section{pandas: gerenciadores de blocos, \code{khash} e a era Apache Arrow}
+
+Enquanto o NumPy brilha com matrizes homogêneas (todos os elementos têm o mesmo \code{dtype}), dados tabulares do mundo real misturam inteiros, floats, datas, categorias e strings com valores ausentes (\code{NaN}/\code{NA}). O \textbf{pandas} (\code{github.com/pandas-dev/pandas}) resolve esse problema dividindo-se em duas grandes camadas:
+\begin{itemize}[leftmargin=1.6em]
+  \item \code{pandas/core/}: classes Python (\code{DataFrame}, \code{Series}, \code{Index}, \code{GroupBy}) e a camada interna de armazenamento em \code{pandas/core/internals/}.
+  \item \code{pandas/\_libs/}: dezenas de extensões compiladas em \textbf{Cython e C puro} responsáveis por tabelas hash, joins, agrupamentos, indexação e leitura de arquivos.
+\end{itemize}
+
+%----------------------------------------------------------------
+\subsection{\code{BlockManager} versus \code{ArrayManager} e \termo{Copy-on-Write}}
+
+Internamente, um \code{DataFrame} nunca armazena os dados linha por linha como uma lista de tuplas Python. Ele sempre é \textbf{colunar} (como vimos no Capítulo~\capnum{cpp-concorrencia} sobre \termo{Structure of Arrays}, SoA). Mas há duas formas históricas de organizar essas colunas dentro de \code{pandas/core/internals/}:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{\code{BlockManager} (padrão clássico):} agrupa todas as colunas do \emph{mesmo} \code{dtype} em uma única matriz NumPy 2D (um \code{Block}). Por exemplo, todas as 5 colunas \code{float64} ficam juntas em um array NumPy 2D de forma $(5, N)$; todas as 3 colunas \code{int64} ficam em outro bloco 2D $(3, N)$. Isso torna operações por linha (como \code{df.mean(axis=1)} sobre colunas numéricas) muito rápidas porque os dados estão consolidados, mas torna inserções e mutações de colunas complexas e propensas a cópias ocultas (a famosa \code{SettingWithCopyWarning}).
+  \item \textbf{\code{ArrayManager} (e o modelo colunar puro):} armazena estritamente \textbf{um array 1D independente por coluna}, sem consolidar colunas em matrizes 2D. Isso elimina realocações custosas ao adicionar/remover colunas e casa perfeitamente com a semântica moderna de \textbf{\termo{Copy-on-Write} (CoW)} adotada pelo pandas 2.x/3.0: fatiar ou selecionar colunas compartilha os buffers 1D subjacentes em $O(1)$, e uma cópia só acontece se algum código tentar modificar um buffer compartilhado (Figura~\ref{fig:pandas-managers}).
+\end{enumerate}
+
+\begin{figure}[ht]
+\centering
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[
+  box/.style={draw=acento!80!fundopagina, fill=acento!7!fundopagina, thick, minimum height=0.65cm, align=center, font=\scriptsize},
+  blk/.style={draw=verde!80!fundopagina, fill=verde!8!fundopagina, thick, align=center, font=\scriptsize},
+  arr/.style={draw=amarelo!85!fundopagina, fill=amarelo!9!fundopagina, thick, minimum width=2.3cm, minimum height=0.55cm, align=center, font=\scriptsize}
+]
+  % Lado esquerdo: BlockManager
+  \node[font=\small\bfseries\color{acento}] at (2.1, 3.1) {\texttt{BlockManager} (blocos 2D por dtype)};
+  \node[blk, minimum width=3.8cm, minimum height=1.15cm] (b1) at (2.1, 2.0) {\textbf{FloatBlock} (2D: $2 \times N$)\\ \texttt{col\_preco}, \texttt{col\_peso}};
+  \node[blk, minimum width=3.8cm, minimum height=0.75cm, fill=azul!8!fundopagina, draw=azul!75!fundopagina] (b2) at (2.1, 0.85) {\textbf{IntBlock} (2D: $1 \times N$)\\ \texttt{col\_id}};
+  \node[blk, minimum width=3.8cm, minimum height=0.65cm, fill=ferrugem!8!fundopagina, draw=ferrugem!75!fundopagina] (b3) at (2.1, 0.0) {\textbf{String/ArrowBlock}\\ \texttt{col\_nome}};
+
+  % Separador
+  \draw[dashed, gray] (4.7, -0.45) -- (4.7, 3.35);
+
+  % Lado direito: ArrayManager / Arrow colunar
+  \node[font=\small\bfseries\color{amarelo}] at (7.8, 3.1) {\texttt{ArrayManager} / Colunar 1D + CoW};
+  \node[arr] (a1) at (7.8, 2.35) {\texttt{col\_preco}: 1D \texttt{float64}};
+  \node[arr] (a2) at (7.8, 1.60) {\texttt{col\_peso}: 1D \texttt{float64}};
+  \node[arr, fill=azul!8!fundopagina, draw=azul!75!fundopagina] (a3) at (7.8, 0.85) {\texttt{col\_id}: 1D \texttt{int64}};
+  \node[arr, fill=ferrugem!8!fundopagina, draw=ferrugem!75!fundopagina] (a4) at (7.8, 0.10) {\texttt{col\_nome}: 1D \texttt{Arrow string}};
+
+  \node[font=\tiny, align=center] at (7.8, -0.4) {Cada coluna é um buffer independente:\\ mutar 1 coluna nunca copia as outras!};
+\end{tikzpicture}}
+\caption{Comparação interna entre o \code{BlockManager} clássico (que agrupa colunas do mesmo tipo em matrizes 2D) e o modelo colunar 1D (\code{ArrayManager} / buffers Arrow) alinhado ao \termo{Copy-on-Write}.}
+\label{fig:pandas-managers}
+\end{figure}
+
+%----------------------------------------------------------------
+\subsection{O motor nativo em \code{pandas/\_libs/}: \code{khash}, parser CSV e Apache Arrow}
+
+Quando você executa \code{df.groupby("user\_id")["valor"].sum()}, \code{df["cidade"].value\_counts()} ou \code{pd.merge(df1, df2, on="id")}, o trabalho pesado \textbf{não} usa o \code{dict} do Python. Por quê? Porque um \code{dict} do Python exigiria empacotar cada inteiro de 64 bits em um \code{PyLongObject} de 28+ bytes no \termo{heap}, destruindo memória e cache.
+
+Em vez disso, \code{pandas/\_libs/hashtable.pyx} encapsula uma biblioteca C extremamente compacta chamada \textbf{\code{khash}} (de Heng Li), implementada via macros C como tabelas hash de endereçamento aberto (\termo{open addressing}) especializadas por tipo nativo: \code{khash\_int64}, \code{khash\_uint64}, \code{khash\_float64}. As chaves ficam contíguas em um único array C, permitindo sondagem linear amigável ao cache L1 e fatoração de milhões de chaves em poucos milissegundos sem o GIL.
+
+\begin{codigopy}
+# Trecho conceitual de pandas/_libs/hashtable.pyx usando khash em nogil
+cdef Py_ssize_t i, n = len(valores)
+cdef khiter_t k
+cdef int ret = 0
+with nogil:
+    for i in range(n):
+        val = valores[i]
+        k = kh_get_int64(self.table, val)
+        if k != self.table.n_buckets:
+            codigos[i] = self.table.vals[k]   # Chave ja vista: reusa codigo do grupo
+        else:
+            k = kh_put_int64(self.table, val, &ret)
+            self.table.vals[k] = proximo_id   # Nova chave: registra novo grupo
+            codigos[i] = proximo_id
+            proximo_id += 1
+\end{codigopy}
+
+Outros motores notáveis em \code{pandas/\_libs/} incluem:
+\begin{itemize}[leftmargin=1.6em]
+  \item \textbf{Parser CSV em C (\code{pandas/\_libs/src/parser/tokenizer.c}):} uma máquina de estados finitos escrita em C puro que tokeniza bytes brutos direto do buffer de I/O, convertendo números em \code{int64}/\code{float64} sem criar strings Python intermediárias.
+  \item \textbf{Transição para Apache Arrow C++ (\code{PyArrow}):} arrays NumPy clássicos não possuem suporte nativo a nulos em inteiros (obrigando o pandas antigo a converter colunas inteiras com \code{NaN} para \code{float64}, perdendo precisão acima de $2^{53}$!) e armazenavam strings como ponteiros \code{PyObject*} espalhados no \termo{heap}. Com o backend \textbf{Apache Arrow} (em C++), cada coluna consiste em buffers contíguos acompanhados de um \textbf{\termo{validity bitmap}} (apenas 1 bit por linha indicando se o valor é nulo ou válido!), além de strings compactadas em um único buffer de bytes + vetor de deslocamentos (\termo{offsets}). Melhor ainda: como o formato em memória do Arrow é padronizado, um \code{DataFrame} apoiado em Arrow pode ser trocado em \textbf{zero-copy} com \textbf{Polars}, \textbf{DuckDB}, \textbf{Spark} e \textbf{cuDF} (GPU)!
+\end{itemize}
+
+A Tabela~\ref{tab:pandas-numpy-arrow} resume o impacto físico na memória dessa transição do backend NumPy clássico para o Apache Arrow.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}l X X@{}}
+\toprule
+\textbf{Aspecto} & \textbf{Backend NumPy clássico} & \textbf{Backend Apache Arrow (\code{PyArrow})} \\
+\midrule
+Inteiros com nulos & Promovidos para \code{float64} (\code{NaN}), perdendo precisão $> 2^{53}$. & \code{int64} puro + \termo{validity bitmap} (1 bit/linha). \\
+Strings & Array de ponteiros \code{PyObject*} no \termo{heap} (\termo{pointer chasing}). & Buffer único de bytes UTF-8 + array contíguo de \termo{offsets}. \\
+Troca entre engines & Cópia e conversão ao passar para Polars/DuckDB. & \textbf{Zero-copy} via Arrow C Data Interface. \\
+\bottomrule
+\end{tabularx}
+\caption{Comparação física na memória entre colunas NumPy clássicas e colunas Apache Arrow no pandas moderno.}
+\label{tab:pandas-numpy-arrow}
+\end{table}
+
+%----------------------------------------------------------------
+\section{scikit-learn: o modelo arquitetural de aprendizado de máquina}
+
+Entre todas as bibliotecas de aprendizado de máquina clássico, o \textbf{scikit-learn} (\url{https://github.com/scikit-learn/scikit-learn}) é universalmente celebrado tanto pela elegância de sua API quanto pela robustez de seus motores numéricos. Também compilado com \textbf{Meson} (\code{meson-python}), seu código revela uma divisão de responsabilidades cristalina:
+
+\begin{itemize}[leftmargin=1.6em]
+  \item \code{sklearn/base.py}: a espinha dorsal orientada a objetos em Python.
+  \item \code{sklearn/tree/}: árvores de decisão em Cython (\code{\_tree.pyx}, \code{\_splitter.pyx}, \code{\_criterion.pyx}).
+  \item \code{sklearn/metrics/\_pairwise\_distances\_reduction/}: cálculo de distâncias par-a-par e $k$ vizinhos mais próximos em blocos, combinando Cython, templates C++, BLAS GEMM e OpenMP.
+  \item \code{sklearn/neighbors/}: árvores espaciais em Cython (\code{\_kd\_tree.pyx}, \code{\_ball\_tree.pyx}, \code{\_quad\_tree.pyx}).
+  \item \code{sklearn/svm/} e \code{sklearn/linear\_model/}: envoltórios Cython sobre motores C++ consagrados como \textbf{LIBSVM} e \textbf{LIBLINEAR}, além de otimizadores em Cython (\code{saga}, \code{cd} — \termo{coordinate descent}).
+\end{itemize}
+
+%----------------------------------------------------------------
+\subsection{Onde o scikit-learn usa POO (e por que funciona tão bem)}
+
+Na camada Python (\code{sklearn/base.py}), o scikit-learn faz um uso magistral de POO com \textbf{herança múltipla enxuta (mixins)} e convenções rígidas:
+\begin{itemize}[leftmargin=1.6em]
+  \item \code{BaseEstimator}: fornece \code{get\_params()}, \code{set\_params()} e clonagem (\code{clone()}), permitindo que \code{GridSearchCV} e \code{RandomizedSearchCV} inspecionem e clonem qualquer estimador sem conhecê-lo previamente.
+  \item \code{ClassifierMixin}, \code{RegressorMixin}, \code{TransformerMixin}: definem contratos uniformes (\code{fit(X, y)}, \code{predict(X)}, \code{transform(X)}, \code{fit\_transform(X, y)}, \code{score(X, y)}).
+\end{itemize}
+
+O detalhe fundamental é que esses métodos Python são chamados \textbf{apenas uma vez por ajuste ou predição} — nunca dentro do laço interno sobre milhões de amostras. Assim, o custo do despacho dinâmico de POO em Python é completamente amortizado (alguns microssegundos), enquanto o usuário ganha composicionalidade total com \code{Pipeline} e \code{ColumnTransformer}.
+
+%----------------------------------------------------------------
+\subsection{Estudo 1: Árvores de decisão (\code{sklearn/tree/\_tree.pyx}) — adeus ponteiros no \termo{heap}!}
+
+Se você estudou estruturas de dados clássicas orientadas a objetos, provavelmente aprendeu a implementar uma árvore binária assim:
+
+\begin{codigocpp}
+// Como NAO implementar uma arvore de decisao de alto desempenho!
+struct NodeOOP {
+    int feature;
+    double threshold;
+    NodeOOP* left;   // Ponteiro para outro bloco aleatorio no heap!
+    NodeOOP* right;  // Cache miss em praticamente cada nivel da arvore!
+};
+\end{codigocpp}
+
+Em uma floresta aleatória (\code{RandomForestClassifier}) com 500 árvores de 20 mil nós cada, isso geraria 10 milhões de alocações pequenas espalhadas pelo \termo{heap}. Percorrer a árvore durante \code{predict(X)} causaria um \termo{cache miss} atrás do outro — além de tornar a serialização (\code{pickle}/\code{joblib}) lentíssima!
+
+O que o scikit-learn realmente faz em \code{sklearn/tree/\_tree.pxd} e \code{\_tree.pyx}? Ele aplica \textbf{Design Orientado a Dados puro}: a árvore inteira é armazenada em um \textbf{único array contíguo em memória de \code{struct Node}}, e os filhos esquerdo e direito não são ponteiros — são \textbf{índices inteiros} nesse array!
+
+\begin{codigoc}
+// Layout real (simplificado) de sklearn/tree/_tree.pxd
+typedef struct Node {
+    Py_ssize_t left_child;    // Indice do filho esquerdo no vetor nodes[] (-1 se folha)
+    Py_ssize_t right_child;   // Indice do filho direito no vetor nodes[] (-1 se folha)
+    Py_ssize_t feature;       // Indice da coluna usada no corte
+    double     threshold;     // Limiar: vai para esquerda se X[i, feature] <= threshold
+    double     impurity;      // Impureza de Gini / Entropia / MSE neste no
+    Py_ssize_t n_node_samples;// Quantas amostras de treino chegaram aqui
+    double     weighted_n_node_samples;
+    unsigned char missing_go_to_left; // Direcao para valores NaN
+} Node;
+\end{codigoc}
+
+Durante o \code{predict}, percorrer a árvore até uma folha resume-se a um laço minúsculo em Cython \code{nogil}, sem nenhuma alocação e com os nós próximos no mesmo bloco contíguo de memória:
+
+\begin{codigopy}
+# Trecho conceitual do laco de predicao em sklearn/tree/_tree.pyx (nogil)
+cdef Node* node = &self.nodes[0]
+while node.left_child != _TREE_LEAF:
+    if X_sample[node.feature] <= node.threshold:
+        node = &self.nodes[node.left_child]
+    else:
+        node = &self.nodes[node.right_child]
+\end{codigopy}
+
+E o bônus? Como \code{nodes} é um único bloco contíguo de structs POD (\termo{Plain Old Data}), ele é exposto ao Python diretamente como um \textbf{structured array NumPy} (\code{clf.tree\_.\_\_getstate\_\_()["nodes"]}), serializado em disco com uma única escrita sequencial!
+
+%----------------------------------------------------------------
+\subsection{Estudo 2: \code{PairwiseDistancesReduction} — BLAS, blocos, OpenMP e \code{threadpoolctl}}
+
+Imagine chamar \code{KNeighborsClassifier(n\_neighbors=5).predict(X\_test)} onde \code{X\_train} tem $N = 100\,000$ pontos e \code{X\_test} tem $M = 50\,000$ pontos em $D = 128$ dimensões. Uma implementação ingênua que computasse primeiro a matriz completa de distâncias $M \times N$ precisaria alocar:
+\[
+  50\,000 \times 100\,000 \times 8\text{ bytes} = \mathbf{40\text{ GB de RAM!}}
+\]
+O programa morreria instantaneamente com \code{MemoryError}, embora no final só precisássemos dos \textbf{5 menores valores} de cada linha!
+
+Para resolver isso de forma definitiva, o scikit-learn moderno (versão 1.1+) construiu o subsistema \code{sklearn/metrics/\_pairwise\_distances\_reduction/} — uma verdadeira obra-prima de engenharia que combina quatro técnicas estudadas ao longo deste livro:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Fatoração via GEMM (BLAS):} para a distância euclidiana ao quadrado entre blocos de vetores $X$ e $Y$, usamos a identidade algébrica:
+  \[
+    \|x_i - y_j\|_2^2 = \|x_i\|_2^2 + \|y_j\|_2^2 - 2\, x_i \cdot y_j
+  \]
+  Em vez de escrever um laço escalar de subtrações, o termo $-2 X Y^\top$ é delegado à rotina \textbf{GEMM do BLAS} (\code{dgemm}/\code{sgemm} do OpenBLAS ou Intel MKL), que roda perto do limite teórico de FLOP/s da CPU com \termo{register tiling} e AVX2/AVX-512! (O scikit-learn também trata cuidadosamente o cancelamento numérico quando $\|x_i - y_j\|^2$ é muito próximo de zero.)
+  \item \textbf{Particionamento em blocos (\termo{chunking}):} as matrizes $X$ e $Y$ são fatiadas em pequenos blocos (\code{X\_chunk} e \code{Y\_chunk}) cujo produto intermediário de distâncias cabe integralmente no \textbf{cache L2/L3} (poucos megabytes), reduzindo o uso de memória de $O(MN)$ para $O(\text{bloco}^2)$!
+  \item \textbf{Seleção \termo{top-$k$} incremental em C++:} à medida que cada bloco de distâncias é calculado, um \termo{max-heap} (ou \code{std::nth\_element}) em C++/Cython mantém apenas os $k$ menores vizinhos por linha de $X$ e descarta o bloco imediatamente.
+  \item \textbf{Paralelismo OpenMP sem \termo{oversubscription} (\code{threadpoolctl}):} o laço externo sobre blocos de $X$ roda em paralelo com \textbf{OpenMP} (\code{prange(..., nogil=True)}). Porém, atenção à armadilha clássica: se o OpenMP abre 8 threads e, dentro de cada thread, o OpenBLAS também tenta abrir 8 threads para rodar \code{dgemm}, o sistema cria $8 \times 8 = 64$ threads disputando 8 núcleos físicos (\textbf{\termo{thread oversubscription}}), derrubando o desempenho! Para impedir isso, o scikit-learn usa a biblioteca \textbf{\code{threadpoolctl}} para forçar temporariamente o BLAS interno a rodar com 1 thread enquanto o OpenMP paraleliza os blocos externos:
+\end{enumerate}
+
+\begin{codigopy}
+# Padrao real do scikit-learn: evita oversubscription entre OpenMP e BLAS
+from threadpoolctl import threadpool_limits
+
+with threadpool_limits(limits=1, user_api="blas"):
+    # Aqui dentro, o OpenMP paraleliza os blocos externos em todos os nucleos,
+    # enquanto cada chamada dgemm interna do BLAS roda estritamente em 1 thread!
+    resultados = _argkmin_chunked_openmp(X_test, X_train, k)
+\end{codigopy}
+
+A Figura~\ref{fig:sklearn-3camadas} resume essa arquitetura em três camadas que guia o scikit-learn — e que replicaremos na nossa própria biblioteca no Capítulo~\capnum{biblioteca-zero}.
+
+\begin{figure}[ht]
+\centering
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[
+  cam/.style={draw=acento!80!fundopagina, fill=acento!6!fundopagina, thick, rounded corners=3pt, minimum width=11.0cm, minimum height=1.25cm, align=left, font=\scriptsize, inner sep=6pt}
+]
+  \node[cam, draw=acento!85!fundopagina, fill=acento!6!fundopagina] (c1) at (0, 3.2) {
+    \textbf{Camada 3 — Fachada POO em Python} (\texttt{sklearn/neighbors/\_classification.py}, \texttt{base.py})\\
+    \texttt{KNeighborsClassifier(BaseEstimator, ClassifierMixin)}: valida hiperparâmetros, \texttt{dtype}, \texttt{NaN}, \texttt{Pipeline} e \texttt{GridSearchCV}.
+  };
+  \node[cam, draw=amarelo!85!fundopagina, fill=amarelo!7!fundopagina] (c2) at (0, 1.6) {
+    \textbf{Camada 2 — Ponte Cython / Despacho} (\texttt{\_pairwise\_distances\_reduction/\_argkmin.pyx})\\
+    Extrai \termo{typed memoryviews} zero-copy, configura \texttt{threadpoolctl} (evita \termo{oversubscription}) e libera o GIL (\texttt{nogil}).
+  };
+  \node[cam, draw=verde!85!fundopagina, fill=verde!7!fundopagina] (c3) at (0, 0.0) {
+    \textbf{Camada 1 — Motor DOD / HPC} (C++ + OpenMP + BLAS GEMM)\\
+    Blocos \termo{cache-friendly} em paralelo via OpenMP, produto $-2XY^\top$ via BLAS, \termo{max-heap} contíguo para \termo{top-$k$}.
+  };
+
+  \draw[->, >=Stealth, thick, acento] (c1.south) -- (c2.north) node[midway, right=4pt, font=\tiny] {arrays NumPy validados};
+  \draw[->, >=Stealth, thick, amarelo] (c2.south) -- (c3.north) node[midway, right=4pt, font=\tiny] {ponteiros crus + \texttt{nogil}};
+\end{tikzpicture}}
+\caption{Arquitetura em três camadas do scikit-learn: ergonomia orientada a objetos na superfície, ponte \termo{zero-copy} sem GIL no meio e motor orientado a dados (DOD) + BLAS + OpenMP na base.}
+\label{fig:sklearn-3camadas}
+\end{figure}
+
+%----------------------------------------------------------------
+\subsection{Estudo 3: \termo{Python Array API Standard} e execução em GPU}
+
+Historicamente, o scikit-learn era acoplado ao NumPy e rodava apenas em CPU. Hoje, o projeto adota progressivamente o \textbf{Python Array API Standard} (habilitado via \code{sklearn.set\_config(array\_api\_dispatch=True)}). Em vez de chamar \code{np.sum(X)} diretamente, o código do estimador consulta o namespace do array de entrada com \code{xp, is\_array\_api\_compliant = get\_namespace(X)} e chama \code{xp.sum(X)}.
+
+Dessa forma, se o usuário passa um \code{torch.Tensor} na GPU ou um \code{cupy.ndarray}, o mesmo estimador do scikit-learn executa operações matriciais diretamente na GPU, mantendo os dados na VRAM sem conversão forçada para NumPy na CPU!
+
+%----------------------------------------------------------------
+\begin{emrust}[Em Rust: Polars, Linfa e Candle — a nova geração]
+O sucesso dessa arquitetura (fachada Python + motor compilado DOD) inspirou uma nova safra de bibliotecas científicas com o motor escrito em \textbf{Rust} e exposto ao Python via \textbf{\code{PyO3}}:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Polars} (alternativa ultrarrápida ao pandas): construído desde o primeiro dia sobre o formato colunar \textbf{Apache Arrow} (\code{arrow2}/próprio), com otimizador de consultas preguiçoso (\termo{lazy query planner}), execução multithread via \code{rayon} e vetorização SIMD. Como não carrega o legado do \code{BlockManager} nem objetos Python nas colunas, costuma ser de 5 a 30 vezes mais rápido que o pandas clássico em agregações e joins.
+  \item \textbf{Linfa} (aprendizado de máquina clássico em Rust) e \textbf{Candle} (framework de \termo{deep learning} da Hugging Face em Rust com suporte a CUDA/Metal): seguem o mesmo princípio de structs planas, arrays contíguos e ausência de coletor de lixo, provando que a arquitetura vencedora independe de a linguagem do núcleo ser C, C++23 ou Rust.
+\end{itemize}
+\end{emrust}
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}
+  \item Bibliotecas científicas profissionais combinam \textbf{POO na fachada Python} (ergonomia e composicionalidade) com \textbf{Design Orientado a Dados (DOD) no motor nativo} (structs planas, buffers contíguos, zero ponteiros espalhados).
+  \item No \textbf{NumPy 2.x}, \code{PyArrayObject} usa \code{shape} e \code{strides} para realizar fatiamento, transposição (\code{A.T}) e \termo{broadcasting} (\code{stride = 0}) em $O(1)$ sem copiar dados; a \textbf{NEP 54} moderniza ufuncs com C++ + Google Highway e despacho SIMD em tempo de execução via Meson.
+  \item No \textbf{pandas}, a transição do \code{BlockManager} para arrays colunares 1D com \termo{Copy-on-Write} e \textbf{Apache Arrow} (\termo{validity bitmap}) reduz cópias ocultas e permite troca \termo{zero-copy} com Polars e DuckDB; internamente, \code{khash} em C substitui \code{dict} do Python em \code{groupby} e \code{merge}.
+  \item No \textbf{scikit-learn}, árvores de decisão vivem em um único vetor contíguo de \code{struct Node} indexado por inteiros; \code{PairwiseDistancesReduction} evita matrizes $O(MN)$ combinando \termo{chunking}, BLAS GEMM, \termo{top-$k$} incremental em C++, OpenMP e \code{threadpoolctl}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+DOD & \emph{Data-Oriented Design} — projeto guiado pelo layout de dados e pela hierarquia de cache \\
+Ufunc & \emph{Universal Function} — função vetorizada elemento a elemento do NumPy com suporte a \termo{broadcasting} \\
+NEP & \emph{NumPy Enhancement Proposal} — especificação formal de mudanças na arquitetura do NumPy \\
+CoW & \emph{Copy-on-Write} — adia cópias de memória até que uma escrita em buffer compartilhado realmente ocorra \\
+BLAS & \emph{Basic Linear Algebra Subprograms} — bibliotecas de álgebra linear altamente otimizadas (OpenBLAS, MKL) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Dada uma matriz NumPy \code{A} de forma \code{(100, 50)} com \code{dtype=np.float32} (4 bytes/elemento) e layout \code{C-contiguous}: (a) quais são os valores de \code{A.strides}? (b) Quais serão \code{shape} e \code{strides} da visão \code{B = A[::2, ::-1]}? (c) Quantos bytes de dados são copiados ao criar \code{B}?
+  \item Explique como o NumPy implementa o \termo{broadcasting} na soma \code{M + v}, onde \code{M} tem forma \code{(10000, 64)} e \code{v} tem forma \code{(64,)}, sem alocar uma matriz temporária de $10000 \times 64$ elementos. Qual é o valor de \code{strides} atribuído ao eixo 0 de \code{v}?
+  \item Por que armazenar nós de uma árvore de decisão em um vetor contíguo \code{Node nodes[]} com índices inteiros \code{left\_child} e \code{right\_child} (como faz o scikit-learn) é superior a alocar cada nó individualmente com \code{new Node} e ponteiros \code{Node* left, *right}? Cite pelo menos dois benefícios concretos ligados ao hardware.
+  \item O que é \textbf{\termo{thread oversubscription}} no contexto de \code{PairwiseDistancesReduction} no scikit-learn, e qual é o papel da biblioteca \code{threadpoolctl} para evitá-lo?
+  \item Compare o armazenamento de uma coluna de 10 milhões de inteiros com 1\% de valores ausentes (\code{NA}) no pandas clássico baseado em NumPy versus no pandas moderno baseado em \textbf{Apache Arrow}. Quantos bytes o \termo{validity bitmap} do Arrow consome para 10 milhões de linhas?
+\end{exercicios}

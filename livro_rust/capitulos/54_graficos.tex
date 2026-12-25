@@ -1,0 +1,163 @@
+\chapter{Visualização}
+\label{cap:graficos}
+
+O capítulo~\capnum{estatistica} encontrou os 172 colesteróis iguais a zero com um histograma feito de caracteres \code{\#}. Um
+gráfico de verdade mostra o mesmo em menos de um segundo de olhar, e mostra coisas que nenhum resumo numérico mostra: formas,
+grupos, tendências, valores estranhos. Este capítulo faz três gráficos com a \emph{crate} \code{plotters}, todos gravados em PNG e
+incluídos aqui, e conta o \emph{bug} que o primeiro deles teve, porque ele é o tipo de erro que um gráfico esconde bem.
+
+%=====================================================================
+\section{\code{plotters}: a estrutura de um gráfico}
+%=====================================================================
+
+\code{plotters} desenha em vários \termo{\emph{backends}}: PNG (\code{BitMapBackend}), SVG, a janela, o navegador. Todo gráfico
+segue os mesmos quatro passos:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item criar a \textbf{área de desenho} no \emph{backend} escolhido, e pintar o fundo;
+  \item construir o \textbf{sistema de coordenadas} (\code{ChartBuilder}): título, margens, os intervalos dos eixos;
+  \item desenhar a \textbf{malha} (\code{configure\_mesh}): grade, rótulos, nomes dos eixos;
+  \item desenhar as \textbf{séries} (\code{draw\_series}): pontos, linhas, barras; e a legenda.
+\end{enumerate}
+
+%=====================================================================
+\section{Histograma: e o \emph{bug} que ele escondeu}
+%=====================================================================
+
+O colesterol, separado entre doentes e saudáveis:
+
+\begin{codigo}
+let area = BitMapBackend::new(&caminho, (1200, 700)).into_drawing_area();
+area.fill(&WHITE)?;
+let mut graf = ChartBuilder::on(&area)
+    .caption("Colesterol no heart.csv", ("sans-serif", 34))
+    .margin(20).x_label_area_size(50).y_label_area_size(60)
+    .build_cartesian_2d((0u32..620u32).step(20).into_segmented(), 0u32..170u32)?;
+graf.configure_mesh().x_desc("colesterol (mg/dl)").y_desc("pacientes").label_style(("sans-serif", 20)).draw()?;
+for (doenca, cor, nome) in [(0u8, BLUE.mix(0.55), "sem doença"), (1u8, RED.mix(0.55), "com doença")] {
+    graf.draw_series(
+        Histogram::vertical(&graf).style(cor.filled()).margin(1)
+            .data(dados.iter().filter(|l| l.doenca == doenca).map(|l| (l.colesterol as u32 / 20 * 20, 1))), // cada valor no início da sua faixa de 20
+    )?
+    .label(nome)
+    .legend(move |(x, y)| Rectangle::new([(x, y - 6), (x + 18, y + 6)], cor.filled()));
+}
+graf.configure_series_labels().border_style(BLACK).label_font(("sans-serif", 22)).draw()?;
+area.present()?;
+\end{codigo}
+
+\begin{center}
+\figura{figuras/colesterol.png}
+\end{center}
+
+O gráfico conta a história dos dois capítulos anteriores: uma distribuição em sino entre 150 e 350, com doentes e saudáveis
+misturados, e uma barra isolada no zero, quase inteiramente vermelha (152 doentes e 20 saudáveis).
+
+\begin{atencao}[A primeira versão estava errada, e parecia certa]
+A primeira versão passava \code{l.colesterol as u32} direto para o histograma, sem o \code{/ 20 * 20}. O eixo foi declarado em
+faixas de 20 (\code{step(20).into\_segmented()}), e o \code{Histogram} do \code{plotters} soma cada valor na faixa cujo
+\emph{início} é igual a ele. Os valores que não eram múltiplos de 20 (quase todos) não caíam em faixa nenhuma, e sumiram sem
+erro. O gráfico resultante tinha barras de 2 a 8 pacientes entre 150 e 350, e parecia apenas ``uma distribuição achatada''.
+
+O que denunciou o erro foi comparar com o capítulo~\capnum{estatistica}: lá, a faixa de 201 a 251 tinha 292 pacientes. Um gráfico
+é um resultado de cálculo como outro qualquer, e precisa ser conferido como os outros: some as barras (deveriam dar 918), confira
+uma faixa contra a tabela. A segunda lição é sobre a API: um valor fora das faixas deveria ser um erro, ou pelo menos um aviso.
+\end{atencao}
+
+%=====================================================================
+\section{Dispersão}
+%=====================================================================
+
+Cada paciente como um ponto: idade no eixo horizontal, frequência cardíaca máxima no esforço no vertical, cor pela doença. E uma
+reta de referência, $220 - \text{idade}$, a fórmula usual da frequência máxima esperada:
+
+\begin{codigo}
+for (doenca, cor, nome) in [(0u8, BLUE, "sem doença"), (1u8, RED, "com doença")] {
+    graf.draw_series(dados.iter().filter(|l| l.doenca == doenca)
+        .map(|l| Circle::new((l.idade, l.freq_max), 5, cor.mix(0.5).filled())))?
+        .label(nome)
+        .legend(move |(x, y)| Circle::new((x + 8, y), 6, cor.filled()));
+}
+graf.draw_series(LineSeries::new([(25.0, 195.0), (80.0, 140.0)], BLACK.stroke_width(2)))?
+    .label("220 - idade").legend(|(x, y)| PathElement::new([(x, y), (x + 18, y)], BLACK.stroke_width(2)));
+\end{codigo}
+
+\begin{center}
+\figura{figuras/dispersao.png}
+\end{center}
+
+Três padrões que a correlação do capítulo~\capnum{estatistica} resumia num número só ($-0{,}40$ entre frequência máxima e doença):
+a frequência máxima cai com a idade, acompanhando a reta de referência; os saudáveis (azuis) se concentram perto da reta, os
+doentes (vermelhos) bem abaixo dela; e há muita sobreposição, o que diz, antes de qualquer modelo, que nenhuma dessas duas
+variáveis sozinha separa os grupos. A transparência (\code{mix(0.5)}) deixa ver onde os pontos se acumulam.
+
+%=====================================================================
+\section{Linhas, escala logarítmica}
+%=====================================================================
+
+O resultado do capítulo~\capnum{edo}, o pêndulo simulado com Euler e com Runge--Kutta, como gráfico. A energia de Euler cresce
+de 1 até quase 12, e a de RK4 fica em 1: numa escala linear, a linha azul seria invisível junto ao eixo. A escala logarítmica
+(\code{log\_scale()}) mostra as duas:
+
+\begin{codigo}
+let mut graf = ChartBuilder::on(&area)
+    .caption("Pêndulo: energia relativa ao longo do tempo", ("sans-serif", 34))
+    .margin(20).x_label_area_size(50).y_label_area_size(70)
+    .build_cartesian_2d(0.0..100.0, (0.8..15.0).log_scale())?;
+graf.draw_series(LineSeries::new(e_euler.clone(), RED.stroke_width(3)))?.label("Euler")
+    .legend(|(x, y)| PathElement::new([(x, y), (x + 18, y)], RED.stroke_width(3)));
+graf.draw_series(LineSeries::new(e_rk4, BLUE.stroke_width(3)))?.label("Runge–Kutta 4")
+    .legend(|(x, y)| PathElement::new([(x, y), (x + 18, y)], BLUE.stroke_width(3)));
+\end{codigo}
+
+\begin{center}
+\figura{figuras/energia.png}
+\end{center}
+
+O gráfico mostra algo que a tabela do capítulo~\capnum{edo} (três instantes) não mostrava: a curva de Euler tem pequenas
+ondulações, uma por oscilação do pêndulo. A energia não cresce de forma uniforme; cresce mais em certas fases do movimento. O
+programa confere o valor final contra o capítulo anterior: \code{E/E0 = 11.89}.
+
+\begin{nota}[Outras ferramentas]
+\code{plotters} é a biblioteca de gráficos mais madura em Rust, e gera imagens sem depender de nada fora do Rust. Para gráficos
+interativos (zoom, \emph{hover}) num navegador, \code{plotly} (a versão Rust da biblioteca JavaScript) gera HTML. E, num
+\emph{notebook}, a combinação do capítulo~\capnum{pyo3} é a mais prática: calcular em Rust, desenhar com o matplotlib.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{plotters}: área de desenho no \emph{backend} (PNG, SVG\ldots), \code{ChartBuilder} com os eixos, malha, séries e
+        legenda.
+  \item O histograma do colesterol mostrou a barra dos zeros, quase toda de doentes. A primeira versão perdia os valores que não
+        eram início de faixa, sem erro; só a comparação com a tabela do capítulo anterior a denunciou. Confira gráficos como
+        qualquer resultado.
+  \item Dispersão com transparência e reta de referência; linhas em escala logarítmica, que mostraram as ondulações da energia de
+        Euler.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{backend} & o destino do desenho: arquivo PNG, SVG, janela, navegador \\
+PNG & \emph{Portable Network Graphics}: imagem em pixels, sem perda \\
+SVG & \emph{Scalable Vector Graphics}: imagem vetorial, ampliável sem perder qualidade \\
+escala logarítmica & eixo em que distâncias iguais representam razões iguais \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Acrescente ao programa uma conferência automática: a soma das barras do histograma deve ser 918. Ela teria pegado o
+        \emph{bug} da primeira versão?
+  \item Faça um gráfico de barras da fração de doentes por tipo de dor no peito (com o resultado do exercício do
+        capítulo~\capnum{polars}).
+  \item Desenhe o \emph{roofline} do capítulo~\capnum{hpc-mapa} com \code{plotters}, com os dois eixos em escala logarítmica e os
+        pontos medidos.
+  \item Gere o gráfico de dispersão em SVG em vez de PNG. Compare os tamanhos dos arquivos com 918 pontos. E com um milhão?
+  \item \emph{(Para pensar.)} O gráfico de dispersão mostra muita sobreposição entre os grupos. O que isso diz sobre a acurácia
+        máxima que um classificador pode atingir usando só idade e frequência máxima?
+\end{exercicios}

@@ -1,0 +1,254 @@
+\chapter{Compilando para o máximo}
+\label{cap:compilando}
+
+O compilador tem alavancas: o nível de otimização, a otimização na ligação (LTO), as unidades de geração de código, a
+arquitetura alvo, as verificações de estouro e a otimização guiada por perfil (PGO). O capítulo~\capnum{desempenho} testou três
+delas num programa e não encontrou ganho. Este as testa todas, em três tipos de laço diferentes, e explica quando cada uma
+importa. O resumo antecipado: \textbf{na maior parte do tempo, nada importa além de \code{--release}}; nos casos em que algo
+importa, só a medição diz qual.
+
+%=====================================================================
+\section{O experimento}
+%=====================================================================
+
+Um \emph{workspace} com duas \emph{crates}: \code{auxiliar}, com duas funções pequenas (uma com um \code{if}, outra só com
+inteiros), e \code{programa}, que as chama em laços e ainda tem um pequeno interpretador de \emph{bytecode}, o caso clássico em
+que a ordem dos desvios importa:
+
+\begin{codigo}
+// auxiliar/src/lib.rs
+/// Uma função pequena numa crate separada (sem #[inline]).
+pub fn passo(x: f64, y: f64) -> f64 {
+    if x > y { x * 0.999 + y * 0.001 } else { x * 1.001 - y * 0.001 }
+}
+
+/// Um gerador congruencial: só operações de inteiros.
+pub fn lcg(s: u64) -> u64 {
+    s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+}
+\end{codigo}
+
+\begin{codigo}
+// programa/src/main.rs (trecho)
+/// Interpreta o programa: o laço central de qualquer interpretador (o caso clássico de PGO).
+fn interpretar(prog: &[Op], limite: f64) -> f64 {
+    let mut pilha: Vec<f64> = Vec::with_capacity(16);
+    let mut pc = 0;
+    loop {
+        match prog[pc] {
+            Op::Empilha(v) => pilha.push(v),
+            Op::Soma => { let b = pilha.pop().unwrap(); let a = pilha.pop().unwrap(); pilha.push(a + b); }
+            Op::Mult => { let b = pilha.pop().unwrap(); let a = pilha.pop().unwrap(); pilha.push(a * b); }
+            // ... Dup, Troca, Desempilha, Pula, PulaSeMenor
+            Op::Fim => return pilha.pop().unwrap_or(0.0),
+        }
+        pc += 1;
+    }
+}
+
+let mut x = 1.0;
+for _ in 0..200_000_000 { x = auxiliar::passo(x, black_box(0.5)); }      // função de outra crate
+let mut s = 1u64;
+let mut acc = 0u64;
+for i in 0..300_000_000u64 { s = auxiliar::lcg(s); acc = acc + (s >> 60) + i; }   // inteiros
+\end{codigo}
+
+As opções foram trocadas sem editar o \code{Cargo.toml}, pelas variáveis de ambiente que o Cargo aceita, como
+\code{CARGO\_PROFILE\_RELEASE\_LTO=fat}.
+
+%=====================================================================
+\section{As alavancas comuns}
+%=====================================================================
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{l r r r}
+\toprule
+\cabtab{Configuração} & \cabtab{interpretador} & \cabtab{função de outra \emph{crate}} & \cabtab{inteiros} \\
+\midrule
+padrão & 190,7~ms & 410,1~ms & 304,3~ms \\
+padrão (de novo) & 186,6 & 411,7 & 304,8 \\
+\code{lto=fat}, \code{codegen-units=1} & 203,2 & 415,9 & 305,1 \\
+\code{overflow-checks} & 205,0 & 414,7 & 299,6 \\
+\code{target-cpu=native} & 195,2 & 442,5 & 305,6 \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+\textbf{Nenhuma fez diferença além do ruído} (que, pelas duas linhas do padrão, é de alguns por cento). Cada uma tem um motivo:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{LTO} deveria ajudar a função de outra \emph{crate}: sem ela, cada \emph{crate} é otimizada sozinha, e uma
+        função não poderia ser expandida (\emph{inlined}) no código de quem a chama. Mas o binário sem LTO já não tem chamada
+        nenhuma: \code{otool -tv} (o desmontador do macOS) não encontra \code{bl} para \code{passo} nem para \code{lcg}, e os
+        símbolos sumiram. Desde a versão 1.75, o \code{rustc} exporta as funções \emph{pequenas} de uma biblioteca de forma que
+        outras \emph{crates} possam expandi-las. Para funções grandes, ou chamadas por ponteiro, LTO volta a importar.
+  \item \textbf{\code{overflow-checks = true}} no \code{release} acrescenta uma verificação a cada soma de inteiros (as que não
+        são \code{wrapping\_}). O custo medido foi nenhum: a verificação é um desvio que nunca é tomado, e o previsor acerta
+        sempre (capítulo~\capnum{processador}). Em laços que vetorizariam, o custo pode aparecer, porque o compilador não vetoriza
+        uma soma que pode entrar em pânico no meio. Vale a pena ligá-la em código em que um estouro seria um \emph{bug}
+        silencioso grave (contagens, índices, dinheiro).
+  \item \textbf{\code{target-cpu=native}}: neste processador, o alvo padrão do Rust para macOS ARM já é um Apple M1, e não há
+        instruções novas que este código use. Num x86, a diferença pode ser grande (AVX2 e AVX-512 não fazem parte do alvo
+        padrão), como o capítulo~\capnum{simd} discutiu.
+\end{itemize}
+
+\subsection{O nível de otimização}
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{l r r r r}
+\toprule
+\cabtab{\code{opt-level}} & \cabtab{interpretador} & \cabtab{função de outra \emph{crate}} & \cabtab{inteiros} & \cabtab{binário} \\
+\midrule
+0 & 750,4~ms & 1315,4~ms & 1247,0~ms & 476\,384 bytes \\
+1 & 159,3 & 431,2 & 319,5 & 472\,224 \\
+2 & 174,0 & 418,5 & 305,5 & 472\,352 \\
+\code{s} & 189,5 & 418,1 & 317,7 & 472\,224 \\
+\code{z} & 206,3 & 418,5 & 317,7 & 472\,352 \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+Sem otimização (o modo \emph{debug}), tudo é 3 a 4 vezes mais lento. Entre 1, 2 e 3 (o padrão do \code{release}), as diferenças
+são pequenas, e \textbf{o interpretador foi mais rápido com \code{opt-level=1}} (159~ms contra 187 no padrão): otimizações mais
+agressivas não são sempre melhores, porque as decisões do otimizador (quanto expandir, como ordenar os blocos) são heurísticas.
+Os níveis \code{s} e \code{z} (otimizar para tamanho) quase não mudaram o binário aqui, porque ele é dominado pela biblioteca
+padrão; num programa grande, ou em sistemas embarcados, a diferença aparece.
+
+%=====================================================================
+\section{PGO: otimização guiada por perfil}
+%=====================================================================
+
+As heurísticas do compilador adivinham quais desvios são tomados, quais funções são quentes, quais \code{if} são previsíveis. A
+\termo{PGO} (\emph{profile-guided optimization}) troca o palpite por medição: compila-se uma versão instrumentada, roda-se com
+uma carga representativa, e o perfil gravado guia a compilação final.
+
+\begin{terminal}
+$ RUSTFLAGS="-Cprofile-generate=$PWD/pgo" cargo build --release --target-dir target-pgo
+$ ./target-pgo/release/programa              # roda com uma carga típica; grava pgo/*.profraw
+$ llvm-profdata merge -o pgo/merged.profdata pgo/*.profraw
+$ RUSTFLAGS="-Cprofile-use=$PWD/pgo/merged.profdata" cargo build --release --target-dir target-pgo-uso
+\end{terminal}
+
+O \code{llvm-profdata} que vem com as ferramentas de linha de comando da Apple recusou o perfil:
+
+\begin{terminal}
+warning: raw profile version mismatch: Profile uses raw profile format version = 11; expected version = 10
+error: no profile can be merged
+\end{terminal}
+
+\begin{atencao}[A versão do \code{llvm-profdata} precisa ser a do \code{rustc}]
+O \code{rustc} usa o LLVM 23, e a ferramenta da Apple, o 21. A versão certa vem do próprio Rust: \code{rustup component add
+llvm-tools} instala um \code{llvm-profdata} ``LLVM version 23.1.5-rust-1.100.1'', em
+\code{\textasciitilde/.rustup/toolchains/*/lib/rustlib/*/bin/}. (A \emph{crate} \code{cargo-pgo} automatiza os quatro passos.)
+\end{atencao}
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{l r r r}
+\toprule
+\cabtab{Versão} & \cabtab{interpretador} & \cabtab{função de outra \emph{crate}} & \cabtab{inteiros} \\
+\midrule
+sem PGO & 175,1~ms & 424,3~ms & 315,6~ms \\
+com PGO & 178,9 & 318,0 & 308,1 \\
+sem PGO & 167,5 & 429,6 & 304,7 \\
+com PGO & 174,0 & 292,8 & 306,3 \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+O interpretador, o candidato clássico, não ganhou nada: este é pequeno demais, e com 9 instruções o previsor de desvios já
+aprende o padrão do \code{match}. Mas \textbf{o laço da função de outra \emph{crate} ficou 1,3 a 1,5 vez mais rápido}. O
+\emph{assembly} mostra por quê. Sem PGO:
+
+\begin{terminal}
+fmul  d5, d4, d1
+fmul  d6, d0, d2
+fadd  d6, d6, d5           ; calcula o lado "x > y" ...
+fmul  d7, d0, d3
+fsub  d5, d7, d5           ; ... e o lado "senão"
+fcmp  d0, d4
+fcsel d0, d6, d5, gt       ; escolhe um dos dois
+\end{terminal}
+
+Sem saber qual lado é mais comum, o compilador calculou os dois e escolheu com \code{fcsel}, a mesma seleção sem desvio do
+capítulo~\capnum{desempenho}. Como \code{x} depende do \code{x} anterior, a seleção entra na cadeia de dependência, e cada volta
+espera as duas contas e a seleção. Com o perfil, o compilador sabe que \code{x > y} é verdadeiro em todas as 200 milhões de voltas
+(\code{x} começa em 1 e se aproxima de 0,5 por cima): o binário com PGO não tem \code{fcsel} nenhum, e usa um desvio que o
+processador prevê sempre. Só uma das contas entra na cadeia.
+
+\begin{porque}[Quando vale a pena]
+PGO rende de 5\% a 30\% em programas grandes, com muitos desvios e funções (compiladores, bancos de dados, navegadores: o próprio
+\code{rustc} é distribuído compilado com PGO). Em \emph{kernels} numéricos, raramente: eles já são laços simples. O caso que
+apareceu aqui, um \code{if} previsível que o compilador transformou em seleção, também se resolve à mão, e de forma portátil: medindo
+as duas versões e reescrevendo o laço para que o caminho comum não dependa da seleção (no \emph{nightly}, as dicas
+\code{likely}/\code{unlikely} dizem ao compilador qual lado é o comum). A PGO tem um risco: se a carga usada para
+gerar o perfil não representar o uso real, ela otimiza para o caso errado.
+\end{porque}
+
+%=====================================================================
+\section{A configuração recomendada}
+%=====================================================================
+
+Para uma biblioteca numérica, no \code{Cargo.toml} de quem a usa (uma biblioteca não escolhe o perfil de quem a usa; só o
+executável final escolhe):
+
+\begin{codigotoml}
+[profile.release]
+lto = "thin"            # quase todo o ganho da "fat", com uma fração do tempo de compilação
+codegen-units = 1       # o otimizador vê a crate inteira
+
+[profile.release-max]   # um perfil próprio para o binário de produção, testado contra o release
+inherits = "release"
+lto = "fat"
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 3           # dependências otimizadas mesmo no modo debug (capítulo 2): testes numéricos rápidos
+\end{codigotoml}
+
+E as que se decidem caso a caso, medindo: \code{target-cpu=native} (só se o binário for rodar na mesma máquina),
+\code{overflow-checks = true} (segurança, quase sempre de graça) e PGO (programas grandes com carga conhecida). Um perfil
+personalizado como \code{release-max} se usa com \code{cargo build --profile release-max}.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{--release} contra \emph{debug}: 3 a 4 vezes. Entre os níveis 1, 2 e 3, pouca diferença, e o 1 ganhou no
+        interpretador.
+  \item LTO não mudou nada: o \code{rustc} já expande funções pequenas entre \emph{crates} (\code{otool} não achou nenhuma chamada).
+        \code{overflow-checks}: custo zero aqui. \code{target-cpu=native}: nada neste ARM.
+  \item PGO: o interpretador não ganhou; um \code{if} previsível ficou 1,3 a 1,5 vez mais rápido, porque o perfil trocou um
+        \code{fcsel} na cadeia de dependência por um desvio previsível. O \code{llvm-profdata} precisa ser o do
+        \code{llvm-tools} do Rust.
+  \item Recomendação: \code{lto = "thin"}, \code{codegen-units = 1}, dependências otimizadas no \emph{debug}; o resto, medindo.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+LTO & \emph{link-time optimization}: otimizar todas as \emph{crates} juntas na ligação \\
+\emph{thin} LTO & versão paralela e mais barata da LTO \\
+PGO & \emph{profile-guided optimization}: otimização guiada por um perfil de execução \\
+\code{profraw}, \code{profdata} & perfil bruto gravado pelo programa / perfil processado para o compilador \\
+\code{otool} & ferramenta do macOS para inspecionar binários (\code{-tv}: desmontar o código) \\
+\emph{bytecode} & instruções de uma máquina virtual, executadas por um interpretador \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Torne \code{passo} grande o bastante para o \code{rustc} não a expandir sozinho (um laço interno de 20 iterações, por
+        exemplo) e meça de novo com e sem LTO.
+  \item Aplique PGO ao programa \code{vizinhos} do capítulo~\capnum{desempenho}. A versão ``condição junta'' melhora?
+  \item Gere o perfil de PGO com uma carga \emph{diferente} da real (no laço de \code{passo}, use um \code{y} que faz
+        \code{x > y} ser falso). O binário otimizado para o caso errado fica mais lento que o sem PGO?
+  \item Meça o tempo de compilação de um projeto com dependências (o do capítulo~\capnum{pyo3}) com \code{lto = "fat"},
+        \code{"thin"} e sem LTO. Quanto custa cada uma?
+  \item \emph{(Para pensar.)} Por que uma biblioteca não pode escolher o \code{[profile]} de quem a usa? Que problemas haveria
+        se pudesse?
+\end{exercicios}

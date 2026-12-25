@@ -1,0 +1,452 @@
+\chapter{Concorrência}
+\label{cap:concorrencia}
+
+O capítulo~\capnum{hardware} mediu: esta máquina tem 6 núcleos, e um cálculo dividido entre eles ficou 4 vezes mais
+rápido. Para usar mais de um núcleo, um programa precisa de várias \emph{threads}. E programação com \emph{threads} tem fama
+merecida de ser difícil: duas \emph{threads} alterando a mesma variável ao mesmo tempo produzem resultados errados,
+diferentes a cada execução e quase impossíveis de reproduzir. Esse erro se chama \termo{corrida de dados} (\emph{data
+race}).
+
+Em Rust, corridas de dados \textbf{não compilam}. As mesmas regras de empréstimo dos capítulos~\capnum{ownership}
+e~\capnum{referencias} (um dono; vários leitores ou um escritor) valem entre \emph{threads}, e o compilador as verifica. A
+comunidade chama isso de \termo{concorrência sem medo} (\emph{fearless concurrency}). Este capítulo mostra as ferramentas
+(\emph{threads}, \code{Arc}, \code{Mutex}, canais, atômicos, \code{rayon}) e, principalmente, os erros que o compilador dá
+quando o código teria uma corrida.
+
+%=====================================================================
+\section{Criando \emph{threads}}
+%=====================================================================
+
+\begin{codigo}
+use std::thread;
+use std::time::Duration;
+
+fn main() {
+    let alca = thread::spawn(|| {
+        for i in 1..=3 {
+            println!("  thread nova: passo {i}");
+            thread::sleep(Duration::from_millis(10));
+        }
+        42
+    });
+    for i in 1..=3 {
+        println!("thread principal: passo {i}");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let resultado = alca.join().unwrap();
+    println!("a thread devolveu {resultado}");
+}
+\end{codigo}
+
+\begin{terminal}
+thread principal: passo 1
+  thread nova: passo 1
+  thread nova: passo 2
+thread principal: passo 2
+  thread nova: passo 3
+thread principal: passo 3
+a thread devolveu 42
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{thread::spawn(closure)} cria uma \emph{thread} que executa a \emph{closure} e devolve uma \termo{alça}
+        (\code{JoinHandle}).
+  \item \code{alca.join()} espera a \emph{thread} terminar e devolve o resultado dela, num \code{Result}: \code{Err} se a
+        \emph{thread} entrou em pânico. Um \emph{panic} numa \emph{thread} não derruba o programa inteiro; quem dá
+        \code{join} decide o que fazer.
+  \item A ordem das linhas intercaladas muda a cada execução: quem decide qual \emph{thread} roda quando é o sistema
+        operacional. É por isso que erros de concorrência são difíceis de reproduzir.
+\end{itemize}
+
+\subsection{\code{move}: a \emph{thread} precisa ser dona do que usa}
+
+\begin{codigo}
+let dados = vec![1.0, 2.0, 3.0];
+let alca = thread::spawn(|| {
+    println!("soma = {}", dados.iter().sum::<f64>());
+});
+\end{codigo}
+
+\begin{terminal}
+error[E0373]: closure may outlive the current function, but it borrows `dados`, which is owned by the
+current function
+ --> spawn_sem_move.rs:4:30
+  |
+4 |     let alca = thread::spawn(|| {
+  |                              ^^ may outlive borrowed value `dados`
+5 |         println!("soma = {}", dados.iter().sum::<f64>());
+  |                               ----- `dados` is borrowed here
+  |
+note: function requires argument type to outlive `'static`
+help: to force the closure to take ownership of `dados` (and any other referenced variables), use the
+`move` keyword
+  |
+4 |     let alca = thread::spawn(move || {
+  |                              ++++
+\end{terminal}
+
+Uma \emph{thread} criada com \code{spawn} pode viver mais que a função que a criou (nada obriga a dar \code{join}). Se ela
+só emprestasse \code{dados}, poderia ler o vetor depois de ele ter sido liberado. Por isso \code{spawn} exige uma
+\emph{closure} \code{'static} (que não empresta nada de variáveis locais), e a solução é \code{move}, que transfere a posse
+de \code{dados} para a \emph{thread} (capítulo~\capnum{iteradores}):
+
+\begin{codigo}
+let dados = vec![1.0, 2.0, 3.0];
+let alca = thread::spawn(move || dados.iter().sum::<f64>());
+println!("soma = {}", alca.join().unwrap());     // soma = 6
+\end{codigo}
+
+\subsection{\code{thread::scope}: \emph{threads} que podem emprestar}
+
+Exigir \code{move} é inconveniente quando várias \emph{threads} precisam ler os mesmos dados. \code{thread::scope} resolve:
+todas as \emph{threads} criadas dentro do escopo terminam \emph{antes} de ele acabar, garantido. Então elas podem emprestar
+variáveis de fora:
+
+\begin{codigo}
+let dados: Vec<f64> = (1..=1_000_000).map(|i| i as f64).collect();
+let metade = dados.len() / 2;
+let (a, b) = dados.split_at(metade);
+let (soma_a, soma_b) = thread::scope(|s| {
+    let ha = s.spawn(|| a.iter().sum::<f64>());   // empresta a, sem move
+    let hb = s.spawn(|| b.iter().sum::<f64>());
+    (ha.join().unwrap(), hb.join().unwrap())
+});
+println!("{soma_a} + {soma_b} = {}", soma_a + soma_b);
+println!("dados ainda é de main: {} elementos", dados.len());
+\end{codigo}
+
+\begin{terminal}
+125000250000 + 375000250000 = 500000500000
+dados ainda é de main: 1000000 elementos
+\end{terminal}
+
+Cada \emph{thread} soma uma metade (as duas metades vêm de \code{split\_at}, o mesmo truque do \code{split\_at\_mut} do
+capítulo~\capnum{referencias}). É exatamente o padrão do \emph{kernel} paralelo da biblioteca do algoritmo genético:
+\code{thread::scope}, cada \emph{thread} conta os acertos do seu bloco de amostras e as contagens são somadas no fim.
+
+%=====================================================================
+\section{O compilador impede corridas de dados}
+%=====================================================================
+
+Agora o teste de verdade: quatro \emph{threads} somando 1 ao mesmo contador, mil vezes cada. Em C, isso compila e dá um
+resultado errado (menos de 4000), diferente a cada execução, porque \code{contador += 1} é ``ler, somar, escrever'', e duas
+\emph{threads} podem ler o mesmo valor antes de qualquer uma escrever. Em Rust, mesmo com \code{thread::scope} (que permite
+emprestar):
+
+\begin{codigo}
+let mut contador = 0;
+thread::scope(|s| {
+    for _ in 0..4 {
+        s.spawn(|| {
+            for _ in 0..1000 { contador += 1; }
+        });
+    }
+});
+\end{codigo}
+
+\begin{terminal}
+error[E0499]: cannot borrow `contador` as mutable more than once at a time
+   --> corrida_scope.rs:6:21
+    |
+  4 |       thread::scope(|s| {
+    |                      - has type `&'1 Scope<'1, '_>`
+  5 |           for _ in 0..4 {
+  6 |               s.spawn(|| {
+    |               -       ^^ `contador` was mutably borrowed here in the previous iteration of the loop
+    |  _____________|
+    | |
+  7 | |                 for _ in 0..1000 { contador += 1; }
+    | |                                    -------- borrows occur due to use of `contador` in closure
+\end{terminal}
+
+É o mesmo erro E0499 do capítulo~\capnum{referencias}: ``dois empréstimos mutáveis ao mesmo tempo''. A regra que impedia
+alterar um vetor enquanto se guardava uma referência a um elemento é exatamente a regra que impede corridas de dados.
+Nenhum mecanismo novo foi necessário. Para que várias \emph{threads} alterem o mesmo valor, é preciso usar um tipo que
+sincronize o acesso: \code{Mutex} ou atômicos.
+
+\subsection{\code{Send} e \code{Sync}}
+
+Dois \emph{traits} marcam o que pode atravessar a fronteira entre \emph{threads}. O compilador os implementa sozinho para
+cada tipo, a partir dos campos:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{Send}: o valor pode ser \textbf{transferido} para outra \emph{thread}. Quase tudo é \code{Send}.
+  \item \code{Sync}: o valor pode ser \textbf{compartilhado} (lido por referência) entre \emph{threads} ao mesmo tempo.
+\end{itemize}
+
+\code{Rc} não é nenhum dos dois, porque o contador dele não é protegido: duas \emph{threads} fazendo \code{Rc::clone} ao
+mesmo tempo poderiam corromper a contagem (o exercício do capítulo~\capnum{ponteiros}). Tentar mandar um \code{Rc} para
+outra \emph{thread}:
+
+\begin{terminal}
+error[E0277]: `Rc<Vec<f64>>` cannot be sent between threads safely
+   --> rc_thread.rs:6:19
+    |
+  6 |     thread::spawn(move || println!("{:?}", copia)).join().unwrap();
+    |     ------------- -------^^^^^^^^^^^^^^^^^^^^^^^^
+    |     |             |
+    |     |             `Rc<Vec<f64>>` cannot be sent between threads safely
+    |     |             within this `{closure@rc_thread.rs:6:19: 6:26}`
+    |     required by a bound introduced by this call
+    |
+    = help: within `{closure@rc_thread.rs:6:19: 6:26}`, the trait `Send` is not implemented for
+      `Rc<Vec<f64>>`
+note: required by a bound in `spawn`
+   --> .../library/std/src/thread/functions.rs:128:8
+    |
+125 | pub fn spawn<F, T>(f: F) -> JoinHandle<T>
+...
+128 |     F: Send + 'static,
+    |        ^^^^ required by this bound in `spawn`
+\end{terminal}
+
+A última nota mostra de onde vem a exigência: a assinatura de \code{thread::spawn} pede \code{F: Send + 'static}. Não há
+nenhuma regra especial no compilador para \emph{threads}: tudo sai do sistema de tipos e de \emph{traits} dos
+capítulos~\capnum{traits} e~\capnum{iteradores}. A versão segura entre \emph{threads} é o \code{Arc}.
+
+%=====================================================================
+\section{Compartilhando: \code{Arc} e \code{Mutex}}
+%=====================================================================
+
+\code{Arc<T>} (\emph{atomically reference counted}) é o \code{Rc} com o contador atualizado por instruções
+\termo{atômicas}, que o processador garante que não se intercalam. É \code{Send} e \code{Sync}. Como o \code{Rc}, só dá
+acesso de leitura. Para alterar, combina-se com \code{Mutex<T>} (\emph{mutual exclusion}, exclusão mútua), o
+\code{RefCell} das \emph{threads}: guarda um valor e só deixa uma \emph{thread} acessá-lo por vez.
+
+\begin{codigo}
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+let contador = Arc::new(Mutex::new(0));
+let mut alcas = vec![];
+for _ in 0..4 {
+    let contador = Arc::clone(&contador);       // um dono por thread
+    alcas.push(thread::spawn(move || {
+        for _ in 0..1000 {
+            *contador.lock().unwrap() += 1;     // trava, altera, destrava
+        }
+    }));
+}
+for a in alcas {
+    a.join().unwrap();
+}
+println!("contador = {}", *contador.lock().unwrap());   // contador = 4000
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{lock()} espera até a trava estar livre e devolve uma \termo{guarda} (\code{MutexGuard}), pela qual se acessa o
+        valor. Quando a guarda sai de escopo (aqui, no fim da linha), a trava é liberada sozinha: RAII
+        (capítulo~\capnum{ownership}). Não existe ``esquecer de destravar''.
+  \item \code{lock()} devolve \code{Result}: se uma \emph{thread} entrou em pânico segurando a trava, o \code{Mutex} fica
+        \termo{envenenado} (\emph{poisoned}), porque o valor pode ter ficado num estado inconsistente, e as próximas
+        tentativas recebem \code{Err}.
+  \item Em Rust, o dado fica \emph{dentro} do \code{Mutex}. Em C ou Java, a trava e o dado são separados, e nada impede
+        acessar o dado sem pegar a trava. Aqui, não há outro caminho até o valor.
+\end{itemize}
+
+\begin{atencao}[O que o compilador não impede: \emph{deadlocks}]
+Rust impede corridas de dados, mas não \termo{impasses} (\emph{deadlocks}): duas \emph{threads} esperando, cada uma, uma
+trava que a outra segura, para sempre. Também uma \emph{thread} que tenta pegar duas vezes a mesma trava fica esperando
+por si mesma. (\code{try\_lock}, que não espera, mostra o problema: com a trava já pega, a segunda tentativa devolve
+erro.) A regra prática: segure uma trava pelo menor tempo possível, e quando precisar de duas, pegue-as sempre na mesma
+ordem. E em código numérico, prefira não compartilhar nada mutável: divida os dados e junte os resultados no fim.
+\end{atencao}
+
+%=====================================================================
+\section{Canais e atômicos}
+%=====================================================================
+
+\subsection{Canais: mandar mensagens em vez de compartilhar}
+
+Em vez de várias \emph{threads} alterarem um valor comum, cada uma pode \emph{mandar} o seu resultado por um
+\termo{canal}:
+
+\begin{codigo}
+use std::sync::mpsc;
+use std::thread;
+
+let (tx, rx) = mpsc::channel();
+for id in 0..3 {
+    let tx = tx.clone();
+    thread::spawn(move || {
+        let resultado: u64 = (0..1_000_000u64).filter(|n| n % 7 == id).count() as u64;
+        tx.send((id, resultado)).unwrap();
+    });
+}
+drop(tx); // o canal fecha quando todos os transmissores somem
+for (id, r) in rx {
+    println!("trabalhador {id}: {r}");
+}
+\end{codigo}
+
+\begin{terminal}
+trabalhador 2: 142857
+trabalhador 0: 142858
+trabalhador 1: 142857
+\end{terminal}
+
+\code{mpsc} quer dizer \emph{multiple producer, single consumer}: vários transmissores (\code{tx}, clonáveis), um receptor
+(\code{rx}). Percorrer \code{rx} num \code{for} recebe as mensagens na ordem em que chegam (aqui, o trabalhador 2 terminou
+primeiro) e termina quando todos os transmissores deixam de existir; por isso o \code{drop(tx)} do original. Ao mandar
+um valor pelo canal, a posse vai junto: quem mandou não pode mais usá-lo, e não há como as duas \emph{threads} alterarem o
+mesmo dado.
+
+\subsection{Atômicos}
+
+Para um contador simples, um \code{Mutex} é pesado. Os tipos atômicos (\code{AtomicU64}, \code{AtomicBool}\ldots) fazem
+operações como ``somar 1'' numa única instrução indivisível do processador:
+
+\begin{codigo}
+use std::sync::atomic::{AtomicU64, Ordering};
+
+let contador = AtomicU64::new(0);
+thread::scope(|s| {
+    for _ in 0..4 {
+        s.spawn(|| {
+            for _ in 0..1000 {
+                contador.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+    }
+});
+println!("contador = {}", contador.load(Ordering::Relaxed));   // contador = 4000
+\end{codigo}
+
+Note que \code{contador} não é \code{mut}, e as \emph{threads} a alteram por uma referência compartilhada: é mutabilidade
+interior (capítulo~\capnum{ponteiros}) feita com instruções do hardware. O \code{Ordering::Relaxed} diz quanta garantia de
+ordem entre \emph{threads} se quer; para um contador isolado, a mais fraca basta. O assunto é sutil; o livro \emph{Rust
+Atomics and Locks}, de Mara Bos, é a referência.
+
+%=====================================================================
+\section{\code{rayon}: paralelismo de dados sem esforço}
+%=====================================================================
+
+Em computação científica, o padrão mais comum é o \termo{paralelismo de dados}: a mesma conta, em pedaços diferentes dos
+dados. Escrever isso com \code{thread::scope} funciona, mas a \emph{crate} \code{rayon} faz em uma palavra: trocar
+\code{.iter()} por \code{.par\_iter()} (ou \code{.into\_iter()} por \code{.into\_par\_iter()}).
+
+\begin{terminal}
+$ cargo add rayon rand
+\end{terminal}
+
+Como projeto, o clássico: estimar $\pi$ por Monte Carlo, sorteando pontos no quadrado $[0,1]^2$ e contando a fração que cai
+dentro do quarto de círculo $x^2 + y^2 \le 1$, que tende a $\pi/4$:
+
+\begin{codigo}
+//! π por Monte Carlo: sorteia pontos no quadrado [0,1]² e conta os que caem no círculo.
+use std::time::Instant;
+
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
+use rayon::prelude::*;
+
+/// Conta quantos de `n` pontos sorteados caem dentro do quarto de círculo.
+fn dentro(n: u64, semente: u64) -> u64 {
+    let mut rng = StdRng::seed_from_u64(semente);
+    (0..n)
+        .filter(|_| {
+            let (x, y): (f64, f64) = (rng.random(), rng.random());
+            x * x + y * y <= 1.0
+        })
+        .count() as u64
+}
+
+fn main() {
+    let total: u64 = 200_000_000;
+    let blocos: u64 = 64;
+    let por_bloco = total / blocos;
+
+    let t = Instant::now();
+    let serial: u64 = (0..blocos).map(|b| dentro(por_bloco, b)).sum();
+    let t_serial = t.elapsed().as_secs_f64();
+
+    let t = Instant::now();
+    let paralelo: u64 = (0..blocos).into_par_iter().map(|b| dentro(por_bloco, b)).sum();
+    let t_paralelo = t.elapsed().as_secs_f64();
+    // ... impressão dos resultados
+}
+\end{codigo}
+
+\begin{terminal}
+serial:   π ≈ 3.141681 em 1.25 s
+paralelo: π ≈ 3.141681 em 0.35 s  (3.61x, 6 threads do rayon)
+mesma contagem nas duas versões? true
+erro: 8.9e-5 (esperado ~ 1.2e-4)
+\end{terminal}
+
+As duas linhas de cálculo são idênticas, exceto por \code{into\_par\_iter()}. O \code{rayon} criou um conjunto de 6
+\emph{threads} (uma por núcleo), distribuiu os 64 blocos entre elas por \termo{roubo de trabalho} (\emph{work stealing}: uma
+\emph{thread} que termina cedo pega trabalho das outras) e somou os resultados.
+
+Três observações:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{A aceleração foi de 3,6 vezes} com 6 núcleos, o que bate com a medição do capítulo~\capnum{hardware}: 2
+        núcleos de desempenho e 4 de eficiência rendem cerca de 4 núcleos de desempenho.
+  \item \textbf{O resultado é idêntico} nas duas versões, bit a bit. Isso não é automático: cada bloco tem o seu próprio
+        gerador, com semente fixa (\code{seed\_from\_u64(b)}), então o bloco 17 sorteia os mesmos pontos, não importa qual
+        \emph{thread} o execute. Com um único gerador compartilhado, o resultado dependeria da ordem em que as \emph{threads}
+        o usassem, e mudaria a cada execução. Em computação científica, \textbf{paralelizar sem perder a reprodutibilidade}
+        é uma exigência, e esse é o jeito.
+  \item \textbf{O erro} ($9 \times 10^{-5}$) está na faixa esperada: o desvio padrão de uma estimativa de Monte Carlo cai
+        com $1/\sqrt{n}$, e para $2 \times 10^8$ pontos é cerca de $1{,}2 \times 10^{-4}$. Para ganhar um dígito, são precisos
+        100 vezes mais pontos; daí a importância de paralelizar.
+\end{itemize}
+
+O \code{rayon} não ignora as regras: dentro de um \code{par\_iter}, a \emph{closure} pode ser executada em várias
+\emph{threads} ao mesmo tempo, então ela precisa ser \code{Fn} e \code{Send}, e o compilador recusa uma que altere uma
+variável de fora (a mesma corrida de dados de antes). Os exercícios mostram isso.
+
+\begin{nota}[E \code{async}?]
+Rust também tem \code{async}/\code{await}, uma forma de concorrência para programas que passam a maior parte do tempo
+\emph{esperando} (servidores web, milhares de conexões de rede). Não é útil para cálculo numérico, que passa o tempo
+\emph{calculando}: para isso, \emph{threads} e \code{rayon}. Este livro não trata de \code{async}.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{thread::spawn} cria uma \emph{thread}; \code{join} espera e devolve o resultado (\code{Err} se ela entrou em
+        pânico). A \emph{closure} precisa ser \code{'static}, por isso o \code{move}.
+  \item \code{thread::scope} garante que as \emph{threads} terminam antes do escopo acabar, e permite emprestar dados.
+  \item Corridas de dados não compilam: são o erro de ``dois empréstimos mutáveis'' (E0499). \code{Send} e \code{Sync} dizem o
+        que pode ir para outra \emph{thread}; \code{Rc} não pode, \code{Arc} pode.
+  \item \code{Arc<Mutex<T>>} compartilha e altera com trava (o dado fica dentro dela; a guarda destrava sozinha); canais
+        (\code{mpsc}) mandam resultados; atômicos fazem contadores sem trava. \emph{Deadlocks} continuam possíveis.
+  \item \code{rayon}: \code{par\_iter} paraleliza um iterador; medido, 3,6$\times$ em 6 núcleos. Um gerador por bloco, com
+        semente fixa, mantém o resultado reprodutível.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{data race} & corrida de dados: duas \emph{threads} acessando o mesmo dado, uma escrevendo, sem sincronização \\
+\code{Arc} & \emph{atomically reference counted} \\
+\code{Mutex} & \emph{mutual exclusion}: exclusão mútua \\
+\code{mpsc} & \emph{multiple producer, single consumer}: vários produtores, um consumidor \\
+\code{tx}, \code{rx} & \emph{transmitter} / \emph{receiver}: transmissor / receptor \\
+\code{Send}, \code{Sync} & pode ser enviado / compartilhado entre \emph{threads} \\
+\emph{deadlock} & impasse: \emph{threads} esperando umas pelas outras para sempre \\
+\emph{work stealing} & roubo de trabalho: \emph{threads} livres pegam tarefas das ocupadas \\
+\code{async}/\code{await} & concorrência para programas que esperam por entrada e saída \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Paralelize com \code{thread::scope} o cálculo da média de um vetor de 100 milhões de \code{f64}, dividindo em
+        tantas partes quantos núcleos houver (\code{std::thread::available\_parallelism()}). Compare o tempo com a versão serial.
+  \item Faça o mesmo com \code{rayon} (\code{par\_iter().sum()}). Os resultados das versões serial e paralela são iguais
+        bit a bit? Por quê? (Pense na ordem das somas.)
+  \item Tente, dentro de um \code{par\_iter().for\_each(...)}, fazer \code{soma += x} numa variável de fora. Leia o erro.
+        Corrija de duas formas: com \code{AtomicU64} (para inteiros) e com \code{map(...).sum()}.
+  \item Reescreva o Monte Carlo usando um único gerador compartilhado num \code{Mutex}. O resultado continua reprodutível?
+        E o tempo?
+  \item Paralelize com \code{rayon} a busca da melhor ordem das classes do exemplo multiclasse do algoritmo genético
+        (60 ordens, cada uma treinada de forma independente). Que aceleração você consegue?
+  \item \emph{(Para pensar.)} Por que \code{Mutex<T>} guardar o dado dentro dele, em vez de ficar ao lado como em C, elimina
+        uma classe inteira de \emph{bugs}? Que \emph{bug} continua possível?
+\end{exercicios}

@@ -1,0 +1,904 @@
+\chapter{Bits, bytes e memória}
+\label{cap:memoria}
+
+Python esconde quase completamente como os dados ficam guardados no computador, e isso é ótimo para
+começar. Rust não esconde: o tipo de uma variável diz quantos bytes ela ocupa, onde ela fica e como os
+bits dentro dela são interpretados. Muitas regras dos próximos capítulos (por que \code{i32} e \code{i64}
+não se misturam, por que $0{,}1 + 0{,}2 \ne 0{,}3$, por que um \code{Vec} ``move'', por que percorrer uma
+matriz por linhas é mais rápido que por colunas) só fazem sentido quando se sabe o que está acontecendo
+nos bits.
+
+Este capítulo é essa base. Ele começa no bit e termina com você olhando, com um depurador, os bytes de uma
+variável na memória de um programa em execução. Não é preciso decorar nada: a ideia é ter o modelo mental
+certo, para que o resto do livro (e a Parte~IV, sobre desempenho) se apoie nele.
+
+%=====================================================================
+\section{Bits}
+%=====================================================================
+
+Um \termo{bit} (de \emph{binary digit}, dígito binário) é a menor unidade de informação: um valor que só
+pode ser \code{0} ou \code{1}. No hardware, é um transistor conduzindo ou não, uma tensão alta ou baixa, uma
+carga elétrica presente ou ausente. Computadores usam dois estados, e não dez, porque distinguir
+``ligado'' de ``desligado'' é muito mais confiável e barato do que distinguir dez níveis de tensão com
+ruído elétrico.
+
+Com $n$ bits é possível representar $2^n$ combinações diferentes. Com 1 bit, 2 (\code{0}, \code{1}); com 2
+bits, 4 (\code{00}, \code{01}, \code{10}, \code{11}); com 8 bits, 256; com 64 bits,
+$2^{64} \approx 1{,}8 \times 10^{19}$. Tudo o que um computador guarda (números, textos, imagens, o próprio
+programa) é alguma sequência de bits, e o que dá significado a ela é a \textbf{interpretação}: a mesma
+sequência pode ser um número inteiro, um número fracionário ou uma letra, dependendo do tipo.
+
+\subsection{Contando em binário}
+
+No sistema decimal, cada posição vale 10 vezes a anterior: $202 = 2 \times 100 + 0 \times 10 + 2 \times 1$.
+No binário, cada posição vale 2 vezes a anterior:
+\[
+  11001010_2 = 1 \cdot 128 + 1 \cdot 64 + 0 \cdot 32 + 0 \cdot 16 + 1 \cdot 8 + 0 \cdot 4 + 1 \cdot 2 + 0 \cdot 1 = 202 .
+\]
+
+Rust escreve e lê números em binário diretamente:
+
+\begin{codigo}
+let n: u8 = 202;
+println!("decimal {n}, binário {n:b}, com 8 dígitos {n:08b}, hexa {n:x}, octal {n:o}");
+println!("com prefixo: {n:#b} {n:#x} {n:#o}");
+println!("{}", 0b1100_1010 == 202);
+for x in [0u8, 1, 2, 3, 127, 128, 255] {
+    println!("{x:>3} = {x:08b} = {x:#04x}");
+}
+\end{codigo}
+
+\begin{terminal}
+decimal 202, binário 11001010, com 8 dígitos 11001010, hexa ca, octal 312
+com prefixo: 0b11001010 0xca 0o312
+true
+  0 = 00000000 = 0x00
+  1 = 00000001 = 0x01
+  2 = 00000010 = 0x02
+  3 = 00000011 = 0x03
+127 = 01111111 = 0x7f
+128 = 10000000 = 0x80
+255 = 11111111 = 0xff
+\end{terminal}
+
+\code{\{:b\}} formata em binário, \code{\{:x\}} em hexadecimal, \code{\{:o\}} em octal; \code{08} preenche
+com zeros até 8 dígitos; \code{\#} acrescenta o prefixo (\code{0b}, \code{0x}, \code{0o}), o mesmo usado
+para escrever literais no código.
+
+%=====================================================================
+\section{Bytes e hexadecimal}
+%=====================================================================
+
+Um \termo{byte} é um grupo de 8 bits. É a menor unidade que tem endereço próprio na memória: o processador
+não lê ``o bit 3.000.017'', lê ``o byte 375.002'' e depois isola o bit, se precisar. Um byte guarda 256
+valores (de \code{00000000} a \code{11111111}, ou seja, de 0 a 255).
+
+\subsection{Por que hexadecimal}
+
+Binário é longo de ler: o número \code{11001010} já cansa, e um endereço de memória de 64 bits seria uma
+linha inteira de zeros e uns. Decimal é curto, mas esconde os bits: olhando para 202 não se vê quais bits
+estão ligados. O \termo{hexadecimal} (base 16, dígitos \code{0}--\code{9} e \code{a}--\code{f}) resolve
+os dois problemas, porque \textbf{cada dígito hexadecimal corresponde a exatamente 4 bits}:
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{c c @{\hspace{2em}} c c @{\hspace{2em}} c c @{\hspace{2em}} c c}
+\toprule
+hexa & bits & hexa & bits & hexa & bits & hexa & bits \\
+\midrule
+\code{0} & \code{0000} & \code{4} & \code{0100} & \code{8} & \code{1000} & \code{c} & \code{1100} \\
+\code{1} & \code{0001} & \code{5} & \code{0101} & \code{9} & \code{1001} & \code{d} & \code{1101} \\
+\code{2} & \code{0010} & \code{6} & \code{0110} & \code{a} & \code{1010} & \code{e} & \code{1110} \\
+\code{3} & \code{0011} & \code{7} & \code{0111} & \code{b} & \code{1011} & \code{f} & \code{1111} \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+Então \code{0xca} é \code{1100 1010}: \code{c} = \code{1100}, \code{a} = \code{1010}. Um byte é sempre
+dois dígitos hexadecimais, de \code{0x00} a \code{0xff}. É por isso que endereços de memória, cores
+(\code{\#ff8800}), códigos de erro e conteúdos de memória aparecem sempre em hexadecimal.
+
+\subsection{Unidades}
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{l l l}
+\toprule
+\cabtab{Prefixo decimal (SI)} & \cabtab{Prefixo binário (IEC)} & \cabtab{Diferença} \\
+\midrule
+1 kB = $10^3$ = 1\,000 bytes & 1 KiB = $2^{10}$ = 1\,024 bytes & 2{,}4\% \\
+1 MB = $10^6$ bytes & 1 MiB = $2^{20}$ = 1\,048\,576 bytes & 4{,}9\% \\
+1 GB = $10^9$ bytes & 1 GiB = $2^{30}$ bytes & 7{,}4\% \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+SI é o \emph{Sistema Internacional de Unidades}, em que ``quilo'' é mil; IEC é a \emph{International
+Electrotechnical Commission}, que criou os prefixos ``kibi'', ``mebi'', ``gibi'' para as potências de 2.
+Memória RAM é medida em potências de 2 (um computador de ``8 GB'' tem 8 GiB: o \code{sysctl hw.memsize} desta
+máquina diz \code{8589934592} bytes, que é exatamente $8 \times 2^{30}$); discos, em potências de 10. O
+\code{cargo clean} do capítulo~\capnum{cargo} mostrou ``14.0MiB'', em binário.
+
+Um detalhe que costuma confundir: \textbf{b} minúsculo é bit, \textbf{B} maiúsculo é byte. Uma conexão de
+100 Mb/s (megabits por segundo) transfere 12,5 MB/s.
+
+\subsection{A palavra do processador}
+
+Os processadores atuais são de \termo{64 bits}: os registradores (as poucas ``variáveis'' dentro do
+processador, onde as contas acontecem de fato) têm 64 bits, e os endereços de memória também. Isso é a
+\termo{palavra} (\emph{word}) do processador. Por isso \code{usize} e \code{isize}, os inteiros ``do
+tamanho de um endereço'', têm 8 bytes nesta máquina, e por isso operar com \code{i64} não é mais lento que
+com \code{i32}: os dois cabem num registrador.
+
+%=====================================================================
+\section{Inteiros por dentro}
+%=====================================================================
+
+\subsection{Sem sinal}
+
+Um \code{u8} é simplesmente o número em binário, em 8 bits. Um \code{u32}, em 32 bits. Os limites do
+capítulo seguinte vêm daí: um \code{u8} vai de 0 a $2^8 - 1 = 255$; um \code{u32}, de 0 a
+$2^{32} - 1 = 4\,294\,967\,295$.
+
+O estouro que o capítulo~\capnum{cargo} mostrou ($250 + 10 = 4$ num \code{u8}, no modo \code{release})
+fica óbvio em binário: $260 = 100000100_2$ tem 9 bits; o \code{u8} guarda só os 8 de baixo, \code{00000100},
+que é 4. O nono bit simplesmente não tem onde ficar. Daí o nome ``dar a volta'' (\emph{wrap around}): é
+aritmética módulo $2^8 = 256$.
+
+\subsection{Com sinal: complemento de dois}
+
+Como representar números negativos só com zeros e uns? A ideia mais óbvia, usar o primeiro bit como sinal
+(\code{0} positivo, \code{1} negativo) e o resto como valor, tem dois defeitos: existiriam dois zeros
+(\code{+0} e \code{-0}), e o circuito de soma precisaria tratar o sinal à parte. Todos os processadores
+modernos usam outra representação, o \termo{complemento de dois}:
+
+\begin{codigo}
+for x in [0i8, 1, 2, 127, -1, -2, -128] {
+    println!("{x:>4} -> bits {:08b}  (como u8: {})", x as u8, x as u8);
+}
+let a: i8 = 5;
+let b: i8 = -3;
+println!("5 + (-3) = {}   bits: {:08b} + {:08b} = {:08b}", a + b, a as u8, b as u8, (a + b) as u8);
+\end{codigo}
+
+\begin{terminal}
+   0 -> bits 00000000  (como u8: 0)
+   1 -> bits 00000001  (como u8: 1)
+   2 -> bits 00000010  (como u8: 2)
+ 127 -> bits 01111111  (como u8: 127)
+  -1 -> bits 11111111  (como u8: 255)
+  -2 -> bits 11111110  (como u8: 254)
+-128 -> bits 10000000  (como u8: 128)
+5 + (-3) = 2   bits: 00000101 + 11111101 = 00000010
+\end{terminal}
+
+A regra: num inteiro de $n$ bits, o número negativo $-k$ é guardado como $2^n - k$. Num \code{i8},
+$-1$ é $256 - 1 = 255 = \code{11111111}$; $-3$ é $253 = \code{11111101}$. Três consequências:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{O mesmo circuito soma números com e sem sinal.} Na última linha, $5 + 253 = 258$; como só
+        cabem 8 bits, sobra $258 - 256 = 2$, que é exatamente $5 + (-3)$. O processador não precisa saber
+        se os bits são de um \code{i8} ou de um \code{u8}.
+  \item \textbf{O bit mais à esquerda indica o sinal} (\code{1} = negativo), e há um único zero.
+  \item \textbf{A faixa é assimétrica}: um \code{i8} vai de $-128$ a $127$, porque o zero ocupa uma das 128
+        combinações ``positivas''. Por isso \code{i32::MIN} é $-2\,147\,483\,648$ e \code{i32::MAX} é
+        $2\,147\,483\,647$.
+\end{enumerate}
+
+Isso explica as conversões ``estranhas'' com \code{as} do capítulo~\capnum{fundamentos}:
+
+\begin{terminal}
+-1i32 como u32 = 4294967295  = 0xffffffff
+300 = 0b100101100; 300 as u8 = 44 = 0b101100
+\end{terminal}
+
+\code{-1i32 as u32} não faz conta nenhuma: os 32 bits são os mesmos (todos \code{1}), só a interpretação
+muda. E \code{300\_i32 as u8} pega os 8 bits de baixo de \code{100101100}, que são \code{00101100}, ou 44.
+(Escrever \code{300 as u8}, com o literal sem tipo, nem compila: o compilador percebe que 300 não cabe num
+\code{u8} e recusa, com o erro \code{literal out of range for `u8`}.)
+
+\subsection{Operações com bits}
+
+Rust tem os operadores que agem bit a bit, presentes em quase toda linguagem:
+
+\begin{codigo}
+let a: u8 = 0b1100_1010;
+let b: u8 = 0b1010_0110;
+println!("a & b   = {:08b}", a & b);    // E
+println!("a | b   = {:08b}", a | b);    // OU
+println!("a ^ b   = {:08b}", a ^ b);    // OU exclusivo
+println!("!a      = {:08b}", !a);       // NÃO
+println!("a << 1  = {:08b}", a << 1);   // desloca para a esquerda
+println!("a >> 2  = {:08b}", a >> 2);   // desloca para a direita
+\end{codigo}
+
+\begin{terminal}
+a       = 11001010
+b       = 10100110
+a & b   = 10000010  (E: 1 só onde os dois são 1)
+a | b   = 11101110  (OU: 1 onde algum é 1)
+a ^ b   = 01101100  (OU exclusivo: 1 onde são diferentes)
+!a      = 00110101  (NÃO: inverte todos)
+a << 1  = 10010100  (desloca para a esquerda)
+a >> 2  = 00110010  (desloca para a direita)
+\end{terminal}
+
+(Em Rust, o ``NÃO'' bit a bit é \code{!}, o mesmo símbolo do ``não'' lógico; em C e Python é \code{\~}.)
+Deslocar $k$ posições para a esquerda multiplica por $2^k$ (\code{13 << 3} é $13 \times 8 = 104$), e
+\code{x \& 1} vale 1 se \code{x} é ímpar (o último bit). Os inteiros também têm métodos para contar bits:
+
+\begin{codigo}
+println!("{}", a.count_ones());        // 4: quantos bits 1
+println!("{}", a.leading_zeros());     // 0: zeros à esquerda
+println!("{}", a.trailing_zeros());    // 1: zeros à direita
+println!("{}", 64u32.is_power_of_two());   // true
+\end{codigo}
+
+Em computação científica, operações com bits aparecem em geradores de números aleatórios, em
+\emph{hashes}, em conjuntos de \emph{flags} (vários \code{bool} guardados num único inteiro) e em
+algoritmos como a FFT (\emph{fast Fourier transform}, transformada rápida de Fourier, Parte~IV), que
+reordena dados invertendo os bits dos índices.
+
+\subsection{A ordem dos bytes: \emph{endianness}}
+
+Um \code{u32} ocupa 4 bytes. Em que ordem eles ficam na memória? Depende do processador:
+
+\begin{codigo}
+let x: u32 = 0x12345678;
+println!("little-endian: {:02x?}", x.to_le_bytes());
+println!("big-endian:    {:02x?}", x.to_be_bytes());
+println!("nesta máquina: {:02x?}", x.to_ne_bytes());
+\end{codigo}
+
+\begin{terminal}
+little-endian: [78, 56, 34, 12]
+big-endian:    [12, 34, 56, 78]
+nesta máquina: [78, 56, 34, 12]
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \termo{Little-endian} (``ponta pequena primeiro''): o byte menos significativo fica no menor endereço.
+        É o que fazem os processadores x86 (Intel, AMD) e ARM (Apple, celulares). Na prática, quase todo
+        computador que você vai usar.
+  \item \termo{Big-endian} (``ponta grande primeiro''): o byte mais significativo primeiro, na ordem em que
+        escrevemos. É o padrão em protocolos de rede e em alguns formatos de arquivo.
+\end{itemize}
+
+(\code{le} = \emph{little-endian}, \code{be} = \emph{big-endian}, \code{ne} = \emph{native endian}, a ordem
+da máquina atual.) Isso só importa quando bytes saem do programa: ao gravar um arquivo binário que outra
+máquina vai ler, ou ao ler um formato definido por outra pessoa. É exatamente o caso do formato IDX do
+MNIST, usado no projeto final do livro, que guarda os números em \emph{big-endian}. Para isso existem
+\code{u32::from\_be\_bytes} e companhia.
+
+%=====================================================================
+\section{Ponto flutuante por dentro}
+%=====================================================================
+
+Como 64 bits guardam tanto $10^{-300}$ quanto $10^{300}$? Do mesmo jeito que a notação científica guarda
+números de tamanhos muito diferentes com poucos dígitos: $6{,}022 \times 10^{23}$. Um \code{f64} guarda um
+número na forma
+\[
+  (-1)^{s} \times 1{,}m_1 m_2 \dots m_{52}\,{}_2 \times 2^{\,e - 1023},
+\]
+dividindo os 64 bits em três campos:
+
+\begin{quadrotabela}
+\begin{tikzpicture}[campo/.style={line width=0.65pt,rounded corners=5pt,minimum height=0.82cm,font=\sffamily\small,align=center}]
+\node[campo,draw=vermelhoBorda,fill=vermelhoSuave,text=vermelho,minimum width=0.95cm] (s) at (0,0) {\textbf{s}};
+\node[campo,draw=azulBorda,fill=azulSuave,text=azul,minimum width=3.2cm,right=3pt of s] (e) {\textbf{expoente} $e$};
+\node[campo,draw=verdeBorda,fill=verdeSuave,text=verde,minimum width=7.9cm,right=3pt of e] (m) {\textbf{mantissa} $m$};
+\node[font=\sffamily\scriptsize,text=pedra,below=2pt of s] {1 bit};
+\node[font=\sffamily\scriptsize,text=pedra,below=2pt of e] {11 bits};
+\node[font=\sffamily\scriptsize,text=pedra,below=2pt of m] {52 bits};
+\end{tikzpicture}
+\end{quadrotabela}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{sinal} $s$: \code{0} positivo, \code{1} negativo;
+  \item \textbf{expoente} $e$: 11 bits, guardado com um ``deslocamento'' de 1023 (o expoente real é
+        $e - 1023$, de $-1022$ a $+1023$), para não precisar de sinal próprio;
+  \item \textbf{mantissa} $m$: os 52 bits depois da vírgula. O ``1,'' antes deles não é guardado, porque
+        todo número normalizado em binário começa com 1 (assim se ganha um bit de precisão de graça).
+\end{itemize}
+
+Dá para ver os três campos de qualquer número com \code{to\_bits()}, que devolve os 64 bits como um
+\code{u64}, e as operações de bits da seção anterior:
+
+\begin{codigo}
+fn partes(x: f64) {
+    let bits = x.to_bits();
+    let sinal = bits >> 63;
+    let expoente = (bits >> 52) & 0x7ff;          // 11 bits
+    let mantissa = bits & ((1u64 << 52) - 1);     // 52 bits
+    println!("{x:>8}: sinal {sinal} | expoente {expoente:011b} ({}) | mantissa {mantissa:052b}",
+             expoente as i64 - 1023);
+}
+\end{codigo}
+
+\begin{terminal}
+       1: sinal 0 | expoente 01111111111 (0) | mantissa 0000000000000000000000000000000000000000000000000000
+       2: sinal 0 | expoente 10000000000 (1) | mantissa 0000000000000000000000000000000000000000000000000000
+     0.5: sinal 0 | expoente 01111111110 (-1) | mantissa 0000000000000000000000000000000000000000000000000000
+    -2.5: sinal 1 | expoente 10000000000 (1) | mantissa 0100000000000000000000000000000000000000000000000000
+       3: sinal 0 | expoente 10000000000 (1) | mantissa 1000000000000000000000000000000000000000000000000000
+     0.1: sinal 0 | expoente 01111111011 (-4) | mantissa 1001100110011001100110011001100110011001100110011010
+\end{terminal}
+
+Lendo as linhas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item $1 = 1{,}0_2 \times 2^0$: mantissa toda zero, expoente real 0.
+  \item $2$ e $0{,}5$: a mesma mantissa, só o expoente muda ($2^1$ e $2^{-1}$).
+  \item $-2{,}5 = -1{,}01_2 \times 2^1$: sinal 1; mantissa \code{01000\ldots} (porque $1{,}01_2 = 1{,}25$, e
+        $1{,}25 \times 2 = 2{,}5$).
+  \item $3 = 1{,}1_2 \times 2^1$.
+  \item $0{,}1$: a mantissa é \code{1001 1001 1001\ldots}, uma \textbf{dízima periódica em binário}, como
+        $1/3 = 0{,}333\ldots$ em decimal. Ela não termina nunca, então é cortada em 52 bits (e arredondada:
+        o final \code{\ldots1010} em vez de \code{\ldots1001}).
+\end{itemize}
+
+Esse corte é o motivo de $0{,}1 + 0{,}2 \ne 0{,}3$. O número que um \code{f64} guarda quando você escreve
+\code{0.1} não é $0{,}1$:
+
+\begin{terminal}
+0.1 exato guardado: 0.100000000000000005551115123126
+\end{terminal}
+
+\subsection{O espaço entre os números}
+
+Como a mantissa tem 52 bits, entre duas potências de 2 consecutivas existem exatamente $2^{52}$ valores
+representáveis, igualmente espaçados. Isso quer dizer que a \textbf{distância entre dois \code{f64}
+vizinhos cresce com o tamanho do número}:
+
+\begin{codigo}
+println!("depois de 1.0 vem {:.20}", 1.0_f64.next_up());
+println!("distância depois de 1.0: {:e}", 1.0_f64.next_up() - 1.0);
+println!("distância depois de 1e16: {}", 1e16_f64.next_up() - 1e16);
+println!("1e16 + 1 == 1e16? {}", 1e16_f64 + 1.0 == 1e16);
+println!("2^53 + 1 em f64: {}", (2.0_f64.powi(53) + 1.0) as u64);
+\end{codigo}
+
+\begin{terminal}
+depois de 1.0 vem 1.00000000000000022204
+distância depois de 1.0: 2.220446049250313e-16
+distância depois de 1e16: 2
+1e16 + 1 == 1e16? true
+2^53 + 1 em f64: 9007199254740992
+\end{terminal}
+
+Perto de 1, os números representáveis estão a $2{,}2 \times 10^{-16}$ um do outro (é o \code{f64::EPSILON}
+do capítulo~\capnum{fundamentos}). Perto de $10^{16}$, estão a 2 unidades um do outro: somar 1 não muda nada.
+E $2^{53} + 1$ não existe em \code{f64}: é arredondado para $2^{53}$. A conclusão prática, que vai
+aparecer muitas vezes neste livro: \textbf{um \code{f64} tem precisão relativa, não absoluta}. Ele guarda
+cerca de 16 dígitos significativos, onde quer que a vírgula esteja.
+
+\begin{nota}[Por que isso explica o cancelamento catastrófico]
+No projeto do capítulo~\capnum{fundamentos}, a série de $e^{-20}$ somava termos de até $4 \times 10^{7}$.
+Perto de $4 \times 10^7$, a distância entre dois \code{f64} é de cerca de $7 \times 10^{-9}$. Qualquer
+detalhe menor que isso some em cada soma, e o resultado verdadeiro, $2 \times 10^{-9}$, é menor que isso.
+\end{nota}
+
+%=====================================================================
+\section{Texto em bytes}
+%=====================================================================
+
+Um texto também é uma sequência de bytes, e a regra que associa bytes a letras é a \termo{codificação}.
+A mais antiga ainda em uso é o ASCII (\emph{American Standard Code for Information Interchange}): 128
+caracteres (letras sem acento, dígitos, pontuação), um por byte; \code{'a'} é 97, \code{'A'} é 65. Para
+acentos, outros alfabetos e símbolos, existe o \termo{Unicode}, um catálogo de mais de um milhão de
+\termo{pontos de código}, numerados como \code{U+00E7} (\code{ç}) ou \code{U+2211} (\code{∑}).
+
+Rust guarda texto em UTF-8 (\emph{Unicode Transformation Format}, 8 bits), que usa de 1 a 4 bytes por
+caractere: 1 byte para os 128 do ASCII (então todo texto ASCII é UTF-8 válido), 2 para a maioria das
+letras acentuadas, 3 para a maior parte dos símbolos, 4 para emojis.
+
+\begin{codigo}
+for s in ["a", "ç", "∑", "Olá"] {
+    println!("{s:>4}: {} bytes {:02x?}  {} caracteres", s.len(), s.as_bytes(), s.chars().count());
+}
+\end{codigo}
+
+\begin{terminal}
+   a: 1 bytes [61]  1 caracteres
+   ç: 2 bytes [c3, a7]  1 caracteres
+   ∑: 3 bytes [e2, 88, 91]  1 caracteres
+ Olá: 4 bytes [4f, 6c, c3, a1]  3 caracteres
+\end{terminal}
+
+\begin{atencao}[\code{len()} conta bytes, não letras]
+\code{"Olá".len()} é 4, não 3. Em Rust, \code{len()} de um texto é o tamanho em bytes (uma operação
+instantânea), e contar caracteres exige percorrer o texto (\code{.chars().count()}). É também por isso que
+não se pode escrever \code{texto[0]} para pegar a primeira letra: o primeiro byte de \code{"ç"} sozinho
+(\code{0xc3}) não é um caractere. O capítulo~\capnum{colecoes} trata disso em detalhe.
+\end{atencao}
+
+%=====================================================================
+\section{A memória de um programa}
+%=====================================================================
+
+\subsection{Endereços}
+
+Para o programa, a memória é um vetor enorme de bytes, e o \termo{endereço} de um byte é a sua posição nesse
+vetor. Uma variável ocupa um ou mais bytes consecutivos; o endereço da variável é o do primeiro deles. Em
+Rust, \code{\&x} é uma referência a \code{x} (capítulo~\capnum{referencias}), e \code{\{:p\}} (de
+\emph{pointer}) imprime o endereço dela.
+
+\begin{codigo}
+static CONSTANTE_GLOBAL: [u8; 4] = [1, 2, 3, 4];
+
+fn nivel(n: u32) {
+    let local = n;
+    println!("  variável local na chamada {n}: {:p}", &local);
+    if n < 3 {
+        nivel(n + 1);
+    }
+}
+
+fn main() {
+    let x: i32 = 42;
+    let y: f64 = 3.5;
+    let v = vec![1.0, 2.0, 3.0];
+    let caixa = Box::new(7u64);
+    println!("x (pilha):              {:p}", &x);
+    println!("y (pilha):              {:p}", &y);
+    println!("v, os 24 bytes (pilha): {:p}", &v);
+    println!("dados de v (heap):      {:p}", v.as_ptr());
+    println!("valor da Box (heap):    {:p}", &*caixa);
+    println!("static global:          {:p}", &CONSTANTE_GLOBAL);
+    println!("a função main (código): {:p}", main as fn());
+    println!("chamadas aninhadas:");
+    nivel(1);
+}
+\end{codigo}
+
+\begin{terminal}
+x (pilha):              0x16dc32e24
+y (pilha):              0x16dc32e28
+v, os 24 bytes (pilha): 0x16dc32e30
+dados de v (heap):      0x815000920
+valor da Box (heap):    0x102b4da40
+static global:          0x1022026f0
+a função main (código): 0x1021cc90c
+chamadas aninhadas:
+  variável local na chamada 1: 0x16dc32dd4
+  variável local na chamada 2: 0x16dc32d94
+  variável local na chamada 3: 0x16dc32d54
+\end{terminal}
+
+Muita coisa para ler nesses números:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{x}, \code{y} e os 24 bytes de \code{v} estão lado a lado (\code{...e24}, \code{...e28},
+        \code{...e30}): \code{x} ocupa 4 bytes, \code{y} começa 4 depois. São variáveis locais, na
+        \textbf{pilha}.
+  \item Os dados de \code{v} e o valor da \code{Box} (uma caixa que guarda um valor no \emph{heap},
+        capítulo~\capnum{ponteiros}) estão em regiões completamente diferentes: no \textbf{heap}.
+  \item A \code{static} e o código da função \code{main} estão em outra região ainda, gravada no próprio
+        arquivo executável.
+  \item A cada chamada aninhada de \code{nivel}, a variável local fica num endereço \textbf{menor}
+        (\code{...dd4}, \code{...d94}, \code{...d54}, de 64 em 64 bytes): a pilha cresce para baixo, e cada
+        chamada ganha um quadro novo abaixo do anterior.
+\end{itemize}
+
+(Os endereços mudam a cada execução. Por segurança, o sistema operacional sorteia onde cada região começa,
+o ASLR, \emph{Address Space Layout Randomization}. As posições \emph{relativas} se mantêm.)
+
+\subsection{As regiões da memória de um processo}
+
+\begin{quadrotabela}
+\begin{tikzpicture}[
+  regiao/.style={line width=0.65pt,rounded corners=6pt,minimum width=6.2cm,text width=6.0cm,align=center,font=\small},
+  rot/.style={font=\sffamily\scriptsize,text=pedra,anchor=west,align=left,text width=5.8cm}]
+\node[regiao,draw=azulBorda,fill=azulSuave,minimum height=1.1cm] (pilha) at (0,4.7) {\textbf{\color{azul}pilha} (\emph{stack})\\variáveis locais, um quadro por chamada};
+\node[font=\sffamily\footnotesize,text=pedra] at (0,3.82) {$\downarrow$ cresce para baixo};
+\node[regiao,minimum height=0.92cm,draw=bordaSuave,dashed,fill=papel,text=pedra] at (0,3.1) {(livre)};
+\node[font=\sffamily\footnotesize,text=pedra] at (0,2.38) {$\uparrow$ cresce conforme o programa aloca};
+\node[regiao,draw=acentoBorda,fill=acentoSuave,minimum height=1.1cm] (heap) at (0,1.6) {\textbf{\color{acento}heap}\\\code{Vec}, \code{String}, \code{Box}\ldots};
+\node[regiao,draw=verdeBorda,fill=verdeSuave,minimum height=0.82cm] (dados) at (0,0.48) {\textbf{\color{verde}dados estáticos}: \code{static}, textos literais};
+\node[regiao,draw=bordaSuave,fill=superficie,minimum height=0.82cm] (codigo) at (0,-0.46) {\textbf{\color{tintaSuave}código}: as instruções do programa};
+\node[rot] at (3.25,4.7) {rápida; tamanho fixo por quadro;\\liberada ao sair da função};
+\node[rot] at (3.25,1.6) {qualquer tamanho, decidido ao rodar;\\alguém precisa liberar (capítulo~\capnum{ownership})};
+\node[rot] at (3.25,0.0) {existem durante o programa inteiro;\\vêm do arquivo executável};
+\node[font=\sffamily\scriptsize,text=pedra,anchor=east] at (-3.25,5.2) {endereços altos};
+\node[font=\sffamily\scriptsize,text=pedra,anchor=east] at (-3.25,-0.82) {endereços baixos};
+\end{tikzpicture}
+\end{quadrotabela}
+
+Esse é o mapa que o capítulo~\capnum{ownership} vai usar para explicar \emph{ownership}: o problema de
+``quem libera'' é um problema do \emph{heap}; a pilha se libera sozinha.
+
+\begin{nota}[Memória virtual]
+Os endereços que o programa vê não são posições físicas nos pentes de RAM. Cada processo tem o seu próprio
+\termo{espaço de endereçamento virtual}, como se tivesse a memória inteira só para si, e o sistema
+operacional, com a ajuda do processador, traduz cada endereço virtual para um físico. A tradução é feita em
+blocos chamados \termo{páginas}: nesta máquina, de 16\,KiB (\code{pagesize} diz \code{16384}); em PCs x86,
+normalmente 4\,KiB. Por isso dois programas podem usar o ``mesmo'' endereço sem conflito, e um programa não
+consegue ler a memória de outro. A tradução recente fica guardada numa pequena memória do processador, a
+TLB (\emph{translation lookaside buffer}), assunto da Parte~IV.
+\end{nota}
+
+\subsection{Os bytes de uma variável}
+
+\begin{codigo}
+let x: i32 = 42;
+let y: f64 = 1.0;
+println!("bytes de x = 42_i32:  {:02x?}", x.to_ne_bytes());
+println!("bytes de y = 1.0_f64: {:02x?}", y.to_ne_bytes());
+\end{codigo}
+
+\begin{terminal}
+bytes de x = 42_i32:  [2a, 00, 00, 00]
+bytes de y = 1.0_f64: [00, 00, 00, 00, 00, 00, f0, 3f]
+\end{terminal}
+
+$42 = \code{0x2a}$, seguido de três bytes zero (\emph{little-endian}: o byte menos significativo
+primeiro). E $1{,}0$ em \code{f64}, lido de trás para frente, é \code{0x3ff0000000000000}: em binário, sinal
+\code{0}, expoente \code{01111111111} (1023, ou seja, $2^0$) e mantissa zero, exatamente como a seção de ponto
+flutuante previu.
+
+\subsection{Tamanho, alinhamento e o layout de uma \emph{struct}}
+
+Todo tipo tem um \termo{tamanho} (\code{size\_of}) e um \termo{alinhamento} (\code{align\_of}): a regra de
+que o endereço do valor tem de ser múltiplo de um certo número. Um \code{f64}, por exemplo, precisa começar
+num endereço múltiplo de 8, porque o processador lê 8 bytes alinhados de uma vez, e um \code{f64} ``torto''
+exigiria duas leituras (em alguns processadores, nem é permitido).
+
+Numa \emph{struct} (um tipo com vários campos, capítulo~\capnum{structs}), o alinhamento obriga o
+compilador a deixar bytes vazios entre os campos, o \termo{preenchimento} (\emph{padding}):
+
+\begin{codigo}
+use std::mem::{align_of, size_of};
+
+struct Medida {
+    ativo: bool,  // 1 byte
+    valor: f64,   // 8 bytes
+    canal: u8,    // 1 byte
+}
+
+#[repr(C)]
+struct MedidaC {
+    ativo: bool,
+    valor: f64,
+    canal: u8,
+}
+
+fn main() {
+    println!("alinhamento: u8 {}, u16 {}, u32 {}, f64 {}",
+             align_of::<u8>(), align_of::<u16>(), align_of::<u32>(), align_of::<f64>());
+    println!("Medida (Rust escolhe a ordem): {} bytes", size_of::<Medida>());
+    println!("MedidaC (ordem do C, repr(C)): {} bytes", size_of::<MedidaC>());
+}
+\end{codigo}
+
+\begin{terminal}
+alinhamento: u8 1, u16 2, u32 4, f64 8
+Medida (Rust escolhe a ordem): 16 bytes
+MedidaC (ordem do C, repr(C)): 24 bytes
+\end{terminal}
+
+Os campos somam 10 bytes, mas as duas \emph{structs} ocupam mais:
+
+\begin{quadrotabela}
+\begin{tikzpicture}[b/.style={draw=bordaSuave,line width=0.5pt,rounded corners=2pt,minimum width=0.39cm,minimum height=0.55cm,font=\sffamily\tiny\bfseries,inner sep=0pt}]
+\node[font=\small,anchor=east,text=tinta] at (-0.2,0) {\code{repr(C)}, 24 bytes:};
+\foreach \i in {0} {\node[b,draw=azulBorda,fill=azulSuave,text=azul] at (\i*0.42+0.21,0) {a};}
+\foreach \i in {1,...,7} {\node[b,fill=superficie] at (\i*0.42+0.21,0) {};}
+\foreach \i in {8,...,15} {\node[b,draw=verdeBorda,fill=verdeSuave,text=verde] at (\i*0.42+0.21,0) {v};}
+\foreach \i in {16} {\node[b,draw=acentoBorda,fill=acentoSuave,text=acento] at (\i*0.42+0.21,0) {c};}
+\foreach \i in {17,...,23} {\node[b,fill=superficie] at (\i*0.42+0.21,0) {};}
+\node[font=\small,anchor=east,text=tinta] at (-0.2,-0.9) {Rust, 16 bytes:};
+\foreach \i in {0,...,7} {\node[b,draw=verdeBorda,fill=verdeSuave,text=verde] at (\i*0.42+0.21,-0.9) {v};}
+\foreach \i in {8} {\node[b,draw=acentoBorda,fill=acentoSuave,text=acento] at (\i*0.42+0.21,-0.9) {c};}
+\foreach \i in {9} {\node[b,draw=azulBorda,fill=azulSuave,text=azul] at (\i*0.42+0.21,-0.9) {a};}
+\foreach \i in {10,...,15} {\node[b,fill=superficie] at (\i*0.42+0.21,-0.9) {};}
+\end{tikzpicture}
+\par\vspace{0.35em}
+{\small\color{pedra} (a = \code{ativo}, v = \code{valor}, c = \code{canal}; areia = preenchimento.)}
+\end{quadrotabela}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Com \code{\#[repr(C)]} (de \emph{representation}), os campos ficam na ordem declarada, como em C:
+        \code{ativo} no byte 0, 7 bytes vazios para \code{valor} começar no byte 8, \code{canal} no 16 e mais
+        7 vazios no fim, para que, num array de \code{MedidaC}, o \code{valor} do próximo elemento também
+        fique alinhado. 14 dos 24 bytes são desperdício.
+  \item Sem \code{repr(C)}, Rust \textbf{reordena os campos} para desperdiçar menos: \code{valor} primeiro,
+        depois os dois bytes, e só 6 de preenchimento. Os endereços confirmam a nova ordem:
+\end{itemize}
+
+\begin{terminal}
+endereços: struct 0x16d45ee00, valor 0x16d45ee00, ativo 0x16d45ee09, canal 0x16d45ee08
+\end{terminal}
+
+\begin{porque}[Por que Rust pode reordenar e C não?]
+Porque em C a ordem dos campos é parte da linguagem: programas dependem dela para ler arquivos binários e
+conversar com o sistema operacional. Rust não promete nenhuma ordem (salvo com \code{repr(C)}), então o
+compilador é livre para escolher a melhor. \code{repr(C)} existe justamente para quando a ordem importa:
+ao conversar com bibliotecas em C (capítulo~\capnum{unsafe}) ou com a GPU (Parte~IV).
+\end{porque}
+
+Dois resultados curiosos do mesmo programa mostram que o compilador aproveita até bits que sobram:
+
+\begin{terminal}
+Option<Box<f64>>: 8 bytes, Box<f64>: 8 bytes
+Option<u32>: 8 bytes, u32: 4 bytes
+\end{terminal}
+
+Um \code{Option<T>} é ``um \code{T} ou nada'' (capítulo~\capnum{enums}). Para \code{u32}, todos os $2^{32}$
+valores são válidos, então o ``nada'' precisa de um campo a mais, e com o alinhamento o total vai a 8 bytes.
+Mas uma \code{Box} nunca é um ponteiro nulo (endereço 0), então o compilador usa o 0 para representar o
+``nada'': \code{Option<Box<f64>>} custa zero bytes a mais.
+
+%=====================================================================
+\section{Vendo a memória com o depurador}
+%=====================================================================
+
+Imprimir endereços é útil, mas a forma direta de ver a memória de um programa é um \termo{depurador}
+(\emph{debugger}): um programa que pausa outro programa numa linha escolhida e permite inspecionar
+variáveis e bytes. No Mac, o depurador é o LLDB (do projeto LLVM); no Linux, LLDB ou GDB (\emph{GNU
+Debugger}). No VS Code, a extensão CodeLLDB faz o mesmo com cliques: um ponto vermelho ao lado da linha,
+\emph{F5}, e as variáveis aparecem no painel lateral. Aqui, o mesmo pelo terminal, para ver o que está por
+trás.
+
+O programa:
+
+\begin{codigo}
+fn main() {
+    let x: i32 = 42;
+    let y: f64 = 1.0;
+    let notas = vec![7.5, 8.0, 9.5];
+    println!("{x} {y} {notas:?}"); // linha 5: o depurador para aqui
+}
+\end{codigo}
+
+Compile no modo \code{dev} (que tem as informações de depuração) e abra no LLDB:
+
+\begin{terminal}
+$ cargo build
+$ lldb target/debug/espiar
+(lldb) breakpoint set --file main.rs --line 5
+(lldb) run
+Process 80512 stopped
+* thread #1, name = 'main', stop reason = breakpoint 1.1
+    frame #0: 0x0000000100000b64 espiar`espiar::main at main.rs:5:5
+   2   	    let x: i32 = 42;
+   3   	    let y: f64 = 1.0;
+   4   	    let notas = vec![7.5, 8.0, 9.5];
+-> 5   	    println!("{x} {y} {notas:?}"); // linha 5: o depurador para aqui
+\end{terminal}
+
+O programa está parado antes da linha 5. \code{frame variable} mostra as variáveis do quadro atual:
+
+\begin{terminal}
+(lldb) frame variable
+(int) x = 42
+(double) y = 1
+(alloc::vec::Vec<double, alloc::alloc::Global>) notas = {
+  buf = {
+    inner = {
+      ptr = (pointer = "")
+      cap = (__0 = 3)
+      alloc = {}
+    }
+    _marker = {}
+  }
+  len = 3
+}
+\end{terminal}
+
+(O LLDB fala a linguagem de C: chama \code{i32} de \code{int} e \code{f64} de \code{double}.) Já dá para
+ver a estrutura interna de um \code{Vec}: um ponteiro, uma capacidade e um comprimento. Agora, os bytes.
+\code{memory read} lê a memória num endereço; \code{--size 1 --count 4 --format x} quer dizer ``4 valores de
+1 byte, em hexadecimal'':
+
+\begin{terminal}
+(lldb) memory read --size 1 --count 4 --format x &x
+0x16fdfea84: 0x2a 0x00 0x00 0x00
+(lldb) memory read --size 1 --count 8 --format x &y
+0x16fdfea88: 0x00 0x00 0x00 0x00 0x00 0x00 0xf0 0x3f
+\end{terminal}
+
+Os mesmos bytes que \code{to\_ne\_bytes} mostrou: \code{42} e \code{1.0}, em \emph{little-endian}. E os 24
+bytes de \code{notas}, lidos como 3 valores de 8 bytes:
+
+\begin{terminal}
+(lldb) memory read --size 8 --count 3 --format x &notas
+0x16fdfea90: 0x0000000000000003 0x00000001006a9210
+0x16fdfeaa0: 0x0000000000000003
+\end{terminal}
+
+Capacidade 3, um endereço (\code{0x1006a9210}) e comprimento 3. (Note a ordem na memória:
+capacidade, ponteiro, comprimento, diferente da ordem em que os campos são declarados. É a reordenação da
+seção anterior, aplicada pela biblioteca padrão.) O endereço do meio aponta para o \emph{heap}. Lendo lá,
+como números de ponto flutuante (\code{--format f}):
+
+\begin{terminal}
+(lldb) memory read --size 8 --count 3 --format f 0x1006a9210
+0x1006a9210: 7.5
+0x1006a9218: 8
+0x1006a9220: 9.5
+(lldb) memory read --size 8 --count 3 --format x 0x1006a9210
+0x1006a9210: 0x401e000000000000 0x4020000000000000
+0x1006a9220: 0x4023000000000000
+\end{terminal}
+
+Os três números, 8 bytes cada, lado a lado (os endereços sobem de 8 em 8), e os bits de cada um no formato
+IEEE~754. Este é o diagrama do \code{Vec} que o capítulo~\capnum{ownership} vai desenhar, visto na memória
+de verdade.
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\cabtab{Comando do LLDB} & \cabtab{O que faz} \\
+\midrule
+\code{breakpoint set --file main.rs --line 5} (ou \code{b main.rs:5}) & pausa ao chegar na linha 5 \\
+\code{run} / \code{continue} (\code{c}) & começa / continua a execução \\
+\code{next} (\code{n}) / \code{step} (\code{s}) & executa a próxima linha / entra na função chamada \\
+\code{frame variable} (\code{v}) & mostra as variáveis locais \\
+\code{memory read ENDEREÇO} (\code{x}) & mostra os bytes num endereço \\
+\code{bt} & mostra a pilha de chamadas (\emph{backtrace}) \\
+\code{quit} & sai \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+%=====================================================================
+\section{A hierarquia de memória}
+%=====================================================================
+
+Até aqui, a memória foi tratada como um vetor de bytes em que qualquer posição custa o mesmo para ler. Não é
+assim, e esse é o fato mais importante para o desempenho de código numérico.
+
+Ler um valor da RAM leva da ordem de 100 nanossegundos. Nesse tempo, um processador moderno faria várias
+centenas de operações. Para não passar a maior parte do tempo esperando, o processador tem memórias
+menores e muito mais rápidas, os \termo{caches}, que guardam cópias dos dados usados recentemente:
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{l r r}
+\toprule
+\cabtab{Nível} & \cabtab{Tamanho (nesta máquina)} & \cabtab{Latência típica} \\
+\midrule
+registradores & algumas centenas de bytes & imediato \\
+\emph{cache} L1 (dados) & 128\,KiB por núcleo de desempenho & $\sim$1 ns \\
+\emph{cache} L2 & 16\,MiB (núcleos de desempenho) & $\sim$5 ns \\
+RAM & 8\,GiB & $\sim$100 ns \\
+SSD (disco) & centenas de GB & $\sim$100\,000 ns \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+Os tamanhos vêm do \code{sysctl} deste Apple A18 Pro:
+
+\begin{terminal}
+$ sysctl hw.perflevel0.l1dcachesize hw.perflevel0.l2cachesize hw.cachelinesize
+hw.perflevel0.l1dcachesize: 131072
+hw.perflevel0.l2cachesize: 16777216
+hw.cachelinesize: 128
+\end{terminal}
+
+As latências são ordens de grandeza típicas, não medidas aqui. (L1, L2 são os níveis, de \emph{level};
+SSD é \emph{solid-state drive}. No Linux, \code{lscpu} mostra os mesmos tamanhos.)
+
+A peça-chave: o processador não traz da RAM um byte, e sim uma \termo{linha de cache} inteira, um bloco
+de bytes vizinhos. Nesta máquina, 128 bytes (o \code{hw.cachelinesize} acima); em PCs x86, 64. Ler um
+\code{f64} traz junto os 15 vizinhos dele. Se o programa vai ler os vizinhos em seguida, eles já estão no
+\emph{cache}, e a leitura é quase de graça. Se vai pular para longe, cada leitura pode custar uma viagem
+à RAM.
+
+\subsection{Medindo: percorrer por linhas ou por colunas}
+
+Uma matriz $n \times n$ guardada num \code{Vec<f64>} linha após linha (o elemento $(i, j)$ na posição
+$i \cdot n + j$, como no NumPy e na biblioteca do algoritmo genético). Somar todos os elementos percorrendo
+por linhas visita posições vizinhas; por colunas, salta $n \times 8$ bytes a cada passo. Mesma quantidade de
+somas, mesma resposta:
+
+\begin{codigo}
+fn somar_linhas(m: &[f64], n: usize) -> f64 {
+    let mut soma = 0.0;
+    for i in 0..n {
+        for j in 0..n {
+            soma += m[i * n + j]; // vizinhos na memória
+        }
+    }
+    soma
+}
+
+fn somar_colunas(m: &[f64], n: usize) -> f64 {
+    let mut soma = 0.0;
+    for j in 0..n {
+        for i in 0..n {
+            soma += m[i * n + j]; // saltos de n * 8 bytes
+        }
+    }
+    soma
+}
+\end{codigo}
+
+\begin{terminal}
+$ cargo run --release
+matriz 256 x 256 (0 MB):
+  por linhas (contíguo)           0.1 ms  (soma = 1.96603e5)
+  por colunas (com saltos)        0.1 ms  (soma = 1.96603e5)
+matriz 1024 x 1024 (8 MB):
+  por linhas (contíguo)           1.4 ms  (soma = 3.145722e6)
+  por colunas (com saltos)        4.0 ms  (soma = 3.145722e6)
+matriz 4096 x 4096 (134 MB):
+  por linhas (contíguo)          18.9 ms  (soma = 5.0331645e7)
+  por colunas (com saltos)       61.0 ms  (soma = 5.0331645e7)
+\end{terminal}
+
+Com a matriz pequena (512\,KiB), tudo cabe no \emph{cache} e a ordem não importa. Com 8\,MB, percorrer por
+colunas já é quase 3 vezes mais lento; com 134\,MB, mais de 3 vezes. O algoritmo é o mesmo; só mudou a ordem
+em que a memória é visitada.
+
+\begin{nota}[A lição para o resto do livro]
+Em código numérico, o custo de \emph{buscar} os dados costuma ser maior que o de fazer as contas com eles.
+Organizar os dados para que sejam lidos em sequência é, depois de escolher o algoritmo certo, a otimização
+mais importante que existe. A Parte~IV é construída em cima desta seção: o modelo \emph{roofline}, a
+multiplicação de matrizes em blocos e o \emph{kernel} da biblioteca do algoritmo genético são todos
+variações da mesma ideia.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Tudo é bits; o tipo diz como interpretá-los. $n$ bits têm $2^n$ combinações.
+  \item Um byte tem 8 bits e é a unidade endereçável; hexadecimal mostra um byte em 2 dígitos (4 bits cada).
+        KiB, MiB, GiB são potências de 2; kB, MB, GB, de 10.
+  \item Inteiros sem sinal são o número em binário; com sinal, complemento de dois ($-k$ é guardado como
+        $2^n - k$). Estouro é perder os bits que não cabem.
+  \item \emph{Little-endian} (quase todos os computadores) guarda o byte menos significativo primeiro.
+  \item Um \code{f64} é sinal, expoente e mantissa de 52 bits: precisão relativa de $\sim 16$ dígitos, e
+        números como $0{,}1$ não são exatos.
+  \item Texto em Rust é UTF-8: de 1 a 4 bytes por caractere; \code{len()} conta bytes.
+  \item Um processo tem pilha (variáveis locais), \emph{heap} (dados de tamanho variável), dados estáticos e
+        código. \code{\{:p\}} mostra endereços; o LLDB mostra os bytes.
+  \item Tamanho, alinhamento e preenchimento definem o layout; Rust reordena campos, \code{repr(C)} não.
+  \item A memória é uma hierarquia (registradores, L1, L2, RAM); dados lidos em sequência são muito mais
+        rápidos.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+bit & \emph{binary digit}: dígito binário \\
+\code{\{:b\}}, \code{\{:x\}}, \code{\{:o\}}, \code{\{:p\}} & formatos \emph{binary}, \emph{hexadecimal}, \emph{octal}, \emph{pointer} \\
+\code{le}, \code{be}, \code{ne} & \emph{little-endian}, \emph{big-endian}, \emph{native endian} \\
+\code{repr(C)} & \emph{representation}: layout de memória igual ao de C \\
+kB / KiB & quilobyte ($10^3$) / kibibyte ($2^{10}$) \\
+SI & Sistema Internacional de Unidades \\
+IEC & \emph{International Electrotechnical Commission} \\
+ASCII & \emph{American Standard Code for Information Interchange} \\
+UTF-8 & \emph{Unicode Transformation Format}, 8 bits \\
+ASLR & \emph{Address Space Layout Randomization}: posição aleatória das regiões da memória \\
+TLB & \emph{translation lookaside buffer}: \emph{cache} de traduções de endereço \\
+L1, L2 & \emph{level} 1, \emph{level} 2: níveis de \emph{cache} \\
+LLDB, GDB & depuradores do projeto LLVM e do projeto GNU (\emph{GNU Debugger}) \\
+SSD & \emph{solid-state drive}: disco de estado sólido \\
+FFT & \emph{fast Fourier transform}: transformada rápida de Fourier \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Converta à mão para binário e hexadecimal: 13, 100, 255, 256. Confira com \code{\{:b\}} e
+        \code{\{:\#x\}}.
+  \item Qual é o padrão de bits de $-1$ num \code{i16}? E de \code{i16::MIN}? Confira imprimindo
+        \code{x as u16} em binário. Por que \code{i16::MIN.abs()} estoura?
+  \item Usando \code{\&}, \code{|} e \code{<<}, escreva funções que ligam, desligam e testam o bit $k$ de um
+        \code{u32}. Use-as para guardar 32 \emph{flags} de ``sensor ativo'' num único número.
+  \item Leia os bits de $0{,}2$, $0{,}3$ e de $0{,}1 + 0{,}2$ com a função \code{partes}. Em qual bit
+        $0{,}1 + 0{,}2$ difere de $0{,}3$?
+  \item Para $x = 1, 1000, 10^6, 10^{12}$, imprima a distância até o próximo \code{f64}
+        (\code{x.next\_up() - x}) dividida por $x$. O que você observa? Relacione com \code{f64::EPSILON}.
+  \item Escreva uma \emph{struct} com campos \code{u8}, \code{u32}, \code{u16} e \code{f64}. Calcule à mão o
+        tamanho com \code{\#[repr(C)]} e confira com \code{size\_of}. Qual é o tamanho sem \code{repr(C)}?
+  \item Use o LLDB (ou o CodeLLDB no VS Code) para pausar um programa seu e ler, com \code{memory read}, os
+        bytes de uma \code{String} e do texto que ela guarda no \emph{heap}.
+  \item Rode a medição ``linhas $\times$ colunas'' com $n = 2048$ e $n = 8192$. Calcule, para cada $n$, a
+        razão entre os tempos. A partir de que tamanho a matriz deixa de caber no \emph{cache} L2 da sua máquina?
+\end{exercicios}

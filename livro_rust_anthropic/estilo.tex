@@ -1,0 +1,733 @@
+% ============================================================================
+% Estilo editorial do livro — Inspirado na identidade visual da Anthropic
+% (compilar com tectonic / XeLaTeX)
+% 100% compatível com todos os capítulos e ambientes do livro original.
+% ============================================================================
+
+\usepackage{fontspec}
+\usepackage[brazil,shorthands=off]{babel}
+\usepackage[
+  a4paper,
+  top=2.5cm,
+  bottom=2.65cm,
+  inner=2.8cm,
+  outer=2.4cm,
+  headheight=22pt,
+  headsep=18pt,
+  footskip=30pt
+]{geometry}
+
+% Matemática via Latin Modern; texto editorial serifado + sans humanista
+\usepackage{lmodern}
+\setmainfont{Charter}[Scale=0.98]
+\setsansfont{Avenir Next}[Scale=0.93]
+% Fonte monoespaçada com cobertura completa de Unicode (├── └── ≈ ∑ √ θ...)
+\setmonofont{DejaVuSansMono.ttf}[
+  Scale=0.81,
+  BoldFont=DejaVuSansMono-Bold.ttf,
+  ItalicFont=DejaVuSansMono-Oblique.ttf,
+  BoldItalicFont=DejaVuSansMono-BoldOblique.ttf
+]
+
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx,longtable,multirow}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{fvextra}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable,listings,raster}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,decorations.pathreplacing}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{pifont}
+\usepackage[hidelinks]{hyperref}
+
+%---------------------------------------------------------------- paleta Anthropic
+% Base papel pergaminho quente (#FAF9F5), tinta carvão (#141413) e terracota (#D97757)
+\definecolor{papel}{HTML}{FAF9F5}            % fundo creme-pergaminho Anthropic
+\definecolor{superficie}{HTML}{F2EFE7}       % superfície aveia/areia clara (código e pílulas)
+\definecolor{superficieTopo}{HTML}{E8E3D7}   % barra superior de cartões de código
+\definecolor{superficieCard}{HTML}{FFFFFF}   % cartão elevado claro sobre o pergaminho
+\definecolor{bordaSuave}{HTML}{DFDAD0}       % borda arenito suave
+\definecolor{linhaSuave}{HTML}{E5E1D7}       % fios divisores sutis
+
+\definecolor{tinta}{HTML}{141413}            % Anthropic Ink (texto principal e títulos)
+\definecolor{tintaSuave}{HTML}{3A3834}       % texto secundário forte
+\definecolor{pedra}{HTML}{6E6B62}            % cinza-pedra quente (cabeçalhos e metadados)
+\definecolor{pedraClara}{HTML}{9A968C}       % detalhes sutis
+
+% Acento principal: Terracota / Clay (mantém o nome `acento` para compatibilidade TikZ)
+\definecolor{terracota}{HTML}{D97757}        % Claude Terracotta oficial (elementos gráficos)
+\definecolor{acento}{HTML}{C45D3A}           % terracota editorial de alto contraste p/ texto
+\definecolor{acentoSuave}{HTML}{F6ECE6}      % fundo terracota muito suave
+\definecolor{acentoBorda}{HTML}{E6C6B8}      % borda terracota suave
+
+% Acentos secundários naturais e terrosos (mantêm nomes originais)
+\definecolor{azul}{HTML}{466E94}             % ardósia-azul Anthropic (#6A9BCC escurecido p/ leitura)
+\definecolor{azulSuave}{HTML}{EDF2F6}
+\definecolor{azulBorda}{HTML}{C6D5E2}
+
+\definecolor{verde}{HTML}{4F6D3A}            % verde-oliva/sálvia Anthropic (#788C5D escurecido)
+\definecolor{verdeSuave}{HTML}{EEF3EA}
+\definecolor{verdeBorda}{HTML}{C5D4B8}
+
+\definecolor{vermelho}{HTML}{B24137}         % carmim-argila quente
+\definecolor{vermelhoSuave}{HTML}{F8EDEB}
+\definecolor{vermelhoBorda}{HTML}{E3BFB9}
+
+\definecolor{amarelo}{HTML}{9A661F}          % ocre-âmbar quente
+\definecolor{amareloSuave}{HTML}{F7F0E2}
+\definecolor{amareloBorda}{HTML}{E2CFA9}
+
+% Código e realce de sintaxe quente
+\definecolor{fundocodigo}{HTML}{F2EFE7}
+\definecolor{bordacodigo}{HTML}{DFDAD0}
+\definecolor{codigoinline}{HTML}{4A2E20}
+\definecolor{palavrachave}{HTML}{AD4A28}     % terracota queimado
+\definecolor{tipo}{HTML}{3B668C}             % azul-ardósia
+\definecolor{texto}{HTML}{496935}            % verde-oliva profundo
+\definecolor{comentario}{HTML}{858075}       % pedra suave em itálico
+
+% Terminal escuro quente (obsidiana-expresso Anthropic, não azul-frio)
+\definecolor{fundoterminal}{HTML}{1A1916}
+\definecolor{topoterminal}{HTML}{25231F}
+\definecolor{bordaterminal}{HTML}{33302A}
+\definecolor{textoterminal}{HTML}{ECE8DF}
+
+% Aplica o papel creme e a tinta carvão em todo o documento
+\AtBeginDocument{\pagecolor{papel}\color{tinta}}
+
+%---------------------------------------------------------------- ritmo e layout
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\setlength{\emergencystretch}{5.5em}
+\raggedbottom
+\linespread{1.13}
+
+% Tabelas mais arejadas e harmoniosas
+\renewcommand{\arraystretch}{1.28}
+\setlength{\heavyrulewidth}{0.85pt}
+\setlength{\lightrulewidth}{0.45pt}
+\setlength{\cmidrulewidth}{0.4pt}
+
+% Listas com marcadores arredondados
+\setlist[itemize]{
+  label={\raisebox{0.22ex}{\tikz\fill[terracota] (0,0) circle (1.9pt);}},
+  leftmargin=1.6em,
+  itemsep=0.28em,
+  topsep=0.38em
+}
+\setlist[enumerate]{
+  label={\protect\tikz[baseline=(n.base)]\protect\node[
+    fill=acentoSuave,
+    draw=acentoBorda,
+    line width=0.35pt,
+    text=acento,
+    rounded corners=3.8pt,
+    inner xsep=4.0pt,
+    inner ysep=1.3pt,
+    font=\sffamily\scriptsize\bfseries
+  ] (n) {\arabic*};},
+  leftmargin=2.1em,
+  labelsep=0.55em,
+  itemsep=0.32em,
+  topsep=0.4em
+}
+\setlist[description]{
+  font=\rmfamily\bfseries\color{tinta},
+  itemsep=0.32em,
+  topsep=0.38em
+}
+
+%---------------------------------------------------------------- divisória de Parte
+\makeatletter
+\renewcommand{\part}{%
+  \if@openright\cleardoublepage\else\clearpage\fi
+  \thispagestyle{empty}%
+  \if@twocolumn\onecolumn\@tempswatrue\else\@tempswafalse\fi
+  \null\vfil
+  \secdef\@part\@spart}
+\makeatother
+
+\titleformat{\part}[display]
+  {\thispagestyle{empty}\raggedright}
+  {%
+    \begin{tikzpicture}[remember picture,overlay]
+      % Cartão decorativo grande com cantos bem arredondados na página de Parte
+      \draw[draw=bordaSuave, line width=0.7pt, rounded corners=18pt, fill=superficie!55!papel]
+        ([xshift=2.0cm,yshift=-2.2cm]current page.north west)
+        rectangle ([xshift=-2.0cm,yshift=2.2cm]current page.south east);
+      % Cápsula lateral terracota arredondada
+      \fill[terracota, rounded corners=3pt]
+        ([xshift=2.0cm,yshift=-5.0cm]current page.north west)
+        rectangle ([xshift=2.18cm,yshift=5.0cm]current page.south west);
+      % Marca d'água suave do número da parte
+      \node[anchor=south east, font=\rmfamily\bfseries\fontsize{140}{140}\selectfont, text=terracota!12]
+        at ([xshift=-3.0cm,yshift=3.2cm]current page.south east) {\thepart};
+    \end{tikzpicture}%
+    \hspace*{0.4cm}%
+    \tikz[baseline=(p.base)]\node[
+      fill=acentoSuave,
+      draw=acentoBorda,
+      line width=0.5pt,
+      rounded corners=6pt,
+      inner xsep=9pt,
+      inner ysep=4pt,
+      font=\sffamily\footnotesize\bfseries,
+      text=acento
+    ] (p) {\addfontfeatures{LetterSpace=14.0}PARTE \thepart};%
+  }
+  {1.1em}
+  {\hspace*{0.4cm}\begin{minipage}{0.88\textwidth}\raggedright\rmfamily\fontsize{30}{37}\selectfont\bfseries\color{tinta}}
+  [\end{minipage}\vspace{2cm}]
+
+%---------------------------------------------------------------- capítulos e seções
+\newif\ifpilulaativa
+\pilulaativatrue
+\newcommand{\sempilulas}{\pilulaativafalse}
+
+\titleformat{\chapter}[display]
+  {\sempilulas\raggedright}
+  {%
+    \tikz[baseline=(c.base)]\node[
+      fill=acentoSuave,
+      draw=acentoBorda,
+      line width=0.5pt,
+      rounded corners=6pt,
+      inner xsep=8.5pt,
+      inner ysep=3.6pt,
+      font=\sffamily\footnotesize\bfseries,
+      text=acento
+    ] (c) {\addfontfeatures{LetterSpace=12.0}CAPÍTULO \thechapter};%
+  }
+  {0.75em}
+  {\rmfamily\fontsize{25}{31}\selectfont\bfseries\color{tinta}}
+  [{%
+    \vspace{0.65em}%
+    \begin{tikzpicture}
+      \draw[linhaSuave, line width=0.8pt, line cap=round] (1.2pt,0) -- (\textwidth-1.2pt,0);
+      \draw[terracota, line width=2.4pt, line cap=round] (1.2pt,0) -- (2.6cm,0);
+    \end{tikzpicture}%
+  }]
+
+\titleformat{name=\chapter,numberless}[display]
+  {\sempilulas\raggedright}
+  {}
+  {0pt}
+  {\rmfamily\fontsize{25}{31}\selectfont\bfseries\color{tinta}}
+  [{%
+    \vspace{0.55em}%
+    \begin{tikzpicture}
+      \draw[linhaSuave, line width=0.8pt, line cap=round] (1.2pt,0) -- (\textwidth-1.2pt,0);
+      \draw[terracota, line width=2.4pt, line cap=round] (1.2pt,0) -- (2.2cm,0);
+    \end{tikzpicture}%
+  }]
+
+\titlespacing*{\chapter}{0pt}{-0.6em}{2.1em}
+
+\titleformat{\section}
+  {\sempilulas\raggedright\sffamily\Large\bfseries\color{tinta}}
+  {%
+    \tikz[baseline=(s.base)]\node[
+      fill=acentoSuave,
+      draw=acentoBorda,
+      line width=0.45pt,
+      rounded corners=4.8pt,
+      inner xsep=6pt,
+      inner ysep=2.2pt,
+      font=\sffamily\small\bfseries,
+      text=acento
+    ] (s) {\thesection};%
+  }
+  {0.65em}
+  {}
+
+\titleformat{name=\section,numberless}
+  {\sempilulas\raggedright\sffamily\Large\bfseries\color{tinta}}
+  {}
+  {0em}
+  {}
+  [{%
+    \vspace{0.3em}%
+    \begin{tikzpicture}
+      \draw[linhaSuave, line width=0.7pt, line cap=round] (1pt,0) -- (\textwidth-1pt,0);
+      \draw[terracota, line width=1.8pt, line cap=round] (1pt,0) -- (1.6cm,0);
+    \end{tikzpicture}%
+  }]
+
+\titlespacing*{\section}{0pt}{1.85em}{0.65em}
+
+\titleformat{\subsection}
+  {\sempilulas\raggedright\sffamily\large\bfseries\color{tinta}}
+  {\sffamily\normalsize\bfseries\color{acento}\thesubsection}
+  {0.6em}
+  {}
+\titlespacing*{\subsection}{0pt}{1.3em}{0.42em}
+
+\titleformat{\subsubsection}
+  {\sempilulas\raggedright\sffamily\normalsize\bfseries\color{tintaSuave}}
+  {}
+  {0em}
+  {}
+\titlespacing*{\subsubsection}{0pt}{1.0em}{0.25em}
+
+%---------------------------------------------------------------- cabeçalhos e rodapés
+\newcommand{\pilulapagina}{%
+  \tikz[baseline=(pg.base)]\node[
+    fill=superficie,
+    draw=bordaSuave,
+    line width=0.45pt,
+    rounded corners=4.5pt,
+    inner xsep=6.5pt,
+    inner ysep=2pt,
+    font=\sffamily\footnotesize\bfseries,
+    text=tintaSuave
+  ] (pg) {\thepage};%
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\sempilulas\sffamily\small\color{pedra}\nouppercase{\leftmark}}
+\fancyhead[RO]{\sempilulas\sffamily\small\color{pedra}\nouppercase{\rightmark}}
+\fancyfoot[LE]{\pilulapagina}
+\fancyfoot[RO]{\pilulapagina}
+\renewcommand{\headrulewidth}{0.45pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{linhaSuave}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrulewidth}{0pt}
+
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyfoot[C]{\pilulapagina}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \renewcommand{\headrule}{}%
+}
+
+% Páginas em branco entre capítulos (twoside/openright) completamente limpas
+\makeatletter
+\def\cleardoublepage{\clearpage\if@twoside\ifodd\c@page\else
+  \hbox{}\thispagestyle{empty}\newpage\if@twocolumn\hbox{}\newpage\fi\fi\fi}
+\makeatother
+
+%---------------------------------------------------------------- sumário limpo
+\let\origtableofcontents\tableofcontents
+\renewcommand{\tableofcontents}{{\sempilulas\origtableofcontents}}
+\setcounter{tocdepth}{2}
+\makeatletter
+\renewcommand*\l@part[2]{%
+  \ifnum \c@tocdepth >-2\relax
+    \addpenalty{-\@highpenalty}%
+    \addvspace{1.6em \@plus\p@}%
+    \setlength\@tempdima{2.2em}%
+    \begingroup
+      \parindent \z@ \rightskip \@pnumwidth
+      \parfillskip -\@pnumwidth
+      {\leavevmode
+       \sffamily\large\bfseries\color{acento} #1\hfil \hb@xt@\@pnumwidth{\hss\color{pedra}#2}}\par
+      \vspace{0.25em}{\color{linhaSuave}\hrule height 0.5pt}\vspace{0.35em}%
+      \nobreak
+      \global\@nobreaktrue
+      \everypar{\global\@nobreakfalse\everypar{}}%
+    \endgroup
+  \fi}
+\renewcommand*\l@chapter[2]{%
+  \ifnum \c@tocdepth >\m@ne
+    \addpenalty{-\@highpenalty}%
+    \vskip 0.9em \@plus\p@
+    \setlength\@tempdima{1.8em}%
+    \begingroup
+      \parindent \z@ \rightskip \@pnumwidth
+      \parfillskip -\@pnumwidth
+      \leavevmode \sffamily\bfseries\color{tinta}%
+      \advance\leftskip\@tempdima
+      \hskip -\leftskip
+      #1\nobreak\hfil \nobreak\hb@xt@\@pnumwidth{\hss\color{acento}#2}\par
+      \penalty\@highpenalty
+    \endgroup
+  \fi}
+\makeatother
+
+%---------------------------------------------------------------- código (listings)
+\lstdefinelanguage{Rust}{
+  sensitive=true,
+  morekeywords={as,break,const,continue,crate,else,enum,extern,false,fn,for,if,impl,in,let,loop,match,mod,move,mut,pub,ref,return,self,Self,static,struct,super,trait,true,type,unsafe,use,where,while,dyn,async,await},
+  morekeywords=[2]{bool,char,f32,f64,i8,i16,i32,i64,i128,isize,str,u8,u16,u32,u64,u128,usize,String,Vec,Option,Some,None,Result,Ok,Err,Box},
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+}
+
+\newcommand{\acentos}{%
+  \lstset{literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {ã}{{\~a}}1 {õ}{{\~o}}1 {ç}{{\c{c}}}1 {â}{{\^a}}1 {ê}{{\^e}}1 {ô}{{\^o}}1
+           {à}{{\`a}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ç}{{\c{C}}}1 {Ó}{{\'O}}1
+           {·}{{$\cdot$}}1 {×}{{$\times$}}1}}
+
+\lstdefinestyle{base}{
+  basicstyle=\ttfamily\small\color{tinta},
+  keywordstyle=\color{palavrachave}\bfseries,
+  keywordstyle=[2]\color{tipo},
+  commentstyle=\color{comentario}\itshape,
+  stringstyle=\color{texto},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  tabsize=4,
+  upquote=true,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {ã}{{\~a}}1 {õ}{{\~o}}1 {ç}{{\c{c}}}1 {â}{{\^a}}1 {ê}{{\^e}}1 {ô}{{\^o}}1
+           {à}{{\`a}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ç}{{\c{C}}}1 {Ó}{{\'O}}1
+           {·}{{$\cdot$}}1 {×}{{$\times$}}1
+           {°}{{$^\circ$}}1 {²}{{$^2$}}1 {ê}{{\^e}}1
+           {³}{{\char"00B3}}1 {Ã}{{\char"00C3}}1 {¹}{{\char"00B9}}1 {Ê}{{\char"00CA}}1 {ª}{{\char"00AA}}1 {Ú}{{\char"00DA}}1 ,
+}
+
+% Gancho para caracteres Unicode acima de 255 no listings + XeTeX
+\makeatletter
+\def\lstUnicodeLetra#1{%
+  \lst@AddToHook{SelectCharTable}{%
+    \catcode`#1=\active
+    \begingroup\lccode`\~=`#1\lowercase{\endgroup\def~}{\lst@ProcessLetter #1}}}
+\def\lstUnicodeLetras#1{\ifx#1\relax\else\lstUnicodeLetra#1\expandafter\lstUnicodeLetras\fi}
+\makeatother
+\lstUnicodeLetras ±ΓΔΘΛΞΠΣΦΨΩαβγδεζηθικλμνξοπρστυφχψωᵀ–—‖•…⁰⁴⁵⁶⁷⁸⁹ⁿ₀₁₂₃₄₅₆₇₈₉←↑→↓↔⇒∂∇∈∉∏∑∓√∛∞∩∪∫≈≠≤≥⊂─│┌┐└┘├┬┴┼\relax
+
+\lstdefinestyle{rust}{style=base,language=Rust}
+\lstdefinestyle{c}{style=base,language=C}
+\lstdefinestyle{python}{style=base,language=Python,morekeywords={self,None,True,False}}
+\lstdefinestyle{toml}{style=base,morecomment=[l]{\#},morestring=[b]"}
+\lstdefinestyle{saida}{style=base,keywordstyle=\color{white},commentstyle=\color{white},stringstyle=\color{white},
+  basicstyle=\ttfamily\small\color{white}}
+\lstset{style=rust}
+
+%---------------------------------------------------------------- blocos de código arredondados
+% Sem borderline west reto para preservar os 4 cantos perfeitamente arredondados!
+\tcbset{
+  codigoBase/.style={
+    enhanced,
+    breakable,
+    rounded corners=all,
+    pad at break*=6pt,
+    listing only,
+    colback=fundocodigo,
+    colframe=bordacodigo,
+    colbacktitle=superficieTopo,
+    boxrule=0.65pt,
+    arc=8.5pt,
+    left=11pt,
+    right=11pt,
+    top=6pt,
+    bottom=6pt,
+    toptitle=4pt,
+    bottomtitle=3.5pt,
+    before skip=10pt,
+    after skip=10pt,
+    fonttitle=\sffamily\scriptsize\bfseries,
+    coltitle=pedra,
+  }
+}
+
+\newtcblisting{codigo}{
+  codigoBase,
+  listing options={style=rust},
+  title={\raisebox{0.15ex}{\tikz\fill[terracota] (0,0) circle (2.1pt);}\hspace{0.5em}{\color{acento}\addfontfeatures{LetterSpace=8.0}RUST}}
+}
+
+\newtcblisting{codigopy}{
+  codigoBase,
+  listing options={style=python},
+  title={\raisebox{0.15ex}{\tikz\fill[azul] (0,0) circle (2.1pt);}\hspace{0.5em}{\color{azul}\addfontfeatures{LetterSpace=8.0}PYTHON}}
+}
+
+\newtcblisting{codigoc}{
+  codigoBase,
+  listing options={style=c},
+  title={\raisebox{0.15ex}{\tikz\fill[pedra] (0,0) circle (2.1pt);}\hspace{0.5em}{\color{tintaSuave}\addfontfeatures{LetterSpace=8.0}C}}
+}
+
+\newtcblisting{codigotoml}{
+  codigoBase,
+  listing options={style=toml},
+  title={\raisebox{0.15ex}{\tikz\fill[amarelo] (0,0) circle (2.1pt);}\hspace{0.5em}{\color{amarelo}\addfontfeatures{LetterSpace=8.0}CONFIG / TOML}}
+}
+
+%---------------------------------------------------------------- terminal arredondado
+% Mantém NÃO-breakable e colupper=textoterminal para segurança da pilha de cores do XeTeX.
+\newenvironment{terminal}{%
+  \VerbatimEnvironment
+  \begin{tcolorbox}[
+    enhanced,
+    colback=fundoterminal,
+    colframe=bordaterminal,
+    boxrule=0.65pt,
+    arc=8.5pt,
+    left=11pt,
+    right=11pt,
+    top=6pt,
+    bottom=6pt,
+    before skip=9pt,
+    after skip=10pt,
+    title={\hspace{32pt}\hfill\sffamily\tiny\bfseries\color{pedraClara}\addfontfeatures{LetterSpace=10.0}TERMINAL},
+    colbacktitle=topoterminal,
+    toptitle=4pt,
+    bottomtitle=4pt,
+    colupper=textoterminal,
+    overlay={
+      \fill[terracota!88] ([xshift=12pt,yshift=-8.2pt]frame.north west) circle (2.3pt);
+      \fill[amarelo!75!white] ([xshift=20pt,yshift=-8.2pt]frame.north west) circle (2.3pt);
+      \fill[verde!70!white] ([xshift=28pt,yshift=-8.2pt]frame.north west) circle (2.3pt);
+    }
+  ]%
+  \begin{Verbatim}[fontsize=\small,breaklines=true,breakanywhere=true,tabsize=4]}%
+  {\end{Verbatim}\end{tcolorbox}}
+
+%---------------------------------------------------------------- errado × certo arredondados
+\newtcblisting{errado}[1]{
+  enhanced,
+  listing only,
+  colback=vermelhoSuave,
+  colframe=vermelhoBorda,
+  boxrule=0.65pt,
+  arc=8pt,
+  left=8pt,
+  right=8pt,
+  top=5pt,
+  bottom=5pt,
+  colbacktitle=vermelhoBorda!45!vermelhoSuave,
+  coltitle=vermelho,
+  toptitle=4pt,
+  bottomtitle=4pt,
+  fonttitle=\sffamily\small\bfseries,
+  title={%
+    \tikz[baseline=(x.base)]\node[
+      fill=vermelho, text=papel, rounded corners=3pt,
+      inner xsep=3.2pt, inner ysep=1.2pt, font=\sffamily\tiny\bfseries
+    ] (x) {\ding{55}};%
+    \hspace{0.45em}#1%
+  },
+  listing options={style=rust,basicstyle=\ttfamily\footnotesize\color{tinta}}
+}
+
+\newtcblisting{certo}[1]{
+  enhanced,
+  listing only,
+  colback=verdeSuave,
+  colframe=verdeBorda,
+  boxrule=0.65pt,
+  arc=8pt,
+  left=8pt,
+  right=8pt,
+  top=5pt,
+  bottom=5pt,
+  colbacktitle=verdeBorda!45!verdeSuave,
+  coltitle=verde,
+  toptitle=4pt,
+  bottomtitle=4pt,
+  fonttitle=\sffamily\small\bfseries,
+  title={%
+    \tikz[baseline=(v.base)]\node[
+      fill=verde, text=papel, rounded corners=3pt,
+      inner xsep=3.2pt, inner ysep=1.2pt, font=\sffamily\tiny\bfseries
+    ] (v) {\ding{51}};%
+    \hspace{0.45em}#1%
+  },
+  listing options={style=rust,basicstyle=\ttfamily\footnotesize\color{tinta}}
+}
+
+\newenvironment{ladoalado}{%
+  \begin{tcbraster}[raster columns=2,raster equal height,raster column skip=10pt,raster before skip=10pt,raster after skip=10pt]%
+}{\end{tcbraster}}
+
+%---------------------------------------------------------------- caixas didáticas arredondadas
+% Todos os 4 cantos suavemente arredondados (arc=8.5pt), com pílula de ícone no título
+\tcbset{
+  calloutBase/.style={
+    enhanced,
+    breakable,
+    rounded corners=all,
+    pad at break*=7pt,
+    boxrule=0.7pt,
+    arc=8.5pt,
+    left=13pt,
+    right=13pt,
+    top=9.5pt,
+    bottom=9.5pt,
+    before skip=11pt,
+    after skip=11pt,
+    attach title to upper={\par\vspace{5pt}},
+    fonttitle=\sffamily\small\bfseries,
+  }
+}
+
+\newtcolorbox{porque}[1][Por quê?]{
+  calloutBase,
+  colback=azulSuave,
+  colframe=azulBorda,
+  coltitle=azul,
+  title={%
+    \tikz[baseline=(i.base)]\node[
+      fill=azul, text=papel, rounded corners=3.5pt,
+      inner xsep=4.2pt, inner ysep=1.4pt, font=\sffamily\scriptsize\bfseries
+    ] (i) {?};%
+    \hspace{0.55em}#1%
+  }
+}
+
+\newtcolorbox{atencao}[1][Atenção]{
+  calloutBase,
+  colback=amareloSuave,
+  colframe=amareloBorda,
+  coltitle=amarelo,
+  title={%
+    \tikz[baseline=(i.base)]\node[
+      fill=amarelo, text=papel, rounded corners=3.5pt,
+      inner xsep=4.5pt, inner ysep=1.4pt, font=\sffamily\scriptsize\bfseries
+    ] (i) {!};%
+    \hspace{0.55em}#1%
+  }
+}
+
+\newtcolorbox{nota}[1][Nota]{
+  calloutBase,
+  colback=acentoSuave,
+  colframe=acentoBorda,
+  coltitle=acento,
+  title={%
+    \tikz[baseline=(i.base)]\node[
+      fill=terracota, text=papel, rounded corners=3.5pt,
+      inner xsep=3.8pt, inner ysep=1.5pt, font=\sffamily\tiny\bfseries
+    ] (i) {\ding{118}};%
+    \hspace{0.55em}#1%
+  }
+}
+
+\newtcolorbox{resumo}[1][Resumo do capítulo]{
+  calloutBase,
+  colback=verdeSuave,
+  colframe=verdeBorda,
+  coltitle=verde,
+  title={%
+    \tikz[baseline=(i.base)]\node[
+      fill=verde, text=papel, rounded corners=3.5pt,
+      inner xsep=3.8pt, inner ysep=1.4pt, font=\sffamily\tiny\bfseries
+    ] (i) {\ding{51}};%
+    \hspace{0.55em}#1%
+  }
+}
+
+\newtcolorbox{siglas}[1][Siglas e nomes novos deste capítulo]{
+  calloutBase,
+  colback=superficieCard,
+  colframe=bordaSuave,
+  coltitle=tinta,
+  title={%
+    \tikz[baseline=(i.base)]\node[
+      fill=acentoSuave, draw=acentoBorda, line width=0.4pt, text=acento,
+      rounded corners=4pt, inner xsep=5pt, inner ysep=1.6pt,
+      font=\sffamily\tiny\bfseries
+    ] (i) {A--Z};%
+    \hspace{0.55em}#1%
+  }
+}
+
+% Cartão arredondado para envolver tabelas editoriais e diagramas
+\newtcolorbox{quadrotabela}{
+  enhanced,
+  colback=superficieCard,
+  colframe=bordaSuave,
+  boxrule=0.65pt,
+  arc=8.5pt,
+  left=10pt,
+  right=10pt,
+  top=7pt,
+  bottom=7pt,
+  before skip=11pt,
+  after skip=11pt,
+  before upper={\centering}
+}
+
+%---------------------------------------------------------------- exercícios
+\newenvironment{exercicios}{%
+  \section*{Exercícios}%
+  \addcontentsline{toc}{section}{Exercícios}%
+  \begin{enumerate}[
+    label={\protect\tikz[baseline=(e.base)]\protect\node[
+      fill=acentoSuave,
+      draw=acentoBorda,
+      line width=0.4pt,
+      text=acento,
+      rounded corners=4.2pt,
+      inner xsep=5pt,
+      inner ysep=1.6pt,
+      font=\sffamily\footnotesize\bfseries
+    ] (e) {\thechapter.\arabic*};},
+    leftmargin=3.2em,
+    labelsep=0.65em,
+    itemsep=0.58em,
+    topsep=0.45em
+  ]%
+}{\end{enumerate}}
+
+%---------------------------------------------------------------- comandos inline
+% Pílula arredondada suave para \code{...} em texto corrido; fallback seguro caso aninhado
+\newtcbox{\pilulacode}{
+  enhanced,
+  on line,
+  tcbox raise base,
+  arc=3.6pt,
+  boxrule=0.4pt,
+  colback=superficie,
+  colframe=bordaSuave,
+  boxsep=0pt,
+  left=2.5pt,
+  right=2.5pt,
+  top=1.1pt,
+  bottom=0.9pt,
+  fontupper=\ttfamily\color{codigoinline}
+}
+\newcommand{\cabtab}[1]{\leavevmode{\sffamily\bfseries\color{pedra}#1}}
+\DeclareRobustCommand{\code}[1]{%
+  \ifpilulaativa
+    \pilulacode{#1}%
+  \else
+    {\ttfamily\color{codigoinline}#1}%
+  \fi
+}
+\DeclareRobustCommand{\codesimples}[1]{{\ttfamily\color{codigoinline}#1}}
+\pdfstringdefDisableCommands{%
+  \def\code#1{#1}%
+  \def\codesimples#1{#1}%
+  \def\sigla#1#2{#1 (#2)}%
+  \def\termo#1{#1}%
+}
+\newcommand{\sigla}[2]{\textbf{#1} (\emph{#2})}
+\newcommand{\termo}[1]{\emph{#1}}
+
+%---------------------------------------------------------------- referências a capítulos
+\makeatletter
+\newcommand{\capplanejado}[2]{\@namedef{capplan@#1}{#2}}
+\newcommand{\capnum}[1]{\@ifundefined{r@cap:#1}{\@ifundefined{capplan@#1}{??}{\@nameuse{capplan@#1}}}{\ref{cap:#1}}}
+\makeatother
+\capplanejado{por-que-rust}{1}  \capplanejado{memoria}{3}  \capplanejado{cargo}{2}       \capplanejado{fundamentos}{5}
+\capplanejado{ownership}{6}     \capplanejado{referencias}{7}  \capplanejado{structs}{8}
+\capplanejado{enums}{9}         \capplanejado{colecoes}{10}     \capplanejado{erros}{11}
+\capplanejado{traits}{12}       \capplanejado{iteradores}{13}  \capplanejado{modulos}{14}
+\capplanejado{testes}{15}       \capplanejado{documentacao}{16} \capplanejado{ponteiros}{17}
+\capplanejado{concorrencia}{18} \capplanejado{macros}{19}      \capplanejado{unsafe}{20}
+\capplanejado{desempenho}{22}   \capplanejado{api}{23}         \capplanejado{github}{24}
+\capplanejado{pyo3}{25}
+\capplanejado{compilador}{21}
+\capplanejado{hardware}{4}
+\capplanejado{flutuante}{26} \capplanejado{algebra}{27} \capplanejado{mmq}{28} \capplanejado{integracao}{29}
+\capplanejado{edo}{30} \capplanejado{otimizacao}{31} \capplanejado{probabilidade}{32}
+\capplanejado{hpc-mapa}{33} \capplanejado{processador}{34} \capplanejado{medir}{35} \capplanejado{hpc-memoria}{36}
+\capplanejado{simd}{37} \capplanejado{paralelo}{38} \capplanejado{gemm}{39} \capplanejado{kernels}{40}
+\capplanejado{bibliotecas-hpc}{41} \capplanejado{compilando}{42} \capplanejado{gpu}{43} \capplanejado{distribuida}{44}
+\capplanejado{checklist}{45}
+\capplanejado{dados-io}{46} \capplanejado{estatistica}{47} \capplanejado{polars}{48} \capplanejado{graficos}{49}
+\capplanejado{projeto-dados}{50} \capplanejado{ml-intro}{51} \capplanejado{ml-matematica}{52} \capplanejado{ml-regressao}{53}
+\capplanejado{neuronio}{54} \capplanejado{tensor}{55} \capplanejado{autograd}{56} \capplanejado{camadas}{57}
+\capplanejado{otimizadores}{58} \capplanejado{treino}{59} \capplanejado{mnist}{60} \capplanejado{ml-rapido}{61} \capplanejado{publicar}{62}

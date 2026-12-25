@@ -1,0 +1,196 @@
+\chapter{Além de uma máquina}
+\label{cap:distribuida}
+
+Quando o problema não cabe na memória de um computador, ou quando um computador levaria meses, divide-se o trabalho entre
+muitos: um \emph{cluster} de centenas de nós ligados por uma rede rápida. Este capítulo é uma introdução, e por um motivo
+honesto: aqui só há um computador. O que dá para fazer, e é o essencial, é medir o que torna a computação distribuída diferente
+de tudo que veio antes, \textbf{o custo de comunicar}, com dois processos que conversam por TCP, e implementar o padrão mais
+comum da computação científica distribuída, a decomposição de domínio com troca de bordas, numa versão pequena.
+
+%=====================================================================
+\section{O modelo: memória distribuída}
+%=====================================================================
+
+Até aqui, todas as \emph{threads} viam a mesma memória (capítulos~\capnum{concorrencia} e~\capnum{paralelo}). Num
+\emph{cluster}, cada nó tem a sua, e o único jeito de um saber o que o outro tem é \textbf{mandar uma mensagem}. O padrão da
+computação científica para isso, há 30 anos, é o \termo{MPI} (\emph{Message Passing Interface}): cada processo tem um número
+(\emph{rank}), e as operações são enviar, receber e coletivas (somar um valor de todos, distribuir um vetor). Em Rust, a
+\emph{crate} \code{mpi} liga à biblioteca MPI instalada no \emph{cluster}.
+
+O resto do capítulo reproduz isso com o que existe nesta máquina: dois processos (o programa lança uma cópia de si mesmo com
+\code{std::process::Command}) e uma conexão TCP entre eles (\code{std::net}), a mesma tecnologia da Internet.
+
+%=====================================================================
+\section{O custo de uma mensagem}
+%=====================================================================
+
+Um processo manda uma mensagem, o outro a devolve (\emph{ping-pong}), e mede-se o tempo de ida e volta:
+
+\begin{codigo}
+for tam in [8usize, 1024, 64 << 10, 8 << 20] {
+    let dados = vec![7u8; tam];
+    let mut volta = vec![0u8; tam];
+    let t = Instant::now();
+    for _ in 0..reps {
+        s.write_all(&(tam as u64).to_le_bytes()).unwrap();   // tamanho
+        s.write_all(&dados).unwrap();                         // dados
+        s.read_exact(&mut volta).unwrap();                    // espera o eco
+    }
+    // ...
+}
+\end{codigo}
+
+\begin{terminal}
+mensagem de        8 bytes: ida e volta     32.68 µs   (0.00 GB/s em cada sentido)
+mensagem de     1024 bytes: ida e volta     26.22 µs   (0.08 GB/s em cada sentido)
+mensagem de    65536 bytes: ida e volta     27.98 µs   (4.68 GB/s em cada sentido)
+mensagem de  8388608 bytes: ida e volta   1611.58 µs   (10.41 GB/s em cada sentido)
+\end{terminal}
+
+Duas grandezas, como sempre (capítulo~\capnum{hpc-mapa}):
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Latência}: mandar 8 bytes e receber a resposta leva cerca de \textbf{30~µs}, o mesmo que mandar 64~KB. Trinta
+        microssegundos são 120 mil ciclos de relógio, ou 300 vezes o tempo de buscar um dado na RAM (100~ns, capítulo~\capnum{hardware}).
+        Esse custo é fixo por mensagem: o sistema operacional, a pilha de rede, o acordar do outro processo.
+  \item \textbf{Banda}: com mensagens grandes, o custo fixo se dilui e a transferência chega a 10~GB/s, um quinto da banda da
+        memória.
+\end{itemize}
+
+E isto é o caso \emph{mais rápido possível} de TCP: os dois processos estão na mesma máquina, e os dados nem saem dela. Numa rede
+de verdade, a latência de TCP é de dezenas a centenas de microssegundos. Os \emph{clusters} de alto desempenho usam redes
+especiais (InfiniBand, por exemplo) e acesso direto à memória remota (RDMA), que chegam a 1--2~µs de latência e dezenas de GB/s;
+ainda assim, mil vezes mais lento que o L1.
+
+\begin{porque}[A regra que decide tudo na computação distribuída]
+Como cada mensagem custa um tempo fixo grande, \textbf{mande poucas mensagens grandes, nunca muitas pequenas}, e
+\textbf{calcule muito entre uma mensagem e outra}. É a intensidade aritmética do \emph{roofline}, com a rede no lugar da memória:
+o que importa é quantas contas cada processo faz por byte (e por mensagem) que troca com os outros.
+\end{porque}
+
+%=====================================================================
+\section{Decomposição de domínio: o calor em dois processos}
+%=====================================================================
+
+A equação do calor do capítulo~\capnum{kernels} se divide naturalmente: cada processo fica com uma faixa da grade. O problema
+está na fronteira: para atualizar a última linha da sua faixa, o processo de cima precisa da primeira linha do de baixo. A
+solução é a \termo{troca de halos}: cada processo guarda uma \termo{linha fantasma} (\emph{ghost row}) com a cópia da borda do
+vizinho, e a cada passo de tempo os dois trocam as suas bordas antes de calcular.
+
+\begin{codigo}
+/// Metade da grade (com uma linha fantasma do vizinho). `cima` diz qual metade.
+fn metade(s: &mut TcpStream, cima: bool) -> Vec<f64> {
+    let meio = N / 2;
+    let linhas = meio + 1; // linhas próprias + 1 linha fantasma
+    let mut u = vec![0.0; linhas * N];
+    if cima { u[..N].fill(1.0); }
+    let mut novo = u.clone();
+    let mut borda = vec![0.0; N];
+    for _ in 0..PASSOS {
+        // troca de halos: manda a linha própria vizinha, recebe a do outro na linha fantasma
+        let (minha, fantasma) = if cima { (meio - 1, meio) } else { (1, 0) };
+        enviar(s, &u[minha * N..(minha + 1) * N]);
+        receber(s, &mut borda);
+        u[fantasma * N..(fantasma + 1) * N].copy_from_slice(&borda);
+        passo(&u, &mut novo, linhas, N);
+        // ... as linhas fixas não mudam no passo
+        std::mem::swap(&mut u, &mut novo);
+    }
+    if cima { u[..meio * N].to_vec() } else { u[N..].to_vec() }
+}
+\end{codigo}
+
+No fim, o processo de baixo manda a sua metade para o de cima, que monta a grade inteira e a compara com a calculada por um
+processo só:
+
+\begin{terminal}
+calor 1024×1024, 500 passos: 1 processo 207.7 ms, 2 processos 143.3 ms (1.45x)
+valores idênticos à versão de 1 processo: 1048576 de 1048576
+halo por passo: 8192 bytes em cada sentido; 500 trocas
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{O resultado é idêntico}, bit a bit, nos 1\,048\,576 pontos: cada ponto é calculado com os mesmos vizinhos, na
+        mesma ordem, em qualquer das duas versões. É o teste que qualquer código distribuído precisa ter.
+  \item \textbf{A aceleração foi 1,45, e não 2.} Cada passo exige uma troca: 500 trocas de 30~µs são 15~ms só de latência, mais
+        lançar o segundo processo e juntar o resultado. E os dois processos trabalham em sincronia: se um atrasa, o outro espera
+        a borda dele.
+\end{itemize}
+
+Este padrão, \termo{BSP} (\emph{bulk synchronous parallel}: calcular, trocar, calcular, trocar), é o de quase toda simulação
+distribuída. Com $p$ processos numa grade $n \times n$, cada um calcula $n^2/p$ pontos por passo e troca $2n$ valores: a razão
+entre conta e comunicação cai com $p$, e há um número de processos a partir do qual mais nós não ajudam. As técnicas para empurrar
+esse limite são as que se esperaria: halos mais largos (trocar 4 linhas e fazer 4 passos sem comunicar, o bloqueio temporal do
+capítulo~\capnum{kernels}), e sobrepor comunicação e cálculo (atualizar o interior da faixa enquanto as bordas viajam).
+
+%=====================================================================
+\section{O mapa, para quando você precisar}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{X X X}
+\toprule
+\textbf{Tipo de problema} & \textbf{Ferramenta usual} & \textbf{Em Rust} \\
+\midrule
+Simulação acoplada (grades, partículas, álgebra linear distribuída) & MPI, PETSc, Trilinos & \code{mpi} (\emph{rsmpi}) \\
+Muitas tarefas independentes (varredura de parâmetros, \emph{ensembles}) & um escalonador de \emph{cluster} (Slurm) rodando o mesmo
+binário com parâmetros diferentes & o binário do seu programa, com \code{std::env::args} \\
+Dados tabulares grandes & Spark, Dask, Ray & Polars (processamento por partes, numa máquina grande), DataFusion, Ballista \\
+Treinar redes neurais em várias GPUs & PyTorch distribuído, NCCL & \code{burn} (ainda jovem) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A segunda linha merece destaque: a forma mais comum e mais eficiente de usar um \emph{cluster} em ciência não tem comunicação
+nenhuma. Rodar o mesmo modelo com mil combinações de parâmetros, ou mil sementes, são mil tarefas independentes, e cada nó roda a
+sua. É o caso ideal, sem latência, e é exatamente o que um algoritmo genético com várias populações, ou um estudo de sensibilidade,
+precisa. Um executável Rust, estático e sem dependências (capítulo~\capnum{compilador}), é o formato perfeito para isso: copie-o
+para o \emph{cluster} e rode.
+
+E antes de tudo isso, a pergunta do capítulo~\capnum{hpc-mapa}: a máquina que você tem já está no teto? Uma estação com 64
+núcleos e 512~GB de memória resolve, sem uma linha de código distribuído, muitos dos problemas para os quais se montava um
+\emph{cluster} há quinze anos.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Memória distribuída: cada nó tem a sua, e a comunicação é por mensagens (MPI; em Rust, a \emph{crate} \code{mpi}).
+  \item Medido entre dois processos por TCP: cerca de 30~µs por ida e volta (300 vezes um acesso à RAM), 10~GB/s com mensagens
+        grandes. Poucas mensagens grandes; muita conta entre elas.
+  \item Decomposição de domínio com troca de halos: o calor em 2 processos deu resultado idêntico, bit a bit, e 1,45 vez de
+        aceleração (a latência das 500 trocas pesa).
+  \item O uso mais comum de um \emph{cluster} são tarefas independentes; e uma máquina grande resolve muito antes de precisar
+        de um.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{cluster} & conjunto de computadores (nós) ligados por rede, usados juntos \\
+MPI & \emph{Message Passing Interface}: o padrão de troca de mensagens em HPC \\
+\emph{rank} & o número de um processo num programa MPI \\
+TCP & \emph{Transmission Control Protocol}: o protocolo de transporte confiável da Internet \\
+RDMA & \emph{remote direct memory access}: ler e escrever a memória de outro nó sem passar pelo sistema operacional \\
+halo, linha fantasma & cópia local da borda do domínio de um vizinho \\
+BSP & \emph{bulk synchronous parallel}: alternar fases de cálculo e de comunicação \\
+Slurm & o escalonador de tarefas mais usado em \emph{clusters} acadêmicos \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Divida o calor em 4 processos (faixas) e meça a aceleração. Ela cresce ou cai em relação a 2? Por quê?
+  \item Implemente halos de largura 4: troque 4 linhas a cada 4 passos. O resultado continua idêntico? Quanto do tempo de
+        comunicação você economiza?
+  \item Meça o \emph{ping-pong} com \code{set\_nodelay(false)} (o algoritmo de Nagle ligado). O que acontece com as mensagens
+        pequenas, e por quê?
+  \item Escreva um ``\emph{ensemble}'': rode o modelo SIR (capítulo~\capnum{edo}) com 1000 valores de $\beta$, dividindo os
+        valores entre $p$ processos que só se comunicam no fim. A aceleração é perfeita?
+  \item \emph{(Para pensar.)} Por que o resultado distribuído do calor foi idêntico ao serial, mas a soma paralela do
+        capítulo~\capnum{paralelo} não foi? O que mudaria se cada processo também calculasse a temperatura média da sua faixa e
+        os dois somassem?
+\end{exercicios}

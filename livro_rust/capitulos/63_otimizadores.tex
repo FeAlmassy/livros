@@ -1,0 +1,208 @@
+\chapter{Perdas e otimizadores}
+\label{cap:otimizadores}
+
+O capítulo~\capnum{ml-regressao} mostrou que a taxa de aprendizado decide um treino: pequena, nada acontece; grande, tudo
+explode. Os otimizadores modernos existem para tornar essa escolha menos crítica e o treino mais rápido. Este capítulo implementa
+os três que importam (gradiente descendente, gradiente com momento e Adam), revisita as duas perdas da biblioteca e compara os três
+otimizadores num problema difícil o suficiente para mostrar a diferença.
+
+%=====================================================================
+\section{As perdas}
+%=====================================================================
+
+A biblioteca tem duas, já vistas como operações do \emph{autograd}:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{erro quadrático médio}, para prever números (regressão, capítulo~\capnum{ml-regressao}). É composta de operações
+        que já existem, então não precisa de regra própria:
+\begin{codigo}
+/// Erro quadrático médio entre self e o alvo.
+pub fn eqm(&self, alvo: &Var) -> Var {
+    self.menos(alvo).quadrado().media()
+}
+\end{codigo}
+  \item \textbf{entropia cruzada com \emph{softmax}}, para classificar entre $K$ classes. Generaliza a do capítulo~\capnum{neuronio}
+        (que tinha duas classes e uma sigmoide) e é implementada como uma operação só, pela estabilidade e pelo gradiente simples
+        (capítulo~\capnum{autograd}).
+\end{itemize}
+
+\begin{errado}[\emph{Softmax} ingênua]
+\begin{codigo}
+let soma: f32 = l.iter().map(|v| v.exp()).sum();
+let p: Vec<f32> = l.iter().map(|v| v.exp() / soma).collect();
+\end{codigo}
+\end{errado}
+
+Com um logit de 100 (comum quando a rede fica confiante), $e^{100}$ estoura o \code{f32} (o máximo é cerca de $3{,}4 \times 10^{38}
+\approx e^{88{,}7}$), dá infinito, e infinito dividido por infinito dá \code{NaN}. A partir daí, tudo vira \code{NaN}.
+
+\begin{certo}[Subtrair o máximo antes]
+\begin{codigo}
+let m = l.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+let soma: f32 = l.iter().map(|v| (v - m).exp()).sum();
+let log_soma = soma.ln() + m;
+// p_j = exp(l_j - log_soma); perda = log_soma - l[rótulo]
+\end{codigo}
+\end{certo}
+
+Como $e^{z_j - m} / \sum_k e^{z_k - m} = e^{z_j}/\sum_k e^{z_k}$ (o fator $e^{-m}$ cancela), o resultado é idêntico, e agora o
+maior expoente é zero.
+
+%=====================================================================
+\section{A interface de um otimizador}
+%=====================================================================
+
+\begin{codigo}
+pub trait Otimizador {
+    /// Um passo de atualização, com os gradientes já calculados.
+    fn passo(&mut self);
+    /// Zera os gradientes (antes de cada nova retropropagação).
+    fn zerar(&self);
+}
+\end{codigo}
+
+O otimizador recebe, ao ser criado, a lista dos parâmetros (\code{rede.parametros()}), e guarda o estado que precisar para cada
+um. \code{passo} recebe \code{\&mut self} porque altera esse estado; os parâmetros em si são alterados pelo \code{RefCell}.
+
+%=====================================================================
+\section{Gradiente descendente, com e sem momento}
+%=====================================================================
+
+O gradiente descendente puro é a fórmula do capítulo~\capnum{otimizacao}: $\theta \leftarrow \theta - \eta\, g$. O
+\termo{momento} acrescenta inércia: em vez de andar na direção do gradiente atual, anda numa média dos gradientes recentes,
+\[
+  v \leftarrow \mu\, v + g, \qquad \theta \leftarrow \theta - \eta\, v ,
+\]
+com $\mu$ tipicamente 0,9. A intuição é uma bola descendo um vale: nas direções em que o gradiente troca de sinal a cada passo (as
+paredes de um vale estreito, como o de Rosenbrock no capítulo~\capnum{otimizacao}), as contribuições se cancelam; na direção em que
+ele aponta sempre para o mesmo lado (o fundo do vale), elas se somam, e a bola acelera até cerca de $1/(1 - \mu) = 10$ vezes o
+passo original.
+
+\begin{codigo}
+impl Otimizador for Sgd {
+    fn passo(&mut self) {
+        for (p, v) in self.params.iter().zip(&mut self.velocidades) {
+            let (taxa, mu) = (self.taxa, self.momento);
+            p.atualizar(|valor, grad| {
+                for ((x, g), vi) in valor.dados_mut().iter_mut().zip(grad.dados()).zip(v.dados_mut()) {
+                    *vi = mu * *vi + g;
+                    *x -= taxa * *vi;
+                }
+            });
+        }
+    }
+    fn zerar(&self) {
+        self.params.iter().for_each(Var::zerar_grad);
+    }
+}
+\end{codigo}
+
+Com \code{momento = 0}, $v = g$ e volta o gradiente puro: um tipo só cobre os dois casos.
+
+%=====================================================================
+\section{Adam}
+%=====================================================================
+
+O \termo{Adam} (\emph{Adaptive Moment Estimation}, Kingma e Ba, 2014) é o otimizador padrão de fato. Ele guarda, para cada
+parâmetro, duas médias móveis: a do gradiente ($m$, como o momento) e a do gradiente ao quadrado ($v$, o tamanho típico do
+gradiente). O passo de cada parâmetro é dividido pela raiz de $v$:
+\[
+  m \leftarrow \beta_1 m + (1 - \beta_1)\, g, \quad
+  v \leftarrow \beta_2 v + (1 - \beta_2)\, g^2, \quad
+  \theta \leftarrow \theta - \eta\, \frac{\hat m}{\sqrt{\hat v} + \varepsilon},
+\]
+com $\hat m = m / (1 - \beta_1^t)$ e $\hat v = v / (1 - \beta_2^t)$ no passo $t$, e os valores do artigo:
+$\beta_1 = 0{,}9$, $\beta_2 = 0{,}999$, $\varepsilon = 10^{-8}$.
+
+\begin{porque}[O que cada pedaço resolve]
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Dividir por $\sqrt{v}$} dá a cada parâmetro o seu próprio tamanho de passo. Um parâmetro com gradientes sempre
+        grandes anda devagar; um com gradientes pequenos anda mais. É exatamente o problema da escala do
+        capítulo~\capnum{ml-regressao} (o viés recebia gradientes muito menores que o peso da idade), resolvido automaticamente.
+        O passo efetivo fica perto de $\eta$ para todos, o que torna a escolha de $\eta$ muito menos crítica.
+  \item \textbf{A correção de viés} ($1 - \beta^t$): $m$ e $v$ começam em zero, então nos primeiros passos são estimativas puxadas
+        para zero. No passo 1, $m = 0{,}1\,g$; dividir por $1 - 0{,}9 = 0{,}1$ devolve $g$. Com o tempo, $\beta^t \to 0$ e a correção some.
+  \item \textbf{$\varepsilon$} evita divisão por zero quando o gradiente de um parâmetro é zero.
+\end{itemize}
+\end{porque}
+
+\begin{codigo}
+impl Otimizador for Adam {
+    fn passo(&mut self) {
+        self.t += 1;
+        let (b1, b2, eps, taxa) = (self.b1, self.b2, self.eps, self.taxa);
+        let (c1, c2) = (1.0 - b1.powi(self.t), 1.0 - b2.powi(self.t));
+        for ((p, m), v) in self.params.iter().zip(&mut self.m).zip(&mut self.v) {
+            p.atualizar(|valor, grad| {
+                for (((x, g), mi), vi) in valor.dados_mut().iter_mut().zip(grad.dados()).zip(m.dados_mut()).zip(v.dados_mut()) {
+                    *mi = b1 * *mi + (1.0 - b1) * g;
+                    *vi = b2 * *vi + (1.0 - b2) * g * g;
+                    *x -= taxa * (*mi / c1) / ((*vi / c2).sqrt() + eps);
+                }
+            });
+        }
+    }
+    // zerar: igual ao do Sgd
+}
+\end{codigo}
+
+%=====================================================================
+\section{A comparação: três espirais}
+%=====================================================================
+
+O exemplo \code{espiral} gera 600 pontos em três espirais entrelaçadas (200 por classe), um problema em que nenhuma fronteira
+simples funciona, e treina a mesma rede (2 $\to$ 64 $\to$ 64 $\to$ 3, com ReLU), \textbf{a partir dos mesmos pesos iniciais}
+(mesma semente), com os três otimizadores:
+
+\begin{terminal}
+SGD (taxa 0.1)       perda em 10: 0.766, 100: 0.395, 300: 0.122, 1000: 0.046   acurácia no treino 0.997
+SGD + momento 0.9    perda em 10: 0.660, 100: 0.048, 300: 0.024, 1000: 0.013   acurácia no treino 0.997
+Adam (taxa 0.01)     perda em 10: 0.619, 100: 0.024, 300: 0.011, 1000: 0.006   acurácia no treino 0.997
+\end{terminal}
+
+Os três chegam à mesma acurácia no treino (0,997, ou seja, 2 pontos errados em 600) em mil passos; a diferença é a
+\emph{velocidade}. No passo 100, o gradiente puro ainda está com perda 0,395; o momento já está em 0,048 (8 vezes menor); o Adam,
+em 0,024. Para chegar à perda que o Adam tem no passo 300 (0,011), o gradiente puro precisaria de bem mais que os mil passos
+(ainda está em 0,046 no passo 1000). Num problema pequeno como este, a diferença são segundos; numa rede que treina por horas, é a
+diferença entre um dia e uma semana.
+
+\begin{atencao}[A comparação justa exige o mesmo ponto de partida]
+Cada otimizador foi rodado a partir dos \emph{mesmos} pesos iniciais (\code{StdRng::seed\_from\_u64(42)} recriado a cada vez).
+Sem isso, parte da diferença viria da sorte do sorteio, não do otimizador. E a taxa de cada um foi a padrão da literatura
+(0,1 para SGD, 0,01 a 0,001 para Adam); com outras taxas, a ordem entre os três pode mudar, como o exercício~1 pede para verificar.
+\end{atencao}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Perdas: EQM (composta de operações existentes) e entropia cruzada com \emph{softmax} estável (subtrair o máximo).
+  \item SGD: $\theta \leftarrow \theta - \eta g$. Momento: média dos gradientes recentes, que acelera nos vales estreitos.
+  \item Adam: momento mais um passo por parâmetro, dividido pela raiz da média de $g^2$; corrige o viés do início.
+  \item Nas espirais, com os mesmos pesos iniciais: no passo 100, perda 0,395 (SGD), 0,048 (momento), 0,024 (Adam).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+SGD & \emph{Stochastic Gradient Descent}: gradiente descendente (estocástico quando usa minilotes, capítulo~\capnum{treino}) \\
+momento & \emph{momentum}: média móvel dos gradientes usada como direção do passo \\
+Adam & \emph{Adaptive Moment Estimation} \\
+$\eta$ & taxa de aprendizado (\emph{learning rate}) \\
+$\beta_1$, $\beta_2$ & taxas de esquecimento das médias móveis do Adam \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Repita a comparação com taxas 0,01, 0,1 e 1 para o SGD, e 0,001, 0,01 e 0,1 para o Adam. Qual é mais sensível à taxa?
+  \item Implemente o RMSProp (o Adam sem a média $m$ e sem correção de viés) e compare.
+  \item Implemente o \emph{weight decay}: a cada passo, $\theta \leftarrow \theta - \eta\lambda\theta$. Para que serve? (Dica:
+        capítulo~\capnum{treino}.)
+  \item Desenhe com \code{plotters} (capítulo~\capnum{graficos}) a fronteira de decisão aprendida nas espirais: classifique cada
+        ponto de uma grade $200 \times 200$ e pinte pela classe.
+  \item \emph{(Para pensar.)} O Adam divide pelo tamanho típico do gradiente. Num parâmetro cujo gradiente é quase sempre zero e às
+        vezes enorme (uma palavra rara num modelo de texto), o que acontece com o passo?
+\end{exercicios}

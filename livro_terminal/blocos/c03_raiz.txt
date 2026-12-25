@@ -1,0 +1,15 @@
+$ ls /
+Applications    dev             Library         sbin            Users           Volumes
+bin             etc             opt             System          usr
+cores           home            private         tmp             var
+$ ls /Users
+almassy Shared
+$ ls /usr
+bin             libexec         sbin            standalone      X11R6
+lib             local           share           X11
+$ ls -d /etc /tmp /var
+/etc    /tmp    /var
+$ ls -l /etc /tmp /var
+lrwxr-xr-x@ 1 root  wheel  11 12 ago 23:51 /etc -> private/etc
+lrwxr-xr-x@ 1 root  wheel  11 12 ago 23:51 /tmp -> private/tmp
+lrwxr-xr-x@ 1 root  wheel  11 12 ago 23:51 /var -> private/var

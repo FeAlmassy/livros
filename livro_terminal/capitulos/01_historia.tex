@@ -1,0 +1,160 @@
+\chapter{De onde vem o terminal}
+\label{cap:historia}
+
+Por que o comando que mostra o terminal se chama \code{tty}? Por que \code{ls}, e não \code{listar}? Por que o macOS e o Linux
+têm quase os mesmos comandos, se são sistemas de empresas e comunidades diferentes? As respostas estão numa história de
+sessenta anos, e conhecê-la faz o terminal parecer menos arbitrário.
+
+%=====================================================================
+\section{Teletipos e terminais de vídeo}
+%=====================================================================
+
+Nos anos 1960, um computador ocupava uma sala, e as pessoas falavam com ele por \termo{teletipos}: máquinas de escrever
+elétricas ligadas por fio ao computador. Você datilografava um comando, ele seguia pelo fio, e a resposta voltava impressa
+no papel, letra por letra. O modelo mais famoso, o Teletype ASR-33 (1963), imprimia cerca de 10 caracteres por segundo. É daí
+que vem o nome \code{tty} (de \emph{teletypewriter}), que os sistemas ainda usam para os terminais, e é daí que vem a
+economia de letras dos comandos: com 10 caracteres por segundo e teclas duras, \code{ls} é melhor que \code{list}, e
+\code{cp} melhor que \code{copy}.
+
+Nos anos 1970, o papel deu lugar a uma tela: os \termo{terminais de vídeo}. O mais influente foi o VT100 da DEC (1978), que
+entendia sequências especiais de caracteres para mover o cursor, apagar a tela ou mudar a cor (as \termo{sequências de
+escape}, que viraram o padrão ANSI). Um terminal desses não tinha computador dentro: era só tela e teclado, ligados a uma
+máquina central compartilhada por dezenas de pessoas.
+
+O aplicativo ``Terminal'' do seu computador é um \termo{emulador de terminal}: um programa que imita um VT100 (ou o
+\code{xterm}, seu descendente) numa janela. Quando o \code{ls} pinta pastas de azul, está mandando as mesmas sequências de
+escape que o VT100 entendia.
+
+%=====================================================================
+\section{O Unix}
+%=====================================================================
+
+Em 1969, nos Bell Labs da AT\&T, Ken Thompson e Dennis Ritchie escreveram um sistema operacional pequeno para um computador
+PDP-7 que estava sobrando. O nome, Unix, era um trocadilho com o Multics, um sistema grande e complicado de que eles tinham
+participado. Em 1973, o Unix foi reescrito na linguagem C, que Ritchie criou para isso. Foi uma decisão que mudou a história:
+um sistema escrito em C podia ser levado para outro computador recompilando, em vez de reescrevendo do zero.
+
+Algumas ideias do Unix daquela época estão em todo terminal de hoje:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Tudo é arquivo}: documentos, pastas, mas também o teclado, o disco, a tela. Ler do teclado e ler de um arquivo
+        são a mesma operação (capítulo~\capnum{pipes}).
+  \item \textbf{Uma árvore de diretórios só}, começando em \code{/} (capítulo~\capnum{arquivos}).
+  \item \textbf{O shell é um programa comum}, não parte do sistema. Dá para trocá-lo, e muitos foram escritos.
+  \item \textbf{Programas pequenos que se combinam}. Em 1973, por sugestão de Doug McIlroy, o Unix ganhou os \termo{pipes}:
+        a saída de um programa vira a entrada do outro. A filosofia, na formulação mais citada (o resumo das ideias de McIlroy
+        registrado por Peter Salus em 1994): escreva programas que façam uma coisa e façam bem; escreva programas que trabalhem juntos; escreva programas que lidem com texto, porque essa é uma
+        interface universal. O capítulo~\capnum{pipes} é inteiro sobre isso.
+\end{itemize}
+
+%=====================================================================
+\section{A árvore genealógica: BSD, GNU, Linux, macOS}
+%=====================================================================
+
+A AT\&T não podia, por lei, vender software na época, e licenciou o Unix para universidades. Na Universidade da Califórnia em
+Berkeley, ele ganhou tantas melhorias que virou um sistema próprio, o \termo{BSD} (\emph{Berkeley Software Distribution}, a
+partir do fim dos anos 1970). Dele descendem o FreeBSD, o OpenBSD e, como veremos, o macOS.
+
+Em 1983, Richard Stallman anunciou o projeto \termo{GNU} (\emph{GNU's Not Unix}, uma sigla que contém a si mesma): reescrever
+todo o Unix como software livre, que qualquer um pudesse estudar, alterar e redistribuir. Nos anos seguintes, o projeto
+escreveu o compilador (GCC), o editor (Emacs), o shell (bash) e as ferramentas básicas (\code{ls}, \code{cp}, \code{grep}\ldots,
+os GNU \emph{coreutils}). Faltava o núcleo, o \emph{kernel}.
+
+Em 1991, Linus Torvalds, um estudante finlandês, anunciou que estava escrevendo um \emph{kernel} ``só por hobby, não vai ser
+grande e profissional como o GNU''. Juntando o \emph{kernel} Linux às ferramentas GNU, nasceu um sistema completo e livre. É por
+isso que um terminal Linux tem as ferramentas GNU, e por isso alguns preferem o nome GNU/Linux. As \termo{distribuições}
+empacotam tudo isso com um instalador e um gerenciador de pacotes: Debian (1993), Red Hat (1994), Arch (2002), Fedora (2003),
+Ubuntu (2004). Torvalds também escreveu, em 2005, o Git, para gerenciar o código do próprio \emph{kernel}.
+
+E o Mac? Em 1985, Steve Jobs saiu da Apple e fundou a NeXT, cujo sistema, o NeXTSTEP, era construído sobre um \emph{kernel}
+chamado Mach e partes do BSD. No fim de 1996, a Apple comprou a NeXT (o negócio se concluiu em 1997), e o NeXTSTEP virou o Mac OS X (2001). Por baixo da interface, o
+macOS de hoje é o \termo{Darwin}: o \emph{kernel} XNU (Mach mais BSD) e as ferramentas do BSD. O macOS tem certificação oficial
+como Unix desde 2007.
+
+\begin{porque}[Por que os comandos são quase iguais, e às vezes não]
+macOS e Linux são primos: os dois seguem o \termo{POSIX} (\emph{Portable Operating System Interface}, um padrão de 1988 que
+define o que um sistema ``tipo Unix'' deve ter: as funções do sistema, o shell, os comandos básicos e as suas opções). Por isso
+\code{ls}, \code{cp}, \code{grep}, \code{sed} existem nos dois e fazem a mesma coisa. Mas o macOS usa as versões BSD das
+ferramentas, e o Linux usa as versões GNU, e cada família acrescentou as suas próprias opções além do padrão. Daí as pequenas
+diferenças, como o \code{sed -i} do capítulo~\capnum{pipes}, que são a maior fonte de ``funciona no meu computador e não no
+servidor''.
+\end{porque}
+
+%=====================================================================
+\section{Os shells}
+%=====================================================================
+
+O \termo{shell} é o programa que lê o que você digita e o executa. O nome (``casca'') é porque ele envolve o sistema. Houve
+muitos:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Shell} & \textbf{Ano} & \textbf{O que trouxe} \\
+\midrule
+Thompson shell (\code{sh}) & 1971 & o primeiro, de Ken Thompson; já tinha redirecionamento e, a partir de 1973, \emph{pipes} \\
+Bourne shell (\code{sh}) & 1979 & de Stephen Bourne: variáveis, laços, funções; virou a base do padrão POSIX \\
+C shell (\code{csh}) & 1978 & de Bill Joy, em Berkeley: histórico de comandos, \emph{aliases}, controle de \emph{jobs} \\
+Korn shell (\code{ksh}) & 1983 & de David Korn: juntou o Bourne com as comodidades do C shell \\
+bash & 1989 & de Brian Fox, para o GNU: \emph{Bourne-again shell}; o padrão do Linux \\
+zsh & 1990 & de Paul Falstad: o mais configurável; o padrão do macOS desde 2019 \\
+fish & 2005 & \emph{friendly interactive shell}: sugestões e cores sem configurar nada; não segue o POSIX \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O seu Mac tem vários deles instalados, e diz qual você usa:
+
+\transcricao{blocos/c01_versoes.txt}
+
+Repare em duas coisas. Primeiro, \code{uname} diz \code{Darwin}, o nome do sistema por baixo do macOS, e mostra o \emph{kernel}
+XNU. Segundo, o \textbf{bash do macOS é a versão 3.2, de 2007}, enquanto o bash atual passa da 5. A razão é jurídica: a partir da
+versão 4 (2009), o bash passou a ser distribuído sob a licença GPLv3, que a Apple não aceita no seu sistema; ela parou na última
+versão sob GPLv2. Em 2019 (macOS Catalina), a Apple trocou o shell padrão para o zsh, que tem uma licença sem essas exigências.
+No Linux, o padrão costuma ser um bash recente.
+
+\begin{nota}[Qual shell usar]
+Para o uso diário, zsh ou bash; os dois entendem quase tudo o que este livreto mostra. Para \emph{scripts} que vão rodar em
+outras máquinas (servidores, CI), o bash é a escolha mais segura, por ser o mais comum (capítulo~\capnum{scripts}). As
+transcrições deste livreto usam o zsh, o padrão do macOS; quando o bash se comporta diferente, o texto avisa.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Teletipos (\code{tty}) e terminais de vídeo (VT100); o aplicativo Terminal é um emulador.
+  \item Unix (1969, Bell Labs): tudo é arquivo, árvore única, shell substituível, programas pequenos ligados por \emph{pipes}.
+  \item BSD (Berkeley) $\to$ NeXTSTEP $\to$ macOS (Darwin). GNU (1983) + Linux (1991) = as distribuições Linux.
+  \item POSIX explica as semelhanças; BSD contra GNU explica as diferenças.
+  \item Shells: sh, csh, ksh, bash, zsh, fish. macOS: zsh por padrão, bash 3.2 por causa da licença.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+TTY & \emph{teletypewriter}: teletipo; hoje, qualquer terminal \\
+VT100 & \emph{Video Terminal 100}: o terminal de vídeo da DEC que virou padrão \\
+ANSI & \emph{American National Standards Institute}; as sequências de escape padronizadas por ele \\
+DEC & \emph{Digital Equipment Corporation}, fabricante dos PDP e do VT100 \\
+Unix & sistema operacional dos Bell Labs (1969) \\
+BSD & \emph{Berkeley Software Distribution} \\
+GNU & \emph{GNU's Not Unix}: o projeto de software livre de Richard Stallman \\
+GPL & \emph{GNU General Public License}: a licença do GNU (versões 2 e 3) \\
+POSIX & \emph{Portable Operating System Interface}: o padrão dos sistemas tipo Unix \\
+Darwin, XNU & o sistema por baixo do macOS; o seu \emph{kernel} (\emph{X is Not Unix}) \\
+shell & o interpretador de comandos \\
+bash & \emph{Bourne-again shell} \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode \code{tty} no seu terminal. Que arquivo ele mostra? Abra outra aba e rode de novo.
+  \item No macOS, rode \code{chsh -s /bin/bash} para trocar o seu shell para o bash, abra uma nova janela, confira com
+        \code{echo \$SHELL}, e volte com \code{chsh -s /bin/zsh}.
+  \item Leia \code{man intro} (seção 1). O que ele diz sobre o próprio sistema de manual?
+\end{exercicios}

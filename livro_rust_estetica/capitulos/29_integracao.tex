@@ -1,0 +1,425 @@
+\chapter{Integração e derivação numérica}
+\label{cap:integracao}
+
+O seu projeto \code{integral} calculava $\int_0^{3{,}14} f(x)\,dx$ com 100 retângulos e dava 78,544, contra o valor exato
+80,0775: um erro de 2\% (capítulo~\capnum{modulos}). Lá, o objetivo era organizar o código em módulos. Aqui, é fazer a conta
+direito: os métodos de integração clássicos, do retângulo à quadratura de Gauss, com a \textbf{ordem de convergência medida},
+um método adaptativo que decide sozinho onde gastar avaliações, e a derivação numérica, que tem uma armadilha própria na escolha
+do passo.
+
+O código continua a biblioteca do capítulo~\capnum{modulos} (copiada para \code{codigo/cap29/integral}), com dois módulos
+novos: os métodos de integração crescem em \code{metodos.rs}, e as derivadas ganham \code{derivadas.rs}.
+
+%=====================================================================
+\section{Funções como parâmetros}
+%=====================================================================
+
+Um método de integração recebe uma \emph{função}. Rust tem três formas de declarar isso, e a biblioteca usa as três, cada uma
+no seu lugar:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Forma} & \textbf{O que aceita} & \textbf{Custo e uso} \\
+\midrule
+\code{f: impl Fn(f64) -> f64} & qualquer função ou \emph{closure}, inclusive as que capturam variáveis & genérica: uma cópia do
+método por função (capítulo~\capnum{compilador}), chamada direta, expandida pelo otimizador. O padrão. \\
+\code{f: fn(f64) -> f64} & funções e \emph{closures} que \emph{não} capturam nada & um ponteiro de função: 8 bytes, chamada
+indireta. Útil para guardar numa tabela. \\
+\code{f: \&dyn Fn(f64) -> f64} & qualquer função ou \emph{closure} & objeto de \emph{trait} (capítulo~\capnum{traits}):
+chamada pela \emph{vtable}, uma cópia só do código. Útil em recursão. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Os métodos públicos usam \code{impl Fn}, que é o mais flexível e o mais rápido:
+
+\begin{codigo}
+/// Regra do trapézio, com `n` intervalos. Ordem 2.
+pub fn trapezio(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+    let h = auxiliares::passo(a, b, n);
+    let interior: f64 = (1..n).map(|i| f(a + i as f64 * h)).sum();
+    (0.5 * (f(a) + f(b)) + interior) * h
+}
+\end{codigo}
+
+Com ela, qualquer coisa que se comporte como função serve:
+
+\begin{codigo}
+trapezio(f64::sin, 0.0, 1.0, 100);                 // uma função da biblioteca padrão
+trapezio(funcoes::f, 0.0, 3.14, 100);              // uma função sua
+trapezio(|x| x * x, 0.0, 1.0, 100);                // uma closure
+let k = 2.5;
+trapezio(|x| (-k * x).exp(), 0.0, 1.0, 100);       // uma closure que captura k
+\end{codigo}
+
+A última é a mais importante em modelagem: integrar um modelo com parâmetros (\code{k}) sem precisar de variáveis globais.
+O exemplo de convergência, para guardar os métodos numa tabela, usa \code{fn}: \emph{closures} que não capturam nada se
+convertem em ponteiros de função.
+
+\begin{codigo}
+type Metodo = fn(fn(f64) -> f64, f64, f64, usize) -> f64;
+
+let metodos: [(&str, Metodo, usize); 5] = [
+    ("retângulos", |f, a, b, n| retangulos(f, a, b, n), 1),
+    ("ponto médio", |f, a, b, n| ponto_medio(f, a, b, n), 1),
+    ("trapézio", |f, a, b, n| trapezio(f, a, b, n), 1),
+    ("Simpson", |f, a, b, n| simpson(f, a, b, n), 1),
+    ("Gauss 3 pontos", |f, a, b, n| gauss3(f, a, b, n), 3),
+];
+\end{codigo}
+
+(Por que não pôr \code{trapezio} direto na tabela? Porque \code{trapezio} é genérica: não existe \emph{uma} função
+\code{trapezio}, e sim uma por tipo de \code{f}. A \emph{closure} fixa o tipo, \code{fn(f64) -> f64}, e o compilador gera a
+versão correspondente.) E o Simpson adaptativo, mais adiante, usa \code{\&dyn Fn} na sua função recursiva interna: com
+\code{impl Fn}, cada nível da recursão seria uma cópia genérica a mais.
+
+%=====================================================================
+\section{As regras clássicas}
+%=====================================================================
+
+Todas dividem $[a, b]$ em $n$ intervalos de largura $h = (b - a)/n$ e somam aproximações da área em cada um:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X c c}
+\toprule
+\textbf{Regra} & \textbf{Aproximação em cada intervalo} & \textbf{Exata até grau} & \textbf{Erro} \\
+\midrule
+Retângulos (esquerda) & $f$ constante, valor da ponta esquerda & 0 & $O(h)$ \\
+Ponto médio & $f$ constante, valor do meio & 1 & $O(h^2)$ \\
+Trapézio & reta entre as pontas & 1 & $O(h^2)$ \\
+Simpson & parábola por três pontos (dois intervalos) & 3 & $O(h^4)$ \\
+Gauss--Legendre, 3 pontos & 3 pontos em posições ótimas, com pesos & 5 & $O(h^6)$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{codigo}
+/// Ponto médio de cada intervalo. Ordem 2.
+pub fn ponto_medio(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+    let h = auxiliares::passo(a, b, n);
+    (0..n).map(|i| f(a + (i as f64 + 0.5) * h)).sum::<f64>() * h
+}
+
+/// Regra de Simpson: uma parábola por par de intervalos. `n` precisa ser par. Ordem 4.
+pub fn simpson(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+    assert!(n.is_multiple_of(2), "Simpson precisa de um número par de intervalos, recebeu {n}");
+    let h = auxiliares::passo(a, b, n);
+    let soma: f64 = (1..n).map(|i| f(a + i as f64 * h) * if i.is_multiple_of(2) { 2.0 } else { 4.0 }).sum();
+    (f(a) + f(b) + soma) * h / 3.0
+}
+
+/// Gauss–Legendre com 3 pontos em cada um dos `n` intervalos. Exata para polinômios de grau 5. Ordem 6.
+pub fn gauss3(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+    // nós e pesos em [-1, 1]
+    const NOS: [f64; 3] = [-0.774_596_669_241_483_4, 0.0, 0.774_596_669_241_483_4];
+    const PESOS: [f64; 3] = [5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0];
+    let h = auxiliares::passo(a, b, n);
+    let mut total = 0.0;
+    for i in 0..n {
+        let centro = a + (i as f64 + 0.5) * h;
+        for (no, peso) in NOS.iter().zip(PESOS) {
+            total += peso * f(centro + 0.5 * h * no);
+        }
+    }
+    total * 0.5 * h
+}
+\end{codigo}
+
+O Simpson pesa os pontos com o padrão $1, 4, 2, 4, 2, \ldots, 4, 1$ (dividido por 3), que vem de integrar exatamente a
+parábola que passa por três pontos consecutivos. A quadratura de Gauss vai além: em vez de pontos igualmente espaçados,
+escolhe as posições e os pesos para integrar exatamente o maior grau possível. Com 3 pontos, os nós são $0$ e
+$\pm\sqrt{3/5} = \pm 0{,}7746$, com pesos $8/9$ e $5/9$, e a regra é exata para polinômios até o grau 5. (O \code{n \% 2 == 0}
+virou \code{n.is\_multiple\_of(2)} por sugestão do \code{clippy}, que diz a intenção com mais clareza.)
+
+\subsection{Testes de exatidão}
+
+Cada regra tem um grau até o qual ela é \emph{exata}, e isso vira teste:
+
+\begin{codigo}
+#[test]
+fn simpson_integra_cubica_exatamente() {
+    // ∫₀² (x³ - 2x + 1) dx = 4 - 4 + 2 = 2
+    let r = simpson(|x| x.powi(3) - 2.0 * x + 1.0, 0.0, 2.0, 2);
+    assert!((r - 2.0).abs() < 1e-13, "{r}");
+}
+
+#[test]
+fn gauss3_integra_grau_cinco_exatamente() {
+    // ∫₀¹ x⁵ dx = 1/6, com um único intervalo (3 avaliações)
+    let r = gauss3(|x| x.powi(5), 0.0, 1.0, 1);
+    assert!((r - 1.0 / 6.0).abs() < 1e-15, "{r}");
+}
+
+#[test]
+fn simpson_tem_ordem_quatro() {
+    // dobrar n deve dividir o erro por 2⁴ = 16
+    let exato = 1.0 - (-1.0_f64).exp();
+    let e = |n| (simpson(|x: f64| (-x).exp(), 0.0, 1.0, n) - exato).abs();
+    let razao = e(16) / e(32);
+    assert!((razao - 16.0).abs() < 0.5, "razão {razao}");
+}
+\end{codigo}
+
+O terceiro é o teste de convergência que o capítulo~\capnum{testes} recomendava: um erro de índice que ainda desse um
+número razoável mudaria a ordem, e seria pego.
+
+%=====================================================================
+\section{A ordem de convergência, medida}
+%=====================================================================
+
+Se o erro de um método é $E(h) \approx C h^p$, dobrar $n$ (dividir $h$ por 2) divide o erro por $2^p$. A ordem medida é
+\[
+  p \approx \log_2 \frac{E(n)}{E(2n)} .
+\]
+Na função do seu projeto, $f(x) = 4x^3 - 3x^2 + 2\sin x \cos x + e^{x/2} + \frac{1}{1 + x^2} + \sqrt{x + 1}$, de 0 a 3,14:
+
+\begin{terminal}
+exato = 80.077450308054196
+método                n=10       n=20       n=40       n=80   ordem medida
+retângulos          1.46e1     7.50e0     3.80e0     1.91e0   0.99
+ponto médio        4.15e-1    1.04e-1    2.60e-2    6.49e-3   2.00
+trapézio           8.30e-1    2.08e-1    5.19e-2    1.30e-2   2.00
+Simpson            4.22e-5    2.43e-7    1.39e-8   8.47e-10   4.04
+Gauss 3 pontos     1.28e-9   2.36e-11   3.84e-13   4.26e-14   3.17
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item As ordens medidas batem com a teoria: 1, 2, 2, 4. A teoria vira um número que se confere.
+  \item \textbf{O ponto médio erra metade do trapézio}, com o mesmo custo. Em ambos o erro é $\propto f''$, com constantes
+        $-1/24$ e $+1/12$. (E por isso a combinação $\frac{2}{3}\text{médio} + \frac{1}{3}\text{trapézio}$, em que os erros se
+        cancelam, é exatamente o Simpson.)
+  \item \textbf{Gauss chegou ao limite do \code{f64}}: com $n = 80$, o erro é $4 \times 10^{-14}$, perto do arredondamento
+        de somar 240 parcelas com resultado 80 ($80 \cdot \epsilon \approx 2 \times 10^{-14}$). A ``ordem 3,17'' do último
+        par mede o arredondamento, não o método; entre $n = 10$ e $n = 20$, a razão é $1{,}28 \times 10^{-9}/2{,}36 \times
+        10^{-11} = 54$, ou seja, $p \approx 5{,}8$, perto dos 6 teóricos.
+  \item \textbf{Os 100 retângulos do projeto original}: erro de 1,5 (os 2\%). Simpson com 10 intervalos (11 avaliações de
+        $f$) erra $4 \times 10^{-5}$; Gauss com 10 intervalos (30 avaliações), $10^{-9}$. Escolher o método certo vale mais
+        que aumentar $n$: para ter o erro do Gauss com 10 intervalos, os retângulos (erro $\approx 146/n$, pela tabela) precisariam de cerca de
+        $10^{11}$ intervalos.
+\end{itemize}
+
+Rodando \code{cargo clippy} na biblioteca, o \code{main.rs} (que mantém o intervalo do projeto original) não passa:
+
+\begin{terminal}
+error: approximate value of `f{32, 64}::consts::PI` found
+ --> src/main.rs:5:24
+  |
+5 |     let (a, b) = (0.0, 3.14);
+  |                        ^^^^
+  |
+  = help: consider using the constant directly
+  = note: `#[deny(clippy::approx_constant)]` on by default
+\end{terminal}
+
+\begin{atencao}[O que o \code{clippy} disse sobre o projeto original]
+O \emph{lint} \code{approx\_constant} é de nível \code{deny} (erro), porque um \code{3.14} quase sempre é um $\pi$ mal
+escrito. Se a intenção era integrar de 0 a $\pi$, o intervalo do projeto está errado na 3.ª casa, e todo resultado com ele
+também: use \code{std::f64::consts::PI}. Se 3,14 é mesmo o limite que se quer, marque a intenção com
+\code{\#[allow(clippy::approx\_constant)]} e um comentário. O livro manteve 3,14 para comparar com o resultado original.
+\end{atencao}
+
+%=====================================================================
+\section{Adaptatividade: avaliações onde elas importam}
+%=====================================================================
+
+As ordens da tabela supõem que $f$ é suave (derivadas limitadas). Quando não é, o método perde a ordem. $\int_0^1 \sqrt{x}\,dx
+= 2/3$ parece inocente, mas a derivada de $\sqrt{x}$ é infinita em $x = 0$:
+
+\begin{terminal}
+Simpson, passo fixo:
+  n =    10 (   11 avaliações): erro 2.57e-3
+  n =   100 (  101 avaliações): erro 8.12e-5
+  n =  1000 ( 1001 avaliações): erro 2.57e-6
+  n = 10000 (10001 avaliações): erro 8.12e-8
+\end{terminal}
+
+Multiplicar $n$ por 10 divide o erro só por $31{,}6 = 10^{1{,}5}$: a ordem caiu de 4 para 1,5. Quase todo o erro vem do
+primeiro intervalo, perto de zero, e refinar o intervalo $[0{,}5, 1]$ (onde $\sqrt{x}$ é bem comportada) é desperdício.
+
+Um método \termo{adaptativo} estima o erro em cada trecho e só subdivide onde ele é grande. O Simpson adaptativo compara a
+estimativa num trecho inteiro com a soma das estimativas nas duas metades. Pela teoria do erro do Simpson, a diferença entre
+as duas é cerca de 15 vezes o erro da segunda; se ela for pequena, o trecho está bom (e a diferença$/15$ ainda corrige o
+resultado, uma \termo{extrapolação de Richardson}); se não, cada metade é refinada recursivamente, com metade da tolerância.
+
+\begin{codigo}
+/// Um trecho [a, b] com f já avaliada nas pontas e no meio, e a estimativa de Simpson dele.
+#[derive(Clone, Copy)]
+struct Trecho {
+    a: f64,
+    b: f64,
+    fa: f64,
+    fm: f64,
+    fb: f64,
+    simpson: f64,
+}
+
+impl Trecho {
+    fn novo(a: f64, b: f64, fa: f64, fm: f64, fb: f64) -> Self {
+        Self { a, b, fa, fm, fb, simpson: (b - a) / 6.0 * (fa + 4.0 * fm + fb) }
+    }
+}
+
+/// Simpson adaptativo: subdivide só onde o erro estimado é maior que `tol`.
+pub fn simpson_adaptativo(f: impl Fn(f64) -> f64, a: f64, b: f64, tol: f64) -> Adaptativo {
+    fn refinar(f: &dyn Fn(f64) -> f64, t: Trecho, tol: f64, profundidade: u32, avaliacoes: &mut usize) -> f64 {
+        let m = 0.5 * (t.a + t.b);
+        let (flm, frm) = (f(0.5 * (t.a + m)), f(0.5 * (m + t.b)));
+        *avaliacoes += 2;
+        let esq = Trecho::novo(t.a, m, t.fa, flm, t.fm);
+        let dir = Trecho::novo(m, t.b, t.fm, frm, t.fb);
+        let diferenca = esq.simpson + dir.simpson - t.simpson;
+        if profundidade == 0 || diferenca.abs() <= 15.0 * tol {
+            return esq.simpson + dir.simpson + diferenca / 15.0; // extrapolação de Richardson
+        }
+        refinar(f, esq, tol / 2.0, profundidade - 1, avaliacoes)
+            + refinar(f, dir, tol / 2.0, profundidade - 1, avaliacoes)
+    }
+    let inteiro = Trecho::novo(a, b, f(a), f(0.5 * (a + b)), f(b));
+    let mut avaliacoes = 3;
+    let valor = refinar(&f, inteiro, tol, 50, &mut avaliacoes);
+    Adaptativo { valor, avaliacoes }
+}
+\end{codigo}
+
+Detalhes de Rust:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{refinar} é uma \textbf{função dentro da função}: só existe ali, e não captura nada de fora (diferente de uma
+        \emph{closure}), por isso recebe tudo por parâmetro.
+  \item Cada valor de $f$ é calculado \emph{uma vez}: o \code{Trecho} carrega $f(a)$, $f(m)$, $f(b)$ para os filhos, e cada
+        nível só avalia os dois pontos novos.
+  \item A \emph{struct} \code{Trecho} existe porque a primeira versão passava os seis números soltos, e o \code{clippy}
+        reclamou: \code{this function has too many arguments (10/7)}. Agrupar o que anda junto deixou a recursão legível.
+  \item \code{profundidade} limita a recursão a 50 níveis: uma função com uma descontinuidade nunca satisfaria a tolerância
+        perto dela, e sem o limite a pilha estouraria.
+  \item O resultado diz quantas avaliações custou (\code{Adaptativo \{ valor, avaliacoes \}}), porque em modelagem $f$ pode ser
+        cara (uma simulação inteira).
+\end{itemize}
+
+\begin{terminal}
+Simpson adaptativo:
+  tol = 1e-4 (   37 avaliações): erro 2.69e-6
+  tol = 1e-8 (  317 avaliações): erro 2.55e-11
+  tol = 1e-12 ( 3073 avaliações): erro 0.00e0
+\end{terminal}
+
+Com 317 avaliações, o adaptativo erra $2{,}6 \times 10^{-11}$; o de passo fixo, com 10\,001 avaliações, $8 \times 10^{-8}$:
+três mil vezes menos erro com trinta vezes menos trabalho. As avaliações se concentram perto de zero, onde a função é difícil.
+É o princípio das bibliotecas profissionais (o \code{quad} do SciPy, por exemplo, usa uma quadratura adaptativa de Gauss--Kronrod).
+
+%=====================================================================
+\section{Derivação numérica e a escolha de $h$}
+%=====================================================================
+
+A definição de derivada sugere a fórmula: $f'(x) \approx (f(x+h) - f(x))/h$ com $h$ pequeno. ``Quanto menor, melhor'' parece
+óbvio. Não é.
+
+\begin{codigo}
+/// Diferença para a frente: (f(x+h) - f(x)) / h. Erro de truncamento O(h).
+pub fn para_frente(f: impl Fn(f64) -> f64, x: f64, h: f64) -> f64 {
+    (f(x + h) - f(x)) / h
+}
+
+/// Diferença central: (f(x+h) - f(x-h)) / 2h. Erro de truncamento O(h²).
+pub fn central(f: impl Fn(f64) -> f64, x: f64, h: f64) -> f64 {
+    (f(x + h) - f(x - h)) / (2.0 * h)
+}
+
+/// Central com extrapolação de Richardson: combina h e h/2 para cancelar o termo em h². O(h⁴).
+pub fn richardson(f: impl Fn(f64) -> f64, x: f64, h: f64) -> f64 {
+    let d1 = central(&f, x, h);
+    let d2 = central(&f, x, h / 2.0);
+    (4.0 * d2 - d1) / 3.0
+}
+\end{codigo}
+
+(Em \code{richardson}, \code{central(\&f, \ldots)} passa uma \emph{referência} à função: \code{\&F} também implementa
+\code{Fn} quando \code{F} implementa, e assim \code{f} pode ser usada duas vezes sem ser movida.) O erro da derivada de
+$\sin$ em $x = 1$ (exata: $\cos 1$), para $h$ de $10^{-1}$ a $10^{-12}$:
+
+\begin{terminal}
+     h      para a frente     central    Richardson
+  1e-1        4.29e-2      9.00e-4      1.13e-7
+  1e-2        4.22e-3      9.00e-6     1.13e-11
+  1e-3        4.21e-4      9.01e-8     1.69e-14
+  1e-4        4.21e-5     9.00e-10     1.07e-12
+  1e-5        4.21e-6     1.11e-11     1.11e-11
+  1e-6        4.21e-7     2.77e-11     2.77e-11
+  1e-7        4.18e-8     1.94e-10     5.46e-10
+  1e-8        1.41e-8      2.97e-9      1.78e-8
+  1e-9        5.25e-8      2.97e-9      7.10e-8
+  1e-10       5.85e-8      5.85e-8      1.42e-6
+  1e-11       1.17e-6      1.17e-6      1.17e-6
+  1e-12       4.32e-5      1.23e-5      6.17e-5
+\end{terminal}
+
+Cada coluna cai até um mínimo e depois \emph{sobe}. Há dois erros em disputa:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item o \textbf{erro de truncamento}, da fórmula: $O(h)$, $O(h^2)$, $O(h^4)$. Diminui com $h$. É a parte de cima de cada
+        coluna: a cada década, a primeira coluna ganha 1 dígito, a segunda 2, a terceira 4;
+  \item o \textbf{erro de arredondamento}: $f(x+h)$ e $f(x)$ têm erros da ordem de $\epsilon \approx 10^{-16}$, e a subtração
+        de dois números quase iguais (cancelamento, capítulo~\capnum{flutuante}) dividida por $h$ dá um erro de $\epsilon / h$.
+        Cresce quando $h$ diminui.
+\end{itemize}
+
+O erro total, $C h^p + \epsilon/h$, é mínimo quando os dois se equilibram: $h \approx \epsilon^{1/(p+1)}$. Para a frente
+($p = 1$): $h \approx \sqrt{\epsilon} \approx 10^{-8}$, erro $\approx 10^{-8}$ (a tabela confirma: $1{,}4 \times 10^{-8}$ em
+$h = 10^{-8}$). Central ($p = 2$): $h \approx \epsilon^{1/3} \approx 10^{-5}$, erro $\approx 10^{-11}$. Richardson ($p = 4$):
+$h \approx 10^{-3}$, erro $\approx 10^{-14}$. Com $h = 10^{-12}$, todas as fórmulas perdem 11 dígitos.
+
+\begin{nota}[Derivadas sem esse problema]
+Diferenças finitas nunca dão mais que metade a dois terços dos dígitos de um \code{f64}, e exigem escolher $h$ conforme a
+escala de $x$ (o $h$ certo para $x = 10^6$ é outro). Para derivadas \emph{exatas} até o arredondamento, sem $h$ nenhum,
+existe a \textbf{diferenciação automática}, que propaga derivadas pelas operações do programa. É o que a Parte~VI constrói
+para treinar a rede neural, a partir da árvore de expressões do capítulo~\capnum{ponteiros}.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{impl Fn(f64) -> f64} para receber funções (inclusive \emph{closures} com parâmetros do modelo); \code{fn} para
+        tabelas de funções; \code{\&dyn Fn} para recursão.
+  \item Ordens medidas: retângulos 1, ponto médio e trapézio 2, Simpson 4, Gauss 6. Os 100 retângulos do projeto original
+        erram 1,5; Gauss com 30 avaliações, $10^{-9}$. Teste a ordem, não só um valor.
+  \item O \code{clippy} recusa \code{3.14}: se é $\pi$, use \code{consts::PI}.
+  \item Funções não suaves derrubam a ordem ($\sqrt{x}$: de 4 para 1,5). O Simpson adaptativo concentra avaliações onde o
+        erro está: 3000 vezes menos erro com 30 vezes menos avaliações.
+  \item Derivação numérica: truncamento $O(h^p)$ contra arredondamento $\epsilon/h$; $h$ ótimo $\approx \epsilon^{1/(p+1)}$.
+        Para a frente: $10^{-8}$; central: $10^{-5}$; Richardson: $10^{-3}$.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+$O(h^p)$ & ``da ordem de $h^p$'': o erro cai como $h^p$ quando $h \to 0$ \\
+ordem de convergência & o expoente $p$ \\
+quadratura & outro nome para integração numérica \\
+Gauss--Legendre & quadratura com nós nas raízes dos polinômios de Legendre \\
+Gauss--Kronrod & variação de Gauss que reaproveita os nós para estimar o erro \\
+Richardson & extrapolação que combina dois passos para cancelar o termo principal do erro \\
+diferenças finitas & aproximar derivadas por diferenças de valores da função \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Implemente a regra de Gauss com 2 pontos (nós $\pm 1/\sqrt{3}$, pesos 1) e meça a ordem. Que grau ela integra
+        exatamente?
+  \item Implemente a integração de Romberg: aplique a extrapolação de Richardson repetidamente a trapézios com
+        $n = 1, 2, 4, 8, \ldots$ Compare o número de avaliações com o Simpson adaptativo na função do projeto.
+  \item Integre $\int_0^{\infty} e^{-x^2} dx = \sqrt{\pi}/2$ com a mudança de variável $x = t/(1 - t)$, $t \in [0, 1)$. Que
+        cuidado é preciso em $t = 1$?
+  \item Escreva uma função que integra em duas dimensões, $\int_a^b \int_c^d f(x, y)\,dy\,dx$, aplicando Simpson duas vezes
+        (uma \emph{closure} que integra em $y$ para cada $x$). Teste com $\int_0^1\int_0^1 xy\,dy\,dx = 1/4$.
+  \item Calcule a segunda derivada por $(f(x+h) - 2f(x) + f(x-h))/h^2$ e faça a tabela de erro contra $h$. Qual é o $h$
+        ótimo, e por quê?
+  \item \emph{(Para pensar.)} O Simpson adaptativo recebe uma tolerância absoluta. Para uma integral que vale $10^{-20}$ (ou
+        $10^{20}$), o que acontece com \code{tol = 1e-8}? Como você mudaria a API?
+\end{exercicios}

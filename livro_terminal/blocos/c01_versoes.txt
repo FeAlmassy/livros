@@ -1,0 +1,32 @@
+$ sw_vers
+ProductName:            macOS
+ProductVersion:         26.6.2
+BuildVersion:           25G83
+$ uname -a
+Darwin MacBook-Almassy 25.6.0 Darwin Kernel Version 25.6.0: Fri Jul 31 19:16:38 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_T8140 arm64
+$ cat /etc/shells
+# List of acceptable shells for chpass(1).
+# Ftpd will not allow users to connect who are not using
+# one of these shells.
+
+/bin/bash
+/bin/csh
+/bin/dash
+/bin/ksh
+/bin/sh
+/bin/tcsh
+/bin/zsh
+$ echo $SHELL
+/bin/zsh
+$ zsh --version
+zsh 5.9 (arm64-apple-darwin25.0)
+$ bash --version | head -1
+GNU bash, version 3.2.57(1)-release (arm64-apple-darwin25)
+$ ls -l /bin/sh /bin/bash /bin/zsh
+-r-xr-xr-x  1 root  wheel  1290128 12 ago 23:51 /bin/bash
+-rwxr-xr-x  1 root  wheel   101040 12 ago 23:51 /bin/sh
+-rwxr-xr-x  1 root  wheel  1357312 12 ago 23:51 /bin/zsh
+$ /bin/sh --version | head -1
+GNU bash, version 3.2.57(1)-release (arm64-apple-darwin25)
+$ man -w intro
+/usr/share/man/man1/intro.1

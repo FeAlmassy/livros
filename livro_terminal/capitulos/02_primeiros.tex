@@ -1,0 +1,157 @@
+\chapter{Primeiros passos}
+\label{cap:primeiros}
+
+Este capítulo separa três palavras que costumam ser confundidas (terminal, shell, \emph{prompt}), mostra a anatomia de um
+comando, onde achar ajuda, o que acontece quando um comando falha, e os atalhos de teclado que mais economizam tempo.
+
+%=====================================================================
+\section{Terminal, shell e \emph{prompt}}
+%=====================================================================
+
+\begin{description}[leftmargin=1.5em]
+  \item[O terminal] é a janela: o programa que mostra texto e recebe o teclado (Terminal ou iTerm2 no Mac; GNOME Terminal,
+        Konsole ou Alacritty no Linux). Ele não entende comando nenhum.
+  \item[O shell] é o programa que roda dentro dele, lê cada linha que você digita e a executa (zsh, bash). Trocar de terminal
+        não muda os comandos; trocar de shell, às vezes, muda.
+  \item[O \emph{prompt}] é o texto que o shell mostra quando está esperando: no macOS, algo como
+        \code{almassy@MacBook-Almassy \textasciitilde{} \%}; no Linux, com bash, \code{almassy@servidor:\textasciitilde\$}. O
+        \code{\%} (zsh) ou \code{\$} (bash) no fim indica um usuário comum; \code{\#} indica o administrador (\code{root}).
+\end{description}
+
+Os primeiros comandos:
+
+\transcricao{blocos/c02_primeiros.txt}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{echo} repete o que recebe; \code{date}, a data (em português, porque o sistema está em português);
+        \code{whoami}, o seu usuário; \code{uname}, o sistema e o processador (\code{arm64}).
+  \item \code{ls} lista os arquivos da pasta atual. \code{ls -l} (\emph{long}) mostra os detalhes de cada um: permissões
+        (capítulo~\capnum{permissoes}), dono, grupo, tamanho em bytes e data. \code{-h} (\emph{human}) escreve os tamanhos como
+        \code{224B}, \code{4,0K}; \code{-a} (\emph{all}) inclui os arquivos ocultos, cujo nome começa com ponto
+        (\code{.gitignore}), e as entradas especiais \code{.} (a própria pasta) e \code{..} (a pasta de cima).
+  \item \code{type} diz o que um nome é: \code{ls} é um programa, o arquivo \code{/bin/ls}; \code{cd} e \code{echo} são
+        \termo{comandos embutidos} (\emph{builtins}), executados pelo próprio shell. O \code{cd} \emph{tem} de ser embutido: um
+        programa separado mudaria o diretório dele mesmo, e não o do shell.
+\end{itemize}
+
+%=====================================================================
+\section{A anatomia de um comando}
+%=====================================================================
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,
+  parte/.style={font=\ttfamily\small,inner sep=2pt},
+  rot/.style={font=\scriptsize,align=center}]
+  \node[parte,fill=acento!12!fundopagina] (c) at (0,0) {ls};
+  \node[parte,fill=azul!12!fundopagina] (o1) at (1.2,0) {-l};
+  \node[parte,fill=azul!12!fundopagina] (o2) at (1.9,0) {-h};
+  \node[parte,fill=verde!12!fundopagina] (a) at (4.2,0) {projeto/src};
+  \node[rot] (rc) at (-1.2,-1.1) {comando\\(o programa)};
+  \node[rot] (ro) at (1.55,-1.1) {opções\\(mudam o comportamento)};
+  \node[rot] (ra) at (4.6,-1.1) {argumentos\\(sobre o que agir)};
+  \draw[gray] (c.south) -- (rc.north); \draw[gray] (o1.south) -- (ro.north); \draw[gray] (o2.south) -- (ro.north);
+  \draw[gray] (a.south) -- (ra.north);
+\end{tikzpicture}
+\end{center}
+
+O shell quebra a linha em palavras nos espaços. A primeira é o comando; as que começam com \code{-} são, por convenção,
+\termo{opções}; o resto são os \termo{argumentos}. Opções curtas de uma letra podem ser juntadas: \code{ls -l -h -a} é o mesmo
+que \code{ls -lha}. Muitos programas também aceitam opções longas, com dois traços: \code{--help}, \code{--version}. (``Por
+convenção'' é a palavra certa: quem interpreta as opções é cada programa, não o shell. Daí as diferenças entre eles.)
+
+%=====================================================================
+\section{Onde achar ajuda}
+%=====================================================================
+
+\transcricao{blocos/c02_ajuda.txt}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{man}} (\emph{manual}) é a documentação oficial de cada comando, instalada com o sistema. Abre num
+        paginador: setas para rolar, \code{/palavra} para procurar, \code{n} para a próxima ocorrência, \code{q} para sair. O
+        \code{(1)} em \code{LS(1)} é a \termo{seção} do manual: 1 para comandos, 2 para chamadas do sistema, 3 para funções de
+        bibliotecas, 5 para formatos de arquivo, 8 para administração. \code{man 5 crontab} pede a seção 5.
+  \item \textbf{\code{--help}} existe em quase todos os programas GNU (Linux) e nos modernos, mas \textbf{não no \code{ls} do
+        macOS}, como a transcrição mostra: o \code{ls} BSD não conhece a opção, reclama e mostra o uso resumido. É a primeira
+        diferença entre macOS e Linux que você vai encontrar (capítulo~\capnum{mundo}).
+  \item \textbf{\code{whatis}} dá a descrição de uma linha de cada página com aquele nome (e mostra que \code{grep} tem muitos
+        parentes).
+  \item Fora do sistema, o \code{tldr} (uma coleção de exemplos práticos, instalável) e o \code{cheat.sh} (via
+        \code{curl cheat.sh/tar}) mostram os usos mais comuns de cada comando.
+\end{itemize}
+
+%=====================================================================
+\section{Quando algo dá errado}
+%=====================================================================
+
+\transcricao{blocos/c02_erros.txt}
+
+Todo comando termina com um \termo{código de saída} (\emph{exit status}), um número de 0 a 255 que fica na variável \code{\$?}:
+\textbf{0 significa sucesso}; qualquer outro número, falha. O \code{ls} de um arquivo que não existe devolve 1. Um comando que
+o shell nem encontra devolve 127. Esse número é invisível no uso diário, mas é a base dos \emph{scripts}: é por ele que um
+\emph{script} sabe se deve continuar (capítulos~\capnum{processos} e~\capnum{scripts}).
+
+Repare também na forma das mensagens: \code{ls: arquivo...: No such file or directory} vem do programa \code{ls}, que existe e
+reclamou; \code{zsh: command not found: lss} vem do shell, que não achou programa com esse nome. Saber quem reclamou é metade do
+diagnóstico.
+
+%=====================================================================
+\section{Os atalhos que mais economizam tempo}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Tecla} & \textbf{O que faz} \\
+\midrule
+\code{Tab} & completa o nome do comando, do arquivo ou da pasta; duas vezes, lista as opções \\
+\code{↑} / \code{↓} & navega pelo histórico de comandos \\
+\code{Ctrl-R} & busca no histórico: digite um pedaço, \code{Ctrl-R} de novo para a anterior, \code{Enter} para rodar \\
+\code{Ctrl-C} & interrompe o programa em execução (capítulo~\capnum{processos}) \\
+\code{Ctrl-D} & fim da entrada; num \emph{prompt} vazio, fecha o shell \\
+\code{Ctrl-L} & limpa a tela (o mesmo que \code{clear}) \\
+\code{Ctrl-A} / \code{Ctrl-E} & vai para o começo / o fim da linha \\
+\code{Ctrl-W} & apaga a palavra antes do cursor; \code{Ctrl-U} apaga a linha (no zsh, inteira; no bash, do começo até o cursor) \\
+\code{Alt-.} (ou \code{Esc .}) & insere o último argumento do comando anterior \\
+\code{!!} & o comando anterior inteiro (\code{sudo !!}: repetir com \code{sudo}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+(No Terminal do macOS, o \code{Alt} é a tecla \code{Option}, e precisa estar configurada como ``Meta'' nas preferências do
+perfil.) Os atalhos com \code{Ctrl} vêm do editor Emacs, e funcionam em qualquer lugar que use a mesma biblioteca de leitura de
+linha, inclusive no \code{python3} interativo. O \code{Tab} é o mais importante de todos: além de economizar digitação, ele
+\emph{confere} o que você digita, porque só completa o que existe.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Terminal (a janela), shell (o interpretador), \emph{prompt} (o shell esperando).
+  \item Comando, opções (\code{-l}, \code{--help}) e argumentos; o shell separa nos espaços, cada programa interpreta as opções.
+  \item Ajuda: \code{man} (seções 1 a 8), \code{--help} (não no \code{ls} do macOS), \code{whatis}, \code{tldr}.
+  \item Código de saída em \code{\$?}: 0 é sucesso; 127 é ``comando não encontrado''.
+  \item \code{Tab}, \code{Ctrl-R}, \code{Ctrl-C}, \code{Ctrl-A}/\code{Ctrl-E}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{prompt} & o texto que o shell mostra quando está pronto para um comando \\
+\emph{builtin} & comando embutido: executado pelo próprio shell, sem programa separado \\
+código de saída & \emph{exit status}: o número que um programa devolve ao terminar; 0 é sucesso \\
+\code{man} & \emph{manual}: as páginas de documentação do sistema \\
+\code{ls} & \emph{list}: lista arquivos \\
+\code{root} & o usuário administrador \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Abra \code{man ls} e descubra que opção ordena os arquivos pelo tamanho. E pela data?
+  \item Rode \code{ls -l /bin/ls /usr/bin/python3}. Qual é maior?
+  \item Rode \code{type type}. E \code{type which}. Os dois são embutidos?
+  \item Digite \code{ls pro} e aperte \code{Tab}. Depois \code{ls projeto/s} e \code{Tab}.
+\end{exercicios}

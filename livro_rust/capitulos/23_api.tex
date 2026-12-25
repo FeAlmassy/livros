@@ -1,0 +1,633 @@
+\chapter{Projetando a API de uma biblioteca}
+\label{cap:api}
+
+A Parte~I ensinou a linguagem. A Parte~II trata do que você disse que vai fazer com ela: bibliotecas. Uma biblioteca
+tem dois públicos, e o código serve aos dois de formas diferentes. O \emph{interior} serve a quem mantém: precisa ser
+correto, rápido e legível. A \termo{API} (\emph{application programming interface}, interface de programação), o conjunto
+de tipos e funções \code{pub}, serve a quem usa, e tem uma exigência a mais: \textbf{ela é difícil de mudar depois}. Cada
+função pública é uma promessa; mudá-la quebra o código de quem confiou nela.
+
+Este capítulo trata de como fazer promessas boas. O princípio que guia tudo é uma frase conhecida em engenharia de
+software: uma boa interface é \emph{fácil de usar certo e difícil de usar errado}. Em Rust, ``difícil de usar errado''
+pode ir muito longe, porque o sistema de tipos permite transformar muitos erros de uso em erros de \emph{compilação}.
+
+O guia de referência da comunidade são as \emph{Rust API Guidelines} (\url{https://rust-lang.github.io/api-guidelines/}),
+uma lista de verificação escrita pela equipe da biblioteca padrão. O capítulo segue as principais, com um exemplo
+completo (uma pequena biblioteca de regressão linear) e com a análise da API do seu algoritmo genético.
+
+%=====================================================================
+\section{Nomes e convenções}
+%=====================================================================
+
+Quem usa a sua biblioteca já conhece a biblioteca padrão. Seguir as convenções dela faz a sua parecer familiar antes de a
+pessoa ler a documentação:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X l}
+\toprule
+\textbf{Padrão} & \textbf{Significado} & \textbf{Exemplo da \code{std}} \\
+\midrule
+\code{new} & construtor principal & \code{Vec::new()} \\
+\code{with\_...} & construtor com um parâmetro a mais & \code{Vec::with\_capacity(n)} \\
+\code{from\_...} & construtor a partir de outra coisa & \code{String::from\_utf8(bytes)} \\
+\code{as\_...} & conversão barata, empresta & \code{String::as\_str()} \\
+\code{to\_...} & conversão que cria um valor novo (custa) & \code{str::to\_string()} \\
+\code{into\_...} & conversão que consome \code{self} & \code{Vec::into\_boxed\_slice()} \\
+\code{is\_...}, \code{has\_...} & pergunta que devolve \code{bool} & \code{Vec::is\_empty()} \\
+\code{try\_...} & versão que devolve \code{Result} em vez de entrar em pânico & \code{Vec::try\_reserve()} \\
+\code{iter}, \code{iter\_mut}, \code{into\_iter} & os três iteradores (capítulo~\capnum{iteradores}) & \code{Vec::iter()} \\
+\code{len} (com \code{is\_empty}) & tamanho & \code{Vec::len()} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+E os nomes de \emph{getters} não levam \code{get\_}: o método que devolve o campo \code{a} se chama \code{a()}, não
+\code{get\_a()} (\code{get} fica para acesso por chave ou índice, como \code{HashMap::get}).
+
+%=====================================================================
+\section{Aceite o que for mais geral, devolva o que for mais específico}
+%=====================================================================
+
+\subsection{Parâmetros: fatias, não vetores}
+
+\begin{ladoalado}
+\begin{errado}{Errado: exige um \code{Vec}}
+fn media(x: &Vec<f64>) -> f64 {
+    x.iter().sum::<f64>() / x.len() as f64
+}
+\end{errado}
+\begin{certo}{Certo: aceita qualquer sequência}
+fn media(x: &[f64]) -> f64 {
+    x.iter().sum::<f64>() / x.len() as f64
+}
+\end{certo}
+\end{ladoalado}
+
+A versão da esquerda funciona com \code{media(\&v)}, mas recusa um array e um pedaço de um vetor:
+
+\begin{terminal}
+error[E0308]: mismatched types
+ --> vec_ref.rs:5:26
+  |                    ----- ^^^^^^^^^^^ expected `&Vec<f64>`, found `&[{float}; 2]`
+error[E0308]: mismatched types
+ --> vec_ref.rs:6:26
+  |                    ----- ^^^^^^^ expected `&Vec<f64>`, found `&[f64]`
+\end{terminal}
+
+A da direita aceita os três: \code{\&Vec<f64>} vira \code{\&[f64]} sozinho (coerção de desreferência,
+capítulo~\capnum{ponteiros}). O mesmo vale para \code{\&str} no lugar de \code{\&String}, e para caminhos de arquivo com
+\code{impl AsRef<Path>} (que aceita \code{\&str}, \code{String}, \code{PathBuf}\ldots): é o que o \code{read\_excel} do
+algoritmo genético faz.
+
+\subsection{Quando a função precisa ser dona: \code{impl Into<T>}}
+
+Se a função vai \emph{guardar} o valor, ela precisa de um \code{Vec} (ou \code{String}) próprio. Pedir
+\code{impl Into<Vec<f64>>} deixa quem chama escolher: passar um \code{Vec} (que é movido, sem cópia) ou um array (que é
+convertido):
+
+\begin{codigo}
+pub fn novo(x: impl Into<Vec<f64>>, y: impl Into<Vec<f64>>) -> Result<Self, Erro> {
+    let (x, y) = (x.into(), y.into());
+    // ...
+}
+
+Dados::novo(vec![1.0, 2.0, 3.0, 4.0], [2.1, 3.9, 6.2, 7.8])?;   // um Vec e um array
+\end{codigo}
+
+\subsection{Retorno: tipos concretos, ou \code{impl Iterator}}
+
+Devolver um \code{Vec} obriga a alocar, mesmo que quem chama só vá somar os valores. Devolver \code{impl Iterator} deixa
+a escolha com ele (\code{collect}, \code{sum}, \code{take(3)}\ldots), sem custo:
+
+\begin{codigo}
+/// Previsões para vários pontos, sem alocar: devolve um iterador.
+pub fn prever_varios<'a>(&'a self, xs: &'a [f64]) -> impl Iterator<Item = f64> + 'a {
+    xs.iter().map(|&x| self.prever(x))
+}
+\end{codigo}
+
+(O \code{'a} diz que o iterador empresta tanto \code{self} quanto \code{xs}, capítulo~\capnum{referencias}.)
+
+%=====================================================================
+\section{Parâmetros que dizem o que são}
+%=====================================================================
+
+\subsection{O problema dos \code{bool} posicionais}
+
+A chamada do exemplo do algoritmo genético, no estilo do \code{scikit-learn}:
+
+\begin{codigo}
+let (x_train, x_test, y_train, y_test) = train_test_split(&x, &y, 0.8, true, Some(0))?;
+let results = evaluate(&y_test, &y_pred, None, true)?;
+\end{codigo}
+
+Quem lê não sabe o que \code{true}, \code{Some(0)} e \code{None} querem dizer sem abrir a documentação. Em Python, isso se
+resolve com argumentos nomeados (\code{stratify=True, random\_state=0}). Rust não tem argumentos nomeados, e as alternativas
+são:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{um \emph{enum} no lugar do \code{bool}}: \code{Estratificar::Sim}, \code{Saida::Silenciosa}. Custa duas
+        linhas e torna impossível trocar a ordem de dois \code{bool}s sem perceber;
+  \item \textbf{o padrão \emph{builder}} (seção seguinte), para funções com muitos parâmetros opcionais;
+  \item \textbf{uma \emph{struct} de opções} com \code{Default}: \code{TrainOptions \{ seed: Some(0), \allowbreak ..Default::\allowbreak default() \}},
+        que o algoritmo genético já oferece.
+\end{itemize}
+
+Na biblioteca de regressão do capítulo, a escolha ``a reta passa pela origem?'' é um \emph{enum}:
+
+\begin{codigo}
+/// Se a reta passa ou não pela origem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Intercepto {
+    /// y = a + b x (o padrão).
+    #[default]
+    Livre,
+    /// y = b x.
+    Zero,
+}
+\end{codigo}
+
+\code{\#[default]} marca a variante que \code{Intercepto::default()} devolve. E o \emph{enum} tem uma vantagem a mais sobre o
+\code{bool}: se um dia surgir uma terceira opção (um intercepto fixo diferente de zero), ela entra como variante nova.
+
+\subsection{\emph{Newtypes}: o tipo carrega o significado}
+
+Uma \code{f64} pode ser metros, segundos, uma probabilidade ou um limiar. Uma \emph{struct} com um campo só, o
+\termo{newtype}, dá a cada significado o seu tipo, sem custo nenhum ao rodar (ocupa exatamente o mesmo espaço):
+
+\begin{codigo}
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+struct Metros(f64);
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+struct Segundos(f64);
+
+fn velocidade(d: Metros, t: Segundos) -> f64 { d.0 / t.0 }
+
+println!("{:.2} m/s", velocidade(Metros(100.0), Segundos(9.58)));
+println!("{:.2} m/s", velocidade(t, d));      // trocados
+\end{codigo}
+
+\begin{terminal}
+error[E0308]: arguments to this function are incorrect
+  --> unidades.rs:12:27
+   |
+12 |     println!("{:.2} m/s", velocidade(t, d));
+   |                           ^^^^^^^^^^ -  - expected `Segundos`, found `Metros`
+   |                                      |
+   |                                      expected `Metros`, found `Segundos`
+help: swap these arguments
+\end{terminal}
+
+O compilador não só recusa como sugere a troca. (Em 1999, a sonda \emph{Mars Climate Orbiter} se perdeu porque um programa
+enviava impulsos em libra-força-segundo e outro os lia como newton-segundo. Com \emph{newtypes}, seria um erro de
+compilação.)
+
+%=====================================================================
+\section{Tornar estados inválidos impossíveis}
+%=====================================================================
+
+Esta é a técnica mais poderosa do capítulo. A ideia: em vez de \emph{verificar} se um valor é válido toda vez que ele é
+usado, crie um tipo que \emph{só pode existir} se o valor for válido. A verificação acontece uma vez, na construção; daí em
+diante, o tipo é a prova.
+
+\subsection{Validar uma vez, na fronteira}
+
+Os limiares do classificador ordinal do algoritmo genético precisam estar em ordem crescente. Hoje, a biblioteca recebe um
+\code{Option<Vec<f64>>} e verifica a ordem no módulo \code{fitness}, toda vez que a função de \emph{fitness}
+recebe os limiares. Com um \emph{newtype} de campo privado:
+
+\begin{codigo}
+/// Limiares de corte para K classes ordenadas: sempre K-1 valores, finitos, em ordem crescente.
+#[derive(Debug, Clone)]
+pub struct Limiares(Vec<f64>);        // campo privado: só dá para criar por try_from
+
+impl TryFrom<Vec<f64>> for Limiares {
+    type Error = String;
+    fn try_from(v: Vec<f64>) -> Result<Self, String> {
+        if v.is_empty() {
+            return Err("é preciso pelo menos 1 limiar".into());
+        }
+        if v.iter().any(|x| !x.is_finite()) {
+            return Err("limiares precisam ser finitos".into());
+        }
+        if let Some(i) = v.windows(2).position(|w| w[0] >= w[1]) {
+            return Err(format!("limiares fora de ordem: {} >= {}", v[i], v[i + 1]));
+        }
+        Ok(Limiares(v))
+    }
+}
+
+impl Limiares {
+    /// Classe de um escore: quantos limiares ele ultrapassa.
+    pub fn classe(&self, escore: f64) -> usize {
+        self.0.partition_point(|&t| t < escore)
+    }
+    pub fn n_classes(&self) -> usize {
+        self.0.len() + 1
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+escore   -2 -> classe 0 de 4
+escore -0.5 -> classe 1 de 4
+escore  0.5 -> classe 2 de 4
+escore    3 -> classe 3 de 4
+Err("limiares fora de ordem: 1 >= 0.5")
+Err("limiares precisam ser finitos")
+\end{terminal}
+
+Como o campo é privado, código de fora da biblioteca não consegue escrever \code{Limiares(vec![3.0, 1.0])}
+(\code{error[E0451]: field `0` of struct `Limiares` is private}, o mesmo erro da seção seguinte). Toda função que recebe
+\code{\&Limiares} pode confiar na ordem sem verificar, e por isso \code{classe} pode usar \code{partition\_point}, uma busca
+binária que só funciona em dados ordenados.
+
+O mesmo princípio na biblioteca de regressão: um \code{Dados} só existe com \code{x} e \code{y} do mesmo tamanho, pelo menos
+2 pontos e todos finitos.
+
+\begin{codigo}
+/// Pares (x, y) já verificados: mesmo tamanho, pelo menos 2 pontos, todos finitos.
+#[derive(Debug, Clone)]
+pub struct Dados {
+    x: Vec<f64>,
+    y: Vec<f64>,
+}
+
+impl Dados {
+    pub fn novo(x: impl Into<Vec<f64>>, y: impl Into<Vec<f64>>) -> Result<Self, Erro> {
+        let (x, y) = (x.into(), y.into());
+        if x.len() != y.len() {
+            return Err(Erro::TamanhosDiferentes { x: x.len(), y: y.len() });
+        }
+        if x.len() < 2 {
+            return Err(Erro::PoucosPontos(x.len()));
+        }
+        if let Some(i) = x.iter().chain(&y).position(|v| !v.is_finite()) {
+            return Err(Erro::NaoFinito(i % x.len()));
+        }
+        Ok(Self { x, y })
+    }
+}
+\end{codigo}
+
+Tentar montar um \code{Dados} inválido de fora:
+
+\begin{terminal}
+error[E0451]: fields `x` and `y` of struct `Dados` are private
+ --> examples/campo_privado.rs:3:21
+  |
+3 |     let d = Dados { x: vec![1.0, 1.0], y: vec![] };
+  |                     ^ private field    ^ private field
+\end{terminal}
+
+\begin{porque}[Por que campos privados, se \code{pub} é mais prático?]
+Um campo \code{pub} é uma promessa dupla: que ele existe com esse nome e tipo (mudar a representação interna quebra quem
+usa) e que \emph{qualquer} valor nele é aceitável (porque qualquer um pode escrever qualquer coisa). Campos privados com
+métodos deixam você mudar o interior e manter as regras. Use \code{pub} em campos só quando todo valor do tipo for válido,
+como o \code{Modelo \{ a, b \}} da regressão: qualquer par de números é uma reta.
+\end{porque}
+
+\subsection{O estado no tipo: treinado ou não}
+
+O \code{GeneticClassifier} do algoritmo genético segue o \code{scikit-learn}: um objeto que guarda um
+\code{Option<Model>}, preenchido por \code{fit}. Chamar \code{predict} antes de \code{fit} devolve \code{Err(NotFitted)}, ao
+rodar. Os dois desenhos, lado a lado (em versão mínima):
+
+\begin{ladoalado}
+\begin{errado}{Estado verificado ao rodar}
+struct Classificador {
+    pesos: Option<Vec<f64>>,
+}
+
+impl Classificador {
+    fn fit(&mut self, x: &[f64]) {
+        self.pesos = Some(/* ... */);
+    }
+    fn predict(&self, x: f64)
+        -> Result<f64, String> {
+        let p = self.pesos.as_ref()
+            .ok_or("chame fit() antes")?;
+        Ok(p[0] + p[1] * x)
+    }
+}
+\end{errado}
+\begin{certo}{Estado no tipo}
+struct Classificador { taxa: f64 }
+struct Treinado { pesos: Vec<f64> }
+
+impl Classificador {
+    fn fit(self, x: &[f64]) -> Treinado {
+        Treinado { pesos: /* ... */ }
+    }
+}
+
+impl Treinado {
+    fn predict(&self, x: f64) -> f64 {
+        self.pesos[0] + self.pesos[1] * x
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+Com a versão da esquerda, esquecer o \code{fit} dá \code{Err("chame fit() antes de predict()")} ao rodar. Com a da direita:
+
+\begin{terminal}
+error[E0599]: no method named `predict` found for struct `Classificador` in the current scope
+  --> estado_tipos.rs:16:22
+   |
+ 2 | struct Classificador { taxa: f64 }
+   | -------------------- method `predict` not found for this struct
+...
+16 |     println!("{}", c.predict(2.0));
+   |                      ^^^^^^^ method not found in `Classificador`
+\end{terminal}
+
+O erro mudou de lugar: do momento em que o programa roda (talvez em produção, talvez depois de horas de cálculo) para o
+momento em que ele compila. E \code{predict} ficou mais simples: não devolve mais \code{Result}, porque não há mais como
+falhar. A biblioteca de regressão usa esse desenho: \code{Regressao::new().ajustar(\&dados)?} devolve um \code{Modelo}, e só
+\code{Modelo} tem \code{prever}.
+
+\begin{nota}[Qual escolher para o algoritmo genético?]
+O desenho atual tem uma razão: a paridade com a versão Python, que imita o \code{scikit-learn}, em que o mesmo objeto é
+treinado e usado. Quem conhece o \code{scikit-learn} se sente em casa. A versão com tipos é mais ``Rust'' e elimina uma
+variante de erro. Uma solução que dá as duas coisas: manter o \code{GeneticClassifier} como está e acrescentar a função
+livre \code{train}, que já existe e devolve um \code{Model} (que é exatamente o ``\code{Treinado}''). Na documentação,
+recomendar \code{train} + \code{Model::predict} como o caminho principal.
+\end{nota}
+
+%=====================================================================
+\section{O padrão \emph{builder}}
+%=====================================================================
+
+Para configurar algo com muitos parâmetros opcionais, o \termo{builder}: um tipo de configuração com valores padrão e um
+método por parâmetro, cada um devolvendo o próprio objeto, para encadear. É o substituto idiomático dos argumentos
+nomeados.
+
+\begin{codigo}
+/// Configuração do ajuste (padrão builder). Use Regressao::new e encadeie os métodos.
+#[derive(Debug, Clone, Default)]
+pub struct Regressao {
+    intercepto: Intercepto,
+}
+
+impl Regressao {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Escolhe se a reta passa pela origem.
+    #[must_use]
+    pub fn intercepto(mut self, i: Intercepto) -> Self {
+        self.intercepto = i;
+        self
+    }
+
+    /// Ajusta a reta por mínimos quadrados.
+    pub fn ajustar(&self, d: &Dados) -> Result<Modelo, Erro> { /* ... */ }
+}
+\end{codigo}
+
+\begin{codigo}
+let livre = Regressao::new().ajustar(&dados)?;
+let origem = Regressao::new().intercepto(Intercepto::Zero).ajustar(&dados)?;
+\end{codigo}
+
+\begin{terminal}
+livre:  y = 0.1500 + 1.9400 x
+origem: y = 0.0000 + 1.9900 x
+previsões em 5 e 6: [9.85, 11.79]
+erro esperado: x tem 2 valores, mas y tem 1
+erro esperado: o valor na posição 1 não é finito
+\end{terminal}
+
+\code{\#[must\_use]} no método do \emph{builder} faz o compilador avisar quando alguém o chama sem guardar o resultado
+(uma linha só com \code{config.intercepto(Zero);}), um erro comum: o método \emph{devolve} uma configuração nova, não altera a antiga. O
+\code{GeneticClassifier} do algoritmo genético é um \emph{builder}, usado como
+\code{GeneticClassifier::new()\allowbreak.n\_generations(500)\allowbreak.seed(0)}, com os métodos gerados por uma macro \code{setter!} (capítulo~\capnum{macros}); acrescentar \code{\#[must\_use]} na macro é uma melhoria
+de uma linha.
+
+%=====================================================================
+\section{Erros}
+%=====================================================================
+
+O capítulo~\capnum{erros} mostrou \code{thiserror}. Para uma API, três decisões a mais:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Variantes com dados, não com texto.} \mbox{\code{TamanhosDiferentes \{ x: usize, y: usize \}}} deixa quem usa
+        reagir ao erro (``reamostre \code{y}''); \code{Value(String)} só deixa imprimir. O \code{Error::Value(String)} do
+        algoritmo genético segue o Python (\code{ValueError} com mensagem); é aceitável, mas os erros mais comuns ganhariam
+        com variantes próprias.
+  \item \textbf{Um tipo de erro por biblioteca} (ou por módulo grande), que implementa \code{std::error::Error}, \code{Debug},
+        \code{Display}, e de preferência \code{Clone}, \code{PartialEq}, \code{Send} e \code{Sync}, para funcionar com
+        \code{?}, testes e \emph{threads}.
+  \item \textbf{\code{\#[non\_exhaustive]}} no \emph{enum} de erro, para poder acrescentar variantes no futuro.
+\end{enumerate}
+
+\begin{codigo}
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Erro {
+    #[error("x tem {x} valores, mas y tem {y}")]
+    TamanhosDiferentes { x: usize, y: usize },
+    #[error("são precisos pelo menos 2 pontos, recebi {0}")]
+    PoucosPontos(usize),
+    #[error("todos os valores de x são iguais")]
+    XConstante,
+    #[error("o valor na posição {0} não é finito")]
+    NaoFinito(usize),
+}
+\end{codigo}
+
+O que \code{\#[non\_exhaustive]} faz: fora da biblioteca, um \code{match} sobre \code{Erro} é obrigado a ter um ramo
+\code{\_}, mesmo cobrindo todas as variantes que existem hoje:
+
+\begin{terminal}
+error[E0004]: non-exhaustive patterns: `&_` not covered
+  --> examples/match_erro.rs:4:11
+   |
+ 4 |     match e {
+   |           ^ pattern `&_` not covered
+   |
+note: `Erro` defined here
+  --> src/lib.rs:20:1
+   = note: `Erro` is marked as non-exhaustive, so a wildcard `_` is necessary to match exhaustively
+\end{terminal}
+
+Parece um incômodo, mas é uma proteção para quem usa: sem o atributo, acrescentar uma variante numa versão nova da
+biblioteca quebraria a compilação de todo \code{match} que a usasse (o \code{match} deixaria de cobrir todos os casos). Com
+ele, o ramo \code{\_} já existe, e a variante nova cai nele. Vale também para \emph{structs} de opções públicas que podem
+ganhar campos.
+
+%=====================================================================
+\section{\emph{Features} opcionais}
+%=====================================================================
+
+O capítulo~\capnum{cargo} mostrou \emph{features}. Numa biblioteca, o uso típico é tornar uma dependência opcional: quem
+não precisa, não paga o tempo de compilação. Exemplo: permitir salvar um \code{Modelo} em JSON com \code{serde}, só para
+quem pedir.
+
+\begin{terminal}
+$ cargo add serde --features derive --optional
+\end{terminal}
+
+\begin{codigotoml}
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"], optional = true }
+thiserror = "2.0.24"
+
+[features]
+serde = ["dep:serde"]
+\end{codigotoml}
+
+\begin{codigo}
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Modelo {
+    pub a: f64,
+    pub b: f64,
+}
+\end{codigo}
+
+\code{\#[cfg\_attr(condição, atributo)]} aplica o atributo só se a condição valer. Sem a \emph{feature}, a árvore de
+dependências tem 9 \emph{crates}; com \code{--features serde}, 13. Quem usa escreve
+\code{regressao = \{ version = "0.1", features = ["serde"] \}}.
+
+Duas regras para \emph{features}: devem ser \textbf{aditivas} (ligar uma nunca pode quebrar o código de quem não a usa,
+porque o Cargo junta as \emph{features} pedidas por todas as dependências do projeto) e devem ser documentadas no
+\code{README} e no \code{lib.rs}. As \emph{features} \code{accelerate} e \code{parallel} do algoritmo genético seguem as duas.
+
+%=====================================================================
+\section{Versões: SemVer e MSRV}
+%=====================================================================
+
+As \emph{crates} usam \termo{SemVer} (\emph{semantic versioning}, versionamento semântico): \code{MAIOR.\allowbreak MENOR.\allowbreak CORREÇÃO}.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{CORREÇÃO} (\code{1.4.2} $\to$ \code{1.4.3}): correções de \emph{bugs}, sem mudar a API;
+  \item \textbf{MENOR} (\code{1.4.2} $\to$ \code{1.5.0}): coisas novas, compatíveis com o que existia;
+  \item \textbf{MAIOR} (\code{1.4.2} $\to$ \code{2.0.0}): mudanças incompatíveis.
+\end{itemize}
+
+Antes da 1.0, a regra se desloca uma casa: \code{0.3.1} $\to$ \code{0.4.0} pode quebrar. O Cargo confia nisso: a dependência
+\code{thiserror = "2.0.24"} aceita qualquer \code{2.x.y} a partir de \code{2.0.24}, nunca \code{3.0}.
+
+O difícil é saber o que quebra. Algumas mudanças que \emph{parecem} inofensivas e são incompatíveis:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{X l}
+\toprule
+\textbf{Mudança} & \textbf{Quebra?} \\
+\midrule
+Remover ou renomear um item \code{pub} & sim \\
+Acrescentar um parâmetro a uma função & sim \\
+Acrescentar uma variante a um \emph{enum} sem \code{\#[non\_exhaustive]} & sim (os \code{match} de quem usa) \\
+Acrescentar um campo \code{pub} a uma \emph{struct} sem \code{\#[non\_exhaustive]} & sim (quem a constrói com \code{\{ ... \}}) \\
+Mudar um tipo de retorno de \code{Vec<T>} para \code{impl Iterator} & sim \\
+Acrescentar uma função ou um tipo novo & não \\
+Acrescentar um método a um tipo & quase nunca \\
+Acrescentar uma variante a um \emph{enum} \code{\#[non\_exhaustive]} & não \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A ferramenta \code{cargo-semver-checks} (\code{cargo install cargo-semver-checks}) compara a API da versão nova com a
+publicada e aponta as mudanças incompatíveis antes de você publicar.
+
+A \termo{MSRV} (\emph{minimum supported Rust version}) é a versão mais antiga do compilador com que a sua biblioteca
+funciona. Declarada no \code{Cargo.toml}, o Cargo avisa quem tentar compilar com uma versão mais antiga, em vez de mostrar
+erros incompreensíveis:
+
+\begin{codigotoml}
+[package]
+rust-version = "1.85"    # a primeira versão com a edição 2024
+\end{codigotoml}
+
+O algoritmo genético declara \code{1.85}, o mínimo para a edição 2024. Subir a MSRV costuma ser tratado como mudança
+\emph{menor}, e deve aparecer no \code{CHANGELOG} (capítulo~\capnum{github}).
+
+%=====================================================================
+\section{A API do algoritmo genético, revisada}
+%=====================================================================
+
+Juntando tudo, o que a biblioteca \code{genetic\_classifier} em Rust já faz bem, e o que mudaria (nenhuma das mudanças é
+urgente; a API funciona e é testada):
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{X X}
+\toprule
+\textbf{Já está bom} & \textbf{Melhoraria} \\
+\midrule
+Reexporta os itens principais na raiz (\code{use genetic\_classifier::\{GeneticClassifier, ...\}}) &
+\code{\#[non\_exhaustive]} em \code{Error} e em \code{TrainOptions} \\
+Um tipo de erro único, com \code{Result<T>} próprio &
+Variantes com dados para os erros mais comuns, em vez de \code{Value(String)} \\
+\emph{Builder} no \code{GeneticClassifier}; \code{TrainOptions} com \code{Default} &
+\code{\#[must\_use]} nos métodos do \emph{builder} \\
+\code{read\_excel} aceita \code{impl AsRef<Path>}; funções aceitam \code{\&[usize]} &
+\code{bool}s posicionais em \code{train\_test\_split} e \code{evaluate} $\to$ \emph{enums} ou opções \\
+\emph{Features} aditivas e documentadas; \code{rust-version} declarada &
+\code{Limiares} como \emph{newtype} validado no lugar de \code{Option<Vec<f64>>} \\
+Módulo de implementação (\code{scoring}) privado; o \code{unsafe} fica nele &
+Documentar \code{train} + \code{Model} como o caminho ``estado no tipo'' \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Como várias dessas mudanças quebram a API, o momento de fazê-las é antes de publicar uma versão que outras pessoas usem;
+depois, elas exigiriam uma versão \emph{maior}.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item A API é uma promessa difícil de mudar: fácil de usar certo, difícil de usar errado.
+  \item Siga as convenções da \code{std} (\code{new}, \code{with\_}, \code{as\_}/\code{to\_}/\code{into\_}, \code{is\_},
+        \code{try\_}). Aceite \code{\&[T]}, \code{\&str}, \code{impl AsRef}, \code{impl Into}; devolva tipos concretos ou
+        \code{impl Iterator}.
+  \item Troque \code{bool}s por \emph{enums}; use \emph{newtypes} para dar significado (o compilador pegou metros trocados por
+        segundos).
+  \item Tornar estados inválidos impossíveis: campos privados + construtor que valida; o estado ``treinado'' como outro
+        tipo transforma \code{Err(NotFitted)} em erro de compilação.
+  \item \emph{Builder} com \code{Default} e \code{\#[must\_use]}; erros com dados e \code{\#[non\_exhaustive]}.
+  \item \emph{Features} aditivas para dependências opcionais; SemVer, \code{cargo-semver-checks}, \code{rust-version}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+API & \emph{application programming interface}: interface de programação \\
+SemVer & \emph{semantic versioning}: versionamento semântico (maior.menor.correção) \\
+MSRV & \emph{minimum supported Rust version}: versão mínima do compilador \\
+\emph{newtype} & \emph{struct} de um campo que dá um tipo novo a um valor \\
+\emph{builder} & construtor por encadeamento de métodos \\
+\code{non\_exhaustive} & ``não exaustivo'': pode ganhar variantes ou campos no futuro \\
+\code{cfg\_attr} & aplicar um atributo conforme uma condição de configuração \\
+\code{dep:} & no \code{[features]}, refere-se a uma dependência opcional \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Reescreva \code{train\_test\_split} do algoritmo genético com um \emph{enum} \code{Estratificacao \{ Sim, Nao \}} e
+        compare a legibilidade das chamadas. Que versão você publicaria?
+  \item Crie um \emph{newtype} \code{Probabilidade(f64)} com \code{TryFrom<f64>} que só aceita valores em $[0, 1]$, e
+        métodos \code{complemento()} e \code{e(outra)} (probabilidade conjunta de eventos independentes).
+  \item Acrescente à biblioteca de regressão o coeficiente $R^2$ como método de \code{Modelo}. Ele precisa dos dados; qual
+        assinatura faz mais sentido: \code{modelo.r2(\&dados)} ou guardar o $R^2$ dentro do \code{Modelo} no
+        \code{ajustar}? Por quê?
+  \item Acrescente uma variante \code{Erro::Singular} à regressão e confirme que o exemplo \code{match\_erro} continua
+        compilando sem mudanças. Depois remova o \code{\#[non\_exhaustive]} e veja o que acontece.
+  \item Faça \code{Regressao} ter também um parâmetro de pesos (mínimos quadrados ponderados), opcional, pelo
+        \emph{builder}. Como você garante que o número de pesos bate com o número de pontos, se os pesos são passados
+        antes dos dados?
+  \item \emph{(Para pensar.)} Uma API muito rígida (tudo validado por tipos) pode ficar cansativa de usar. Onde você
+        traçaria a linha numa biblioteca científica, pensando em quem a usa num \emph{notebook}?
+\end{exercicios}

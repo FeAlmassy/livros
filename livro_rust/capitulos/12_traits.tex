@@ -1,0 +1,727 @@
+\chapter{Genéricos, \emph{traits} e \emph{lifetimes}}
+\label{cap:traits}
+
+Até aqui, cada função trabalhou com tipos fixos: \code{media} recebia \code{\&[f64]}, \code{Vetor2} tinha dois
+\code{f64}. Bibliotecas precisam de mais: uma função \code{maior} que sirva para \code{f64}, \code{i32} e
+texto; um integrador de equações diferenciais que funcione para \emph{qualquer} sistema; vetores que possam ser
+somados com \code{+}. As ferramentas para isso são três, e são o coração do sistema de tipos de Rust:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{genéricos}: código escrito uma vez para muitos tipos;
+  \item \textbf{\emph{traits}}: o que um tipo sabe fazer (o ``contrato'' que os genéricos exigem);
+  \item \textbf{\emph{lifetimes}}: por quanto tempo uma referência é válida, quando o compilador não consegue
+        deduzir sozinho.
+\end{itemize}
+
+É o capítulo mais denso da Parte~I. Ele termina com o projeto que vai reaparecer na Parte~III: um \emph{trait}
+para sistemas dinâmicos e um integrador genérico.
+
+%=====================================================================
+\section{Genéricos}
+%=====================================================================
+
+\subsection{O problema}
+
+Sem genéricos, uma função que acha o maior elemento precisaria de uma versão para cada tipo:
+\code{maior\_f64}, \code{maior\_i32}, \code{maior\_char}\ldots, todas com o mesmo corpo. Com um
+\termo{parâmetro de tipo} \code{T}, escreve-se uma vez:
+
+\begin{codigo}
+fn maior<T>(v: &[T]) -> &T {
+    let mut m = &v[0];
+    for x in v {
+        if x > m {
+            m = x;
+        }
+    }
+    m
+}
+\end{codigo}
+
+\code{<T>} depois do nome declara ``esta função vale para algum tipo \code{T}''. Mas não compila:
+
+\begin{terminal}
+error[E0369]: binary operation `>` cannot be applied to type `&T`
+ --> maior_sem_bound.rs:4:14
+  |
+4 |         if x > m {
+  |            - ^ - &T
+  |            |
+  |            &T
+  |
+help: consider restricting type parameter `T` with trait `PartialOrd`
+  |
+1 | fn maior<T: std::cmp::PartialOrd>(v: &[T]) -> &T {
+  |           ++++++++++++++++++++++
+\end{terminal}
+
+\begin{porque}[Por que o compilador recusa?]
+Porque ``qualquer tipo \code{T}'' inclui tipos que não podem ser comparados: um arquivo aberto, uma conexão de
+rede, uma \emph{struct} sua sem ordem definida. O corpo da função usa \code{>}, então ela só faz sentido para
+tipos que têm \code{>}. Em Python, \code{maior([arquivo1, arquivo2])} falha \emph{ao rodar}, com
+\code{TypeError}. Em Rust, a assinatura precisa dizer o que exige de \code{T}, e o compilador verifica o corpo
+\emph{e} cada chamada contra essa exigência.
+\end{porque}
+
+A exigência é um \termo{trait bound} (restrição de \emph{trait}): \code{T: PartialOrd}, ``\code{T} pode ser
+comparado com \code{<} e \code{>}'':
+
+\begin{codigo}
+fn maior<T: PartialOrd>(v: &[T]) -> &T { /* o mesmo corpo */ }
+
+println!("{}", maior(&[3, 9, 2]));                       // 9
+println!("{}", maior(&[1.5, -2.0, 0.7]));                // 1.5
+println!("{}", maior(&['a', 'z', 'q']));                 // z
+println!("{}", maior(&["pera", "uva", "abacate"]));      // uva
+\end{codigo}
+
+(\code{"uva"} é o maior em ordem alfabética. E note que \code{f64} serve, porque \code{PartialOrd} é a ordem
+\emph{parcial}: com um \code{NaN}, o resultado depende de onde ele está, o problema do capítulo~\capnum{colecoes}.)
+
+\subsection{Monomorfização: genéricos não custam nada na execução}
+
+Para cada tipo com que \code{maior} é chamada, o compilador gera uma cópia especializada da função:
+\code{maior::<i32>}, \code{maior::<f64>}, \code{maior::<char>}, \code{maior::<\&str>}. Cada cópia é compilada como
+se tivesse sido escrita à mão para aquele tipo, com as comparações certas embutidas. Esse processo se chama
+\termo{monomorfização} (de ``uma forma''). O resultado:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{custo zero em execução}: nada é decidido ao rodar; \code{maior::<f64>} é tão rápida quanto uma
+        \code{maior\_f64} escrita à mão;
+  \item \textbf{custo em compilação e tamanho}: cada tipo usado gera mais código. O
+        capítulo~\capnum{compilador} mostra isso por dentro.
+\end{itemize}
+
+\subsection{\emph{Structs} e \code{impl} genéricos}
+
+\begin{codigo}
+#[derive(Debug, Clone, Copy)]
+struct Ponto<T> {
+    x: T,
+    y: T,
+}
+
+impl<T: Copy> Ponto<T> {          // para qualquer T que seja Copy
+    fn trocado(&self) -> Ponto<T> {
+        Ponto { x: self.y, y: self.x }
+    }
+}
+
+impl Ponto<f64> {                 // só para Ponto<f64>
+    fn distancia_origem(&self) -> f64 {
+        (self.x * self.x + self.y * self.y).sqrt()
+    }
+}
+
+let p = Ponto { x: 3.0, y: 4.0 };     // Ponto<f64>
+let q = Ponto { x: 1, y: 2 };         // Ponto<i32>
+println!("{:?} {:?}", p.trocado(), q.trocado());
+println!("{}", p.distancia_origem());   // 5
+println!("{}", q.distancia_origem());   // ERRO
+\end{codigo}
+
+\begin{terminal}
+error[E0599]: no method named `distancia_origem` found for struct `Ponto<{integer}>` in the current scope
+  --> ponto_generico.rs:21:22
+   |
+ 2 | struct Ponto<T> {
+   | --------------- method `distancia_origem` not found for this struct
+...
+21 |     println!("{}", q.distancia_origem());
+   |                      ^^^^^^^^^^^^^^^^ method not found in `Ponto<{integer}>`
+   |
+   = note: the method was found for `Ponto<f64>`
+\end{terminal}
+
+\code{impl<T: Copy> Ponto<T>} vale para todo \code{Ponto} cujo \code{T} seja \code{Copy}; \code{impl Ponto<f64>} só
+para pontos de \code{f64}. Raiz quadrada não faz sentido para um ponto de inteiros, e o compilador diz
+exatamente isso. Você já usou tipos genéricos o tempo todo: \code{Vec<T>}, \code{Option<T>},
+\code{Result<T, E>}, \code{HashMap<K, V>}.
+
+%=====================================================================
+\section{\emph{Traits}}
+%=====================================================================
+
+Um \emph{trait} (traço, característica) é um conjunto de métodos que um tipo promete ter. É parecido com uma
+interface em Java ou um \code{Protocol} do Python, com uma diferença importante: o tipo não precisa
+``herdar'' nada; basta um bloco \code{impl Trait for Tipo}, que pode ser escrito depois, em outro lugar.
+
+\begin{codigo}
+use std::f64::consts::PI;
+
+trait Forma {
+    fn area(&self) -> f64;
+    fn perimetro(&self) -> f64;
+    fn nome(&self) -> String;
+
+    /// Método com implementação padrão: usa os outros.
+    fn descricao(&self) -> String {
+        format!("{} de área {:.3} e perímetro {:.3}", self.nome(), self.area(), self.perimetro())
+    }
+}
+
+struct Circulo { raio: f64 }
+struct Retangulo { largura: f64, altura: f64 }
+
+impl Forma for Circulo {
+    fn area(&self) -> f64 { PI * self.raio * self.raio }
+    fn perimetro(&self) -> f64 { 2.0 * PI * self.raio }
+    fn nome(&self) -> String { String::from("círculo") }
+}
+
+impl Forma for Retangulo {
+    fn area(&self) -> f64 { self.largura * self.altura }
+    fn perimetro(&self) -> f64 { 2.0 * (self.largura + self.altura) }
+    fn nome(&self) -> String { String::from("retângulo") }
+    fn descricao(&self) -> String {                      // substitui o padrão
+        format!("retângulo {}x{}", self.largura, self.altura)
+    }
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Métodos sem corpo (\code{area}, \code{perimetro}, \code{nome}) são \textbf{obrigatórios}: todo tipo que
+        implementa \code{Forma} tem de escrevê-los. Faltando um, não compila:
+\end{itemize}
+
+\begin{terminal}
+error[E0046]: not all trait items implemented, missing: `perimetro`
+ --> trait_faltando.rs:3:1
+  |
+1 | trait Forma { fn area(&self) -> f64; fn perimetro(&self) -> f64; }
+  |                                      --------------------------- `perimetro` from trait
+2 | struct Quadrado { lado: f64 }
+3 | impl Forma for Quadrado {
+  | ^^^^^^^^^^^^^^^^^^^^^^^ missing `perimetro` in implementation
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Métodos com corpo (\code{descricao}) têm uma \textbf{implementação padrão}, que cada tipo pode usar ou
+        substituir (como \code{Retangulo} fez).
+\end{itemize}
+
+\subsection{Usando \emph{traits} como restrição}
+
+Três formas equivalentes de escrever ``uma função que aceita qualquer \code{Forma}'':
+
+\begin{codigo}
+fn imprimir(f: &impl Forma) { println!("{}", f.descricao()); }   // impl Trait
+
+fn imprimir2<F: Forma>(f: &F) { println!("{}", f.descricao()); } // genérico com bound
+
+fn imprimir3<F>(f: &F) where F: Forma {                           // cláusula where
+    println!("{}", f.descricao());
+}
+\end{codigo}
+
+\code{impl Forma} é o mais curto; a forma com \code{<F: Forma>} permite usar \code{F} em vários lugares (por
+exemplo, dois parâmetros do mesmo tipo); \code{where} deixa a assinatura legível quando há muitas restrições,
+como \code{where T: Clone + Debug, U: Default}. Várias restrições se combinam com \code{+}.
+
+\begin{codigo}
+fn soma_areas<F: Forma>(formas: &[F]) -> f64 {
+    formas.iter().map(|f| f.area()).sum()
+}
+
+let circulos = [Circulo { raio: 1.0 }, Circulo { raio: 2.0 }];
+println!("soma das áreas dos círculos: {:.3}", soma_areas(&circulos));   // 15.708
+\end{codigo}
+
+\subsection{\code{dyn Trait}: tipos diferentes na mesma coleção}
+
+\code{soma\_areas} recebe uma fatia de um tipo só. Uma lista com um círculo \emph{e} um retângulo não é possível
+assim, porque um \code{Vec} guarda elementos de um único tipo:
+
+\begin{terminal}
+error[E0308]: mismatched types
+ --> misturar_generico.rs:7:46
+  |
+7 |     let formas = vec![Circulo { raio: 1.0 }, Quadrado { lado: 2.0 }];
+  |                                              ^^^^^^^^^^^^^^^^^^^^^^ expected `Circulo`, found `Quadrado`
+\end{terminal}
+
+A solução é guardar \termo{objetos de \emph{trait}}: \code{Box<dyn Forma>}, ``uma caixa no \emph{heap} com
+\emph{algum} tipo que implementa \code{Forma}'':
+
+\begin{codigo}
+fn soma_areas_dyn(formas: &[Box<dyn Forma>]) -> f64 {
+    formas.iter().map(|f| f.area()).sum()
+}
+
+let misturadas: Vec<Box<dyn Forma>> = vec![
+    Box::new(Circulo { raio: 1.0 }),
+    Box::new(Retangulo { largura: 2.0, altura: 3.0 }),
+];
+println!("soma das áreas misturadas: {:.3}", soma_areas_dyn(&misturadas));   // 9.142
+\end{codigo}
+
+\begin{terminal}
+&Circulo: 8 bytes, &dyn Forma: 16 bytes, Box<dyn Forma>: 16 bytes
+\end{terminal}
+
+Uma referência \code{\&dyn Forma} tem 16 bytes: o endereço do objeto \emph{mais} o endereço de uma
+\termo{vtable} (\emph{virtual table}), uma tabela com os endereços dos métodos \code{area}, \code{perimetro}
+etc. daquele tipo concreto. Chamar \code{f.area()} num \code{dyn Forma} consulta a tabela para saber qual
+função chamar.
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+& \textbf{Genérico (\code{<F: Forma>}, \code{impl Forma})} & \textbf{\code{dyn Forma}} \\
+\midrule
+Despacho & estático: decidido na compilação & dinâmico: decidido ao rodar, pela \emph{vtable} \\
+Custo por chamada & zero; permite \emph{inlining} & uma consulta à tabela; impede \emph{inlining} \\
+Tamanho do código & uma cópia por tipo & uma cópia só \\
+Tipos misturados numa coleção & não & sim \\
+Uso típico & laços numéricos, código crítico & listas heterogêneas, \emph{plugins}, camadas de uma rede neural \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A regra prática: \textbf{comece com genéricos}; use \code{dyn} quando precisar misturar tipos. A rede neural
+da Parte~VI usa os dois: genéricos dentro de cada camada, e \code{Vec<Box<dyn Modulo>>} para a lista de
+camadas.
+
+%=====================================================================
+\section{Os \emph{traits} da biblioteca padrão}
+%=====================================================================
+
+Boa parte do que parece ``sintaxe'' em Rust são \emph{traits} da biblioteca padrão. Implementá-los para os
+seus tipos faz com que eles funcionem com operadores, \code{println!}, coleções e conversões.
+
+\subsection{Operadores: \code{Add}, \code{Sub}, \code{Mul}, \code{Neg}\ldots}
+
+Cada operador corresponde a um \emph{trait} em \code{std::ops}: \code{a + b} é \code{a.add(b)}. Vetores que se
+somam com \code{+}:
+
+\begin{codigo}
+use std::fmt;
+use std::ops::{Add, Mul, Neg, Sub};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Vetor2 { x: f64, y: f64 }
+
+impl Add for Vetor2 {
+    type Output = Vetor2;
+    fn add(self, outro: Vetor2) -> Vetor2 { Vetor2 { x: self.x + outro.x, y: self.y + outro.y } }
+}
+impl Sub for Vetor2 {
+    type Output = Vetor2;
+    fn sub(self, outro: Vetor2) -> Vetor2 { Vetor2 { x: self.x - outro.x, y: self.y - outro.y } }
+}
+impl Neg for Vetor2 {
+    type Output = Vetor2;
+    fn neg(self) -> Vetor2 { Vetor2 { x: -self.x, y: -self.y } }
+}
+/// vetor * escalar
+impl Mul<f64> for Vetor2 {
+    type Output = Vetor2;
+    fn mul(self, k: f64) -> Vetor2 { Vetor2 { x: self.x * k, y: self.y * k } }
+}
+/// escalar * vetor
+impl Mul<Vetor2> for f64 {
+    type Output = Vetor2;
+    fn mul(self, v: Vetor2) -> Vetor2 { v * self }
+}
+\end{codigo}
+
+\begin{codigo}
+let a = Vetor2 { x: 1.0, y: 2.0 };
+let b = Vetor2 { x: 3.0, y: -1.0 };
+println!("a + b = {}", a + b);                      // (4, 1)
+println!("a - b = {}", a - b);                      // (-2, 3)
+println!("-a = {}", -a);                            // (-1, -2)
+println!("2a = {}  a*2 = {}", 2.0 * a, a * 2.0);    // (2, 4)  (2, 4)
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{type Output = Vetor2;} é um \termo{tipo associado}: o tipo do resultado da operação. Não precisa
+        ser igual ao dos operandos (o produto escalar de dois vetores poderia ter \code{Output = f64}).
+  \item \code{Mul<f64>} é ``multiplicável por um \code{f64}''. \code{a * 2.0} usa o \code{impl Mul<f64> for
+        Vetor2}; \code{2.0 * a} precisa de um \emph{segundo} \code{impl}, \code{Mul<Vetor2> for f64}, porque o
+        operando da esquerda é o \code{f64}. Sem ele, \code{2.0 * a} não compila: a multiplicação não é
+        automaticamente comutativa.
+  \item Os operadores recebem \code{self} por valor. Como \code{Vetor2} é \code{Copy}, isso não consome nada.
+        Para tipos grandes como uma matriz, implementa-se também para referências (\code{impl Add<\&Matriz> for
+        \&Matriz}), para somar sem copiar; a Parte~III faz isso.
+\end{itemize}
+
+\subsection{\code{Display}: o formato para pessoas}
+
+\begin{codigo}
+impl fmt::Display for Vetor2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}, {})", self.x, self.y)
+    }
+}
+
+println!("Debug: {a:?}  Display: {a}  com precisão: {:.1}", a);
+\end{codigo}
+
+\begin{terminal}
+Debug: Vetor2 { x: 1.0, y: 2.0 }  Display: (1, 2)  com precisão: (1, 2)
+\end{terminal}
+
+Note o último: \code{\{:.1\}} foi ignorado. A precisão é passada ao \code{Formatter} \code{f}, e o nosso
+\code{fmt} não a repassa para os números. Para respeitá-la, leia \code{f.precision()} e use-a ao formatar
+\code{self.x}; a documentação de \code{std::fmt} mostra como. É um detalhe que vale lembrar ao escrever
+\code{Display} para tipos numéricos de uma biblioteca.
+
+\subsection{\code{From} e \code{Into}: conversões}
+
+\begin{codigo}
+#[derive(Debug, Clone, Copy)]
+struct Celsius(f64);
+#[derive(Debug, Clone, Copy)]
+struct Kelvin(f64);
+
+impl From<Celsius> for Kelvin {
+    fn from(c: Celsius) -> Kelvin { Kelvin(c.0 + 273.15) }
+}
+
+fn imprimir_kelvin(t: impl Into<Kelvin>) {
+    let k: Kelvin = t.into();
+    println!("{:.2} K", k.0);
+}
+
+let k = Kelvin::from(Celsius(25.0));           // Kelvin(298.15)
+let k2: Kelvin = Celsius(-273.15).into();      // Kelvin(0.0)
+imprimir_kelvin(Celsius(100.0));               // 373.15 K
+imprimir_kelvin(Kelvin(0.0));                  // 0.00 K
+\end{codigo}
+
+Implementando \code{From<Celsius> for Kelvin}, ganha-se \code{Into<Kelvin> for Celsius} de graça (a biblioteca
+padrão faz isso automaticamente). Uma função que recebe \code{impl Into<Kelvin>} aceita qualquer coisa
+conversível em \code{Kelvin}, inclusive o próprio \code{Kelvin} (todo tipo é conversível nele mesmo). É o
+\code{From} que o operador \code{?} usa para converter erros (capítulo~\capnum{erros}).
+
+\subsection{Resumo dos \emph{traits} mais usados}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X l}
+\toprule
+\textbf{\emph{Trait}} & \textbf{O que permite} & \textbf{\code{derive}?} \\
+\midrule
+\code{Debug} & \code{\{:?\}} & sim \\
+\code{Display} & \code{\{\}} e \code{.to\_string()} & não \\
+\code{Clone} / \code{Copy} & \code{.clone()} / cópia implícita & sim \\
+\code{PartialEq} / \code{Eq} & \code{==}, \code{!=} / igualdade total (exigida por \code{HashMap}) & sim \\
+\code{PartialOrd} / \code{Ord} & \code{<}, \code{>}, \code{max} / ordem total (exigida por \code{sort}) & sim \\
+\code{Hash} & ser chave de \code{HashMap} / elemento de \code{HashSet} & sim \\
+\code{Default} & \code{T::default()}, \code{..Default::default()} & sim \\
+\code{From} / \code{Into} & conversões; usado pelo \code{?} & não \\
+\code{Add}, \code{Sub}, \code{Mul}, \code{Div}, \code{Neg} & \code{+}, \code{-}, \code{*}, \code{/}, menos unário & não \\
+\code{AddAssign}, \code{MulAssign}\ldots & \code{+=}, \code{*=}\ldots & não \\
+\code{Index} / \code{IndexMut} & \code{m[(i, j)]} & não \\
+\code{Iterator} & \code{for}, \code{map}, \code{sum}\ldots (capítulo~\capnum{iteradores}) & não \\
+\code{Drop} & código ao liberar (capítulo~\capnum{ownership}) & não \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{A regra órfã}
+
+Dá para implementar qualquer \emph{trait} seu para qualquer tipo, e qualquer \emph{trait} de fora para um tipo
+seu. Mas não um \emph{trait} de fora para um tipo de fora:
+
+\begin{codigo}
+impl fmt::Display for Vec<f64> {   // Display e Vec são da biblioteca padrão
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} elementos", self.len())
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of
+the crate
+ --> orfa.rs:2:1
+  |
+2 | impl fmt::Display for Vec<f64> {
+  | ^^^^^^^^^^^^^^^^^^^^^^--------
+  |                       |
+  |                       `Vec` is not defined in the current crate
+  |
+  = note: define and implement a trait or new type instead
+\end{terminal}
+
+\begin{porque}[Por que a regra órfã existe]
+Se duas bibliotecas diferentes pudessem implementar \code{Display for Vec<f64>}, cada uma de um jeito, um
+programa que usasse as duas teria duas implementações conflitantes, e não haveria como escolher. A regra (a
+implementação precisa ``pertencer'' à sua \emph{crate}, pelo \emph{trait} ou pelo tipo) garante que nunca haja
+conflito. A saída é a que a nota sugere: um \emph{newtype} (\code{struct Serie(Vec<f64>)}, capítulo~\capnum{structs}),
+que é um tipo seu.
+\end{porque}
+
+%=====================================================================
+\section{\emph{Lifetimes}}
+%=====================================================================
+
+O capítulo~\capnum{referencias} disse que uma referência nunca vive mais que o valor ao qual aponta. Na maioria
+das vezes o compilador verifica isso sozinho. Às vezes, porém, ele precisa de ajuda para saber \emph{de onde}
+vem uma referência.
+
+\subsection{Quando o compilador pede ajuda}
+
+\begin{codigo}
+fn mais_longa(a: &str, b: &str) -> &str {
+    if a.len() >= b.len() { a } else { b }
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0106]: missing lifetime specifier
+ --> lifetime_erro.rs:1:36
+  |
+1 | fn mais_longa(a: &str, b: &str) -> &str {
+  |                  ----     ----     ^ expected named lifetime parameter
+  |
+  = help: this function's return type contains a borrowed value, but the signature does not say whether
+    it is borrowed from `a` or `b`
+help: consider introducing a named lifetime parameter
+  |
+1 | fn mais_longa<'a>(a: &'a str, b: &'a str) -> &'a str {
+  |              ++++     ++          ++          ++
+\end{terminal}
+
+A mensagem explica o problema: a função devolve uma referência, mas a assinatura não diz se ela vem de \code{a}
+ou de \code{b}. Isso importa para quem chama: se vier de \code{b}, o resultado só é válido enquanto \code{b}
+existir. O compilador verifica cada função olhando só a assinatura das outras (pelo mesmo motivo dos tipos
+explícitos, capítulo~\capnum{fundamentos}), então a assinatura precisa dizer isso.
+
+\subsection{Anotando: \code{'a}}
+
+\begin{codigo}
+fn mais_longa<'a>(a: &'a str, b: &'a str) -> &'a str {
+    if a.len() >= b.len() { a } else { b }
+}
+\end{codigo}
+
+\code{'a} (lê-se ``a'', com apóstrofo) é um \termo{parâmetro de tempo de vida}, declarado como um parâmetro de
+tipo, entre \code{<>}. A assinatura diz: ``as duas entradas vivem pelo menos \code{'a}, e o resultado vale por
+\code{'a}''. Na prática, o resultado vale enquanto \emph{as duas} entradas valerem. Uma anotação de
+\emph{lifetime} não muda quanto tempo nada vive; ela só \textbf{descreve} uma relação, para o compilador
+poder verificar quem chama:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0597}
+let x = String::from("radiação");
+let resultado;
+{
+    let y = String::from("luz");
+    resultado = mais_longa(&x, &y);
+}
+println!("{resultado}");
+\end{errado}
+\begin{certo}{Certo}
+let x = String::from("radiação");
+let resultado;
+{
+    let y = String::from("luz");
+    resultado = mais_longa(&x, &y);
+    println!("{resultado}");
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0597]: `y` does not live long enough
+  --> lifetime_vive_pouco.rs:9:36
+   |
+ 8 |         let y = String::from("luz");
+   |             - binding `y` declared here
+ 9 |         resultado = mais_longa(&x, &y);
+   |                                    ^^ borrowed value does not live long enough
+10 |     }
+   |     - `y` dropped here while still borrowed
+11 |     println!("{resultado}");
+   |                --------- borrow later used here
+\end{terminal}
+
+Neste caso, \code{resultado} até aponta para \code{x} (``radiação'' é mais longa), que ainda existe. Mas o
+compilador não executa o \code{if}; pela assinatura, o resultado \emph{pode} vir de \code{y}, que morre antes
+do \code{println!}. Ele recusa o que não consegue provar seguro, como no capítulo~\capnum{ownership}.
+
+\subsection{Quando não é preciso anotar}
+
+Quase nunca se escreve \emph{lifetimes}, graças às \termo{regras de elisão}, que o compilador aplica sozinho:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item cada referência de entrada ganha seu próprio \emph{lifetime};
+  \item se há \textbf{exatamente uma} referência de entrada, a saída tem o \emph{lifetime} dela
+        (\code{fn primeiro(v: \&[f64]) -> \&f64});
+  \item num método com \code{\&self} ou \code{\&mut self}, a saída tem o \emph{lifetime} de \code{self}.
+\end{enumerate}
+
+Só quando essas regras não resolvem (como em \code{mais\_longa}, com duas entradas e nenhum \code{self}) é
+preciso escrever. E há um \emph{lifetime} especial, \code{'static}: ``válido durante o programa inteiro'', o de
+textos literais (\code{\&'static str}, capítulo~\capnum{referencias}).
+
+\begin{nota}[\emph{Lifetimes} e o resto do livro]
+\emph{Lifetimes} aparecem em \emph{structs} que guardam referências (a \code{Janela<'a>} do
+capítulo~\capnum{structs}) e em funções que devolvem pedaços das entradas. Em código numérico, que costuma
+receber \code{\&[f64]} e devolver valores novos (\code{f64}, \code{Vec<f64>}), eles são raros. Se você começar
+a precisar de muitos, geralmente é sinal de que uma \emph{struct} deveria ser dona dos dados em vez de
+emprestá-los.
+\end{nota}
+
+%=====================================================================
+\section{Projeto: um integrador para qualquer sistema dinâmico}
+%=====================================================================
+
+Muitos modelos científicos são sistemas de equações diferenciais $\frac{dy}{dt} = f(t, y)$: decaimento
+radioativo, osciladores, epidemias, órbitas. O método numérico que avança no tempo é o mesmo para todos; só a
+função $f$ muda. É exatamente o que um \emph{trait} expressa: ``um sistema dinâmico é qualquer coisa que sabe
+calcular a sua derivada''.
+
+\begin{codigo}
+/// Um sistema de equações diferenciais dy/dt = f(t, y).
+trait SistemaDinamico {
+    /// Número de variáveis de estado.
+    const DIMENSAO: usize;
+
+    /// Escreve em `dydt` a derivada do estado `y` no instante `t`.
+    fn derivada(&self, t: f64, y: &[f64], dydt: &mut [f64]);
+
+    fn nome(&self) -> &str;
+}
+\end{codigo}
+
+\code{const DIMENSAO: usize;} é uma \termo{constante associada}: cada tipo diz quantas variáveis tem. A
+derivada escreve num \emph{buffer} recebido (\code{\&mut [f64]}) em vez de devolver um \code{Vec} novo, para não
+alocar memória a cada passo, o mesmo cuidado da biblioteca do algoritmo genético.
+
+Dois sistemas:
+
+\begin{codigo}
+/// Decaimento radioativo: dN/dt = -λN.
+struct Decaimento { lambda: f64 }
+
+impl SistemaDinamico for Decaimento {
+    const DIMENSAO: usize = 1;
+    fn derivada(&self, _t: f64, y: &[f64], dydt: &mut [f64]) {
+        dydt[0] = -self.lambda * y[0];
+    }
+    fn nome(&self) -> &str { "decaimento" }
+}
+
+/// Oscilador harmônico: x'' = -ω²x, escrito como (x, v)' = (v, -ω²x).
+struct Oscilador { omega: f64 }
+
+impl SistemaDinamico for Oscilador {
+    const DIMENSAO: usize = 2;
+    fn derivada(&self, _t: f64, y: &[f64], dydt: &mut [f64]) {
+        dydt[0] = y[1];
+        dydt[1] = -self.omega * self.omega * y[0];
+    }
+    fn nome(&self) -> &str { "oscilador" }
+}
+\end{codigo}
+
+E um único integrador, genérico, que serve para os dois e para qualquer sistema futuro:
+
+\begin{codigo}
+/// Integra de t = 0 até `t_final` com passo `dt`, pelo método de Euler.
+/// Funciona para QUALQUER tipo que implemente SistemaDinamico.
+fn euler<S: SistemaDinamico>(sistema: &S, y0: &[f64], t_final: f64, dt: f64) -> Vec<f64> {
+    assert_eq!(y0.len(), S::DIMENSAO, "o estado inicial tem o tamanho errado");
+    let mut y = y0.to_vec();
+    let mut dydt = vec![0.0; S::DIMENSAO];
+    let n_passos = (t_final / dt).round() as usize;
+    for k in 0..n_passos {
+        sistema.derivada(k as f64 * dt, &y, &mut dydt);
+        for (yi, di) in y.iter_mut().zip(&dydt) {
+            *yi += di * dt;
+        }
+    }
+    y
+}
+\end{codigo}
+
+(O número de passos é calculado em inteiro, pela regra dos laços com passo fracionário do
+capítulo~\capnum{fundamentos}.) Comparando com as soluções exatas, $N(2) = e^{-0{,}5 \cdot 2}$ para o
+decaimento e $x(2\pi) = 1$ para o oscilador (depois de um período completo):
+
+\begin{terminal}
+   sistema       dt                  Euler                  exato       erro
+decaimento      0.1      0.358485922408542      0.367879441171442    9.39e-3
+decaimento     0.01      0.366957821726167      0.367879441171442    9.22e-4
+decaimento    0.001      0.367787452145970      0.367879441171442    9.20e-5
+ oscilador      0.1      1.368105832626646      1.000000000000000    3.68e-1
+ oscilador     0.01      1.031890615123292      1.000000000000000    3.19e-2
+ oscilador    0.001      1.003146420491834      1.000000000000000    3.15e-3
+\end{terminal}
+
+Duas observações, uma sobre Rust e uma sobre matemática:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Rust}: \code{euler} foi escrita uma vez e monomorfizada duas vezes. A versão para
+        \code{Oscilador} é tão rápida quanto um integrador escrito à mão só para osciladores, com
+        \code{DIMENSAO = 2} conhecido na compilação. Acrescentar um modelo novo (SIR, predador--presa) é escrever
+        um \code{impl SistemaDinamico}, sem tocar no integrador.
+  \item \textbf{Matemática}: o erro cai 10 vezes quando $\Delta t$ cai 10 vezes. O método de Euler é de
+        \termo{primeira ordem}. E no oscilador, o resultado é sempre \emph{maior} que 1: a amplitude cresce a
+        cada volta, o método inventa energia. Por isso Euler não serve para simular órbitas ou vibrações por
+        muito tempo. A Parte~III troca o \code{euler} por Runge--Kutta e por métodos que conservam energia,
+        usando este mesmo \emph{trait}.
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Genéricos (\code{<T>}) escrevem código uma vez para muitos tipos; \emph{trait bounds}
+        (\code{T: PartialOrd}) dizem o que o código exige. A monomorfização gera uma cópia por tipo: custo zero em
+        execução.
+  \item Um \emph{trait} é um contrato de métodos (obrigatórios ou com implementação padrão), implementado com
+        \code{impl Trait for Tipo}.
+  \item \code{impl Trait}, \code{<T: Trait>} e \code{where} expressam restrições; \code{dyn Trait} permite misturar
+        tipos ao custo de uma \emph{vtable} (ponteiro de 16 bytes, sem \emph{inlining}). Comece com genéricos.
+  \item Operadores, \code{Display}, conversões e igualdade são \emph{traits} da biblioteca padrão. \code{2.0 * v}
+        e \code{v * 2.0} precisam de dois \code{impl}.
+  \item A regra órfã proíbe implementar \emph{trait} de fora para tipo de fora; use um \emph{newtype}.
+  \item \emph{Lifetimes} (\code{'a}) descrevem de qual entrada vem uma referência devolvida; as regras de
+        elisão dispensam a anotação na maioria dos casos.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{<T>} & parâmetro de tipo genérico (\code{T} de \emph{type}) \\
+\emph{trait bound} & restrição: o que se exige de um tipo genérico \\
+\code{where} & cláusula ``onde'', para escrever restrições depois da assinatura \\
+\code{dyn} & \emph{dynamic}: despacho dinâmico, decidido ao rodar \\
+\emph{vtable} & \emph{virtual table}: tabela de endereços dos métodos de um tipo \\
+\code{std::ops} & \emph{operators}: os \emph{traits} dos operadores \\
+\code{Output} & tipo associado: o tipo do resultado de um operador \\
+\code{'a}, \code{'static} & parâmetros de \emph{lifetime}; \code{'static} = o programa inteiro \\
+\emph{monomorphization} & monomorfização: gerar uma cópia do código genérico por tipo \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva \code{fn menor\_e\_maior<T: PartialOrd + Copy>(v: \&[T]) -> Option<(T, T)>}, que devolve
+        \code{None} para fatia vazia. Por que o \code{Copy} é necessário? Reescreva sem \code{Copy}, devolvendo
+        referências.
+  \item Acrescente o \emph{trait} \code{Forma} ao \code{Triangulo} (fórmula de Herão do capítulo~\capnum{enums}).
+        Compare: o que muda para acrescentar uma forma nova com \emph{enum} e com \emph{trait}? E para acrescentar
+        uma operação nova (\code{fn escalar(\&mut self, k: f64)})?
+  \item Implemente \code{Add}, \code{Sub}, \code{Mul<f64>} e \code{Display} para um \code{Vetor3}. Depois
+        implemente \code{AddAssign}, para \code{v += w} funcionar.
+  \item Faça o \code{Display} de \code{Vetor2} respeitar a precisão (\code{\{:.2\}}) usando \code{f.precision()}.
+  \item Escreva \code{impl From<Metros> for Pes} e \code{impl From<Pes> for Metros} (1 pé = 0,3048 m) e uma função
+        que aceita \code{impl Into<Metros>}.
+  \item No projeto, implemente \code{SistemaDinamico} para o modelo SIR de epidemias
+        ($S' = -\beta S I$, $I' = \beta S I - \gamma I$, $R' = \gamma I$) e simule 100 dias com
+        $\beta = 0{,}3$, $\gamma = 0{,}1$, começando com 1\% de infectados. Em que dia acontece o pico? Confira
+        que $S + I + R$ continua igual a 1.
+  \item Escreva uma versão de \code{euler} que recebe \code{\&dyn SistemaDinamico} em vez do genérico. Compila? O
+        que a mensagem de erro diz sobre a constante associada? (Isso é a regra de \emph{dyn compatibility}.)
+  \item \emph{(Para pensar.)} Por que \code{fn primeiro(v: \&[f64]) -> \&f64} não precisa de \emph{lifetime}, mas
+        \code{mais\_longa} precisa? Explique com as regras de elisão.
+\end{exercicios}

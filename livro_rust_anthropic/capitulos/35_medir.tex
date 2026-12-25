@@ -1,0 +1,240 @@
+\chapter{Medir antes de mudar}
+\label{cap:medir}
+
+O capítulo~\capnum{desempenho} apresentou o método (medir, encontrar com um \emph{profiler}, mudar uma coisa, medir de novo) e
+as ferramentas básicas: \code{Instant}, \code{criterion}, o \code{sample} do macOS. Este capítulo trata do que acontece quando o
+objetivo é o desempenho máximo e as diferenças procuradas são de 10\% ou 20\%: aí, a própria medição vira a maior fonte de erro.
+São quatro armadilhas medidas, uma que o sistema operacional arma sozinho, e a forma de transformar números em conclusões.
+
+%=====================================================================
+\section{Quatro jeitos de uma medição mentir}
+%=====================================================================
+
+Todos com a mesma função, a soma com 8 acumuladores de um vetor de 10 milhões de \code{f64} (80~MB):
+
+\begin{codigo}
+fn soma(v: &[f64]) -> f64 {
+    let mut acc = [0.0; 8];
+    let (blocos, resto) = v.as_chunks::<8>();
+    for b in blocos {
+        for k in 0..8 {
+            acc[k] += b[k];
+        }
+    }
+    acc.iter().sum::<f64>() + resto.iter().sum::<f64>()
+}
+\end{codigo}
+
+\begin{terminal}
+1. resultado descartado:          0.000 ms por soma
+   com black_box:                 1.347 ms por soma
+2. cinco execuções seguidas:  [5.507, 2.240, 1.583, 1.218, 1.177] ms
+3. alocando dentro do laço:       3.758 ms por soma
+4. 2000 medições (µs): mín 0.75  mediana 0.79  média 0.81  p99 0.88  máx 19.88
+\end{terminal}
+
+\subsection{1. A conta que não aconteceu}
+
+\begin{ladoalado}
+\begin{errado}{Errado: o resultado é descartado}
+let t = Instant::now();
+for _ in 0..100 {
+    let _ = soma(&v);
+}
+// 0.000 ms por soma
+\end{errado}
+\begin{certo}{Certo: \code{black\_box} nos dois lados}
+let t = Instant::now();
+for _ in 0..100 {
+    black_box(soma(black_box(&v)));
+}
+// 1.347 ms por soma
+\end{certo}
+\end{ladoalado}
+
+``Zero milissegundos'' para somar 10 milhões de números. O compilador viu que o resultado não era usado, que \code{soma} não
+tem efeitos colaterais, e apagou as 100 chamadas (\termo{eliminação de código morto}). Este é o erro mais comum em medições,
+e é traiçoeiro quando o resultado é só \emph{um pouco} rápido demais: o compilador pode apagar parte da conta, ou calculá-la na
+compilação se os dados forem constantes. \code{black\_box} na saída impede que o resultado seja descartado; na entrada, impede
+que o compilador ``conheça'' os dados.
+
+\subsection{2. A primeira vez é diferente}
+
+Cinco somas seguidas de um vetor recém-criado: 5,5~ms, 2,2, 1,6, 1,2, 1,2. A primeira é 4,7 vezes mais lenta que a última. Na
+primeira passada, parte das páginas de memória do vetor ainda não está mapeada nas tabelas do processador (os \termo{TLBs}), os
+pré-buscadores não aprenderam o padrão, e a frequência do núcleo ainda está subindo (o processador economiza energia quando está
+ocioso, e leva alguns milissegundos para acelerar). As seguintes encontram tudo ``quente''.
+
+Qual número é o certo? Depende da pergunta. Se a função roda uma vez por execução do programa (ler um arquivo de
+configuração), a primeira é a que importa. Se roda milhões de vezes num laço (o passo de uma simulação), as seguintes. O que
+não pode é comparar uma versão medida a frio com outra medida a quente: a ``otimização'' pode ser só a ordem em que foram
+medidas. Por isso o \code{criterion} aquece antes de medir.
+
+\subsection{3. Medir junto o que não se quer medir}
+
+Com o vetor criado dentro do laço medido, a ``soma'' passa a levar 3,8~ms: 1,2 da soma, e o resto para alocar 80~MB e
+preencher. A pergunta era sobre a soma, e a resposta mistura duas coisas. Prepare os dados \emph{fora} da região medida (o
+\code{criterion} tem \code{iter\_batched} para os casos em que cada medição precisa de dados novos).
+
+\subsection{4. Uma medição é uma distribuição}
+
+Duas mil medições da mesma soma de 10 mil elementos (80~KB, cabe no L1):
+
+\begin{quadrotabela}
+\small
+\begin{tabular}{l r}
+\toprule
+mínimo & 0,75~µs \\
+mediana & 0,79~µs \\
+média & 0,81~µs \\
+percentil 99 & 0,88~µs \\
+máximo & 19,88~µs \\
+\bottomrule
+\end{tabular}
+\end{quadrotabela}
+
+O máximo é 26 vezes o mínimo: em algum momento, o sistema operacional interrompeu o programa (outro processo, um
+\emph{timer}, uma interrupção de rede), e aqueles 19~µs mediram o sistema, não a soma. A distribuição tem uma ``cauda'' para
+a direita, nunca para a esquerda: nada faz o código rodar mais rápido que ele mesmo. Daí a regra:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item para \textbf{comparar duas versões de um \emph{kernel}}, use o \textbf{mínimo} ou a mediana: o mínimo é o tempo do
+        código sem interferência;
+  \item para \textbf{prever o comportamento real} (um servidor, uma interface), olhe os \textbf{percentis altos} (p99): é
+        o que o usuário sente nos piores momentos;
+  \item a \textbf{média} mistura as duas coisas, e um único valor extremo a desloca.
+\end{itemize}
+
+%=====================================================================
+\section{O sistema escolhe o núcleo}
+%=====================================================================
+
+Esta máquina tem dois tipos de núcleo, e quem decide em qual o programa roda é o macOS, com base na prioridade que o processo
+declara (\termo{QoS}, \emph{quality of service}). O mesmo programa (um laço de 50 milhões de somas), rodado normalmente e com o
+utilitário \code{taskpolicy -b}, que o executa com prioridade ``de fundo'':
+
+\begin{terminal}
+$ ./target/release/medir
+18.0 ms
+$ taskpolicy -b ./target/release/medir
+88.8 ms
+$ ./target/release/medir
+18.0 ms
+$ taskpolicy -b ./target/release/medir
+104.0 ms
+\end{terminal}
+
+\textbf{O mesmo binário, 5 a 6 vezes mais lento}, e com variação de 15\% entre duas execuções. Com prioridade de fundo, o sistema coloca o processo nos núcleos de
+eficiência e reduz a frequência deles, para economizar energia. (Não há como ver diretamente, sem ferramentas de administrador,
+em que núcleo o código rodou; a diferença de 5 a 6 vezes é compatível com um núcleo de eficiência a frequência baixa, e o
+capítulo~\capnum{hpc-mapa} mediu os núcleos de eficiência fazendo cerca de um quinto das contas de um de desempenho.)
+
+Uma tentativa que \emph{não} funcionou, e que vale registrar: mudar a prioridade de dentro do programa, só para a \emph{thread}
+que mede, com \code{pthread\_set\_qos\_class\_self\_np} (da \emph{crate} \code{libc}). A chamada devolveu sucesso e a classe
+mudou (conferida com \code{pthread\_get\_qos\_class\_np}), mas o tempo continuou em 18~ms nas três classes testadas. O
+escalonador do macOS considera a prioridade do processo inteiro, e uma \emph{thread} de fundo num processo interativo não foi,
+aqui, rebaixada. A lição não é o detalhe do macOS: é que \textbf{o ambiente da medição faz parte da medição}.
+
+\begin{atencao}[O que estragaria uma comparação]
+Medir a versão A com o computador ligado na tomada e a B na bateria; uma com o navegador aberto e outra não; uma logo depois de
+compilar (com o processador quente e reduzindo a frequência) e outra depois de uma pausa; uma pelo terminal e outra pelo editor,
+que pode rodar o processo com outra prioridade. Num servidor Linux, os equivalentes são o governador de frequência
+(\code{cpupower}), a afinidade de núcleos (\code{taskset}) e as outras tarefas na mesma máquina. A defesa: alternar as versões
+(A, B, A, B\ldots) em vez de medir todas de uma e depois todas da outra, e repetir a medição inteira em outro momento.
+\end{atencao}
+
+%=====================================================================
+\section{Contadores de hardware}
+%=====================================================================
+
+O processador conta, em registradores especiais, eventos como ciclos, instruções executadas, desvios mal previstos, faltas no
+\emph{cache} e no TLB. Com eles, as perguntas do capítulo anterior (``quantos desvios erraram?'') têm resposta direta, em vez de
+deduzida pelo tempo. As ferramentas:
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\cabtab{Ferramenta} & \cabtab{Onde e como} \\
+\midrule
+\code{perf stat}, \code{perf record} & Linux: \code{perf stat -e cycles,instructions ./programa} (e outros eventos: \code{branch-misses}, \code{cache-misses}). O padrão em servidores e \emph{clusters} \\
+Instruments (\emph{CPU Counters}) & macOS, com o Xcode instalado \\
+\code{xctrace} & a versão de linha de comando do Instruments; também exige o Xcode \\
+VTune (Intel), uProf (AMD) & as ferramentas dos fabricantes, para os seus processadores \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+\begin{nota}[O que não deu para mostrar aqui]
+Nesta máquina não há Xcode (o \code{xctrace} recusa: ``\emph{requires Xcode}''), e no macOS os contadores não podem ser lidos
+por programas comuns sem privilégios de administrador. Por isso o livro não traz uma saída de \code{perf stat}: seria inventada.
+Os números deste capítulo e do anterior foram obtidos só com tempo e com experimentos controlados (mudar uma coisa e ver o tempo
+mudar), que é o método que funciona em qualquer máquina. Num Linux, rode o exemplo de desvios do capítulo anterior com
+\code{perf stat -e branch-misses}: a versão com dados aleatórios deve mostrar cerca de 16 milhões de erros de previsão a mais.
+\end{nota}
+
+A métrica mais útil dos contadores é o \termo{IPC} (\emph{instructions per cycle}, instruções por ciclo): um núcleo destes pode
+completar 8 ou mais por ciclo. Um laço com IPC abaixo de 1 está esperando alguma coisa (memória, uma cadeia de dependência,
+desvios); um com IPC alto e ainda lento está executando instruções demais (falta vetorização, ou o algoritmo é ruim).
+
+%=====================================================================
+\section{De números para conclusões}
+%=====================================================================
+
+Juntando o capítulo~\capnum{desempenho} e este, o protocolo para uma comparação confiável:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Defina a pergunta}: o tempo de quê, a frio ou a quente, com que tamanho de dados (os tamanhos que cabem no L1,
+        no L2 e na RAM dão respostas diferentes).
+  \item \textbf{Garanta que a conta acontece}: \code{black\_box} na entrada e na saída; confira o resultado.
+  \item \textbf{Isole}: dados preparados fora da medição; o mesmo ambiente (energia, prioridade, programas abertos).
+  \item \textbf{Repita e resuma}: o mínimo para comparar \emph{kernels}; percentis para comportamento real. O \code{criterion}
+        faz isso, com intervalo de confiança.
+  \item \textbf{Compare com o teto} (capítulo~\capnum{hpc-mapa}): um resultado acima do teto é um erro de medição; um muito
+        abaixo é uma oportunidade.
+  \item \textbf{Explique a diferença}: uma melhora que você não sabe explicar pode ser ruído, ou um efeito do ambiente, e pode
+        sumir na próxima máquina. Os capítulos anteriores mostraram três casos assim, e em todos a explicação veio de um
+        experimento a mais (o \emph{assembly}, a hipótese da caixa, o \code{taskpolicy}).
+\end{enumerate}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Resultado descartado: o compilador apaga a conta (0,000~ms). \code{black\_box} na entrada e na saída.
+  \item A primeira execução foi 4,7 vezes mais lenta (TLB, pré-busca, frequência subindo): decida qual pergunta é a sua.
+  \item Prepare os dados fora da medição (alocar triplicou o tempo ``da soma'').
+  \item Uma medição é uma distribuição: mínimo 0,75~µs, máximo 19,9~µs. Mínimo para comparar, percentis para o real.
+  \item O sistema escolhe o núcleo: com \code{taskpolicy -b}, o mesmo binário ficou 5 a 6 vezes mais lento. O ambiente é parte
+        da medição; alterne as versões.
+  \item Contadores de hardware (\code{perf}, Instruments) respondem diretamente sobre ciclos, desvios e \emph{cache}; aqui
+        não estavam disponíveis, e o livro não inventou saídas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+TLB & \emph{translation lookaside buffer}: o \emph{cache} de traduções de endereços de memória \\
+QoS & \emph{quality of service}: a prioridade que um processo declara ao sistema \\
+IPC & \emph{instructions per cycle}: instruções completadas por ciclo \\
+p99 & percentil 99: o valor abaixo do qual ficam 99\% das medições \\
+\emph{dead code elimination} & eliminação de código morto: apagar contas cujo resultado não é usado \\
+\code{taskpolicy} & utilitário do macOS que roda um programa com outra política de prioridade \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Repita a armadilha 2 com um vetor que cabe no L2 (1~MiB). A primeira execução continua mais lenta? Quanto?
+  \item Rode o exemplo de 2000 medições com o navegador reproduzindo um vídeo. O que muda: o mínimo, a mediana ou o p99?
+  \item Use \code{criterion} com \code{iter\_batched} para medir \code{sort\_unstable} de um vetor aleatório de $10^5$
+        elementos, em que cada medição precisa de um vetor desordenado novo.
+  \item Escreva um pequeno ``\emph{harness}'' que alterna duas versões de uma função (A, B, A, B\ldots, 20 vezes cada) e
+        reporta o mínimo de cada uma e a razão. Compare com medir todas as A e depois todas as B.
+  \item Num Linux (ou numa máquina virtual), rode \code{perf stat -e branch-misses} nas duas versões do
+        exemplo de desvios do capítulo~\capnum{processador}. Os erros de previsão batem com a estimativa de 16 milhões?
+  \item \emph{(Para pensar.)} Por que a distribuição de tempos tem cauda só para a direita? Que tipo de \emph{bug} de medição
+        produziria tempos \emph{menores} que o verdadeiro?
+\end{exercicios}

@@ -1,0 +1,46 @@
+O SQLite guarda os dados \termo{por linhas}: cada registro inteiro, junto, no disco. É o certo para o uso de um sistema (os
+prontuários de um hospital): buscar, inserir e alterar um registro de cada vez, muitas vezes por segundo. Esse uso se chama OLTP
+(\emph{Online Transaction Processing}). A análise é o oposto: poucas consultas, cada uma lendo milhões de registros, mas só duas ou
+três colunas. Esse uso se chama OLAP (\emph{Online Analytical Processing}), e para ele os dados ficam melhor guardados \termo{por
+colunas}, como no Parquet e no Polars (capítulos~\capnum{dados-io} e~\capnum{polars}): ler a média de uma coluna é percorrer um
+vetor contíguo, que vetoriza e cabe no \emph{cache}, sem tocar nas outras colunas.
+
+O \termo{DuckDB} é ``o SQLite da análise'': também uma biblioteca, sem servidor, mas por colunas, paralelo e vetorizado. A mesma
+pergunta do capítulo~\capnum{polars} (a média de \code{valor} em cada um de 1000 grupos, em 10 milhões de linhas), feita nos três
+motores, depois de os dados estarem carregados em cada um (\code{codigo/cap53/olap}, rodado duas vezes):
+
+\begin{terminal}
+10 M linhas, 1000 grupos, média de valor por grupo:
+  Polars:  consulta    50.4 ms
+  DuckDB:  consulta    11.8 ms   (carga  1.15 s)
+  SQLite:  consulta  1944.8 ms   (carga  1.49 s)
+  média do grupo 0: Polars 4.966365, DuckDB 4.966365, SQLite 4.966365
+---
+10 M linhas, 1000 grupos, média de valor por grupo:
+  Polars:  consulta    42.3 ms
+  DuckDB:  consulta    11.5 ms   (carga  1.14 s)
+  SQLite:  consulta  2033.3 ms   (carga  1.51 s)
+  média do grupo 0: Polars 4.966365, DuckDB 4.966365, SQLite 4.966365
+\end{terminal}
+
+Os três dão a mesma média, até a sexta casa. O SQLite leva cerca de 2 segundos: ele lê cada linha inteira, uma de cada vez, e
+interpreta o plano linha a linha. O DuckDB leva 12 ms, \textbf{170 vezes menos}, e, nesta consulta, foi três a quatro vezes mais
+rápido até que o Polars. Os dois são motores por colunas, paralelos e vetorizados; a diferença, aqui, vem dos detalhes de
+implementação da agregação, e numa consulta diferente a ordem pode se inverter. A lição sólida é a outra: \textbf{para análise, o
+formato por colunas ganha por duas ordens de grandeza}, qualquer que seja o motor.
+
+\begin{porque}[Qual usar]
+SQLite (ou PostgreSQL) para guardar e manter os dados de uma aplicação: restrições, transações, muitas escritas pequenas. DuckDB ou
+Polars para analisar: o DuckDB se a análise é mais natural em SQL (ou se os dados já estão num banco, ou em arquivos Parquet, que ele
+lê direto: \code{SELECT ... FROM 'dados.parquet'}); o Polars se ela é mais natural como uma sequência de transformações num programa.
+E é comum usar os dois: o DuckDB lê e escreve tabelas do Polars sem cópia, porque os dois falam o formato Arrow
+(capítulo~\capnum{dados-io}). A carga, em todos, custa mais que a consulta (1,1 a 1,5 s aqui); por isso se guardam os dados no
+formato do motor (um arquivo DuckDB, um Parquet), em vez de recarregar do CSV a cada análise.
+\end{porque}
+
+\begin{nota}[O preço do DuckDB]
+A \emph{crate} \code{duckdb} com a \emph{feature} \code{bundled} compila o DuckDB inteiro, em C++, junto com o programa. Nesta
+máquina, a primeira compilação levou \textbf{11 minutos e 18 segundos}, usando quase 5 núcleos o tempo todo (as seguintes usam o
+\emph{cache} e são rápidas). É o mesmo custo que o capítulo~\capnum{bibliotecas-hpc} discutiu ao ligar o Rust a bibliotecas em
+outras linguagens: sem a \code{bundled}, a \emph{crate} usa uma biblioteca do DuckDB já instalada no sistema, e compila em segundos.
+\end{nota}

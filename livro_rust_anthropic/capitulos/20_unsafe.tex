@@ -1,0 +1,492 @@
+\chapter[unsafe, FFI e SIMD]{\code{unsafe}, FFI e SIMD}
+\label{cap:unsafe}
+
+Tudo o que o livro mostrou até aqui é Rust \termo{seguro}: o compilador prova que não há acesso a memória inválida nem
+corridas de dados. Essa prova é conservadora. Existem programas corretos que ele não consegue provar corretos, e
+algumas coisas que estão, por natureza, fora do alcance dele: falar com o hardware, chamar uma biblioteca escrita em C,
+usar instruções específicas do processador.
+
+Para isso existe \code{unsafe}. O nome assusta, e a intenção é essa. Mas ele não ``desliga'' o compilador: libera cinco
+operações específicas, e só dentro de blocos marcados. O \emph{borrow checker}, os tipos e todo o resto continuam valendo.
+Este capítulo mostra o que essas operações são, o que pode dar errado, e as duas aplicações que importam para
+computação científica: \termo{FFI}, para usar bibliotecas em C (como a BLAS), e \termo{SIMD}, para usar as instruções
+vetoriais do processador. As duas aparecem na biblioteca do algoritmo genético.
+
+%=====================================================================
+\section{O que \code{unsafe} libera}
+%=====================================================================
+
+Dentro de um bloco \code{unsafe \{ ... \}}, e só ali, você pode:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{desreferenciar um ponteiro cru} (\code{*const T}, \code{*mut T});
+  \item \textbf{chamar uma função \code{unsafe}} (inclusive funções de C);
+  \item acessar ou alterar uma variável \code{static mut};
+  \item implementar um \emph{trait} \code{unsafe} (como \code{Send} e \code{Sync} à mão);
+  \item acessar campos de uma \code{union}.
+\end{enumerate}
+
+Só isso. As duas primeiras são as que se usa na prática.
+
+\subsection{Ponteiros crus}
+
+Um \termo{ponteiro cru} (\emph{raw pointer}) é um endereço, como em C: pode ser nulo, apontar para memória já liberada ou
+para fora de um vetor. Criá-lo é seguro (é só um número); \emph{ler} o que está nele não é:
+
+\begin{codigo}
+let x = 3.0_f64;
+let p: *const f64 = &x;
+println!("endereço {p:?}");
+println!("valor {}", *p);      // ERRO
+\end{codigo}
+
+\begin{terminal}
+error[E0133]: dereference of raw pointer is unsafe and requires unsafe block
+ --> ponteiro_cru_erro.rs:5:26
+  |
+5 |     println!("valor {}", *p);
+  |                          ^^ dereference of raw pointer
+  |
+  = note: raw pointers may be null, dangling or unaligned; they can violate aliasing rules and cause
+    data races: all of these are undefined behavior
+\end{terminal}
+
+A nota lista exatamente o que o compilador não pode mais garantir. Com \code{unsafe}, e um comentário dizendo por que é
+seguro:
+
+\begin{codigo}
+let mut v = vec![1.0_f64, 2.0, 3.0];
+let p: *mut f64 = v.as_mut_ptr();
+// SAFETY: p aponta para o início de um Vec com 3 elementos; p.add(2) é o último,
+// dentro do bloco, e ninguém mais acessa v enquanto usamos p.
+unsafe {
+    *p.add(2) = 30.0;
+    println!("terceiro elemento: {}", *p.add(2));
+}
+println!("{v:?}");    // [1.0, 2.0, 30.0]
+\end{codigo}
+
+O comentário \code{// SAFETY:} é uma convenção da comunidade (e o \code{clippy} pode exigi-lo, com o \emph{lint}
+\code{undocumented\_unsafe\_blocks}): todo bloco \code{unsafe} explica quais condições garantem que ele está certo.
+\code{unsafe} quer dizer ``o compilador não verificou; \emph{eu} verifiquei, e o raciocínio está aqui''.
+
+%=====================================================================
+\section{Comportamento indefinido}
+%=====================================================================
+
+O que acontece se a garantia do comentário for falsa? \termo{Comportamento indefinido} (\emph{undefined behavior}, UB):
+a especificação da linguagem não diz o que acontece, e o compilador otimiza assumindo que \emph{nunca} acontece. O
+resultado pode ser um valor errado, uma falha, ou um programa que parece funcionar. Um exemplo, com
+\code{get\_unchecked}, o acesso a um elemento sem verificar o índice:
+
+\begin{codigo}
+let v = vec![1.0_f64, 2.0, 3.0];
+for i in [3, 5, 1000, 100_000_000] {
+    let i = std::hint::black_box(i);
+    // ERRADO: índice fora do vetor, sem verificação
+    let x = unsafe { *v.get_unchecked(i) };
+    println!("v[{i}] sem verificação = {x:e}");
+}
+\end{codigo}
+
+Compilado com \code{--release}:
+
+\begin{terminal}
+v[3] sem verificação = 0e0
+v[5] sem verificação = 0e0
+v[1000] sem verificação = 0e0
+código de saída: 138
+\end{terminal}
+
+Os três primeiros acessos leram memória que não pertence ao vetor e devolveram ``zero'', que parece um valor
+perfeitamente razoável. Nada avisou. O quarto tentou ler 800~MB adiante, num endereço que não existe, e o sistema
+operacional matou o programa (código 138: o sinal \code{SIGBUS}, erro de barramento), sem mensagem nenhuma. É a pior
+combinação: o \emph{bug} só às vezes se manifesta, e quando se manifesta, longe da causa. É o mundo de C, de que o
+capítulo~\capnum{por-que-rust} falou.
+
+No modo de depuração, o mesmo programa:
+
+\begin{terminal}
+thread 'main' panicked at ub.rs:6:29:
+unsafe precondition(s) violated: slice::get_unchecked requires that the index is within the slice
+
+This indicates a bug in the program. This Undefined Behavior check is optional, and cannot be relied on
+for safety.
+\end{terminal}
+
+A biblioteca padrão verifica as pré-condições de várias funções \code{unsafe} quando o programa é compilado sem
+otimização. A própria mensagem avisa: é uma ajuda, não uma garantia. Rode os testes no modo de depuração (o padrão do
+\code{cargo test}) para aproveitá-la. Para uma verificação mais profunda, existe o \code{Miri}, um interpretador que
+executa o programa e detecta comportamento indefinido (requer a versão \emph{nightly} do compilador:
+\code{cargo +nightly miri test}).
+
+\subsection{O padrão correto: seguro por fora, \code{unsafe} por dentro}
+
+\begin{ladoalado}
+\begin{errado}{Errado: função segura sem garantia}
+/// Elemento i, sem verificação.
+pub fn pegar(x: &[f64], i: usize) -> f64 {
+    // nada garante i < x.len()
+    unsafe { *x.get_unchecked(i) }
+}
+\end{errado}
+\begin{certo}{Certo: a garantia está na função}
+pub fn soma_pares(x: &[f64]) -> f64 {
+    let mut s = 0.0;
+    let mut i = 0;
+    while i < x.len() {
+        // SAFETY: o laço garante i < x.len().
+        s += unsafe { *x.get_unchecked(i) };
+        i += 2;
+    }
+    s
+}
+\end{certo}
+\end{ladoalado}
+
+A função da esquerda tem uma assinatura segura (sem \code{unsafe fn}), então qualquer código seguro pode chamá-la com
+\code{i = 1000} e causar comportamento indefinido \emph{sem escrever} \code{unsafe}. Isso se chama uma API
+\termo{não sólida} (\emph{unsound}), e é considerado um \emph{bug} grave em Rust, mesmo que nenhum programa
+atual a chame errado. A da direita é \termo{sólida}: nenhuma entrada possível leva a acesso inválido.
+
+As duas saídas corretas para a da esquerda: verificar o índice dentro da função (e então ela nem precisa de
+\code{unsafe}) ou marcá-la como \code{pub unsafe fn}, com uma seção \code{\# Safety} na documentação dizendo o que quem
+chama precisa garantir. Esta é a regra mais importante do capítulo:
+
+\begin{porque}[Por que encapsular é o que torna \code{unsafe} útil]
+O \code{Vec} da biblioteca padrão é implementado com ponteiros crus e \code{unsafe}. Você o usa há 15 capítulos sem
+nunca escrever \code{unsafe}, porque a interface pública dele é sólida: nenhum uso pelos métodos públicos causa acesso
+inválido. Isso concentra a parte difícil num lugar pequeno, revisado com cuidado, e libera todo o resto do programa. Num
+projeto, o \code{unsafe} deve ser raro, pequeno, comentado e escondido atrás de funções seguras. A biblioteca do
+algoritmo genético segue isso: todo o \code{unsafe} fica em \code{scoring.rs} (o \emph{kernel} NEON e a chamada à BLAS), e
+a interface pública não tem nenhuma função \code{unsafe}.
+\end{porque}
+
+%=====================================================================
+\section{FFI: chamando C}
+%=====================================================================
+
+\termo{FFI} (\emph{foreign function interface}, interface para funções estrangeiras) é o mecanismo para chamar funções
+de outras linguagens. Na prática, ``outra linguagem'' quase sempre é C, porque a convenção de chamada do C é a língua
+franca entre linguagens: Python, Julia, R e Fortran sabem falar com ela. E as bibliotecas numéricas mais otimizadas do
+mundo (BLAS, LAPACK, FFTW) têm interface em C.
+
+\subsection{Declarando funções externas}
+
+A biblioteca matemática do C (\code{libm}) vem ligada a todo programa no macOS e no Linux. Para chamar funções dela:
+
+\begin{codigo}
+// Funções da biblioteca matemática do C (libm), que já vem ligada em todo programa.
+unsafe extern "C" {
+    fn cbrt(x: f64) -> f64;                       // raiz cúbica
+    safe fn tgamma(x: f64) -> f64;                // função gama; marcada como segura
+    fn frexp(x: f64, expoente: *mut i32) -> f64;  // separa mantissa e expoente
+}
+
+fn main() {
+    // SAFETY: cbrt aceita qualquer f64 e não guarda ponteiros.
+    let r = unsafe { cbrt(27.0) };
+    println!("cbrt(27) = {r}");
+    println!("Γ(5) = {} (= 4!)", tgamma(5.0));
+    let mut e = 0;
+    // SAFETY: &mut e é um ponteiro válido para um i32 durante a chamada.
+    let m = unsafe { frexp(48.0, &mut e) };
+    println!("48 = {m} × 2^{e}");
+}
+\end{codigo}
+
+\begin{terminal}
+cbrt(27) = 3
+Γ(5) = 24 (= 4!)
+48 = 0.75 × 2^6
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{extern "C"} diz que as funções seguem a \termo{ABI} do C (\emph{application binary interface}: em que
+        registradores vão os argumentos, quem limpa a pilha). O \emph{linker} as encontra pelo nome na biblioteca.
+  \item \code{unsafe extern} (obrigatório na edição 2024) lembra que as \emph{declarações} são uma promessa sua: o compilador
+        não tem como conferir se \code{cbrt} realmente recebe e devolve um \code{double}. Uma assinatura errada é
+        comportamento indefinido.
+  \item Por padrão, cada função declarada é \code{unsafe} de chamar. Esquecer o bloco dá \code{error[E0133]: call to unsafe
+        function `cbrt` is unsafe and requires unsafe block}.
+  \item \code{safe fn} declara que a função é segura para qualquer entrada: \code{tgamma} recebe um número e devolve um
+        número, sem ponteiros, então pode ser chamada sem \code{unsafe}. A afirmação é sua.
+  \item \code{frexp} recebe um ponteiro onde escreve o expoente: \code{\&mut e} vira \code{*mut i32} automaticamente. Ela
+        mostra a representação $m \times 2^e$ do capítulo~\capnum{memoria}: $48 = 0{,}75 \times 2^6$.
+\end{itemize}
+
+Para bibliotecas que não vêm ligadas por padrão, o \code{build.rs} (capítulo~\capnum{cargo}) ou um atributo dizem ao
+\emph{linker} onde procurar. A biblioteca do algoritmo genético chama a \code{cblas\_dgemm} (multiplicação de matrizes)
+do \emph{framework} Accelerate da Apple assim, quando a \emph{feature} \code{accelerate} está ligada. Para bibliotecas
+grandes, a ferramenta \code{bindgen} lê o arquivo \code{.h} e gera todas as declarações sozinha.
+
+\subsection{O caminho inverso: chamando Rust a partir de C}
+
+Uma função Rust pode ser chamada de C (e, portanto, de Python, Julia, R\ldots):
+
+\begin{codigo}
+/// Média de `n` valores a partir de `ptr`. Devolve NaN se `ptr` for nulo ou `n` for 0.
+///
+/// # Safety
+///
+/// `ptr` precisa apontar para `n` valores `f64` válidos e inicializados.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn media_rust(ptr: *const f64, n: usize) -> f64 {
+    if ptr.is_null() || n == 0 {
+        return f64::NAN;
+    }
+    // SAFETY: garantido por quem chama (ver # Safety).
+    let x = unsafe { std::slice::from_raw_parts(ptr, n) };
+    x.iter().sum::<f64>() / n as f64
+}
+\end{codigo}
+
+\begin{codigoc}
+#include <stdio.h>
+#include <stddef.h>
+
+double media_rust(const double *ptr, size_t n);   /* declarada em Rust */
+
+int main(void) {
+    double v[] = {1.0, 2.0, 3.0, 10.0};
+    printf("média calculada em Rust: %g\n", media_rust(v, 4));
+    printf("ponteiro nulo: %g\n", media_rust(NULL, 4));
+    return 0;
+}
+\end{codigoc}
+
+\begin{terminal}
+$ rustc --edition 2024 -O --crate-type=staticlib media.rs -o libmedia.a
+$ cc principal.c -L. -lmedia -o principal && ./principal
+média calculada em Rust: 4
+ponteiro nulo: nan
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\#[unsafe(no\_mangle)]}: o compilador de Rust normalmente acrescenta informação ao nome de cada função no
+        binário (\termo{name mangling}), para distinguir funções de mesmo nome em módulos diferentes. Para o C a encontrar,
+        o nome precisa ficar exatamente \code{media\_rust}. É \code{unsafe} porque dois símbolos com o mesmo nome no
+        programa seriam comportamento indefinido.
+  \item \code{std::slice::from\_raw\_parts(ptr, n)} transforma um ponteiro e um tamanho numa fatia \code{\&[f64]}. A partir
+        daí, o código é Rust seguro comum.
+  \item O nulo é tratado: o C pode passar qualquer coisa, e o que se pode verificar, deve-se verificar.
+\end{itemize}
+
+Na prática, para expor Rust ao Python não se escreve isso à mão: o PyO3 (capítulo~\capnum{pyo3}) gera toda a ponte, com
+conversão de tipos e erros. Mas é isto que ele faz por baixo.
+
+%=====================================================================
+\section{SIMD: uma instrução, vários dados}
+%=====================================================================
+
+O capítulo~\capnum{hardware} mencionou que um núcleo moderno tem unidades \termo{vetoriais}: registradores de 128 bits
+(no ARM, \termo{NEON}) ou de 256/512 bits (no x86, AVX2 e AVX-512) que fazem a mesma operação em vários números de uma
+vez. \termo{SIMD} quer dizer \emph{single instruction, multiple data}. Com registradores de 128 bits, uma instrução
+multiplica 2 pares de \code{f64}, ou 4 de \code{f32}.
+
+Há três formas de usá-las, da mais simples à mais trabalhosa. O exemplo é o produto escalar, o coração de quase toda
+conta de álgebra linear (e do \emph{fitness} do algoritmo genético).
+
+\subsection{Forma 1: deixar o compilador vetorizar}
+
+\begin{codigo}
+/// Versão direta: uma soma acumulada, em ordem.
+fn dot_simples(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+\end{codigo}
+
+O compilador vetoriza isto? Parcialmente. O \emph{assembly} gerado (com \code{--emit asm}, capítulo~\capnum{compilador}),
+no trecho do laço:
+
+\begin{terminal}
+    ldp     q1, q2, [x10, #-32]     ; carrega 4 f64 de a
+    ldp     q5, q6, [x11, #-32]     ; carrega 4 f64 de b
+    fmul.2d v1, v1, v5              ; 2 multiplicações de uma vez
+    fmul.2d v2, v2, v6
+    ...
+    fadd    d0, d0, d1              ; soma escalar, uma por vez
+    fadd    d0, d0, d5
+    fadd    d0, d0, d2
+    fadd    d0, d0, d6
+    ...
+\end{terminal}
+
+As multiplicações são vetoriais (\code{fmul.2d}: dois \code{f64}), mas as somas são escalares (\code{fadd d0}) e todas no
+mesmo registrador \code{d0}, em fila: cada uma precisa esperar a anterior terminar.
+
+\begin{porque}[Por que o compilador não vetoriza a soma?]
+Porque somas de ponto flutuante \textbf{não são associativas} (capítulo~\capnum{memoria}): $(a+b)+c$ pode dar um resultado
+diferente de $a+(b+c)$. Vetorizar a soma exigiria somar em outra ordem (os elementos pares num acumulador, os ímpares em
+outro), o que mudaria o resultado nos últimos bits. O compilador não tem permissão para mudar o resultado do seu programa,
+então mantém a ordem que você escreveu: $((((0 + p_0) + p_1) + p_2) + \ldots)$, uma fila. (Curiosidade do \emph{assembly}:
+a soma começa em $-0{,}0$, o número \code{0x8000000000000000}, e não em $+0{,}0$, porque $-0 + x = x$ para todo $x$,
+inclusive $x = -0$; com $+0$ isso falharia.)
+\end{porque}
+
+\subsection{Forma 2: escrever código vetorizável}
+
+A solução é \emph{você} mudar a ordem, de propósito, com vários acumuladores independentes:
+
+\begin{codigo}
+/// Oito acumuladores independentes: o compilador pode vetorizar sozinho.
+fn dot_acumuladores(a: &[f64], b: &[f64]) -> f64 {
+    let mut acc = [0.0; 8];
+    let (ca, ra) = a.as_chunks::<8>();
+    let (cb, rb) = b.as_chunks::<8>();
+    for (x, y) in ca.iter().zip(cb) {
+        for k in 0..8 {
+            acc[k] += x[k] * y[k];
+        }
+    }
+    let resto: f64 = ra.iter().zip(rb).map(|(x, y)| x * y).sum();
+    acc.iter().sum::<f64>() + resto
+}
+\end{codigo}
+
+\code{as\_chunks::<8>()} divide a fatia em blocos de exatamente 8 elementos (\code{\&[[f64; 8]]}) e o resto. Com o tamanho
+do bloco conhecido na compilação, o compilador sabe que o laço interno tem 8 iterações independentes, e o \emph{assembly}
+agora tem somas vetoriais em 4 registradores diferentes:
+
+\begin{terminal}
+    fmul.2d v7, v7, v19
+    fmul.2d v5, v5, v17
+    ...
+    fadd.2d v2, v2, v6
+    fadd.2d v0, v0, v4
+    fadd.2d v3, v3, v5
+    fadd.2d v1, v1, v7
+\end{terminal}
+
+Sem uma linha de \code{unsafe}.
+
+\subsection{Forma 3: intrínsecos}
+
+Quando o compilador não vetoriza do jeito que se quer, \code{std::arch} dá acesso direto às instruções, os
+\termo{intrínsecos}: funções que viram exatamente uma instrução. Para NEON (o mesmo estilo do \emph{kernel} da biblioteca
+do algoritmo genético):
+
+\begin{codigo}
+/// Intrínsecos NEON explícitos: 2 f64 por registrador, 4 registradores acumuladores.
+#[cfg(target_arch = "aarch64")]
+fn dot_neon(a: &[f64], b: &[f64]) -> f64 {
+    use std::arch::aarch64::*;
+    assert_eq!(a.len(), b.len());
+    let n = a.len();
+    let mut i = 0;
+    // SAFETY: NEON existe em todo aarch64; os loads leem a[i..i+8] e b[i..i+8],
+    // e o laço garante i + 8 <= n.
+    unsafe {
+        let (pa, pb) = (a.as_ptr(), b.as_ptr());
+        let mut s0 = vdupq_n_f64(0.0);
+        let mut s1 = vdupq_n_f64(0.0);
+        let mut s2 = vdupq_n_f64(0.0);
+        let mut s3 = vdupq_n_f64(0.0);
+        while i + 8 <= n {
+            s0 = vfmaq_f64(s0, vld1q_f64(pa.add(i)), vld1q_f64(pb.add(i)));
+            s1 = vfmaq_f64(s1, vld1q_f64(pa.add(i + 2)), vld1q_f64(pb.add(i + 2)));
+            s2 = vfmaq_f64(s2, vld1q_f64(pa.add(i + 4)), vld1q_f64(pb.add(i + 4)));
+            s3 = vfmaq_f64(s3, vld1q_f64(pa.add(i + 6)), vld1q_f64(pb.add(i + 6)));
+            i += 8;
+        }
+        let s = vaddq_f64(vaddq_f64(s0, s1), vaddq_f64(s2, s3));
+        let mut total = vaddvq_f64(s);
+        while i < n {
+            total += a[i] * b[i];
+            i += 1;
+        }
+        total
+    }
+}
+\end{codigo}
+
+Os nomes seguem a convenção da ARM: \code{vld1q\_f64} carrega (\emph{load}) 2 \code{f64}; \code{vfmaq\_f64} faz
+$s + a \cdot b$ numa única instrução (\termo{FMA}, \emph{fused multiply-add}, com um arredondamento só, em vez de dois);
+\code{vaddvq\_f64} soma as duas metades de um registrador; o \code{q} indica registrador de 128 bits. O
+\code{\#[cfg(target\_arch = "aarch64")]} compila a função só em processadores ARM; num x86 seria preciso outra versão,
+com os intrínsecos de \code{std::arch::x86\_64}.
+
+\subsection{Os números}
+
+Vetores de 65\,536 \code{f64} (512~KiB cada, cabem no L2), melhor de 200 execuções:
+
+\begin{terminal}
+simples             0.046 ms   2.86 GFLOP/s  resultado 3.932094e4
+8 acumuladores      0.010 ms  12.68 GFLOP/s  resultado 3.932094e4
+NEON explícito      0.010 ms  12.68 GFLOP/s  resultado 3.932094e4
+simples - acumuladores = 4.940375220030546e-9
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{A versão com acumuladores é 4,5 vezes mais rápida} que a direta, sem \code{unsafe}. (Os tempos absolutos
+        variam entre execuções, conforme o sistema põe o programa num núcleo de desempenho ou de eficiência; a razão entre
+        as versões fica em 4 a 4,5.)
+  \item \textbf{Os intrínsecos não ganharam nada} sobre ela: o compilador já gerava o código vetorial. Isso é comum, e é a
+        lição: tente primeiro a forma 2. Intrínsecos valem quando o compilador não consegue (operações que ele não
+        reconhece, embaralhamento de dados entre registradores, \emph{kernels} como o 4$\times$8 do algoritmo genético).
+  \item \textbf{O resultado mudou} na 9.ª casa: $4{,}9 \times 10^{-9}$ de diferença num valor de $3{,}9 \times 10^4$, um erro
+        relativo de $10^{-13}$. É a não associatividade, ao vivo. Nenhuma das duas respostas é ``a certa'': ambas são
+        arredondamentos de igual qualidade (somar em vários acumuladores costuma até errar \emph{menos}, porque soma
+        parcelas de tamanho parecido). Mas o resultado não é idêntico, e um teste com \code{==} contra a versão antiga
+        falharia (capítulo~\capnum{testes}).
+\end{itemize}
+
+\begin{nota}[E a portabilidade?]
+Intrínsecos amarram o código a uma arquitetura. Há duas alternativas portáteis: o módulo \code{std::simd} (``SIMD
+portátil'', com tipos como \code{f64x4} que funcionam em qualquer processador), ainda só no \emph{nightly}; e \emph{crates}
+como \code{wide} e \code{pulp}, no \emph{stable}. A Parte~IV (HPC) volta a isso com calma, junto com a escolha de instruções
+em tempo de execução (\code{is\_aarch64\_feature\_detected!}, \code{is\_x86\_feature\_detected!}).
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{unsafe} libera cinco operações (principalmente desreferenciar ponteiros crus e chamar funções \code{unsafe});
+        o resto do compilador continua valendo. Todo bloco leva um comentário \code{// SAFETY:}.
+  \item Violar a garantia é comportamento indefinido: valores errados silenciosos ou falha sem mensagem (código 138). O
+        modo de depuração verifica algumas pré-condições; o \code{Miri} verifica muito mais.
+  \item Seguro por fora, \code{unsafe} por dentro: uma função segura nunca pode causar UB para nenhuma entrada (API sólida);
+        senão, ela é \code{unsafe fn} com \code{\# Safety}.
+  \item FFI: \code{unsafe extern "C" \{ ... \}} para chamar C (\code{safe fn} para as seguras); \code{\#[unsafe(no\_mangle)]
+        pub extern "C" fn} para ser chamado; \code{from\_raw\_parts} liga ponteiros a fatias.
+  \item SIMD: somas de \code{f64} em fila não vetorizam (não associatividade). Vários acumuladores resolvem (4,5$\times$,
+        sem \code{unsafe}); intrínsecos de \code{std::arch} quando o compilador não consegue.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+UB & \emph{undefined behavior}: comportamento indefinido \\
+FFI & \emph{foreign function interface}: interface para funções de outras linguagens \\
+ABI & \emph{application binary interface}: a convenção de chamada no nível do binário \\
+\code{extern "C"} & usar a ABI do C \\
+\code{no\_mangle} & não alterar (\emph{mangle}) o nome da função no binário \\
+SIMD & \emph{single instruction, multiple data}: uma instrução, vários dados \\
+NEON & as instruções SIMD do ARM \\
+AVX & \emph{advanced vector extensions}: as instruções SIMD do x86 \\
+FMA & \emph{fused multiply-add}: $a \cdot b + c$ com um arredondamento só \\
+\code{vld1q\_f64}, \code{vfmaq\_f64} & \emph{vector load}, \emph{vector fused multiply-add}; \code{q} = registrador de 128 bits \\
+\code{SIGBUS} & \emph{bus error}: acesso a endereço inválido, sinal do sistema operacional \\
+\emph{sound}/\emph{unsound} & sólida/não sólida: se código seguro consegue causar UB pela API \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Corrija a função \code{pegar} da comparação errado~$\times$~certo das duas formas: verificando o índice (devolvendo
+        \code{Option<f64>}) e como \code{pub unsafe fn} com seção \code{\# Safety}.
+  \item Declare e chame \code{erf} (função erro) e \code{lgamma} da \code{libm}. Quais você marcaria como \code{safe fn}? Use
+        \code{erf} para calcular a probabilidade de uma normal padrão cair em $[-1, 1]$ (resposta: $\approx 0{,}6827$).
+  \item Compile a \code{media\_rust} como biblioteca dinâmica (\code{--crate-type=cdylib}) e chame-a do Python com
+        \code{ctypes}. (Dica: \code{ctypes.CDLL}, \code{argtypes}, \code{restype}.)
+  \item Repita a medição do produto escalar com 2, 4, 8 e 16 acumuladores. A partir de quantos o ganho para? Relacione com
+        a latência da soma (cerca de 3 a 4 ciclos) e com quantas somas o núcleo inicia por ciclo.
+  \item Aumente os vetores para $2^{24}$ elementos (128~MiB cada, muito maior que o cache). A diferença entre as versões
+        continua? Por quê? (Dica: capítulo~\capnum{hardware}, largura de banda da RAM.)
+  \item \emph{(Para pensar.)} O compilador de C, com a opção \code{-ffast-math}, vetoriza a soma simples, porque passa a
+        ignorar a não associatividade. Rust não tem uma opção global equivalente. Quais são os riscos de uma opção assim
+        num programa científico?
+\end{exercicios}

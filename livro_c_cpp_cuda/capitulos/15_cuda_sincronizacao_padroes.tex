@@ -1,0 +1,407 @@
+\chapter{Sincronização, reduções e padrões paralelos em CUDA}
+\label{cap:cuda-padroes}
+
+Operações elemento a elemento como SAXPY são fáceis de paralelizar porque nenhuma thread precisa conversar com outra. Mas algoritmos reais — somar todos os elementos de um vetor, encontrar o máximo global, montar um histograma, filtrar elementos válidos ou encadear cópias PCIe com computação — exigem \textbf{coordenação entre threads} e \textbf{orquestração assíncrona entre CPU e GPU}.
+
+Neste capítulo, você vai dominar as primitivas de sincronização da GPU (desde barreiras de bloco e operações atômicas até a troca ultrarrápida entre registradores de um mesmo warp), acompanhar a evolução de uma \textbf{redução paralela} profissional passo a passo e aprender a esconder o custo do barramento PCIe usando \textbf{streams} e \textbf{eventos}.
+
+%----------------------------------------------------------------
+\section{Barreiras de bloco e o perigo do \termo{deadlock}}
+
+No capítulo anterior usamos \code{\_\_syncthreads()} na transposição de matrizes. Essa instrução atua como uma \textbf{barreira de bloco} (\termo{block-level barrier}) com duas garantias simultâneas:
+\begin{enumerate}[leftmargin=1.6em]
+  \item Nenhuma thread do bloco avança além de \code{\_\_syncthreads()} até que \textbf{todas} as threads daquele bloco tenham chegado à barreira.
+  \item Todas as escritas feitas antes da barreira em memória compartilhada e memória global tornam-se visíveis para todas as outras threads do bloco depois da barreira (cerca de memória, ou \termo{memory fence}).
+\end{enumerate}
+
+\subsection{A regra de ferro de \code{\_\_syncthreads()}}
+
+Existe uma armadilha fatal que derruba iniciantes e até veteranos distraídos: \textbf{nunca coloque \code{\_\_syncthreads()} dentro de um desvio condicional que possa ser verdadeiro para algumas threads do bloco e falso para outras}! Se mesmo uma única thread do bloco nunca alcançar a barreira, todas as demais ficarão esperando para sempre — um \textbf{deadlock} permanente que trava o kernel até o sistema operacional resetar o driver de vídeo!
+
+\begin{ladoalado}
+\begin{errado}{Deadlock garantido!}
+__global__ void ruim(float* a, int n) {
+    __shared__ float s[256];
+    int i = blockIdx.x * blockDim.x
+          + threadIdx.x;
+    if (i < n) {
+        s[threadIdx.x] = a[i];
+        // PERIGO: no ultimo bloco,
+        // threads com i >= n nunca
+        // chegam aqui!
+        __syncthreads();
+        a[i] = s[255 - threadIdx.x];
+    }
+}
+\end{errado}
+\begin{certo}{Barreira fora do desvio}
+__global__ void correto(float* a, int n) {
+    __shared__ float s[256];
+    int i = blockIdx.x * blockDim.x
+          + threadIdx.x;
+    s[threadIdx.x] = (i < n) ? a[i] : 0.0f;
+
+    // Todas as threads do bloco
+    // alcançam a barreira!
+    __syncthreads();
+
+    if (i < n) {
+        a[i] = s[255 - threadIdx.x];
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+\subsection{Por que não existe \code{\_\_syncgrid()} simples?}
+
+Você pode se perguntar: ``se posso sincronizar threads de um bloco, por que não posso simplesmente chamar uma barreira global para sincronizar \emph{todos} os blocos do grid?''
+
+Lembre-se da Figura~\ref{fig:grid-sms} do Capítulo~\capnum{cuda-kernel}: um grid com 10\,000 blocos rodando em uma GPU de 80 SMs executa em várias ondas. Os blocos 0 a 159 estão nos SMs agora, enquanto o bloco 9\,000 ainda nem começou a rodar — ele está esperando um dos blocos atuais \emph{terminar} para liberar um SM! Se os blocos 0 a 159 parassem numa barreira esperando pelo bloco 9\,000, o sistema inteiro entraria em \termo{deadlock}.
+
+Por isso, a forma tradicional e mais limpa de sincronizar entre blocos é simplesmente \textbf{encerrar o kernel e lançar um segundo kernel} (na mesma stream, um kernel só começa quando o anterior termina por completo). Para casos avançados em que todos os blocos realmente cabem simultaneamente residentes nos SMs, o CUDA moderno oferece os \textbf{Cooperative Groups} (\code{cooperative\_groups::grid\_group::sync()} com lançamento via \code{cudaLaunchCooperativeKernel}), que verificam explicitamente o limite de residência do hardware.
+
+%----------------------------------------------------------------
+\section{Operações atômicas e privatização (histograma)}
+
+Quando várias threads precisam atualizar a mesma posição de memória (por exemplo, contar a frequência de cada byte de 0 a 255 em uma imagem para construir um \textbf{histograma}), uma soma comum \code{hist[val]++} sofre \termo{data race} (Capítulo~\capnum{cpp-concorrencia}).
+
+CUDA fornece operações atômicas em hardware como \code{atomicAdd}, \code{atomicMax}, \code{atomicMin} e \code{atomicCAS} (\termo{Compare-And-Swap}). Porém, se 1 milhão de threads fizerem \code{atomicAdd(\&hist\_global[val], 1)} diretamente na VRAM — especialmente se a imagem tiver grandes regiões da mesma cor —, milhares de threads vão disputar o mesmo endereço na memória global, gerando \textbf{contenção extrema} e serializando a execução.
+
+A técnica profissional para resolver isso chama-se \textbf{privatização} (\termo{privatization}):
+\begin{enumerate}[leftmargin=1.6em]
+  \item Cada bloco cria sua própria cópia privada \code{\_\_shared\_\_ unsigned int hist\_local[256]} na SRAM rápida do SM e a zera.
+  \item As threads do bloco acumulam usando \code{atomicAdd(\&hist\_local[val], 1)} na memória compartilhada (muito mais rápida e com contenção limitada apenas às threads daquele bloco).
+  \item Após \code{\_\_syncthreads()}, as threads do bloco despejam o histograma local no histograma global com apenas 256 chamadas a \code{atomicAdd} por bloco!
+\end{enumerate}
+
+\begin{codigocuda}
+__global__ void histograma_privatizado(const unsigned char* __restrict__ img,
+                                       unsigned int* __restrict__ hist_global,
+                                       int n) {
+    __shared__ unsigned int hist_local[256];
+
+    // 1. Zera o histograma privado do bloco
+    for (int b = threadIdx.x; b < 256; b += blockDim.x) {
+        hist_local[b] = 0;
+    }
+    __syncthreads();
+
+    // 2. Acumula na memoria compartilhada (grid-stride loop)
+    int inicio = blockIdx.x * blockDim.x + threadIdx.x;
+    int passo  = blockDim.x * gridDim.x;
+    for (int i = inicio; i < n; i += passo) {
+        atomicAdd(&hist_local[img[i]], 1u);
+    }
+    __syncthreads();
+
+    // 3. Mescla resultado do bloco no histograma global (1 vez por bin)
+    for (int b = threadIdx.x; b < 256; b += blockDim.x) {
+        if (hist_local[b] > 0) {
+            atomicAdd(&hist_global[b], hist_local[b]);
+        }
+    }
+}
+\end{codigocuda}
+
+%----------------------------------------------------------------
+\section{Primitivos de warp: comunicação direta entre registradores}
+
+Dentro de um mesmo warp (32 threads), você nem sempre precisa passar pela memória compartilhada ou chamar \code{\_\_syncthreads()} para trocar dados! As GPUs NVIDIA modernas oferecem \textbf{primitivos de warp} (\termo{warp-level primitives}), instruções de hardware que copiam valores diretamente do registrador de uma thread para o registrador de outra thread do mesmo warp em poucos ciclos:
+
+\begin{itemize}
+  \item \code{\_\_shfl\_down\_sync(mask, val, delta)}: a thread de índice \code{lane} (0 a 31 dentro do warp) recebe o valor \code{val} da thread \code{lane + delta}. Ideal para reduções em árvore!
+  \item \code{\_\_shfl\_xor\_sync(mask, val, laneMask)}: troca valores entre pares \code{lane} e \code{lane \^{} laneMask} (borboleta, útil para reduções onde todas as threads do warp precisam do resultado final).
+  \item \code{\_\_ballot\_sync(mask, predicado)}: retorna uma máscara de 32 bits onde o bit $k$ vale 1 se o \code{predicado} da thread $k$ for verdadeiro (excelente para filtragem e compactação!).
+\end{itemize}
+
+O primeiro argumento \code{mask} (normalmente \code{0xffffffffu}, significando todas as 32 threads ativas) especifica explicitamente quais threads do warp participam da troca — uma exigência introduzida desde a arquitetura Volta (\termo{Independent Thread Scheduling}).
+
+Veja como uma redução completa de 32 floats dentro de um warp se resume a cinco linhas limpas, sem nenhuma memória compartilhada e sem \code{\_\_syncthreads()}:
+
+\begin{codigocuda}
+__device__ __forceinline__ float warp_reduce_sum(float val) {
+    constexpr unsigned int FULL_MASK = 0xffffffffu;
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        val += __shfl_down_sync(FULL_MASK, val, offset);
+    }
+    return val; // Na thread 0 do warp, val contem a soma das 32 threads!
+}
+\end{codigocuda}
+
+%----------------------------------------------------------------
+\section{Estudo aprofundado: redução paralela}
+
+A \textbf{redução paralela} (por exemplo, somar $N$ milhões de \code{float}s em um único escalar) é o padrão algorítmico mais clássico da computação em GPU. Em vez de somar sequencialmente em tempo $O(N)$, somamos pares em uma árvore binária em $\log_2 N$ passos.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, thin, minimum width=0.82cm, minimum height=0.45cm, font=\scriptsize, align=center},
+  act/.style={box, fill=verde!10!fundopagina},
+  idl/.style={box, fill=fundopagina, text=gray},
+  res/.style={box, fill=acento!10!fundopagina, font=\scriptsize\bfseries},
+  arr/.style={->, >=Stealth, thin}
+]
+  % Nivel 0 (8 elementos)
+  \node[font=\scriptsize\bfseries, anchor=east] at (-0.2, 3.0) {Entrada:};
+  \foreach \i/\v in {0/3, 1/1, 2/4, 3/2, 4/5, 5/0, 6/2, 7/1} {
+    \node[act] (n0_\i) at (0.5+\i*1.05, 3.0) {\v};
+  }
+  % Nivel 1 (stride = 4)
+  \node[font=\scriptsize\bfseries, anchor=east] at (-0.2, 2.0) {Passo 1 ($s=4$):};
+  \foreach \i/\v in {0/8, 1/1, 2/6, 3/3} {
+    \node[act] (n1_\i) at (0.5+\i*1.05, 2.0) {\v};
+    \pgfmathtruncatemacro{\j}{\i+4}
+    \draw[arr] (n0_\i.south) -- (n1_\i.north);
+    \draw[arr] (n0_\j.south) -- (n1_\i.north);
+  }
+  % Nivel 2 (stride = 2)
+  \node[font=\scriptsize\bfseries, anchor=east] at (-0.2, 1.0) {Passo 2 ($s=2$):};
+  \foreach \i/\v in {0/14, 1/4} {
+    \node[act] (n2_\i) at (0.5+\i*1.05, 1.0) {\v};
+    \pgfmathtruncatemacro{\j}{\i+2}
+    \draw[arr] (n1_\i.south) -- (n2_\i.north);
+    \draw[arr] (n1_\j.south) -- (n2_\i.north);
+  }
+  % Nivel 3 (stride = 1)
+  \node[font=\scriptsize\bfseries, anchor=east] at (-0.2, 0.0) {Passo 3 ($s=1$):};
+  \node[res] (n3_0) at (0.5, 0.0) {18};
+  \draw[arr] (n2_0.south) -- (n3_0.north);
+  \draw[arr] (n2_1.south) -- (n3_0.north);
+
+  \node[font=\scriptsize, align=left, anchor=west] at (5.2, 0.9) {\textbf{Endereçamento sequencial:}\\threads ativas ficam sempre\\contíguas ($0 \dots s-1$),\\evitando divergência de warp\\e conflitos de banco!};
+\end{tikzpicture}
+\caption{Árvore de redução paralela com endereçamento sequencial (\termo{sequential addressing}) para 8 elementos.}
+\label{fig:reducao-arvore}
+\end{figure}
+
+Vamos acompanhar a evolução de três versões clássicas do kernel de redução por bloco:
+
+\subsection{Versão 1 versus Versão 2: do intercalado ao sequencial}
+
+Veja lado a lado o contraste entre o endereçamento intercalado (que sofre divergência de warp severa por causa do operador \code{\%} e conflitos de banco crescentes na memória compartilhada) e o endereçamento sequencial (que mantém as threads ativas contíguas nos primeiros warps e elimina os conflitos de banco):
+
+\begin{ladoalado}
+\begin{errado}{V1: intercalado (divergente)}
+for (int s = 1; s < blockDim.x;
+     s *= 2)
+{
+    // Divergencia em TODOS os warps
+    // + operador modulo lento
+    // + conflitos de banco!
+    if (tid % (2 * s) == 0) {
+        sdata[tid] += sdata[tid + s];
+    }
+    __syncthreads();
+}
+\end{errado}
+\begin{certo}{V2: sequencial (sem conflitos)}
+for (int s = blockDim.x / 2; s > 0;
+     s >>= 1)
+{
+    // Warps inteiros ficam ativos
+    // ou inativos (zero divergencia)
+    // + zero conflitos de banco!
+    if (tid < s) {
+        sdata[tid] += sdata[tid + s];
+    }
+    __syncthreads();
+}
+\end{certo}
+\end{ladoalado}
+
+\subsection{Versão 3: carga com soma + \termo{warp shuffle} (profissional)}
+
+Ainda há dois desperdícios na Versão 2: na primeira iteração, metade das threads do bloco não faz nada além de carregar um float; e nas últimas 5 iterações (\code{s <= 16}), apenas 1 warp está trabalhando, mas ainda pagamos o custo de memória compartilhada e \code{\_\_syncthreads()}.
+
+Na versão profissional: (1) cada thread já acumula vários elementos da VRAM em registrador usando um \termo{grid-stride loop} antes de tocar na memória compartilhada; (2) cada warp reduz seus 32 valores usando \code{warp\_reduce\_sum} diretamente em registradores; (3) apenas a thread 0 de cada warp grava na memória compartilhada (no máximo 32 floats por bloco!); e (4) o primeiro warp faz a redução final com mais um \code{warp\_reduce\_sum}!
+
+\begin{codigocuda}
+__global__ void reduzir_soma_pro(const float* __restrict__ dados,
+                                 float* __restrict__ soma_global,
+                                 int n) {
+    // 1. Cada thread acumula multiplos elementos direto em registrador
+    float soma = 0.0f;
+    int inicio = blockIdx.x * blockDim.x + threadIdx.x;
+    int passo  = blockDim.x * gridDim.x;
+    for (int i = inicio; i < n; i += passo) {
+        soma += dados[i];
+    }
+
+    // 2. Reducao dentro de cada warp (sem shared memory, sem __syncthreads!)
+    soma = warp_reduce_sum(soma);
+
+    // 3. Apenas o lider (lane 0) de cada warp escreve na shared memory
+    __shared__ float parciais_warp[32]; // suporta blocos de ate 1024 threads
+    int lane   = threadIdx.x & 31;
+    int warpId = threadIdx.x >> 5;
+    if (lane == 0) {
+        parciais_warp[warpId] = soma;
+    }
+    __syncthreads();
+
+    // 4. O primeiro warp reduz os resultados de todos os warps do bloco
+    if (warpId == 0) {
+        int numWarps = (blockDim.x + 31) / 32;
+        soma = (lane < numWarps) ? parciais_warp[lane] : 0.0f;
+        soma = warp_reduce_sum(soma);
+        if (lane == 0) {
+            atomicAdd(soma_global, soma);
+        }
+    }
+}
+\end{codigocuda}
+
+Veja a elegância dessa implementação: ela usa apenas \textbf{128 bytes} de memória compartilhada por bloco, chama \code{\_\_syncthreads()} apenas \textbf{uma única vez}, faz apenas \textbf{um único \code{atomicAdd}} por bloco na memória global e atinge próximo de 100\% da largura de banda de leitura da VRAM!
+
+%----------------------------------------------------------------
+\section{Outros padrões fundamentais: Scan e compactação}
+
+Além da redução, dois outros blocos de construção aparecem em quase todo algoritmo paralelo avançado (ordenação \termo{radix sort}, construção de árvores BVH em ray tracing, bancos de dados em GPU):
+
+\begin{itemize}
+  \item \textbf{Soma de prefixos (\termo{Prefix Sum} ou \termo{Scan})}: dado um vetor $[x_0, x_1, x_2, x_3]$, produz o vetor de somas acumuladas. Na forma \textbf{inclusiva}, gera $[x_0, x_0+x_1, x_0+x_1+x_2, \dots]$; na forma \textbf{exclusiva}, gera $[0, x_0, x_0+x_1, x_0+x_1+x_2, \dots]$. Apesar de parecer inerentemente sequencial, os algoritmos de \textbf{Kogge-Stone} (menor latência em um único warp) e \textbf{Blelloch} (trabalho ótimo $O(N)$ em duas fases: \termo{up-sweep} e \termo{down-sweep}) calculam o scan em $O(\log N)$ passos paralelos.
+  \item \textbf{Compactação de fluxo (\termo{Stream Compaction})}: como filtrar um vetor na GPU mantendo apenas os elementos que satisfazem uma condição (ex.: \code{x > 0}) sem criar buracos? Você cria um vetor de flags $0/1$ (1 se válido), executa um \textbf{scan exclusivo} sobre as flags — o resultado dá exatamente o índice de destino único de cada elemento válido no vetor de saída! — e então todas as threads válidas escrevem em paralelo sem nenhum conflito!
+\end{itemize}
+
+%----------------------------------------------------------------
+\section{Streams, memória fixada e sobreposição PCIe}
+
+Voltemos ao gargalo do barramento PCIe que discutimos no Capítulo~\capnum{gpu-arquitetura}. Até agora, todos os nossos programas seguiram uma linha do tempo estritamente sequencial na chamada \textbf{stream padrão} (\termo{default stream}, stream 0):
+\[
+  \text{Copia H2D (100\%)} \longrightarrow \text{Executa Kernel (100\%)} \longrightarrow \text{Copia D2H (100\%)}
+\]
+Enquanto o motor de cópia DMA do PCIe transfere dados, os milhares de CUDA Cores da GPU ficam 100\% ociosos. E enquanto o kernel executa, o barramento PCIe fica 100\% ocioso!
+
+A solução é dividir o trabalho em $K$ fatias independentes e lançá-las em múltiplas \textbf{CUDA Streams} (\code{cudaStream\_t}). Uma stream é uma fila FIFO de comandos na GPU: operações dentro da mesma stream executam em ordem, mas operações em \textbf{streams diferentes podem executar simultaneamente} — o motor de cópia Host$\to$Device, os SMs executando kernels e o motor Device$\to$Host trabalham em paralelo como uma linha de montagem!
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  h2d/.style={draw, thin, fill=amarelo!12!fundopagina, minimum height=0.45cm, font=\tiny, align=center},
+  krn/.style={draw, thin, fill=verde!10!fundopagina, minimum height=0.45cm, font=\tiny, align=center},
+  d2h/.style={draw, thin, fill=azul!10!fundopagina, minimum height=0.45cm, font=\tiny, align=center}
+]
+  % Sequencial
+  \node[font=\footnotesize\bfseries, anchor=west] at (0, 3.85) {(a) Execução sequencial (stream padrão):};
+  \node[h2d, minimum width=3.6cm, anchor=west] at (1.8, 3.3) {H2D (bloco inteiro)};
+  \node[krn, minimum width=3.6cm, anchor=west] at (5.4, 3.3) {Kernel (bloco inteiro)};
+  \node[d2h, minimum width=3.6cm, anchor=west] at (9.0, 3.3) {D2H (bloco inteiro)};
+
+  % Pipeline com 4 streams
+  \node[font=\footnotesize\bfseries, anchor=west] at (0, 2.55) {(b) Pipeline em 4 streams (sobreposição PCIe + SM):};
+  \foreach \s in {0,1,2,3} {
+    \pgfmathsetmacro{\y}{2.05 - \s*0.52}
+    \pgfmathsetmacro{\x}{1.8 + \s*0.9}
+    \node[font=\scriptsize, anchor=east] at (1.7, \y) {Stream \s};
+    \node[h2d, minimum width=0.9cm, anchor=west] at (\x, \y) {H2D};
+    \node[krn, minimum width=0.9cm, anchor=west] at (\x+0.9, \y) {K\s};
+    \node[d2h, minimum width=0.9cm, anchor=west] at (\x+1.8, \y) {D2H};
+  }
+  % Seta de ganho de tempo
+  \draw[->, >=Stealth, thick] (1.8, 0.05) -- (12.6, 0.05) node[midway, below, font=\scriptsize] {Tempo (ganho de até $\sim 2\text{--}3\times$ escondendo transferências PCIe)};
+  \draw[dashed, vermelho] (7.2, 0.15) -- (7.2, 3.55);
+  \draw[dashed, gray] (12.6, 0.15) -- (12.6, 3.55);
+\end{tikzpicture}
+\caption{Comparação entre execução sequencial na stream padrão e pipeline sobreposto em quatro \code{cudaStream\_t}.}
+\label{fig:streams-pipeline}
+\end{figure}
+
+\begin{atencao}[A exigência invisível: memória fixada (\termo{pinned memory})]
+Chamar \code{cudaMemcpyAsync(..., stream)} sobre um \code{std::vector} comum (alocado com \code{new}/\code{malloc}) \textbf{NÃO sobrepõe nada}! Memória comum do sistema operacional é paginável (\termo{pageable}) — o sistema pode movê-la para o disco (\termo{swap}), então o controlador DMA da GPU não pode lê-la diretamente e o driver faz uma cópia síncrona oculta antes. Para habilitar DMA verdadeiro e sobreposição real, você \textbf{precisa} alocar o buffer do host como \textbf{memória fixada} (\termo{pinned / page-locked memory}) usando \code{cudaMallocHost(\&h\_ptr, bytes)} (e liberar com \code{cudaFreeHost}).
+\end{atencao}
+
+Veja o esqueleto completo de um pipeline com 4 streams processando um grande vetor em fatias sobrepostas:
+
+\begin{codigocuda}
+constexpr int NUM_STREAMS = 4;
+cudaStream_t streams[NUM_STREAMS];
+for (int s = 0; s < NUM_STREAMS; ++s) {
+    CUDA_CHECK(cudaStreamCreate(&streams[s]));
+}
+
+float* h_buf = nullptr;
+CUDA_CHECK(cudaMallocHost(&h_buf, n * sizeof(float))); // memoria fixada!
+// ... preenche h_buf ...
+
+const int fatia = n / NUM_STREAMS;
+const size_t fatia_bytes = fatia * sizeof(float);
+
+// Enfileira H2D -> Kernel -> D2H em cada stream de forma assincrona
+for (int s = 0; s < NUM_STREAMS; ++s) {
+    int offset = s * fatia;
+    CUDA_CHECK(cudaMemcpyAsync(d_buf + offset, h_buf + offset, fatia_bytes,
+                               cudaMemcpyHostToDevice, streams[s]));
+    processar_kernel<<<(fatia + 255) / 256, 256, 0, streams[s]>>>(
+        d_buf + offset, fatia);
+    CUDA_CHECK(cudaMemcpyAsync(h_buf + offset, d_buf + offset, fatia_bytes,
+                               cudaMemcpyDeviceToHost, streams[s]));
+}
+
+for (int s = 0; s < NUM_STREAMS; ++s) {
+    CUDA_CHECK(cudaStreamSynchronize(streams[s]));
+    CUDA_CHECK(cudaStreamDestroy(streams[s]));
+}
+CUDA_CHECK(cudaFreeHost(h_buf));
+\end{codigocuda}
+
+\subsection{Medindo tempo corretamente: \code{cudaEvent\_t}}
+
+Nunca meça o tempo de um kernel usando \code{std::chrono::steady\_clock} imediatamente antes e depois de \code{kernel<<<...>>>(...)} sem sincronizar! Como o lançamento é assíncrono, o relógio da CPU medirá apenas os $\sim 5\ \mu\text{s}$ gastos para enfileirar o comando, e não o tempo real na GPU.
+
+A maneira precisa (com resolução de frações de microssegundo diretamente no relógio de hardware da GPU) é usar \textbf{CUDA Events}:
+
+\begin{codigocuda}
+cudaEvent_t inicio, fim;
+CUDA_CHECK(cudaEventCreate(&inicio));
+CUDA_CHECK(cudaEventCreate(&fim));
+
+CUDA_CHECK(cudaEventRecord(inicio, stream));
+reduzir_soma_pro<<<numBlocos, 256, 0, stream>>>(d_in, d_out, n);
+CUDA_CHECK(cudaEventRecord(fim, stream));
+
+// Espera a GPU atingir o evento 'fim' e calcula o intervalo em ms
+CUDA_CHECK(cudaEventSynchronize(fim));
+float ms = 0.0f;
+CUDA_CHECK(cudaEventElapsedTime(&ms, inicio, fim));
+std::printf("Tempo do kernel na GPU: %.3f ms\n", ms);
+
+CUDA_CHECK(cudaEventDestroy(inicio));
+CUDA_CHECK(cudaEventDestroy(fim));
+\end{codigocuda}
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}
+  \item \code{\_\_syncthreads()} sincroniza todas as threads de um bloco e garante visibilidade de memória; \textbf{nunca} a coloque em um desvio condicional divergente ou causará \termo{deadlock}.
+  \item Em operações com alta contenção de atômicas (como histogramas), use \textbf{privatização} em \code{\_\_shared\_\_} antes de atualizar a memória global.
+  \item \textbf{Primitivos de warp} (\code{\_\_shfl\_down\_sync}, \code{\_\_shfl\_xor\_sync}, \code{\_\_ballot\_sync}) trocam dados diretamente entre registradores sem tocar na memória compartilhada.
+  \item Uma redução paralela profissional combina \termo{grid-stride loop} em registradores, redução intra-warp via \termo{shuffle} e apenas uma pequena redução inter-warp na \code{\_\_shared\_\_}.
+  \item Use \textbf{streams} (\code{cudaStream\_t}) com \textbf{memória fixada} (\code{cudaMallocHost}) e \code{cudaMemcpyAsync} para sobrepor cópias PCIe com execução de kernels, e meça o tempo real na GPU com \code{cudaEvent\_t}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+CAS & \emph{Compare-And-Swap} — operação atômica fundamental (\code{atomicCAS}) \\
+FIFO & \emph{First-In, First-Out} — ordem de fila seguida dentro de uma \code{cudaStream\_t} \\
+DMA & \emph{Direct Memory Access} — transferência PCIe direta sem ocupar a CPU \\
+H2D / D2H & \emph{Host-to-Device} / \emph{Device-to-Host} — direções de cópia pela PCIe \\
+BVH & \emph{Bounding Volume Hierarchy} — estrutura espacial acelerada via scan e compactação \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Explique por que o seguinte trecho pode travar a GPU em \termo{deadlock} mesmo quando \code{n} é múltiplo de 32:
+  \begin{codigocuda}
+  if (threadIdx.x < 128) {
+      s[threadIdx.x] = a[i];
+      __syncthreads();
+  }
+  \end{codigocuda}
+  \item No histograma privatizado, por que a linha \code{if (hist\_local[b] > 0)} antes de \code{atomicAdd(\&hist\_global[b], hist\_local[b])} melhora o desempenho em imagens com poucos níveis de cinza presentes em cada região?
+  \item Adapte a função \code{warp\_reduce\_sum} deste capítulo para calcular simultaneamente o \textbf{valor máximo} (\code{fmaxf}) entre as 32 threads de um warp usando \code{\_\_shfl\_down\_sync}.
+  \item Mostre passo a passo o resultado do \textbf{scan exclusivo} e da \textbf{compactação de fluxo} para o vetor de entrada $[5, 0, 8, 0, 0, 3, 7, 0]$ com o predicado \code{x > 0}.
+  \item Por que alocar toda a RAM da máquina como memória fixada (\code{cudaMallocHost}) é uma má ideia, mesmo que ela acelere as transferências PCIe? Pesquise ou deduza o impacto sobre a memória virtual do sistema operacional.
+\end{exercicios}

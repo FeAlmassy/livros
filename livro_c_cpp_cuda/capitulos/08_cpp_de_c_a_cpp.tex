@@ -1,0 +1,554 @@
+\chapter{De C a C++23 moderno: referências, tipos e RAII}
+\label{cap:cpp-raii}
+
+Na Parte~II você aprendeu a conversar com a máquina sem intermediários usando C. Viu exatamente como ponteiros, pilha, \emph{heap} e \code{struct}s se traduzem em endereços e instruções da CPU. Esse controle absoluto tem um preço operacional evidente: sempre que um programa em C cresce além de algumas centenas de linhas, boa parte do código vira ``encanamento defensivo'' --- checar retornos nulos, lembrar de chamar \code{free} e \code{fclose} em cada caminho de saída antecipada, passar pares \code{(ponteiro, tamanho)} para toda função e torcer para ninguém trocar o tamanho de um \emph{buffer} pelo de outro.
+
+Este livro ensina \textbf{exclusivamente C++23 moderno} --- sem carregar a bagagem histórica de C++98/03, sem \code{new}/\code{delete} espalhados pelo código e sem o verboso \code{std::cout << ...}. Neste capítulo, você vai entender a filosofia das \termo{abstrações de custo zero}, dominar saída formatada com \code{std::println}, referências, visões sem cópia (\code{std::span} e \code{std::string\_view}), tratamento de erros no sistema de tipos (\code{std::expected} e \code{std::optional}) e o conceito mais importante de toda a linguagem: \sigla{RAII}{Resource Acquisition Is Initialization}. Ao longo de toda a Parte~III, quadros \textbf{Em Rust} mostram como os mesmos mecanismos aparecem na outra grande linguagem de sistemas moderna.
+
+\section{A filosofia de C++23: abstrações de custo zero}
+
+Quando Bjarne Stroustrup projetou C++ nos laboratórios Bell a partir de 1979, estabeleceu um princípio que guia o comitê de padronização até hoje, conhecido como \termo{princípio da sobrecarga zero} (\emph{zero-overhead principle}):
+
+\begin{quote}
+\emph{``O que você não usa, você não paga. E mais: o que você usa, não conseguiria escrever à mão de forma mais eficiente.''}
+\end{quote}
+
+Essa frase merece ser lida com atenção, porque explica quase toda decisão de projeto da linguagem --- tanto suas virtudes quanto suas asperezas. Em linguagens com coleta de lixo (\emph{garbage collection}), máquina virtual ou checagem obrigatória de limites em todo acesso, o ambiente de execução cobra um pedágio contínuo em ciclos de CPU, memória extra ou pausas imprevisíveis. Em C++23, o objetivo é mover o máximo possível de trabalho para o \textbf{compilador}: checagem de tipos, verificação de posse de recursos, resolução de sobrecargas, cálculo de constantes e inserção automática de chamadas de limpeza. Depois que o compilador termina e o otimizador roda (\code{-O2} ou \code{-O3}), a abstração desaparece e sobra praticamente o mesmo código de máquina que um programador experiente escreveria em C puro.
+
+\begin{nota}[Apenas C++23 moderno --- zero legado]
+Muitos cursos ainda ensinam C++ no estilo da década de 1990: alocando objetos com \code{new} e liberando com \code{delete} por toda parte, criando hierarquias profundas de herança e imprimindo tudo com cadeias intermináveis de \code{std::cout <<}. Esse estilo reúne o pior dos dois mundos: verbosidade alta e vazamentos frequentes.
+
+Aqui adotamos \textbf{C++23 puro} (\code{-std=c++23}): \textbf{semântica de valor por padrão}, posse determinística via RAII, saída com \code{std::println}, erros explícitos com \code{std::expected}, visões seguras com \code{std::span} e computação genérica resolvida em tempo de compilação.
+\end{nota}
+
+Outra característica essencial é a \textbf{interoperabilidade direta com C}. C++ compartilha o mesmo modelo de memória plano, o mesmo layout de \code{struct}s simples (\termo{standard-layout}), a mesma pilha de chamadas e pode invocar bibliotecas C diretamente via \code{extern "C"}. Por isso, você não abandona nada do que aprendeu nos Capítulos~\capnum{c-fundamentos} a~\capnum{c-projetos}; você empilha ferramentas de segurança e expressividade sobre a mesma fundação.
+
+\subsection{Saída moderna com \code{std::print} e \code{std::println} (C++23)}
+
+Durante décadas, imprimir um número formatado em C++ exigia escolher entre dois extremos ruins: \code{printf} (rápido, mas inseguro quanto a tipos --- errar \code{\%d} por \code{\%f} causa comportamento indefinido) ou \code{std::cout << std::fixed << std::setprecision(3) << x} (verboso, lento e com estado global de formatação que vaza para impressões seguintes).
+
+O padrão \textbf{C++23} resolveu isso definitivamente com o cabeçalho \code{<print>}: \code{std::print} e \code{std::println} trazem formatação moderna no estilo Rust/Python, \textbf{verificada em tempo de compilação}, mais rápida que \code{iostream} e sem estado global:
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23]
+#include <print>
+
+int main() {
+    double pi = 3.14159265;
+    int n = 42;
+    std::println("n = {}, pi = {:.3f}",
+                 n, pi);
+}
+\end{comparac}
+\begin{compararust}[Em Rust]
+fn main() {
+    let pi = 3.14159265_f64;
+    let n = 42;
+    println!("n = {}, pi = {:.3}",
+             n, pi);
+}
+\end{compararust}
+\end{ladoalado}
+
+A semelhança não é coincidência: tanto \code{std::println} (C++23) quanto \code{println!} (Rust) analisam a \emph{string} de formato na compilação, garantem que o número e o tipo dos argumentos batem com os marcadores \code{\{\}} e escrevem diretamente no \emph{buffer} de saída sem o peso de \code{std::ostream}. Em todos os exemplos deste livro, compilamos com \code{-std=c++23} e usamos \code{std::println}.
+
+\section{Referências versus ponteiros: na sintaxe e na máquina}
+
+No Capítulo~\capnum{c-ponteiros}, quando queríamos que uma função modificasse uma variável do chamador ou evitasse copiar uma \code{struct} grande, passávamos um ponteiro. Isso funciona, mas obriga a função a lidar com duas perguntas desconfortáveis: ``esse ponteiro pode ser \code{NULL}?'' e ``posso avançar esse ponteiro com aritmética como se fosse um vetor?''.
+
+C++ introduz o conceito de \termo{referência} (\code{T\&}): um \textbf{apelido} permanente para um objeto já existente. Uma vez vinculada a uma variável na sua inicialização, uma referência não pode ser reatribuída para apontar para outro objeto e, em código válido, nunca é nula.
+
+\begin{codigocpp}
+#include <print>
+
+void dobrar(int& x) {
+    x *= 2; // altera diretamente a variável original
+}
+
+int main() {
+    int valor = 21;
+    int& apelido = valor; // apelido e valor são o MESMO objeto
+
+    dobrar(apelido);
+    std::println("valor = {}", valor); // imprime 42
+}
+\end{codigocpp}
+
+Repare na sintaxe: dentro de \code{dobrar}, não há \code{*x} nem checagem de \code{nullptr}, e na chamada escrevemos \code{dobrar(valor)} em vez de \code{dobrar(\&valor)}. Se a função apenas \emph{lê} um objeto grande e não deve modificá-lo, usamos uma \textbf{referência constante} (\code{const T\&}). Isso evita a cópia cara da \code{struct} e garante em tempo de compilação que a função não alterará os dados do chamador.
+
+\begin{ladoalado}
+\begin{errado}{Ponteiro em C: nulo e verboso}
+struct Matriz {
+    double dados[1024];
+};
+
+double soma(const struct Matriz* m) {
+    if (m == NULL) return 0.0;
+    double acc = 0.0;
+    for (int i = 0; i < 1024; ++i)
+        acc += m->dados[i];
+    return acc;
+}
+// Chamada: soma(&mat);
+\end{errado}
+\begin{certo}{Referência const em C++23}
+struct Matriz {
+    double dados[1024];
+};
+
+double soma(const Matriz& m) {
+    double acc = 0.0;
+    for (double x : m.dados)
+        acc += x;
+    return acc;
+}
+// Chamada: soma(mat);
+\end{certo}
+\end{ladoalado}
+
+Mas o que uma referência \emph{é} na máquina? Quando a função \code{dobrar(int\& x)} é compilada separadamente, o compilador passa o \textbf{endereço} de \code{valor} num registrador de argumento (por exemplo, \code{rdi} no x86-64 ou \code{x0} no ARM64) --- exatamente igual a um ponteiro \code{int*}. A diferença está no contrato verificado pelo compilador: como a referência não pode ser nula nem reatribuída, o otimizador tem garantias mais fortes e, quando a função sofre \termo{inlining}, a referência desaparece por completo e o compilador opera direto no registrador da variável original.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\linewidth}{l X X}
+\toprule
+\textbf{Aspecto} & \textbf{Ponteiro (\code{T*})} & \textbf{Referência (\code{T\&} / \code{const T\&})} \\
+\midrule
+Pode ser nulo? & Sim (\code{nullptr}). Exige checagem. & Não (em código válido, sempre vinculada). \\
+Pode ser reatribuído? & Sim, pode apontar para outro endereço. & Não; \code{ref = y} copia \code{y} para o objeto referido. \\
+Aritmética (\code{p + 1})? & Sim (percorrer vetores). & Não (opera sobre o valor referido). \\
+Custo em execução & 1 registrador de endereço (8 bytes). & Idêntico (ou zero após \emph{inlining}). \\
+Quando usar & Presença opcional, navegação de memória. & Parâmetros obrigatórios e apelidos locais. \\
+\bottomrule
+\end{tabularx}
+\caption{Comparação prática e arquitetural entre ponteiros e referências em C++23.}
+\label{tab:ref-vs-ptr}
+\end{table}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23]
+void dobrar(int& x) { x *= 2; }
+int ler(const int& x) { return x; }
+
+int v = 21;
+dobrar(v);     // mutação implícita
+int c = ler(v);
+\end{comparac}
+\begin{compararust}[Em Rust]
+fn dobrar(x: &mut i32) { *x *= 2; }
+fn ler(x: &i32) -> i32 { *x }
+
+let mut v = 21;
+dobrar(&mut v); // mutação explícita!
+let c = ler(&v);
+\end{compararust}
+\end{ladoalado}
+
+\begin{atencao}[Referência pendente (\emph{dangling reference})]
+Em C++, uma referência garante que foi inicializada com um objeto válido, mas \textbf{não impede} que esse objeto seja destruído antes dela. Retornar uma referência para uma variável local da pilha é tão catastrófico quanto retornar o ponteiro para uma variável local em C: quando a função termina, o \emph{stack frame} é reciclado e a referência aponta para lixo (comportamento indefinido). Em Rust, o \emph{borrow checker} rejeita referências pendentes em tempo de compilação --- e também exige que toda mutação por referência seja explicitada no local da chamada (\code{\&mut v}), além de proibir duas referências mutáveis simultâneas ao mesmo objeto.
+\end{atencao}
+
+\section{Tipos modernos e computação em tempo de compilação}
+
+C++23 oferece um conjunto de recursos no sistema de tipos que elimina macros perigosas do pré-processador (Capítulo~\capnum{c-projetos}) e transfere trabalho do tempo de execução para o tempo de compilação.
+
+\subsection{\code{const}, \code{constexpr} e \code{consteval}}
+
+Em C e C++, \code{const} significa ``não vou modificar este valor através deste nome'', mas o valor pode perfeitamente ser calculado em tempo de execução (por exemplo, lido de um arquivo ou passado como argumento). Já \code{constexpr} declara que uma variável ou função \textbf{pode} ser avaliada em tempo de compilação, desde que seus argumentos sejam conhecidos na compilação. E \code{consteval} vai além: \textbf{exige} que a função seja avaliada exclusivamente em tempo de compilação, gerando erro se alguém tentar chamá-la com dados dinâmicos.
+
+\begin{codigocpp}
+#include <array>
+#include <cstdint>
+#include <print>
+
+// Pode rodar na compilação OU em tempo de execução
+constexpr uint64_t fatorial(uint64_t n) {
+    uint64_t res = 1;
+    for (uint64_t i = 2; i <= n; ++i) res *= i;
+    return res;
+}
+
+// Obrigada a rodar exclusivamente na compilação
+consteval std::array<int, 8> tabela_quadrados() {
+    std::array<int, 8> tab{};
+    for (int i = 0; i < 8; ++i) tab[i] = i * i;
+    return tab;
+}
+
+int main() {
+    constexpr uint64_t f10 = fatorial(10); // calculado pelo compilador!
+    static_assert(f10 == 3628800, "fatorial incorreto");
+
+    constexpr auto quad = tabela_quadrados(); // tabela pronta no binário
+    std::println("10! = {}, 7^2 = {}", f10, quad[7]);
+}
+\end{codigocpp}
+
+Se você inspecionar o \emph{assembly} desse programa compilado com \code{-std=c++23 -O2}, não verá nenhum laço calculando \code{fatorial(10)} nem preenchendo \code{quad}. O número \code{3628800} e o vetor \code{\{0, 1, 4, 9, 16, 25, 36, 49\}} já foram gravados prontos no binário durante a compilação. O custo em tempo de execução é literalmente \textbf{zero ciclos}. Além disso, \code{static\_assert} valida propriedades matemáticas ou de tamanho de tipos antes mesmo de o executável existir.
+
+\begin{emrust}[Em Rust: \code{const fn} e \code{const}]
+O equivalente direto de \code{constexpr} em Rust é \code{const fn}: uma função que pode rodar tanto na compilação (quando atribuída a um \code{const F10: u64 = fatorial(10);}) quanto em tempo de execução. Blocos \code{const \{ ... \}} (estabilizados no Rust moderno) forçam avaliação em tempo de compilação de forma análoga a \code{consteval}, e \code{const \{ assert!(F10 == 3\_628\_800); \}} cumpre o mesmo papel de \code{static\_assert}.
+\end{emrust}
+
+\subsection{\code{auto}, \code{nullptr}, \code{enum class} e \code{namespace}}
+
+Quatro recursos essenciais no dia a dia evitam dezenas de armadilhas herdadas de C:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{nullptr}}: substitui a macro \code{NULL} (que em C++ costuma expandir para o inteiro \code{0}). Como \code{nullptr} tem tipo próprio (\code{std::nullptr\_t}), ele nunca se confunde com o inteiro \code{0} em chamadas de funções sobrecarregadas.
+  \item \textbf{\code{auto}}: pede ao compilador que deduza o tipo da variável a partir do inicializador. Atenção: \code{auto} continua sendo \textbf{tipagem estática forte} --- o tipo é fixado na compilação, nunca muda em execução. Ele evita repetição verbosa e impede conversões implícitas acidentais.
+  \item \textbf{\code{enum class}}: enumerações com escopo fechado que não vazam nomes para o escopo externo e não se convertem silenciosamente para \code{int}. Você escreve \code{Status::Ok} em vez de um \code{OK} global que colide com bibliotecas de terceiros.
+  \item \textbf{\code{namespace}}: agrupa funções, tipos e constantes sob um prefixo lógico (como \code{std::} ou \code{fisica::}), eliminando a necessidade de prefixos manuais em C como \code{sdl\_render\_draw\_line}.
+\end{itemize}
+
+\subsection{Visões sem cópia: \code{std::string\_view} e \code{std::span}}
+
+Em C, sempre que você queria passar um trecho de texto ou um subvetor para uma função sem copiar nada, precisava passar dois argumentos separados: um ponteiro e um tamanho (\code{const float* dados, size\_t n}). Em C++23, a biblioteca padrão padroniza esse par em dois tipos leves e sem posse de memória: \code{std::string\_view} (para texto somente leitura) e \code{std::span<T>} (para qualquer sequência contígua de elementos).
+
+Na memória, tanto \code{std::string\_view} quanto \code{std::span<T>} ocupam exatamente \textbf{16 bytes} em arquiteturas de 64 bits: um ponteiro (8 bytes) e um comprimento (8 bytes). Por serem tão pequenos, são passados \textbf{por valor} direto em dois registradores da CPU --- o mesmo custo exato da assinatura em C, mas agora com o ponteiro e o tamanho indissociáveis, compatíveis com \code{std::vector}, \code{std::array} e vetores C brutos.
+
+\begin{codigocpp}
+#include <print>
+#include <span>
+#include <string_view>
+#include <vector>
+
+double media(std::span<const double> valores) {
+    if (valores.empty()) return 0.0;
+    double soma = 0.0;
+    for (double v : valores) soma += v;
+    return soma / static_cast<double>(valores.size());
+}
+
+void imprimir_prefixo(std::string_view texto, size_t n) {
+    std::println("{}", texto.substr(0, n)); // sem alocação no heap!
+}
+
+int main() {
+    std::vector<double> v = {10.0, 20.0, 30.0, 40.0};
+    double c_arr[3] = {1.0, 2.0, 3.0};
+
+    std::println("media(v)     = {:.2f}", media(v));     // aceita std::vector
+    std::println("media(c_arr) = {:.2f}", media(c_arr)); // aceita vetor C
+    imprimir_prefixo("computacao de alto desempenho", 10);
+}
+\end{codigocpp}
+
+\begin{porque}[Por que passar \code{std::span} e \code{std::string\_view} por valor?]
+Porque eles são apenas ``janelas'' de 16 bytes (ponteiro + tamanho), e não os dados em si. Passá-los por \code{const std::span<const double>\&} adicionaria uma indireção desnecessária (um ponteiro para um par ponteiro+tamanho!). Passando por valor, a ABI moderna coloca o ponteiro em um registrador e o tamanho no próximo --- exatamente como a função C equivalente.
+\end{porque}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{span} e \code{string\_view}]
+double media(std::span<const double> v) {
+    if (v.empty()) return 0.0;
+    double s = 0.0;
+    for (double x : v) s += x;
+    return s / static_cast<double>(v.size());
+}
+void eco(std::string_view txt) {
+    std::println("{}", txt.substr(0, 5));
+}
+\end{comparac}
+\begin{compararust}[Em Rust: \code{\&[T]} e \code{\&str}]
+fn media(v: &[f64]) -> f64 {
+    if v.is_empty() { return 0.0; }
+    let s: f64 = v.iter().sum();
+    s / v.len() as f64
+}
+fn eco(txt: &str) {
+    println!("{}", &txt[..5]);
+}
+\end{compararust}
+\end{ladoalado}
+
+Na máquina, \code{std::span<const double>} e \code{\&[f64]} têm \textbf{layout binário idêntico}: ambos são \emph{fat pointers} de 16 bytes \code{(ptr, len)} passados em dois registradores. A diferença é que Rust associa um \emph{lifetime} à fatia, impedindo em tempo de compilação que \code{\&[f64]} sobreviva ao \code{Vec<f64>} original.
+
+\section{Tratamento de erros moderno: \code{std::expected} e \code{std::optional}}
+
+Em C, uma função que pode falhar costuma retornar um valor sentinela (\code{-1}, \code{NULL}) e obrigar o chamador a lembrar de checar \code{errno}. Em C++ tradicional, a alternativa eram exceções (\code{throw}/\code{catch}), que têm custo alto quando disparadas e escondem na assinatura da função o fato de que ela pode falhar.
+
+Em \textbf{C++23}, o sistema de tipos ganha duas ferramentas expressivas e de custo previsível para ausência de valor e erros recuperáveis:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{std::optional<T>}} (\code{<optional>}): contém ou um valor do tipo \code{T}, ou nada (\code{std::nullopt}). Ideal para buscas que podem não encontrar nada, sem recorrer a ponteiros nulos nem números mágicos.
+  \item \textbf{\code{std::expected<T, E>}} (\code{<expected>}, novidade central do \textbf{C++23}): contém ou o valor esperado \code{T}, ou um erro do tipo \code{E} (construído com \code{std::unexpected(erro)}). Nenhum \emph{heap}, nenhuma exceção oculta --- tudo na pilha com o tamanho de \code{max(sizeof(T), sizeof(E))} mais 1~byte de estado.
+\end{itemize}
+
+Além disso, tanto \code{std::optional} quanto \code{std::expected} em C++23 oferecem operações monádicas (\code{.and\_then()}, \code{.transform()}, \code{.value\_or()}) para encadear passos que podem falhar sem pirâmides de \code{if}:
+
+\begin{codigocpp}
+#include <expected>
+#include <optional>
+#include <print>
+#include <string_view>
+
+enum class ErroParse { Vazio, DivisaoPorZero };
+
+std::expected<double, ErroParse> dividir(double a, double b) {
+    if (b == 0.0) return std::unexpected(ErroParse::DivisaoPorZero);
+    return a / b;
+}
+
+std::optional<int> primeiro_par(std::span<const int> v) {
+    for (int x : v) {
+        if (x % 2 == 0) return x;
+    }
+    return std::nullopt;
+}
+
+int main() {
+    auto res = dividir(10.0, 4.0)
+        .transform([](double q) { return q * 100.0; });
+
+    if (res) {
+        std::println("Resultado = {:.1f}%", *res); // 250.0%
+    } else {
+        std::println("Falha na divisão!");
+    }
+
+    int dados[] = {3, 7, 8, 11};
+    std::println("Primeiro par = {}", primeiro_par(dados).value_or(-1));
+}
+\end{codigocpp}
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: \code{expected} e \code{optional}]
+std::expected<double, Erro>
+dividir(double a, double b) {
+    if (b == 0.0)
+        return std::unexpected(
+            Erro::DivZero);
+    return a / b;
+}
+
+// Encadeamento monádico:
+auto r = dividir(10.0, 2.0)
+    .transform([](double x){
+        return x * 2.0;
+    });
+\end{comparac}
+\begin{compararust}[Em Rust: \code{Result} e \code{Option}]
+fn dividir(a: f64, b: f64)
+    -> Result<f64, Erro>
+{
+    if b == 0.0 {
+        return Err(Erro::DivZero);
+    }
+    Ok(a / b)
+}
+
+// Encadeamento (ou operador ?):
+let r = dividir(10.0, 2.0)
+    .map(|x| x * 2.0);
+\end{compararust}
+\end{ladoalado}
+
+A equivalência conceitual é direta: \code{std::expected<T, E>} é o \code{Result<T, E>} do C++23, e \code{std::optional<T>} é o \code{Option<T>}. Em código de alto desempenho e sistemas embarcados (onde exceções costumam ser desabilitadas com \code{-fno-exceptions}), \code{std::expected} entrega tratamento de erros seguro, explícito na assinatura e com custo de execução mínimo.
+
+\section{Classes, invariantes, construtores e destrutores}
+
+Em C, uma \code{struct} é apenas um agrupamento passivo de campos. Qualquer trecho de código pode alterar \code{v.tamanho = 9999} sem realocar \code{v.dados}, quebrando a consistência interna da estrutura. Em C++23, uma \code{class} (ou \code{struct} com membros \code{private}) permite defender \termo{invariantes}: condições que devem ser verdadeiras durante toda a vida do objeto.
+
+Aliás, em C++ existe apenas uma diferença técnica entre \code{struct} e \code{class}: em \code{struct}, os membros são \code{public} por padrão; em \code{class}, são \code{private} por padrão. Por convenção, usamos \code{struct} para agregados passivos de dados (como um ponto 3D \code{struct Vec3 \{ float x, y, z; \};}) e \code{class} quando há invariantes a proteger.
+
+Para garantir que um objeto nasça válido e morra limpando tudo o que usou, C++ oferece duas funções especiais executadas automaticamente pelo compilador:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Construtor}: tem o mesmo nome da classe e não tem tipo de retorno. É chamado no instante exato em que o objeto é criado, estabelecendo os invariantes.
+  \item \textbf{Destrutor}: tem o nome \code{\~{}NomeDaClasse()}, não recebe argumentos e não retorna nada. É chamado automaticamente no instante exato em que o objeto sai de escopo (ou é destruído).
+\end{itemize}
+
+Observe como uma classe de baixo nível (como o núcleo interno de um contêiner) inicializa seus membros pela \termo{lista de inicialização de membros} (após o sinal \code{:}), e não por atribuição dentro do corpo \code{\{ ... \}}:
+
+\begin{codigocpp}
+#include <cstddef>
+#include <memory>
+
+class BufferAlinhado {
+public:
+    explicit BufferAlinhado(size_t n)
+        : tamanho_(n), dados_(n > 0 ? std::make_unique<double[]>(n) : nullptr) {}
+
+    // ~BufferAlinhado() é gerado automaticamente e libera dados_!
+    size_t tamanho() const { return tamanho_; }
+
+    double& operator[](size_t i) { return dados_[i]; }
+    const double& operator[](size_t i) const { return dados_[i]; }
+
+private:
+    size_t tamanho_;
+    std::unique_ptr<double[]> dados_; // posse exclusiva sem new/delete manual!
+};
+\end{codigocpp}
+
+Repare que nem mesmo nessa classe precisamos escrever \code{new[]} ou \code{delete[]} manualmente: ao guardar o bloco em \code{std::unique\_ptr<double[]>} (que estudaremos em detalhe no Capítulo~\capnum{cpp-movimento}), herdamos destruição automática e proibição automática de cópia! Há três detalhes importantes que merecem destaque:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Lista de inicialização}: \code{: tamanho\_(n), dados\_(...)} inicializa os campos diretamente. Se você atribuísse dentro das chaves, cada campo seria primeiro construído com valor padrão e depois sobrescrito --- desperdício para tipos complexos e impossível para referências ou campos \code{const}.
+  \item \textbf{\code{explicit}}: impede que o compilador converta silenciosamente um número inteiro em um \code{BufferAlinhado} quando uma função espera um \code{BufferAlinhado}. Marque construtores de um único argumento como \code{explicit} por padrão.
+  \item \textbf{Qualificador \code{const} em métodos}: em \code{size\_t tamanho() const}, o \code{const} final promete ao compilador que esse método não modifica nenhum membro do objeto, permitindo chamá-lo através de uma referência \code{const BufferAlinhado\&}.
+\end{enumerate}
+
+\section{RAII: o coração de C++ moderno}
+
+Chegamos à ideia que separa quem escreve ``C compilado como C++'' de quem domina C++23. \sigla{RAII}{Resource Acquisition Is Initialization} --- ``aquisição de recurso é inicialização'' --- é um nome historicamente infeliz porque esconde a metade mais importante da técnica: a \textbf{liberação do recurso está atrelada à destruição do objeto}.
+
+A ideia central é de uma simplicidade elegante:
+\begin{enumerate}[leftmargin=1.5em]
+  \item Todo \textbf{recurso} de vida limitada --- um bloco de memória no \emph{heap}, um arquivo aberto (\code{FILE*}), um \emph{mutex} travado, um \emph{socket} de rede ou um \emph{buffer} alocado na GPU com \code{cudaMalloc} --- é encapsulado dentro de uma classe pequena.
+  \item O \textbf{construtor} adquire o recurso.
+  \item O \textbf{destrutor} libera o recurso incondicionalmente.
+  \item A variável proprietária é criada \textbf{na pilha} (com duração de armazenamento automática).
+\end{enumerate}
+
+Quando a execução sai do bloco \code{\{ ... \}} onde essa variável foi declarada --- seja chegando ao fim natural do bloco, seja por um \code{return} antecipado no meio de um \code{if}, seja por um \code{break}, ou mesmo porque uma exceção foi lançada três funções abaixo (\termo{stack unwinding}, o desenrolamento da pilha) ---, o compilador garante que o destrutor será executado em ordem inversa à de construção.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw=azul!75!corpotexto, thick, rounded corners=3pt, minimum height=0.85cm, align=center},
+  heapbox/.style={draw=verde!75!corpotexto, thick, rounded corners=3pt, minimum height=1.1cm, align=center},
+  arr/.style={-{Stealth[length=2.4mm]}, thick}
+]
+  % Pilha (esquerda)
+  \node[font=\bfseries\color{acento}] at (0, 3.6) {Pilha (\emph{Stack})};
+  \draw[draw=azul!50!corpotexto, dashed, fill=azul!5!fundopagina] (-2.2, -0.5) rectangle (2.2, 3.2);
+
+  \node[box, fill=acento!12!fundopagina, minimum width=3.8cm] (frame) at (0, 2.3) {\code{Buffer b(1024);}\\ \footnotesize \code{dados\_} | \code{tamanho\_ = 1024}};
+  \node[font=\footnotesize, align=left, text width=3.8cm] at (0, 1.0) {1. Entrada no escopo:\\ \quad construtor aloca recurso\\2. Uso normal ou \code{return}\\3. Saída do escopo:\\ \quad destrutor libera recurso};
+
+  % Heap (direita)
+  \node[font=\bfseries\color{verde!80!corpotexto}] at (7.4, 3.6) {\emph{Heap} (ou memória de GPU)};
+  \draw[draw=verde!50!corpotexto, dashed, fill=verde!5!fundopagina] (4.8, -0.5) rectangle (10.0, 3.2);
+
+  \node[heapbox, fill=verde!12!fundopagina, minimum width=4.4cm] (bloco) at (7.4, 2.3) {Bloco de $1024 \times 8$ bytes\\ \footnotesize (8 KiB alocados dinamicamente)};
+  \node[box, fill=amarelo!12!fundopagina, draw=amarelo!80!corpotexto, minimum width=4.4cm] (livre) at (7.4, 0.55) {Liberado deterministicamente\\ \footnotesize ao encerrar o \emph{stack frame} de \code{b}};
+
+  % Setas
+  \draw[arr, color=acento] (frame.east) -- node[above, font=\footnotesize] {posse exclusiva} (bloco.west);
+  \draw[arr, color=vermelho!80!corpotexto, dashed] (bloco.south) -- node[right, font=\footnotesize] {\code{\~{}Buffer()}} (livre.north);
+\end{tikzpicture}
+\caption{Ciclo de vida RAII: um objeto leve na pilha controla deterministicamente um recurso dinâmico no \emph{heap} ou na GPU.}
+\label{fig:raii-ciclo}
+\end{figure}
+
+Veja o contraste brutal entre gerenciar um arquivo manualmente em C e encapsulá-lo com uma pequena classe RAII em C++23:
+
+\begin{ladoalado}
+\begin{errado}{C manual: vazamento fácil}
+int processar(const char* cam) {
+    FILE* f = fopen(cam, "rb");
+    if (!f) return -1;
+
+    char* buf = malloc(4096);
+    if (!buf) {
+        fclose(f); // fácil esquecer!
+        return -2;
+    }
+
+    if (fread(buf, 1, 16, f) < 16) {
+        // BUG: esqueceu free(buf)
+        // e fclose(f)!
+        return -3;
+    }
+
+    free(buf);
+    fclose(f);
+    return 0;
+}
+\end{errado}
+\begin{certo}{C++23 com RAII: saída limpa}
+struct Arquivo {
+    FILE* f = nullptr;
+    explicit Arquivo(const char* c)
+        : f(std::fopen(c, "rb")) {}
+    ~Arquivo() {
+        if (f) std::fclose(f);
+    }
+    Arquivo(const Arquivo&) = delete;
+};
+
+int processar(const char* cam) {
+    Arquivo arq(cam);
+    if (!arq.f) return -1;
+
+    std::vector<char> buf(4096);
+    if (std::fread(buf.data(), 1, 16,
+                   arq.f) < 16) {
+        return -3; // libera TUDO!
+    }
+    return 0; // libera TUDO!
+}
+\end{certo}
+\end{ladoalado}
+
+No código da direita, não existe \textbf{nenhum} caminho de saída capaz de vazar o arquivo ou o \emph{buffer}. Quando \code{processar} executa \code{return -3;}, o compilador destrói primeiro \code{buf} (liberando os 4096 bytes) e em seguida \code{arq} (chamando \code{fclose(arq.f)}). Se você adicionar mais cinco validações no meio da função no futuro, nenhuma delas precisará repetir a limpeza.
+
+\begin{ladoalado}
+\begin{comparac}[Em C++23: destrutor RAII]
+struct Recurso {
+    int id;
+    ~Recurso() {
+        std::println("liberado {}", id);
+    }
+};
+\end{comparac}
+\begin{compararust}[Em Rust: \emph{trait} \code{Drop}]
+struct Recurso { id: i32 }
+impl Drop for Recurso {
+    fn drop(&mut self) {
+        println!("liberado {}", self.id);
+    }
+}
+\end{compararust}
+\end{ladoalado}
+
+Rust herdou integralmente o modelo RAII de C++: todo tipo com recurso (\code{File}, \code{Vec}, \code{MutexGuard}) implementa o \emph{trait} \code{Drop}, e o compilador insere a chamada a \code{drop} exatamente na saída do escopo, em ordem inversa à de criação --- sem coletor de lixo e com custo zero.
+
+\begin{porque}[Por que RAII é ainda mais valioso em CUDA?]
+Na Parte~IV, você vai alocar matrizes de gigabytes na placa de vídeo com \code{cudaMalloc} e precisar liberá-las com \code{cudaFree}. Memória de GPU é escassa e muito mais cara que RAM. Um único retorno antecipado que esqueça \code{cudaFree} dentro de um laço de treinamento esgota a VRAM em segundos. Com um invólucro RAII de 15 linhas, o recurso de GPU ganha exatamente a mesma segurança determinística que um \code{std::vector} na CPU --- com zero custo de execução.
+\end{porque}
+
+\section{O que o compilador gera: provando o custo zero}
+
+Uma dúvida legítima de quem vem de C é: ``criar uma \code{struct Arquivo} com construtor e destrutor não adiciona chamadas extras de função ou bytes extras na memória?''
+
+A resposta é \textbf{não}. Vamos verificar os dois aspectos --- espaço e tempo:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Espaço}: \code{sizeof(Arquivo)} é exatamente igual a \code{sizeof(FILE*)} (8 bytes em 64 bits). Os métodos e o destrutor não ficam armazenados dentro do objeto; eles são funções comuns no segmento de texto do executável (Capítulo~\capnum{c-memoria}), como qualquer função C que recebesse \code{Arquivo* this} como primeiro argumento oculto.
+  \item \textbf{Tempo}: com otimização habilitada (\code{-O2}), o compilador faz \emph{inlining} do construtor e do destrutor diretamente dentro de \code{processar}. O código de máquina final chama \code{fopen} na entrada e insere o salto para \code{fclose} exatamente antes de cada \code{ret}.
+\end{itemize}
+
+Você pode conferir isso na prática compilando um pequeno arquivo de teste com \code{clang++ -std=c++23 -O2 -S} para ver o \emph{assembly} gerado. O compilador não inventou nenhum gerenciador de memória oculto, nenhum contador de referências e nenhuma pausa de coletor de lixo: ele apenas escreveu por você o código de limpeza correto que um humano cansado acabaria esquecendo.
+
+\begin{atencao}[Nunca misture alocadores --- e evite \code{new}/\code{delete} crus]
+Em C++, \code{new} aloca memória \textbf{e} executa o construtor do objeto; \code{delete} executa o destrutor \textbf{e} libera a memória. Já \code{malloc} e \code{free} manipulam apenas bytes brutos sem chamar construtores nem destrutores, e nunca devem ser misturados com \code{new}/\code{delete}. Melhor ainda: em C++23 moderno, você \textbf{nunca} precisa chamar \code{new} nem \code{delete} no código de negócio --- use \code{std::vector}, \code{std::make\_unique} e \code{std::make\_shared} (Capítulo~\capnum{cpp-movimento}).
+\end{atencao}
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.4em]
+  \item Este livro adota \textbf{C++23 moderno} (\code{-std=c++23}): abstrações de custo zero, semântica de valor, RAII e saída formatada com \code{std::println} (\code{<print>}).
+  \item \textbf{Referências} (\code{T\&} e \code{const T\&}) são apelidos não-nulos e não-reatribuíveis que na máquina custam o mesmo que um ponteiro (ou zero após \emph{inlining}).
+  \item \code{constexpr} e \code{consteval} executam código na compilação; \code{std::string\_view} e \code{std::span} representam fatias sem cópia em 16 bytes (ponteiro + tamanho), equivalentes a \code{\&str} e \code{\&[T]} em Rust.
+  \item \code{std::expected<T, E>} (C++23) e \code{std::optional<T>} modelam erros e ausência de valor no sistema de tipos, como \code{Result} e \code{Option} em Rust.
+  \item \textbf{RAII} amarra a vida de qualquer recurso (memória, arquivo, \emph{mutex}, memória de GPU) ao escopo de um objeto na pilha, garantindo liberação determinística em todos os caminhos de saída.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+ABI & \emph{Application Binary Interface} --- convenção binária de chamadas, registradores e layout de dados \\
+RAII & \emph{Resource Acquisition Is Initialization} --- vinculação da vida de recursos ao escopo de objetos \\
+VRAM & \emph{Video Random Access Memory} --- memória dedicada de alta largura de banda da GPU \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+\item Escreva um pequeno programa em C++23 que declare uma função \code{constexpr} para calcular o $n$-ésimo número de Fibonacci (de forma iterativa), valide \code{fib(20) == 6765} usando \code{static\_assert} e imprima o resultado com \code{std::println}. Compile com \code{clang++ -std=c++23 -O2 -S} e inspecione o \emph{assembly} de \code{main}: a constante \code{6765} aparece pronta ou há um laço?
+\item Converta uma função em C que recebe \code{(const float* a, const float* b, size\_t n)} e calcula o produto escalar (\emph{dot product}) para C++23 usando \code{std::span<const float>}. Teste chamando-a com um \code{std::vector<float>}, um \code{std::array<float, 4>} e um vetor C tradicional \code{float v[4]}.
+\item Escreva uma função \code{std::expected<double, std::string\_view> raiz\_segura(double x)} em C++23 que retorne \code{std::unexpected("valor negativo")} se \code{x < 0} e \code{std::sqrt(x)} caso contrário. Use \code{.transform()} para formatar o resultado e imprima com \code{std::println}.
+\item Implemente uma classe RAII \code{CronometroEscopo} cujo construtor guarda o instante atual (usando \code{std::chrono::steady\_clock::now()}) e cujo destrutor imprime com \code{std::println} quantos microssegundos o escopo levou. Teste-a em blocos com \code{return} antecipado.
+\item Crie uma classe RAII \code{ArquivoTexto} que encapsule \code{FILE*} (proibindo cópia com \code{= delete}) e ofereça um método \code{escrever(std::string\_view linha)}. Verifique com \code{sizeof(ArquivoTexto)} que o tamanho do objeto é idêntico ao de um ponteiro cru.
+\end{exercicios}

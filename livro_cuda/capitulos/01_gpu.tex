@@ -1,0 +1,165 @@
+\chapter{O que é uma GPU, e o que é CUDA}
+\label{cap:gpu}
+
+Uma GPU (\emph{Graphics Processing Unit}, unidade de processamento gráfico) nasceu para desenhar: calcular a cor de milhões
+de pixels, cada um independente dos outros, sessenta vezes por segundo. Para isso, ela é construída ao contrário de uma CPU.
+Este capítulo explica essa diferença, porque tudo em CUDA decorre dela, e diz o que é CUDA, de que peças é feito e quando vale
+a pena usar.
+
+%=====================================================================
+\section{Poucos núcleos espertos ou muitos núcleos simples}
+%=====================================================================
+
+Uma CPU moderna tem poucos núcleos (de 4 a algumas dezenas), e cada um é muito sofisticado: executa instruções fora de ordem,
+prevê desvios, tem \emph{caches} grandes, tudo para que \emph{uma} sequência de instruções termine o mais cedo possível. É um
+projeto para \textbf{latência}: o tempo de uma tarefa.
+
+Uma GPU tem milhares de unidades de cálculo simples, organizadas em grupos. Cada uma é lenta e burra comparada a um núcleo de
+CPU, mas há tantas que, juntas, fazem muito mais contas por segundo. É um projeto para \textbf{vazão}: o total de trabalho por
+segundo, desde que haja trabalho independente suficiente para ocupar todas.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{l r r r}
+\toprule
+& \textbf{NVIDIA A100} & \textbf{NVIDIA H100 SXM} & \textbf{GeForce RTX 4090} \\
+\midrule
+Multiprocessadores (SMs) & 108 & 132 & 128 \\
+Unidades FP32 & 6\,912 & 16\,896 & 16\,384 \\
+FP32 (TFLOP/s) & 19,5 & 67 & 82,6 \\
+FP64 (TFLOP/s) & 9,7 & 34 & 1,3 \\
+Memória & 40 ou 80 GB HBM2e & 80 GB HBM3 & 24 GB GDDR6X \\
+Banda de memória & 1,6 a 2,0 TB/s & 3,35 TB/s & 1,0 TB/s \\
+Capacidade de computação & 8.0 & 9.0 & 8.9 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+(Números das fichas técnicas da NVIDIA, não medidos aqui. TFLOP/s: trilhões de operações de ponto flutuante por segundo.
+FP32 e FP64: \code{float} e \code{double}.) Para comparar: a CPU do livro principal fez 176 bilhões de operações \code{f64} por
+segundo com os 6 núcleos (capítulo~\caprust{hpc-mapa}), e a sua memória entregou cerca de 55 GB/s. A A100 tem, no papel, 55 vezes
+mais contas em \code{f64} e 30 vezes mais banda. Mas repare na RTX 4090: em \code{double}, ela tem só 1,3 TFLOP/s, 64 vezes menos
+que em \code{float}. As placas de jogo economizam silício nas unidades de 64 bits; as de centro de dados (A100, H100) não. Para
+simulação científica em \code{double}, isso decide qual placa comprar.
+
+\subsection{Como as unidades se organizam}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item A GPU é dividida em \termo{SMs} (\emph{Streaming Multiprocessors}, multiprocessadores). Cada SM tem as suas unidades de
+        cálculo, os seus registradores (65\,536 de 32 bits por SM nas arquiteturas recentes) e uma memória rápida e pequena, a
+        \termo{memória compartilhada}, de algumas centenas de KiB.
+  \item O SM não executa threads uma a uma: executa grupos de 32 threads, os \termo{warps}. As 32 threads de um warp executam a
+        mesma instrução ao mesmo tempo, cada uma com os seus dados. A NVIDIA chama isso de \termo{SIMT} (\emph{Single Instruction,
+        Multiple Threads}): é o SIMD do capítulo~\caprust{simd} do livro principal, mas cada ``faixa'' do vetor é uma thread com o
+        seu próprio contador de programa e os seus registradores.
+  \item Um SM mantém dezenas de warps ao mesmo tempo (até 64 no A100 e no H100, ou seja, 2048 threads). Quando um warp para,
+        esperando um dado da memória, o SM troca para outro que está pronto, sem custo: os registradores de todos já estão lá.
+        É assim que a GPU \textbf{esconde a latência} da memória: não com \emph{caches} enormes, mas com trabalho de sobra.
+\end{itemize}
+
+\begin{porque}[Por que a GPU precisa de tantas threads]
+Um acesso à memória global da GPU leva centenas de ciclos. Uma CPU esconde essa espera com \emph{caches} e execução fora de ordem;
+a GPU esconde com troca de warps. Para isso funcionar, cada SM precisa ter vários warps prontos enquanto outros esperam, e a GPU
+inteira precisa de dezenas de milhares de threads ao mesmo tempo. A consequência prática é a regra mais importante de CUDA:
+\textbf{um problema só é bom para a GPU se tiver muito paralelismo} (dezenas de milhares de tarefas independentes, ou mais). Somar
+dois vetores de mil elementos não ocupa nem um SM.
+\end{porque}
+
+%=====================================================================
+\section{O que é CUDA}
+%=====================================================================
+
+CUDA (\emph{Compute Unified Device Architecture}) é o nome de várias coisas ao mesmo tempo, e separar as peças evita confusão:
+
+\begin{description}[leftmargin=1.5em]
+  \item[A linguagem.] C++ com poucas extensões: palavras para marcar funções que rodam na GPU (\code{\_\_global\_\_},
+        \code{\_\_device\_\_}), variáveis embutidas que dizem a cada thread quem ela é (\code{threadIdx}, \code{blockIdx}), e a
+        sintaxe de lançamento \code{kernel<<<grade, bloco>>>(argumentos)}. É pequena: cabe nos próximos capítulos.
+  \item[O compilador.] O \code{nvcc} separa o arquivo \code{.cu} em duas partes: o código da CPU, que ele entrega ao compilador
+        C++ do sistema (\code{gcc}, \code{clang} ou o do Visual Studio), e o código da GPU, que ele compila para PTX e para o
+        código de máquina da placa.
+  \item[O runtime e o driver.] Bibliotecas que a CPU chama para reservar memória na GPU, copiar dados e lançar \emph{kernels}
+        (\code{cudaMalloc}, \code{cudaMemcpy}). O \emph{driver} é a parte instalada com o sistema da placa; o \emph{runtime}, uma
+        camada mais simples por cima dele.
+  \item[As bibliotecas.] cuBLAS (álgebra linear), cuFFT, cuRAND, cuSPARSE, cuDNN (redes neurais), Thrust e outras
+        (capítulo~\capnum{ecossistema}). Boa parte do valor do CUDA está nelas.
+  \item[As ferramentas.] Perfiladores (Nsight Systems, Nsight Compute) e verificadores de erros (\code{compute-sanitizer}).
+\end{description}
+
+\subsection{O PTX, e por que ele existe}
+
+Cada geração de GPU NVIDIA tem um conjunto de instruções diferente, e a NVIDIA não o documenta por inteiro. Para que um programa
+compilado hoje rode nas placas de amanhã, existe o \termo{PTX} (\emph{Parallel Thread Execution}): uma linguagem de máquina
+virtual, estável e documentada, com registradores ilimitados. O \code{nvcc} gera PTX, e um segundo compilador, o \code{ptxas},
+transforma o PTX no código real da placa (o SASS). Se o programa só levar o PTX, o \emph{driver} o compila na primeira execução,
+para a placa que encontrar. É o mesmo papel do \emph{bytecode} da JVM (capítulo~\caprust{por-que-rust} do livro principal), mas
+compilado uma vez, antes de rodar, e não interpretado.
+
+É por isso que este livreto mostra PTX: é a camada mais baixa que se pode gerar e ler sem uma GPU, e ela já revela o que o
+compilador fez com o seu código.
+
+%=====================================================================
+\section{Quando a GPU vale a pena}
+%=====================================================================
+
+A GPU fica do outro lado de um barramento, o PCIe (\emph{Peripheral Component Interconnect Express}). Um PCIe 4.0 com 16 vias
+transfere, no máximo teórico, cerca de 32 GB/s em cada sentido: 50 a 100 vezes menos que a banda da memória da própria GPU. E cada
+lançamento de \emph{kernel} custa alguns microssegundos. Daí as três perguntas antes de levar um cálculo para a GPU:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Há paralelismo suficiente?} Dezenas de milhares de tarefas independentes, ou mais.
+  \item \textbf{Há contas suficientes para cada byte transferido?} Somar dois vetores faz 1 operação para cada 12 bytes que
+        atravessam o PCIe (dois \code{float} que vão, um que volta): a cópia custa muito mais que a conta, e a CPU ganha. Uma
+        multiplicação de matrizes $n \times n$ faz $2n^3$ operações sobre $3n^2$ números: com $n = 4096$, mais de 2700 operações
+        por número. Essa é a GPU.
+  \item \textbf{Os dados podem ficar na GPU?} O caso ideal é copiar uma vez, fazer muitas operações lá e trazer só o resultado.
+        As redes neurais fazem exatamente isso: os pesos moram na GPU durante todo o treino.
+\end{enumerate}
+
+\begin{nota}[O que o livro principal mediu]
+O capítulo~\caprust{gpu} do livro principal mediu a GPU integrada de um Apple A18 Pro (com \code{wgpu}, que no Mac usa Metal): 66
+a 76 bilhões de operações \code{f32} por segundo numa multiplicação de matrizes, menos que a \code{sgemm} do Accelerate na
+própria CPU, e um custo fixo de dezenas de milissegundos para preparar a GPU. As três perguntas acima valem para qualquer GPU; o
+que muda numa placa NVIDIA de centro de dados é a escala dos números, não a lógica.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item CPU: poucos núcleos sofisticados, projeto para latência. GPU: milhares de unidades simples em SMs, projeto para vazão.
+  \item O SM executa warps de 32 threads em SIMT, e esconde a latência da memória trocando de warp. Por isso a GPU precisa de
+        muito paralelismo.
+  \item CUDA = linguagem (C++ com extensões) + \code{nvcc} + \emph{runtime}/\emph{driver} + bibliotecas + ferramentas. O PTX é a
+        máquina virtual que liga o compilador às gerações de placas.
+  \item A GPU vale a pena com muito paralelismo, muitas contas por byte transferido e dados que ficam lá.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+GPU & \emph{Graphics Processing Unit}: unidade de processamento gráfico \\
+CUDA & \emph{Compute Unified Device Architecture} \\
+SM & \emph{Streaming Multiprocessor}: multiprocessador, a unidade em que a GPU é dividida \\
+warp & grupo de 32 threads que executam a mesma instrução juntas \\
+SIMT & \emph{Single Instruction, Multiple Threads}: uma instrução, várias threads \\
+TFLOP/s & trilhões de operações de ponto flutuante por segundo \\
+FP32, FP64 & ponto flutuante de 32 bits (\code{float}) e de 64 bits (\code{double}) \\
+HBM & \emph{High Bandwidth Memory}: memória empilhada junto do chip, de banda muito alta \\
+PTX & \emph{Parallel Thread Execution}: a linguagem de máquina virtual das GPUs NVIDIA \\
+SASS & o código de máquina real de cada geração de GPU NVIDIA \\
+PCIe & \emph{Peripheral Component Interconnect Express}: o barramento entre CPU e GPU \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Com os números da tabela, calcule quantas operações \code{float} por byte de memória a A100 faz no pico (TFLOP/s divididos
+        por TB/s). Um \emph{kernel} que faz menos contas por byte que isso é limitado pela memória (o modelo de teto do
+        capítulo~\caprust{hpc-mapa} do livro principal).
+  \item Quantas threads a A100 mantém ao mesmo tempo, no máximo (108 SMs, 2048 threads por SM)? E quantos warps?
+  \item Um programa soma dois vetores de 100 milhões de \code{float} que estão na memória da CPU. Estime o tempo das cópias pelo
+        PCIe 4.0 (32 GB/s) e o tempo da soma na A100 (limitada pela banda, 2 TB/s). Vale a pena?
+\end{exercicios}

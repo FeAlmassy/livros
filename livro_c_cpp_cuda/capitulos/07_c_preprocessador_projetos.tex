@@ -1,0 +1,540 @@
+\chapter{Pré-processador, compilação separada e projetos em C}
+\label{cap:c-projetos}
+
+Programas reais não cabem em um único arquivo \code{main.c}. Um banco de dados, um motor de física ou um \emph{driver} de
+GPU tem centenas ou milhares de arquivos, bibliotecas reutilizáveis e uma estrutura de compilação automatizada. Se você
+recompilasse o projeto inteiro a cada linha editada, esperaria minutos (ou horas) por uma mudança trivial.
+
+Neste último capítulo da Parte~II, vamos fechar o ciclo completo de engenharia em C: entender como o pré-processador
+transforma texto antes do compilador, como organizar projetos em múltiplos arquivos \code{.h} e \code{.c}, como funcionam
+bibliotecas estáticas e dinâmicas, como automatizar tudo com \code{Makefile} e \code{CMake}, e como depurar problemas reais
+com \code{lldb}/\code{gdb} e \emph{sanitizers}.
+
+%----------------------------------------------------------------
+\section{O pré-processador: transformação puramente textual}
+
+Antes mesmo de o compilador de C analisar a sintaxe do seu código, o \textbf{pré-processador} (\code{cpp}) faz uma
+passagem puramente textual pelo arquivo, executando todas as linhas começadas por \code{\#}. Você pode inspecionar o
+resultado exato dessa etapa a qualquer momento rodando \code{clang -E arquivo.c}.
+
+As diretivas essenciais do pré-processador são:
+\begin{itemize}[leftmargin=1.4em]
+  \item \code{\#include <arquivo.h>} (busca em diretórios do sistema) e \code{\#include "arquivo.h"} (busca primeiro no
+        diretório local): literalmente \textbf{copia e cola} o conteúdo inteiro daquele arquivo no lugar da diretiva!
+  \item \code{\#define NOME valor}: substitui toda ocorrência textual de \code{NOME} por \code{valor}. Também aceita
+        parâmetros, formando \termo{macros funcionais}.
+  \item \code{\#ifdef}, \code{\#ifndef}, \code{\#if}, \code{\#else}, \code{\#endif}: compilação condicional — permite
+        incluir ou excluir trechos de código conforme a plataforma (ex.: \code{\#ifdef \_\_linux\_\_}), modo de depuração
+        (\code{\#ifdef NDEBUG}) ou versão da norma.
+\end{itemize}
+
+\subsection{\emph{Include guards}: evitando inclusão duplicada}
+
+Como \code{\#include} apenas cola texto, se \code{a.h} inclui \code{vetor.h} e \code{b.h} também inclui \code{vetor.h}, um
+arquivo \code{main.c} que inclua ambos acabará colando a definição de \code{struct Vetor} \textbf{duas vezes} — erro de
+redefinição! Todo arquivo de cabeçalho \code{.h} precisa de um \termo{include guard}:
+
+\begin{codigoc}
+#ifndef PROJETO_VETOR_H
+#define PROJETO_VETOR_H
+
+// declarações de tipos e funções aqui...
+
+#endif // PROJETO_VETOR_H
+\end{codigoc}
+
+Na primeira inclusão, \code{PROJETO\_VETOR\_H} não existe, então é definido e o conteúdo é lido. Na segunda inclusão, o
+bloco inteiro é ignorado. Muitos projetos também usam a diretiva curta \code{\#pragma once} no topo do arquivo: embora não
+faça parte formal da norma ISO C, é suportada por praticamente todos os compiladores modernos (\code{clang}, \code{gcc},
+MSVC).
+
+\subsection{As armadilhas clássicas de macros}
+
+Como o pré-processador \textbf{não entende C} — ele só substitui texto cegamente — macros com argumentos escondem três
+armadilhas famosas:
+
+\begin{ladoalado}
+\begin{errado}{Macros traiçoeiras}
+#define QUADRADO(x) x * x
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+
+int r = QUADRADO(2 + 3);
+// vira: 2 + 3 * 2 + 3 == 11 (não 25!)
+
+int i = 5, j = 3;
+int m = MAX(i++, j++);
+// vira: ((i++) > (j++) ? (i++) : (j++))
+// i é incrementado DUAS vezes!
+\end{errado}
+\begin{certo}{Parênteses ou \code{static inline}}
+// Se precisar de macro, proteja tudo:
+#define QUADRADO_M(x) ((x) * (x))
+
+// Melhor ainda: função static inline!
+// Tem checagem de tipo, avalia 1x e o
+// compilador faz inline com zero custo:
+static inline int quadrado(int x) {
+    return x * x;
+}
+static inline int max_i(int a, int b) {
+    return a > b ? a : b;
+}
+\end{certo}
+\end{ladoalado}
+
+E se você realmente precisar escrever uma macro de múltiplas instruções (por exemplo, uma macro de \emph{log} ou de
+checagem de erro em CUDA, que veremos na Parte~IV)? Envolva-a no idioma \code{do \{ ... \} while (0)} (sem ponto e vírgula
+no final!):
+
+\begin{codigoc}
+#define VERIFICAR(cond, msg)                     \
+    do {                                         \
+        if (!(cond)) {                           \
+            fprintf(stderr, "Erro: %s\n", msg);  \
+            exit(1);                             \
+        }                                        \
+    } while (0)
+\end{codigoc}
+
+Esse idioma garante que \code{VERIFICAR(p != NULL, "sem memória");} comporte-se como uma única instrução válida mesmo
+dentro de um \code{if (...) VERIFICAR(...); else ...} sem chaves! Para constantes inteiras simples, prefira \code{enum} ou
+\code{static const} a \code{\#define}, pois eles respeitam escopo e aparecem no depurador.
+
+\begin{ladoalado}
+\begin{comparac}[Em C (pré-processador textual)]
+#define TAM_BLOCO 64
+#define QUADRADO(x) ((x) * (x))
+
+#ifdef __linux__
+    #define PLATAFORMA "Linux"
+#else
+    #define PLATAFORMA "Outra"
+#endif
+
+static inline int dobro(int x) {
+    return x * 2;
+}
+\end{comparac}
+\begin{compararust}[Em Rust (\texttt{const fn}, \texttt{macro\_rules!}, \texttt{cfg})]
+const TAM_BLOCO: usize = 64;
+const fn dobro(x: i32) -> i32 { x * 2 }
+
+// Macro higiênica (opera sobre tokens/AST):
+macro_rules! quadrado {
+    ($x:expr) => {{ let v = $x; v * v }};
+}
+
+#[cfg(target_os = "linux")]
+const PLATAFORMA: &str = "Linux";
+#[cfg(not(target_os = "linux"))]
+const PLATAFORMA: &str = "Outra";
+\end{compararust}
+\end{ladoalado}
+
+\begin{emrust}[Em Rust: sem pré-processador textual e sem \emph{include guards}]
+Rust não tem pré-processador nem \code{\#include}: o compilador entende diretamente a árvore de módulos, eliminando a
+necessidade de \emph{include guards}. Macros \code{macro\_rules!} operam sobre \emph{tokens} tipados (\code{\$x:expr},
+\code{\$t:ty}) e são \textbf{higiênicas} — variáveis internas criadas pela macro (como \code{v} acima) nunca colidem com
+variáveis do chamador, e \code{quadrado!(2 + 3)} avalia a expressão inteira uma única vez. Para compilação condicional,
+\code{\#[cfg(...)]} substitui \code{\#ifdef} (por exemplo, \code{\#[cfg(debug\_assertions)]} equivale a
+\code{\#ifndef NDEBUG}).
+\end{emrust}
+
+%----------------------------------------------------------------
+\section{Unidades de tradução, \code{.h} \emph{vs.} \code{.c} e \emph{linkage}}
+
+Quando um projeto tem vários arquivos \code{.c}, o compilador \textbf{não} os compila todos juntos de uma vez. Cada arquivo
+\code{.c}, após ter todos os seus \code{\#include} expandidos pelo pré-processador, forma uma \termo{unidade de tradução}
+(\emph{translation unit}) independente, compilada separadamente em um arquivo objeto (\code{.o}) contendo código de máquina
+ainda com referências externas pendentes. No final, o \textbf{ligador} (\emph{linker}) costura todos os \code{.o} e as
+bibliotecas no executável final:
+
+\begin{center}
+\begin{tikzpicture}[
+  font=\small,
+  src/.style={draw=azul!75!corpotexto, fill=azul!10!fundopagina, minimum width=2.3cm, minimum height=0.72cm, align=center},
+  hdr/.style={draw=amarelo!80!corpotexto, fill=amarelo!12!fundopagina, minimum width=2.2cm, minimum height=0.62cm, align=center},
+  obj/.style={draw=acento!80!corpotexto, fill=acento!10!fundopagina, minimum width=2.2cm, minimum height=0.72cm, align=center},
+  lnk/.style={draw=verde!80!corpotexto, fill=verde!10!fundopagina, minimum width=2.2cm, minimum height=1.2cm, align=center, font=\small\bfseries},
+  bin/.style={draw=verde!80!corpotexto, fill=verde!15!fundopagina, minimum width=2.2cm, minimum height=0.85cm, align=center, font=\small\bfseries}
+]
+  \node[hdr] (h) at (0, 1.4) {\code{vetor.h}};
+  \node[src] (c1) at (0, 0.2) {\code{main.c}};
+  \node[src] (c2) at (0, -0.95) {\code{vetor.c}};
+
+  \node[obj] (o1) at (4.0, 0.2) {\code{main.o}};
+  \node[obj] (o2) at (4.0, -0.95) {\code{vetor.o}};
+
+  \node[lnk] (ld) at (7.6, -0.37) {\emph{Linker}\\(\code{ld})};
+  \node[bin] (exe) at (11.1, -0.37) {Executável\\(\code{app})};
+
+  \draw[-{Stealth[length=2.2mm]}, dashed, amarelo!85!corpotexto] (h.south) -- (c1.north);
+  \draw[-{Stealth[length=2.2mm]}, dashed, amarelo!85!corpotexto] (h.west) -- ++(-0.45,0) |- (c2.west);
+
+  \draw[-{Stealth[length=2.5mm]}, thick, azul] (c1) -- node[above, font=\scriptsize] {\code{clang -c}} (o1);
+  \draw[-{Stealth[length=2.5mm]}, thick, azul] (c2) -- node[above, font=\scriptsize] {\code{clang -c}} (o2);
+
+  \draw[-{Stealth[length=2.5mm]}, thick, acento] (o1.east) -- (ld.west);
+  \draw[-{Stealth[length=2.5mm]}, thick, acento] (o2.east) -- (ld.west);
+  \draw[-{Stealth[length=2.5mm]}, thick, verde] (ld.east) -- (exe.west);
+\end{tikzpicture}
+\end{center}
+
+Essa arquitetura impõe uma divisão limpa de responsabilidades:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Arquivo \code{.h} (interface pública):} contém apenas declarações — \code{typedef}, definições de
+        \code{struct}, protótipos de funções e declarações \code{extern} de variáveis globais. \textbf{Nunca} coloque
+        definições de funções comuns nem definições de variáveis globais em um \code{.h}, ou o ligador reclamará de
+        ``símbolo duplicado'' (\emph{multiple definition}) assim que dois \code{.c} o incluírem!
+  \item \textbf{Arquivo \code{.c} (implementação):} inclui o seu próprio \code{.h} (para o compilador verificar que
+        assinaturas e definições batem!) e define o corpo das funções.
+\end{itemize}
+
+Veja um exemplo mínimo e completo dessa separação em ação:
+
+\begin{codigoc}
+// arquivo: vetor.h (interface pública)
+#ifndef VETOR_H
+#define VETOR_H
+#include <stddef.h>
+
+typedef struct {
+    double *dados;
+    size_t  tam;
+    size_t  cap;
+} Vetor;
+
+Vetor  vetor_criar(size_t cap_inicial);
+int    vetor_empurrar(Vetor *v, double valor);
+void   vetor_destruir(Vetor *v);
+#endif
+\end{codigoc}
+
+\begin{codigoc}
+// arquivo: vetor.c (implementação)
+#include "vetor.h"
+#include <stdlib.h>
+
+// Função auxiliar privada: invisível fora de vetor.c
+static int crescer(Vetor *v) {
+    size_t nova_cap = v->cap ? v->cap * 2 : 8;
+    double *tmp = realloc(v->dados, nova_cap * sizeof(*tmp));
+    if (!tmp) return -1;
+    v->dados = tmp;
+    v->cap   = nova_cap;
+    return 0;
+}
+
+Vetor vetor_criar(size_t cap_inicial) {
+    Vetor v = { NULL, 0, 0 };
+    if (cap_inicial > 0) {
+        v.dados = malloc(cap_inicial * sizeof(*v.dados));
+        if (v.dados) v.cap = cap_inicial;
+    }
+    return v;
+}
+
+int vetor_empurrar(Vetor *v, double valor) {
+    if (v->tam == v->cap && crescer(v) != 0) return -1;
+    v->dados[v->tam++] = valor;
+    return 0;
+}
+
+void vetor_destruir(Vetor *v) {
+    free(v->dados);
+    v->dados = NULL;
+    v->tam = v->cap = 0;
+}
+\end{codigoc}
+
+\begin{porque}[Por que o erro de ``símbolo duplicado'' só aparece na ligação?]
+Como cada \code{.c} é compilado isoladamente em um \code{.o}, o compilador de \code{main.c} não sabe o que existe dentro de
+\code{vetor.c}. Se você definir uma função não-\code{static} dentro de \code{vetor.h}, tanto \code{main.o} quanto
+\code{vetor.o} terão uma cópia exportada daquele mesmo símbolo em suas tabelas de símbolos. Quando o ligador (\code{ld})
+tenta juntar os dois \code{.o}, encontra duas definições com o mesmo nome e aborta — é a regra de uma definição única para
+símbolos externos.
+\end{porque}
+
+\subsection{Visibilidade: \code{static} e \code{extern}}
+
+Em nível de arquivo (fora de funções), duas palavras-chave controlam o \termo{linkage} (visibilidade para o ligador):
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{\code{static}} em uma função ou variável global dá \textbf{linkage interno}: aquele símbolo só existe
+        dentro daquele arquivo \code{.c} e fica invisível para o resto do programa. É o equivalente em C a ``privado ao
+        módulo'' — use \code{static} em toda função auxiliar interna para não poluir o espaço global de símbolos e ajudar o
+        otimizador a fazer \emph{inlining}.
+  \item \textbf{\code{extern}} declara que uma variável global está \textbf{definida em outro arquivo \code{.c}}
+        (por exemplo, \code{extern int nivel\_log;} no \code{.h}, e \code{int nivel\_log = 1;} em exatamente um \code{.c}).
+\end{itemize}
+
+\begin{ladoalado}
+\begin{comparac}[Em C (\texttt{.h}/\texttt{.c}, \texttt{static}/\texttt{extern})]
+// vetor.h: declarações públicas
+typedef struct {
+    double *dados;
+    size_t tam, cap;
+} Vetor;
+int vetor_empurrar(Vetor *v, double x);
+
+// vetor.c: tudo é global por padrão;
+// 'static' torna privado ao arquivo:
+static int crescer(Vetor *v) { /* ... */ }
+int vetor_empurrar(Vetor *v, double x) {
+    /* ... */
+}
+\end{comparac}
+\begin{compararust}[Em Rust (\texttt{mod}, \texttt{pub}, \texttt{use})]
+// src/vetor.rs (um só arquivo, sem .h!)
+pub struct Vetor {
+    dados: Vec<f64>, // privado por padrão!
+}
+// Privado por padrão (oposto de C!):
+fn crescer(_v: &mut Vetor) { /* ... */ }
+
+impl Vetor {
+    pub fn empurrar(&mut self, x: f64) {
+        self.dados.push(x);
+    }
+}
+// Em main.rs: mod vetor; use vetor::Vetor;
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{Bibliotecas estáticas \emph{vs.} dinâmicas}
+
+Quando você escreve um conjunto de módulos úteis (como matemática matricial ou compressão), pode empacotá-los como uma
+biblioteca para reutilizar em vários executáveis. Existem dois formatos principais:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Biblioteca estática (\code{.a} no Linux/macOS, \code{.lib} no Windows):} é literalmente um arquivo ZIP sem
+        compressão (criado com \code{ar rcs libmat.a a.o b.o}) contendo vários \code{.o}. Quando o ligador cria o
+        executável, copia o código usado da biblioteca \textbf{para dentro do binário final}.
+        \begin{itemize}
+          \item \emph{Prós:} executável autocontido, sem dependências externas em tempo de execução, permite otimização
+                entre módulos (\sigla{LTO}{Link-Time Optimization}).
+          \item \emph{Contras:} binários maiores; se a biblioteca receber uma correção de segurança, cada programa precisa
+                ser religado.
+        \end{itemize}
+  \item \textbf{Biblioteca dinâmica/compartilhada (\code{.so} no Linux, \code{.dylib} no macOS, \code{.dll} no Windows):}
+        compilada com \code{-fPIC} (\sigla{PIC}{Position-Independent Code}, código independente de posição) e ligada com
+        \code{-shared}. O executável guarda apenas uma referência à biblioteca; o carregador dinâmico do SO (\code{ld.so}
+        ou \code{dyld}) a mapeia na memória ao iniciar o programa.
+        \begin{itemize}
+          \item \emph{Prós:} vários processos compartilham as mesmas páginas de código físico na RAM; atualizações da
+                biblioteca beneficiam todos os programas imediatamente; permite \emph{plugins} carregados em tempo de
+                execução (\code{dlopen}).
+          \item \emph{Contras:} custo mínimo de indireção nas chamadas (via PLT/GOT) e necessidade de garantir que a versão
+                certa da biblioteca esteja instalada na máquina de destino.
+        \end{itemize}
+\end{enumerate}
+
+\begin{terminal}
+# Criando e usando uma biblioteca estática
+$ clang -std=c17 -O2 -c vetor.c -o vetor.o
+$ ar rcs libvetor.a vetor.o
+$ clang -std=c17 -O2 main.c -L. -lvetor -o app
+
+# Criando uma biblioteca compartilhada (Linux: .so | macOS: .dylib)
+$ clang -std=c17 -O2 -fPIC -shared vetor.c -o libvetor.so
+\end{terminal}
+
+Note a convenção das \emph{flags}: \code{-L.} adiciona o diretório atual à busca de bibliotecas, e \code{-lvetor} manda o
+ligador procurar por \code{libvetor.so}/\code{libvetor.dylib} ou \code{libvetor.a}.
+
+\begin{emrust}[Em Rust: \code{rlib}, \code{staticlib} e \code{cdylib}]
+Por padrão, uma biblioteca Rust é compilada como \code{rlib} (formato estático próprio do \code{rustc}, contendo metadados
+de genéricos para outros \emph{crates}). Quando você quer expor código Rust para C, C++ ou Python, basta declarar no
+\code{Cargo.toml}: \code{crate-type = ["staticlib"]} para gerar uma biblioteca estática \code{libmeu\_crate.a} (idêntica à
+gerada por \code{ar rcs}), ou \code{crate-type = ["cdylib"]} para gerar uma biblioteca compartilhada
+\code{libmeu\_crate.so}/\code{.dylib}/\code{.dll} já compilada com \code{-fPIC} e pronta para ser ligada com
+\code{-lmeu\_crate} ou carregada via \code{ctypes}/\code{dlopen}.
+\end{emrust}
+
+%----------------------------------------------------------------
+\section{Automatizando a compilação: \code{Makefile} e \code{CMake}}
+
+Digitar comandos \code{clang} longos para dez arquivos é inviável. A ferramenta clássica do mundo Unix para compilação
+incremental é o \textbf{Make}: ele compara as datas de modificação dos arquivos e recompila \textbf{apenas} os \code{.o}
+cujos arquivos-fonte mudaram.
+
+Um \code{Makefile} limpo e idiomático para um projeto em C usa variáveis automáticas: \code{\$@} (nome do alvo), \code{\$<}
+(primeira dependência) e \code{\$\^{}} (todas as dependências). \textbf{Atenção:} os comandos sob cada regra precisam ser
+indentados com um caractere \textbf{TAB} real, nunca espaços!
+
+\begin{codigomake}
+CC      := clang
+CFLAGS  := -std=c17 -Wall -Wextra -Wpedantic -O2 -g
+LDFLAGS :=
+
+SRCS    := main.c vetor.c
+OBJS    := $(SRCS:.c=.o)
+TARGET  := app
+
+.PHONY: all clean debug
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+
+%.o: %.c vetor.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+debug: CFLAGS := -std=c17 -Wall -Wextra -Wpedantic -O0 -g -fsanitize=address,undefined
+debug: clean $(TARGET)
+
+clean:
+	rm -f $(OBJS) $(TARGET)
+\end{codigomake}
+
+A diretiva \code{.PHONY} avisa ao \code{make} que \code{all}, \code{clean} e \code{debug} são nomes de ações, não arquivos
+no disco (evitando problemas se existir um arquivo chamado \code{clean}). Agora basta rodar \code{make} para compilar ou
+\code{make debug} para compilar com \emph{sanitizers}!
+
+\subsection{Quando migrar para \code{CMake}}
+
+Para projetos pequenos, um \code{Makefile} é imbatível em simplicidade. Quando o projeto cresce — envolvendo Linux, macOS
+e Windows, dependências externas, testes unitários e, principalmente, \textbf{código híbrido C++ e CUDA} (Parte~IV) — o
+padrão da indústria é o \textbf{CMake}. O CMake é um \emph{meta-build system}: você descreve o que quer construir em um
+arquivo \code{CMakeLists.txt} declarativo, e ele gera automaticamente arquivos para Ninja, Make, Xcode ou Visual Studio:
+
+\begin{codigomake}
+cmake_minimum_required(VERSION 3.20)
+project(meu_app LANGUAGES C)
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+add_library(vetor STATIC vetor.c)
+add_executable(app main.c)
+target_link_libraries(app PRIVATE vetor)
+target_compile_options(app PRIVATE -Wall -Wextra -Wpedantic)
+\end{codigomake}
+
+Compilar com CMake segue sempre o fluxo fora da árvore de código (\emph{out-of-source build}), mantendo o diretório do
+repositório limpo:
+
+\begin{terminal}
+$ cmake -B build -DCMAKE_BUILD_TYPE=Release
+$ cmake --build build
+\end{terminal}
+
+\begin{ladoalado}
+\begin{comparac}[Em C (\texttt{CMakeLists.txt})]
+cmake_minimum_required(VERSION 3.20)
+project(meu_app LANGUAGES C)
+set(CMAKE_C_STANDARD 17)
+
+add_library(vetor STATIC vetor.c)
+add_executable(app main.c)
+target_link_libraries(app PRIVATE vetor)
+# Dependências externas exigem find_package,
+# FetchContent ou gerenciador externo.
+\end{comparac}
+\begin{compararust}[Em Rust (\texttt{Cargo.toml})]
+[package]
+name = "meu_app"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+# Baixado, compilado e ligado pelo Cargo!
+# Para compilar .c junto, use build.rs + cc.
+\end{compararust}
+\end{ladoalado}
+
+%----------------------------------------------------------------
+\section{Depuração e qualidade: \code{lldb}/\code{gdb}, sanitizers e Valgrind}
+
+Encher o código de \code{printf} funciona para problemas triviais, mas quando um ponteiro corrompe a memória no meio de um
+laço de 10~milhões de iterações, você precisa de um \textbf{depurador real}: \code{gdb} (padrão no Linux) ou \code{lldb}
+(padrão no macOS e ecossistema LLVM/Clang). Ambos permitem pausar a CPU em qualquer linha, inspecionar variáveis, ler
+endereços crus de memória e examinar os registradores do processador.
+
+Os seis comandos essenciais que resolvem 90\% das sessões de depuração (em \code{lldb} e seus equivalentes em \code{gdb}):
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+\textbf{\code{lldb}} & \textbf{\code{gdb}} & \textbf{Ação} \\
+\midrule
+\code{b main.c:42}    & \code{b main.c:42}    & Coloca um \emph{breakpoint} na linha 42 de \code{main.c} \\
+\code{run arg1}       & \code{run arg1}       & Inicia o programa com os argumentos informados \\
+\code{n} / \code{s}   & \code{n} / \code{s}   & \emph{Next} (próxima linha) / \emph{Step} (entra na função) \\
+\code{p x}            & \code{p x}            & Imprime o valor da variável ou expressão \code{x} \\
+\code{bt}             & \code{bt}             & Mostra o \emph{backtrace} (pilha completa de chamadas até aqui) \\
+\code{reg read}       & \code{info registers} & Exibe o conteúdo atual dos registradores da CPU \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{nota}[Sanitizers \emph{vs.} Valgrind]
+Além do \code{-fsanitize=address,undefined} (que requer recompilar o código, roda quase na velocidade nativa — cerca de
+$2\times$ de sobrecarga — e funciona em Linux e macOS), existe no Linux o \textbf{Valgrind} (\code{valgrind
+--leak-check=full ./app}). O Valgrind funciona executando o binário já compilado em uma CPU virtual instrumentada: não
+precisa recompilar, detecta até leituras de bits não inicializados em bibliotecas de terceiros, mas deixa o programa
+$10\times$ a $30\times$ mais lento. Na prática, use ASan + UBSan no dia a dia em todos os testes automatizados, e recorra
+ao Valgrind no Linux quando precisar auditar um binário sem código-fonte ou rastrear leituras não inicializadas sutis.
+\end{nota}
+
+\begin{emrust}[Em Rust: \code{rust-lldb}, \code{rust-gdb} e Miri]
+Como \code{rustc} gera os mesmos símbolos DWARF que o \code{clang}, exatamente os mesmos comandos de \code{lldb}/\code{gdb}
+funcionam via \code{rust-lldb} e \code{rust-gdb} (que adicionam \emph{pretty-printers} para \code{Vec}, \code{String} e
+\code{Option}). Para auditar blocos \code{unsafe} e ponteiros crus, Rust conta com o \textbf{Miri}
+(\code{cargo +nightly miri test}), um interpretador da representação intermediária (MIR) que detecta \emph{use-after-free},
+vazamentos, leituras não inicializadas e violações de \emph{aliasing} com rigor ainda maior que ASan e UBSan.
+\end{emrust}
+
+Com isso, encerramos a Parte~II. Você agora domina a linguagem C de ponta a ponta — da representação exata dos bytes e
+ponteiros ao mapa de memória, alinhamento de \code{struct}s, ABI e construção de projetos modulares. Tudo isso continua
+valendo na Parte~III, onde vamos dar o próximo salto: descobrir como \textbf{C++ moderno} constrói abstrações seguras e
+expressivas sobre exatamente esse mesmo modelo de máquina, sem pagar um único ciclo extra de CPU.
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O pré-processador faz substituição textual antes da compilação (\code{\#include}, \code{\#define},
+        \code{\#ifdef}). Proteja todo \code{.h} com \emph{include guards} (\code{\#ifndef}/\code{\#define}/\code{\#endif}
+        ou \code{\#pragma once}).
+  \item Evite macros funcionais perigosas: prefira funções \code{static inline} e \code{enum}; quando uma macro de várias
+        linhas for indispensável, use \code{do \{ ... \} while (0)}.
+  \item Separe interface (\code{.h}) de implementação (\code{.c}); marque funções e variáveis internas ao módulo como
+        \code{static} para evitar vazamento de símbolos.
+  \item Bibliotecas estáticas (\code{.a}) são copiadas para o executável; dinâmicas (\code{.so}/\code{.dylib}, compiladas
+        com \code{-fPIC}) são carregadas em tempo de execução pelo SO.
+  \item Automatize compilações incrementais com \code{Makefile} (ou \code{CMake} em projetos maiores e multiplataforma) e
+        depure com \code{lldb}/\code{gdb}, ASan, UBSan e Valgrind.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+LTO  & \emph{Link-Time Optimization} — otimização global realizada pelo ligador entre múltiplos arquivos \code{.o} \\
+PIC  & \emph{Position-Independent Code} — código de máquina que pode ser carregado em qualquer endereço virtual \\
+PLT/GOT & \emph{Procedure Linkage Table / Global Offset Table} — tabelas de despacho de bibliotecas compartilhadas \\
+TU   & \emph{Translation Unit} — unidade de tradução (um \code{.c} após pré-processamento) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode \code{clang -E} em um arquivo C mínimo contendo \code{\#include <stdio.h>} e conte quantas linhas de texto o
+        pré-processador entregou ao compilador usando \code{wc -l}.
+  \item Escreva uma macro \code{SWAP(a, b, T)} segura usando \code{do \{ ... \} while (0)} que troque duas variáveis do
+        tipo \code{T}. Explique por que ela falha se o usuário chamar \code{SWAP(tmp, x, int)} caso a variável interna da
+        macro também se chame \code{tmp} (o famoso problema de higiene de macros).
+  \item Pegue o vetor dinâmico do Exercício~6.1 e separe-o em três arquivos: \code{vetor.h} (com \emph{include guard}),
+        \code{vetor.c} (com funções auxiliares marcadas como \code{static}) e \code{main.c}. Compile passo a passo gerando
+        os arquivos \code{.o} manualmente e ligando-os no final.
+  \item Escreva um \code{Makefile} para o projeto do exercício anterior contendo os alvos \code{all}, \code{debug} (com
+        ASan e UBSan) e \code{clean}. Edite apenas \code{main.c}, rode \code{make} e confirme que \code{vetor.c}
+        \textbf{não} foi recompilado.
+  \item Compile um programa com um \emph{bug} proposital de acesso nulo (\code{int *p = NULL; *p = 1;}) usando \code{-g},
+        abra-o no \code{lldb} (ou \code{gdb}), rode com \code{run} e use \code{bt} e \code{p p} para diagnosticar a falha
+        exatamente na linha culpada.
+\end{exercicios}

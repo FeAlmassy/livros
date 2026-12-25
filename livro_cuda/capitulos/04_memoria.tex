@@ -1,0 +1,245 @@
+\chapter{A hierarquia de memória}
+\label{cap:memoria}
+
+Na GPU, como na CPU (capítulo~\caprust{hpc-memoria} do livro principal), buscar dados costuma custar mais que calcular com eles. A
+diferença é que, na GPU, boa parte da hierarquia de memória é \emph{explícita}: o programador escolhe onde cada dado mora. Este
+capítulo apresenta os tipos de memória, a regra de ouro do acesso à memória global (a coalescência), a memória compartilhada com
+o seu problema específico (conflitos de banco), e a ocupação, o equilíbrio entre recursos por thread e threads por SM.
+
+%=====================================================================
+\section{Os tipos de memória}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l l X}
+\toprule
+\textbf{Memória} & \textbf{Onde} & \textbf{Visível para} & \textbf{Uso} \\
+\midrule
+registradores & no SM & a própria thread & variáveis locais; o mais rápido \\
+compartilhada & no SM & o bloco & dados reaproveitados pelo bloco; dezenas a centenas de KiB por SM \\
+global & fora do chip (HBM, GDDR) & todas as threads e a CPU & os dados do programa; GB, alta latência \\
+constante & global, com \emph{cache} próprio & todas (só leitura) & valores lidos por todas as threads ao mesmo tempo \\
+local & global (!) & a própria thread & o que não coube nos registradores \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Registradores}: cada SM tem 65\,536 de 32 bits, divididos entre todas as threads residentes; uma thread pode usar
+        até 255. Variáveis locais simples (\code{int i}, \code{float soma}) moram aqui.
+  \item \textbf{Memória local} é um nome enganoso: é memória global, privada da thread. O compilador a usa quando faltam
+        registradores (\termo{spill}) ou para vetores locais indexados de forma que ele não consiga resolver. Um \emph{spill} num
+        laço quente é um desastre silencioso; o \code{nvcc} com \code{-Xptxas -v} mostra os registradores usados e os
+        \emph{bytes} de \emph{spill} de cada \emph{kernel}.
+  \item Entre a global e o SM há \emph{caches}: L1 em cada SM (que divide o espaço físico com a memória compartilhada) e L2 para
+        a placa toda (40 MB no A100, 50 MB no H100).
+\end{itemize}
+
+%=====================================================================
+\section{Coalescência: a regra de ouro da memória global}
+%=====================================================================
+
+A memória global é lida em segmentos de 32 bytes (setores), agrupados em linhas de 128 bytes. Quando as 32 threads de um warp
+executam uma leitura, o hardware junta os endereços pedidos e busca os setores que os contêm. Se as 32 threads leem 32
+\code{float} consecutivos (128 bytes alinhados), são 4 setores: o mínimo possível. Se cada uma lê um \code{float} em uma linha
+diferente, são 32 setores, para usar 4 bytes de cada 32: \textbf{8 vezes mais tráfego} para o mesmo trabalho. O acesso do primeiro
+tipo se chama \termo{coalescido}.
+
+A regra, então: \textbf{threads vizinhas (no índice \code{x}) devem acessar endereços vizinhos}. O exemplo clássico em que isso
+é difícil é a transposição de uma matriz:
+
+\begin{codigo}
+#define LADO 32
+
+// Ingênua: a leitura é coalescida (threads vizinhas leem colunas vizinhas), a escrita não
+// (threads vizinhas escrevem em linhas diferentes, a n floats de distância).
+__global__ void transpor_ingenua(const float* a, float* t, int n) {
+    int col = blockIdx.x * LADO + threadIdx.x;
+    int lin = blockIdx.y * LADO + threadIdx.y;
+    if (col < n && lin < n) t[col * n + lin] = a[lin * n + col];
+}
+\end{codigo}
+
+Ler \code{a[lin * n + col]} é coalescido: \code{col} varia com \code{threadIdx.x}. Escrever \code{t[col * n + lin]} não é: threads
+vizinhas escrevem a \code{n} \code{float} de distância. Em qualquer ordem de índices, ou a leitura ou a escrita sai salteada.
+
+O PTX desse \emph{kernel} mostra, aliás, uma otimização do compilador que vale conhecer:
+
+\begin{ptx}
+    shl.b32  %r5, %r4, 5;
+    ...
+    max.s32  %r10, %r1, %r2;
+    setp.ge.s32  %p1, %r10, %r3;
+    @%p1 bra  $L__BB0_2;
+\end{ptx}
+
+\code{blockIdx.x * LADO} virou um deslocamento de 5 bits ($32 = 2^5$), e as duas comparações \code{col < n \&\& lin < n} viraram
+\emph{uma}: \code{max(col, lin) >= n}. As duas condições juntas equivalem a ``o maior dos dois é menor que \code{n}''.
+
+\subsection{A solução: passar pela memória compartilhada}
+
+A ideia é fazer as duas operações coalescidas e deixar a parte salteada para a memória compartilhada, que não tem esse problema
+da mesma forma. O bloco lê um ladrilho $32 \times 32$ de \code{a} por linhas (coalescido), guarda-o na memória compartilhada,
+e escreve o ladrilho transposto em \code{t}, também por linhas:
+
+\begin{codigo}
+// Com memória compartilhada: o bloco lê um ladrilho 32 × 32 por linhas, e escreve o ladrilho
+// transposto também por linhas. A transposição acontece dentro da memória compartilhada.
+// O +1 na largura evita conflitos de banco na leitura por colunas.
+__global__ void transpor_ladrilho(const float* a, float* t, int n) {
+    __shared__ float ladrilho[LADO][LADO + 1];
+    int col = blockIdx.x * LADO + threadIdx.x;
+    int lin = blockIdx.y * LADO + threadIdx.y;
+    if (col < n && lin < n) ladrilho[threadIdx.y][threadIdx.x] = a[lin * n + col];
+    __syncthreads();   // todo o ladrilho precisa estar carregado antes de qualquer thread ler
+    col = blockIdx.y * LADO + threadIdx.x;   // blocos trocados: o ladrilho (bx, by) vai para (by, bx)
+    lin = blockIdx.x * LADO + threadIdx.y;
+    if (col < n && lin < n) t[lin * n + col] = ladrilho[threadIdx.x][threadIdx.y];
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{\_\_shared\_\_} declara a variável na memória compartilhada: uma cópia por bloco, visível para as threads dele.
+  \item \code{\_\_syncthreads()} é uma barreira: nenhuma thread do bloco passa dela até todas chegarem. Sem ela, uma thread poderia
+        ler \code{ladrilho[x][y]} antes de a thread responsável escrevê-lo (o capítulo~\capnum{sincronizacao} trata das barreiras).
+  \item A troca está nos índices de bloco: o ladrilho que estava na posição \code{(blockIdx.x, blockIdx.y)} vai para
+        \code{(blockIdx.y, blockIdx.x)}, e dentro dele a thread \code{(x, y)} escreve o que leu a thread \code{(y, x)}.
+\end{itemize}
+
+O PTX confirma o que o código pede: uma barreira, uma escrita e uma leitura na memória compartilhada, uma leitura e uma escrita
+na global, e a declaração do ladrilho:
+
+\begin{ptx}
+    .shared .align 4 .b8 _ZZ17transpor_ladrilhoPKfPfiE8ladrilho[4224];
+\end{ptx}
+
+São 4224 bytes $= 32 \times 33 \times 4$: o \code{+1} está lá. A seção seguinte explica por quê.
+
+%=====================================================================
+\section{Memória compartilhada e conflitos de banco}
+%=====================================================================
+
+A memória compartilhada é dividida em 32 \termo{bancos}, cada um com 4 bytes de largura; o endereço $e$ (em bytes) mora no banco
+$(e / 4) \bmod 32$. Num ciclo, cada banco entrega uma palavra. Se as 32 threads de um warp acessam 32 bancos diferentes, tudo sai
+de uma vez; se $k$ threads acessam palavras \emph{diferentes} do mesmo banco, o acesso é dividido em $k$ etapas: um
+\termo{conflito de banco} de $k$ vias. (Threads lendo a \emph{mesma} palavra não conflitam: o valor é distribuído.)
+
+Na segunda metade de \code{transpor\_ladrilho}, as threads de um warp (\code{threadIdx.x} de 0 a 31, \code{threadIdx.y} fixo) leem
+\code{ladrilho[threadIdx.x][threadIdx.y]}: uma coluna. Com largura 32, a palavra $(x, y)$ fica na posição $32x + y$, banco
+$(32x + y) \bmod 32 = y$: \textbf{as 32 threads no mesmo banco}, um conflito de 32 vias, e a leitura leva 32 vezes mais. Com largura
+33, a posição é $33x + y$, banco $(33x + y) \bmod 32 = (x + y) \bmod 32$: 32 bancos diferentes. Uma coluna de enchimento, 128 bytes
+a mais por bloco, elimina o conflito.
+
+\begin{ladoalado}
+\begin{errado}{Coluna: 32 threads, 1 banco}
+__shared__ float l[32][32];
+// banco de l[x][y] = y:
+// a coluna inteira no mesmo banco
+float v = l[threadIdx.x][threadIdx.y];
+\end{errado}
+\begin{certo}{Com enchimento: 32 bancos}
+__shared__ float l[32][33];
+// banco de l[x][y] = (x + y) % 32:
+// cada linha deslocada de um banco
+float v = l[threadIdx.x][threadIdx.y];
+\end{certo}
+\end{ladoalado}
+
+%=====================================================================
+\section{Memória constante}
+%=====================================================================
+
+Para valores que todas as threads leem ao mesmo tempo (os pesos de um filtro, os parâmetros de um modelo), existe a memória
+constante: 64 KiB, só de leitura para os \emph{kernels}, com um \emph{cache} que entrega o mesmo valor a um warp inteiro numa
+leitura. Ela é escrita pela CPU com \code{cudaMemcpyToSymbol}.
+
+\begin{codigo}
+#define RAIO 4
+__constant__ float pesos[2 * RAIO + 1];
+
+// Filtro (convolução 1D) de raio 4: cada saída é a média ponderada de 9 entradas vizinhas.
+__global__ void filtra(const float* x, float* y, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < RAIO || i >= n - RAIO) return;
+    float s = 0.0f;
+    for (int k = -RAIO; k <= RAIO; k++) s += pesos[k + RAIO] * x[i + k];
+    y[i] = s;
+}
+
+// na CPU:
+CONFERE(cudaMemcpyToSymbol(pesos, h, sizeof(h)));   // copia para a memória constante
+\end{codigo}
+
+No PTX, \code{pesos} vira uma variável no espaço \code{.const}, e cada uso, uma leitura \code{ld.const}:
+
+\begin{ptx}
+.visible .const .align 4 .b8 pesos[36];
+    ld.const.b32  %r7, [pesos];
+    ld.const.b32  %r10, [pesos+8];
+\end{ptx}
+
+Ela só é rápida quando as threads do warp leem o \emph{mesmo} endereço: aqui, todas leem \code{pesos[k]} na mesma volta do laço.
+Se cada thread lesse uma posição diferente, as leituras seriam serializadas, e a memória global comum seria melhor.
+
+%=====================================================================
+\section{Ocupação}
+%=====================================================================
+
+A \termo{ocupação} é a razão entre os warps residentes num SM e o máximo que ele aceita (64 no A100). Mais warps residentes
+significam mais trabalho para esconder a latência (capítulo~\capnum{gpu}). O que limita o número de warps é o que cada bloco
+consome dos recursos fixos do SM:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Registradores}: no A100, 65\,536 por SM. Um \emph{kernel} que usa 32 por thread permite as 2048 threads (100\%); um
+        que usa 64, só 1024 (50\%); 128, só 512 (25\%).
+  \item \textbf{Memória compartilhada}: até 164 KiB por SM no A100. Blocos que usam 48 KiB cada cabem 3 por SM.
+  \item \textbf{Threads e blocos}: até 2048 threads e 32 blocos por SM no A100. Blocos de 32 threads atingem o limite de blocos
+        com só 1024 threads residentes.
+\end{itemize}
+
+(Limites da documentação da NVIDIA para a capacidade 8.0; mudam de geração para geração.) O \emph{runtime} calcula um tamanho de
+bloco que maximiza a ocupação para um \emph{kernel} dado, com \code{cudaOccupancyMaxPotentialBlockSize}.
+
+\begin{atencao}[Ocupação máxima não é a meta]
+Ocupação alta ajuda a esconder latência, mas não é o objetivo em si: um \emph{kernel} que usa mais registradores por thread
+(e tem menos ocupação) pode guardar mais dados perto das contas e ser mais rápido. O capítulo~\capnum{gemm} é o exemplo: as GEMMs
+rápidas trocam ocupação por reaproveitamento. Como sempre, a medida decide (capítulo~\capnum{ecossistema}: Nsight Compute).
+\end{atencao}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Registradores (thread), compartilhada (bloco), global (todos), constante (leitura por todos), local (global disfarçada).
+  \item Coalescência: threads vizinhas, endereços vizinhos. Acesso salteado pode custar 8 vezes mais tráfego.
+  \item Transposição: ler e escrever por linhas, transpor na memória compartilhada; \code{\_\_syncthreads()} entre as duas fases.
+  \item Compartilhada tem 32 bancos de 4 bytes; ler colunas de um \code{[32][32]} dá conflito de 32 vias; \code{[32][33]} resolve.
+  \item Ocupação: warps residentes / máximo; limitada por registradores, memória compartilhada e threads por SM.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+coalescência & \emph{coalescing}: os acessos de um warp caem em poucos setores contíguos da memória \\
+setor & 32 bytes: a menor unidade lida da memória global \\
+banco & \emph{bank}: uma das 32 divisões da memória compartilhada, de 4 bytes de largura \\
+conflito de banco & duas ou mais threads de um warp acessando palavras diferentes do mesmo banco \\
+\emph{spill} & variável que não coube nos registradores e foi para a memória local \\
+ocupação & \emph{occupancy}: warps residentes num SM divididos pelo máximo \\
+GDDR & \emph{Graphics Double Data Rate}: a memória das placas de vídeo comuns \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Para \code{transpor\_ingenua} com $n = 8192$, calcule quantos setores de 32 bytes um warp lê e quantos escreve. E em
+        \code{transpor\_ladrilho}?
+  \item Calcule o banco de \code{ladrilho[x][y]} para $x = 0, 1, 2$ e $y = 5$, com largura 32 e com largura 33.
+  \item Num A100, um \emph{kernel} usa 40 registradores por thread e blocos de 256 threads sem memória compartilhada. Quantos
+        blocos cabem num SM? Qual a ocupação?
+  \item Numa GPU, meça as duas transposições com $n = 8192$ e calcule a banda efetiva ($2n^2 \times 4$ bytes divididos pelo
+        tempo). Compare com a banda da ficha técnica.
+\end{exercicios}

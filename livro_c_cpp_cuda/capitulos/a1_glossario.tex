@@ -1,0 +1,117 @@
+\chapter{Glossário de siglas e termos}
+\label{ap:glossario}
+
+Todas as siglas e termos dos quadros ``Siglas'' dos capítulos, em ordem alfabética, com o capítulo em que aparecem pela
+primeira vez. Um termo que aparece em vários capítulos está listado com a primeira definição.
+
+\begin{small}
+\begin{longtable}{@{}p{0.27\linewidth} p{0.6\linewidth} r@{}}
+\toprule
+\textbf{Termo} & \textbf{Significado} & \textbf{Cap.} \\
+\midrule
+\endhead
+AAPCS64 & \emph{Procedure Call Standard for the Arm 64-bit Architecture} — ABI padrão de ARM64 & \capnum{c-memoria} \\
+ABI & \emph{Application Binary Interface} --- convenções binárias de chamadas, registradores e tipos & \capnum{elo} \\
+ALU & \emph{Arithmetic Logic Unit} --- unidade que executa operações aritméticas e lógicas & \capnum{silicio} \\
+AoS & \emph{Array of Structs} --- vetor de estruturas com campos intercalados na memória & \capnum{cpp-concorrencia} \\
+ASan & \emph{AddressSanitizer} — detector em tempo de execução de erros de memória & \capnum{c-fundamentos} \\
+AST & \emph{Abstract Syntax Tree} --- representação em árvore da sintaxe do código-fonte & \capnum{elo} \\
+BLAS & \emph{Basic Linear Algebra Subprograms} --- padrão de bibliotecas altamente otimizadas para operações vetoriais e matriciais (Níveis 1, 2 e 3) & \capnum{cpp-hpc} \\
+BSS & \emph{Block Started by Symbol} — seção de variáveis globais/estáticas inicializadas com zero & \capnum{c-ponteiros} \\
+BVH & \emph{Bounding Volume Hierarchy} — estrutura espacial acelerada via scan e compactação & \capnum{cuda-padroes} \\
+CAS & \emph{Compare-And-Swap} — operação atômica fundamental (\code{atomicCAS}) & \capnum{cuda-padroes} \\
+CISC & \emph{Complex Instruction Set Computer} --- ISA com instruções complexas e tamanho variável (ex.: x86-64) & \capnum{cpu} \\
+CMOS & \emph{Complementary Metal-Oxide-Semiconductor} --- tecnologia de circuitos com pares PMOS e NMOS & \capnum{silicio} \\
+CoW & \emph{Copy-on-Write} — adia cópias de memória até que uma escrita em buffer compartilhado realmente ocorra & \capnum{bastidores-ml} \\
+CPU & \emph{Central Processing Unit} --- unidade central de processamento & \capnum{cpu} \\
+CRTP & \emph{Curiously Recurring Template Pattern} --- padrão clássico de herança estática, simplificado por \code{deducing this} em C++23 & \capnum{cpp-templates} \\
+CUDA & \emph{Compute Unified Device Architecture} — plataforma de computação paralela da NVIDIA & \capnum{gpu-arquitetura} \\
+DLPack & Padrão aberto de memória \termo{zero-copy} para troca de tensores em CPU e GPU & \capnum{py-nativo} \\
+DMA & \emph{Direct Memory Access} --- transferência direta entre RAM e periféricos sem ocupar a CPU & \capnum{elo} \\
+DOD & \emph{Data-Oriented Design} — projeto guiado pelo layout de dados e pela hierarquia de cache & \capnum{bastidores-ml} \\
+DRAM & \emph{Dynamic Random-Access Memory} --- memória principal densa (1 transistor + 1 capacitor por bit) & \capnum{cpu} \\
+ELF & \emph{Executable and Linkable Format} --- formato padrão de executáveis e objetos no Linux & \capnum{elo} \\
+FFI & \emph{Foreign Function Interface} — mecanismo para uma linguagem chamar funções de outra & \capnum{py-nativo} \\
+FIFO & \emph{First-In, First-Out} — ordem de fila seguida dentro de uma \code{cudaStream\_t} & \capnum{cuda-padroes} \\
+FIFO/LIFO & Políticas de fila e pilha usadas em estruturas de dados e alocadores & \capnum{c-memoria} \\
+FLOP & \emph{Floating-Point Operation} — operação aritmética em ponto flutuante & \capnum{cuda-gemm} \\
+FMA & \emph{Fused Multiply-Add} --- instrução única que calcula $a \cdot b + c$ com um só arredondamento e o dobro de FLOPs por ciclo & \capnum{cpp-hpc} \\
+GEMM & \emph{General Matrix Multiply} --- multiplicação densa de matrizes $C \leftarrow \alpha A B + \beta C$, pilar do HPC e do aprendizado profundo & \capnum{cpp-hpc} \\
+GIL & \emph{Global Interpreter Lock} — trava global que protege o estado interno do CPython & \capnum{py-nativo} \\
+GND & \emph{Ground} --- referencial elétrico de $0\,\text{V}$ (terra) & \capnum{silicio} \\
+GPR & \emph{General-Purpose Register} --- registrador de propósito geral & \capnum{cpu} \\
+GPU & \emph{Graphics Processing Unit} — processador massivamente paralelo & \capnum{gpu-arquitetura} \\
+H2D / D2H & \emph{Host-to-Device} / \emph{Device-to-Host} — direções de cópia pela PCIe & \capnum{cuda-padroes} \\
+HPC & \emph{High-Performance Computing} --- engenharia de software voltada a extrair o máximo desempenho do hardware científico & \capnum{cpp-hpc} \\
+IEC & \emph{International Electrotechnical Commission} --- padroniza prefixos binários (KiB, MiB, GiB) & \capnum{silicio} \\
+IEEE~754 & Padrão internacional para aritmética de ponto flutuante (\code{float}, \code{double}) & \capnum{silicio} \\
+ILP & \emph{Instruction-Level Parallelism} --- paralelismo extraído entre instruções de um mesmo fluxo & \capnum{cpu} \\
+IPC & \emph{Instructions Per Cycle} --- média de instruções concluídas por ciclo de relógio & \capnum{cpu} \\
+IR & \emph{Intermediate Representation} --- representação intermediária independente de arquitetura no compilador & \capnum{elo} \\
+IRQ & \emph{Interrupt Request} --- sinal elétrico assíncrono de hardware que interrompe a CPU & \capnum{elo} \\
+ISA & \emph{Instruction Set Architecture} --- contrato de instruções e registradores entre hardware e software & \capnum{cpu} \\
+JIT & \emph{Just-In-Time} — compilação em tempo de execução feita pelo driver a partir do PTX & \capnum{cuda-kernel} \\
+KNN & \emph{K-Nearest Neighbors} — algoritmo de classificação baseado nos $k$ vizinhos mais próximos & \capnum{biblioteca-zero} \\
+LAPACK & \emph{Linear Algebra PACKage} --- biblioteca de fatorações matriciais, sistemas lineares e autovalores construída sobre o BLAS & \capnum{cpp-hpc} \\
+LD/ST & \emph{Load/Store Unit} — unidade do SM que emite e coalesce acessos à memória & \capnum{cuda-memoria} \\
+LIFO & \emph{Last In, First Out} — política de último a entrar, primeiro a sair (pilha) & \capnum{c-ponteiros} \\
+LLP64 & Modelo de dados onde \code{long long} e ponteiros têm 64~bits, mas \code{long} tem 32~bits (Windows 64) & \capnum{c-fundamentos} \\
+LP64 & Modelo de dados onde \code{long} e ponteiros têm 64~bits (Linux, macOS) & \capnum{c-fundamentos} \\
+LTO & \emph{Link-Time Optimization} — otimização global realizada pelo ligador entre múltiplos arquivos \code{.o} & \capnum{c-projetos} \\
+MESI & \emph{Modified, Exclusive, Shared, Invalid} --- protocolo clássico de coerência de cache & \capnum{cpu} \\
+MMAP & \code{mmap} — chamada de sistema que mapeia páginas de memória ou arquivos no espaço virtual & \capnum{c-memoria} \\
+MMIO & \emph{Memory-Mapped I/O} --- registradores de dispositivos expostos como endereços físicos de memória & \capnum{elo} \\
+MMU & \emph{Memory Management Unit} --- hardware da CPU que traduz endereços virtuais em físicos & \capnum{elo} \\
+MOSFET & \emph{Metal-Oxide-Semiconductor Field-Effect Transistor} --- transistor de efeito de campo & \capnum{silicio} \\
+mutex & \emph{Mutual Exclusion} --- primitivo de sincronização que permite apenas uma \emph{thread} por vez na seção crítica & \capnum{cpp-concorrencia} \\
+MUX & \emph{Multiplexer} --- circuito combinacional seletor de entradas & \capnum{silicio} \\
+NaN & \emph{Not a Number} --- valor IEEE~754 para operações matematicamente indefinidas & \capnum{silicio} \\
+NEP & \emph{NumPy Enhancement Proposal} — especificação formal de mudanças na arquitetura do NumPy & \capnum{bastidores-ml} \\
+NRVO & \emph{Named Return Value Optimization} --- elisão de cópia ao retornar variável local nomeada & \capnum{cpp-movimento} \\
+NUMA & \emph{Non-Uniform Memory Access} --- arquitetura multi-soquete em que o custo de acesso à RAM depende da proximidade física do nó & \capnum{cpp-hpc} \\
+nvcc & \emph{NVIDIA CUDA Compiler Driver} — orquestrador de compilação heterogênea & \capnum{cuda-kernel} \\
+OoO & \emph{Out-of-Order Execution} --- execução de instruções fora da ordem do código com confirmação em ordem & \capnum{cpu} \\
+PC & \emph{Program Counter} --- registrador com o endereço da próxima instrução & \capnum{cpu} \\
+PCIe & \emph{PCI Express} --- barramento serial de alta velocidade para GPUs, SSDs e placas de rede & \capnum{elo} \\
+PE & \emph{Portable Executable} --- formato padrão de executáveis no Windows & \capnum{elo} \\
+PEP & \emph{Python Enhancement Proposal} — documento de especificação da linguagem Python & \capnum{py-nativo} \\
+PEP 517 & Especificação moderna do Python para backends de build (\code{scikit-build-core}, \code{meson-python}, \code{maturin}) & \capnum{biblioteca-zero} \\
+PFN & \emph{Physical Frame Number} --- número do quadro físico de página na RAM & \capnum{elo} \\
+PIC & \emph{Position-Independent Code} — código de máquina que pode ser carregado em qualquer endereço virtual & \capnum{c-projetos} \\
+PLT/GOT & \emph{Procedure Linkage Table / Global Offset Table} — tabelas de despacho de bibliotecas compartilhadas & \capnum{c-projetos} \\
+PMU & \emph{Performance Monitoring Unit} --- contadores de hardware internos à CPU usados por \code{perf} e Instruments & \capnum{cpp-hpc} \\
+PTX & \emph{Parallel Thread Execution} — assembly virtual portável da plataforma CUDA & \capnum{cuda-kernel} \\
+RAII & \emph{Resource Acquisition Is Initialization} — gerenciamento automático de recursos (Parte~III) & \capnum{c-memoria} \\
+RISC & \emph{Reduced Instruction Set Computer} --- ISA regular de tamanho fixo e modelo \emph{load--store} (ex.: ARM64) & \capnum{cpu} \\
+ROB & \emph{Reorder Buffer} --- estrutura que garante confirmação em ordem na execução OoO & \capnum{cpu} \\
+RVO & \emph{Return Value Optimization} --- construção do valor de retorno diretamente na memória do chamador & \capnum{cpp-movimento} \\
+SASS & \emph{Streaming Assembler} — código de máquina nativo de uma arquitetura GPU específica & \capnum{cuda-kernel} \\
+SAXPY & \emph{Single-Precision $A \cdot X$ Plus $Y$} — operação vetorial $y \leftarrow a x + y$ & \capnum{cuda-kernel} \\
+SFU & \emph{Special Function Unit} — unidade de hardware para funções transcendentais & \capnum{gpu-arquitetura} \\
+SI & \emph{Sistema Internacional de Unidades} --- prefixos decimais (kB, MB, GB) & \capnum{silicio} \\
+SIGSEGV & \emph{Segmentation Fault} — sinal disparado pela MMU ao acessar endereço inválido ou protegido & \capnum{c-ponteiros} \\
+SIMD & \emph{Single Instruction, Multiple Data} --- uma instrução operando em vários dados em paralelo & \capnum{cpu} \\
+SIMT & \emph{Single Instruction, Multiple Threads} — modelo de execução em warps & \capnum{gpu-arquitetura} \\
+SM & \emph{Streaming Multiprocessor} — unidade multiprocessadora básica de uma GPU NVIDIA & \capnum{gpu-arquitetura} \\
+SMT & \emph{Simultaneous Multithreading} --- múltiplas \emph{threads} lógicas compartilhando um núcleo físico & \capnum{cpu} \\
+SoA & \emph{Struct of Arrays} --- estrutura de vetores contíguos por campo, ideal para \emph{cache}, SIMD e GPU & \capnum{cpp-concorrencia} \\
+SP & \emph{Stack Pointer} --- registrador que aponta para o topo da pilha de chamadas & \capnum{cpu} \\
+SRAM & \emph{Static Random-Access Memory} --- memória estática rápida baseada em inversores realimentados & \capnum{silicio} \\
+STL & \emph{Standard Template Library} --- contêineres, iteradores, \emph{ranges} e algoritmos genéricos da biblioteca padrão C++ & \capnum{cpp-templates} \\
+Stub & Arquivo \code{.pyi} que declara assinaturas de tipo estático para módulos nativos compilados & \capnum{biblioteca-zero} \\
+TLB & \emph{Translation Lookaside Buffer} --- cache de hardware para traduções recentes da tabela de páginas & \capnum{elo} \\
+TMA & \emph{Tensor Memory Accelerator} — motor de cópia assíncrona de blocos em GPUs Hopper+ & \capnum{cuda-gemm} \\
+TU & \emph{Translation Unit} — unidade de tradução (um \code{.c} após pré-processamento) & \capnum{c-projetos} \\
+UB & \emph{Undefined Behavior} — comportamento indefinido pela norma da linguagem & \capnum{c-fundamentos} \\
+UBSan & \emph{UndefinedBehaviorSanitizer} — detector em tempo de execução de comportamento indefinido & \capnum{c-fundamentos} \\
+Ufunc & \emph{Universal Function} — função vetorizada elemento a elemento do NumPy com suporte a \termo{broadcasting} & \capnum{bastidores-ml} \\
+VPN & \emph{Virtual Page Number} --- número da página virtual em um endereço virtual & \capnum{elo} \\
+vptr & \emph{Virtual Pointer} --- ponteiro oculto em cada instância apontando para a \code{vtable} da classe & \capnum{cpp-templates} \\
+VRAM & \emph{Video Random Access Memory} --- memória dedicada de alta largura de banda da GPU & \capnum{cpp-raii} \\
+vtable & \emph{Virtual Method Table} --- tabela estática de ponteiros para as funções virtuais de uma classe & \capnum{cpp-templates} \\
+W\^{}X & \emph{Write XOR Execute} — política de segurança onde uma página é gravável ou executável, nunca ambos & \capnum{c-ponteiros} \\
+Wheel & Formato binário padrão de distribuição de pacotes Python (\code{.whl}) já compilados & \capnum{biblioteca-zero} \\
+WMMA & \emph{Warp Matrix Multiply-Accumulate} — API CUDA para programar Tensor Cores & \capnum{cuda-gemm} \\
+\bottomrule
+\end{longtable}
+\end{small}

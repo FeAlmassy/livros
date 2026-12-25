@@ -1,0 +1,166 @@
+\chapter{Variáveis, ambiente e configuração}
+\label{cap:ambiente}
+
+O shell guarda valores em variáveis, e alguns deles, as variáveis de \termo{ambiente}, são passados a todo programa que ele
+inicia. A mais importante de todas, o \code{PATH}, decide qual programa roda quando você digita um nome. Este capítulo explica
+as variáveis, o \code{PATH}, os arquivos de configuração do shell, os \emph{aliases}, e as expansões que o shell faz antes de
+rodar qualquer comando.
+
+%=====================================================================
+\section{Variáveis e ambiente}
+%=====================================================================
+
+\transcricao{blocos/c08_ambiente.txt}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{nome="Maria"} cria uma variável. \textbf{Sem espaços em volta do \code{=}}: \code{nome = "Maria"} seria o comando
+        \code{nome} com dois argumentos, \code{=} e \code{Maria}.
+  \item \code{\$nome} é o valor. Dentro de aspas duplas, a variável é expandida; dentro de simples, não
+        (capítulo~\capnum{arquivos}).
+  \item Uma variável comum só existe neste shell: o \code{zsh -c} (um shell filho) não a viu (\code{[]}). \code{export} a
+        transforma numa variável de \textbf{ambiente}, que é copiada para todo processo filho: agora o filho viu
+        \code{[Maria]}. A cópia vai só para baixo: um filho nunca muda o ambiente do pai.
+  \item As de ambiente que o sistema já define: \code{HOME} (a pasta pessoal), \code{USER}, \code{SHELL}, \code{PATH},
+        \code{LANG} (o idioma), \code{PWD} (o diretório atual), \code{EDITOR} (o editor que programas como o \code{git} abrem).
+        \code{env} lista todas.
+\end{itemize}
+
+%=====================================================================
+\section{O \code{PATH}}
+%=====================================================================
+
+Quando você digita \code{ls}, como o shell sabe que é o \code{/bin/ls}? Ele procura um arquivo executável com esse nome em cada
+pasta do \code{PATH}, na ordem, e roda o primeiro que achar. O \code{PATH} é uma lista de pastas separadas por \code{:}.
+
+Na transcrição, o \code{PATH} é curto (o zsh roda sem configuração, como explicado no começo do livreto), e por isso:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{which cargo} não achou o \code{cargo}: ele existe nesta máquina, mas numa pasta que não está no \code{PATH}.
+        Depois de \code{export PATH="/opt/homebrew/opt/rustup/bin:\$PATH"} (a pasta nova \emph{na frente} das que já havia),
+        \code{which} o encontrou. É exatamente o que os instaladores fazem quando dizem ``acrescente isto ao seu
+        \code{.zshrc}''.
+  \item \code{type -a python3} mostra que há \emph{dois} \code{python3}: o da Apple, em \code{/usr/bin}, e o do Homebrew, em
+        \code{/opt/homebrew/bin}. Ganha o que vem primeiro no \code{PATH}: aqui, o da Apple. ``Instalei uma versão nova e
+        continua rodando a velha'' é, quase sempre, a ordem do \code{PATH}.
+\end{itemize}
+
+\begin{atencao}[O diretório atual não está no \code{PATH}]
+Por isso um programa na pasta atual se roda com \code{./programa}, e não só \code{programa}. É de propósito: se \code{.}
+estivesse no \code{PATH}, alguém poderia deixar um arquivo chamado \code{ls} numa pasta, e você o rodaria ao listar a pasta.
+\end{atencao}
+
+%=====================================================================
+\section{Os arquivos de configuração}
+%=====================================================================
+
+Tudo o que se define num terminal (variáveis, \emph{aliases}, \code{PATH}) some quando ele fecha. Para valer sempre, vai para um
+arquivo que o shell lê ao iniciar:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Arquivo} & \textbf{Quando é lido} \\
+\midrule
+\code{\textasciitilde/.zshrc} & zsh interativo (toda janela nova do terminal): \emph{aliases}, \emph{prompt}, \code{PATH} \\
+\code{\textasciitilde/.zprofile} & zsh de \emph{login} (no macOS, toda janela do Terminal é de \emph{login}) \\
+\code{\textasciitilde/.zshenv} & todo zsh, inclusive o dos \emph{scripts}: só o essencial \\
+\code{\textasciitilde/.bashrc} & bash interativo que não é de \emph{login} (o caso comum no Linux) \\
+\code{\textasciitilde/.bash\_profile} & bash de \emph{login} (o caso comum no macOS e no \code{ssh}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Um \code{.zshrc} mínimo e útil:
+
+\begin{codigo}
+# ~/.zshrc
+export PATH="$HOME/.local/bin:$PATH"   # programas seus primeiro
+export EDITOR="nano"                     # o editor que o git abre
+alias ll='ls -lh'
+alias la='ls -lha'
+HISTSIZE=50000                           # lembrar muitos comandos
+SAVEHIST=50000
+setopt HIST_IGNORE_DUPS                  # sem repetições no histórico
+\end{codigo}
+
+Depois de editar, \code{source \textasciitilde/.zshrc} relê o arquivo sem fechar o terminal. Ferramentas como Oh My Zsh e
+Starship trazem \emph{prompts} e complementos prontos; vale começar sem elas, para saber o que cada linha faz.
+
+%=====================================================================
+\section{\emph{Aliases} e funções}
+%=====================================================================
+
+Um \termo{alias} é um apelido: \code{alias ll='ls -lh'} faz \code{ll} virar \code{ls -lh} (a transcrição mostra). Para algo com
+argumentos no meio, ou com mais de um comando, use uma função:
+
+\begin{codigo}
+# cria uma pasta e entra nela
+mkcd() {
+    mkdir -p "$1" && cd "$1"
+}
+\end{codigo}
+
+\code{\$1} é o primeiro argumento. \code{mkcd experimento/dados} cria a pasta (com as intermediárias) e entra. Uma função roda
+dentro do próprio shell, por isso o \code{cd} vale depois dela: um \emph{script}, que roda num processo filho, não conseguiria
+mudar o diretório do shell que o chamou (capítulo~\capnum{scripts}).
+
+%=====================================================================
+\section{As expansões}
+%=====================================================================
+
+Antes de executar uma linha, o shell a transforma. As últimas linhas da transcrição mostram as expansões, na ordem em que
+acontecem:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Expansão} & \textbf{Exemplo} & \textbf{Vira} \\
+\midrule
+chaves & \code{arquivo\{A,B,C\}.txt}, \code{\{1..5\}} & \code{arquivoA.txt arquivoB.txt arquivoC.txt}; \code{1 2 3 4 5} \\
+til & \code{\textasciitilde} & \code{/Users/almassy} \\
+variáveis & \code{\$HOME}, \code{\$\{nome\}} & o valor \\
+aritmética & \code{\$((7 * 6))} & \code{42} (só inteiros) \\
+comando & \code{\$(date +\%d/\%m/\%Y)} & a saída do comando: \code{25/12/2026} \\
+curingas & \code{*.rs} & os arquivos que combinam (capítulo~\capnum{arquivos}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A \termo{substituição de comando}, \code{\$(\ldots)}, é das mais úteis: roda o comando e põe a saída no lugar.
+\code{cd \$(dirname \$(which cargo))} vai para a pasta onde o \code{cargo} está. (A forma antiga, com crases, \code{`date`}, faz
+o mesmo, mas não se aninha bem.)
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{nome=valor} (sem espaços); \code{\$nome}; \code{export} passa para os filhos, nunca para o pai.
+  \item \code{PATH}: pastas separadas por \code{:}, procuradas em ordem; \code{which}, \code{type -a}; \code{./programa}.
+  \item \code{.zshrc} (zsh), \code{.bashrc}/\code{.bash\_profile} (bash); \code{source} para reler.
+  \item \emph{Aliases} para apelidos; funções para o resto; uma função pode mudar o diretório do shell.
+  \item Expansões: chaves, til, variáveis, aritmética, \code{\$(comando)}, curingas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+variável de ambiente & variável copiada para todo processo filho \\
+\code{PATH} & a lista de pastas onde o shell procura os programas \\
+\emph{alias} & apelido para um comando \\
+\code{rc} & \emph{run commands}: o sufixo dos arquivos de configuração (\code{.zshrc}) \\
+substituição de comando & \code{\$(\ldots)}: a saída de um comando no lugar dele \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode \code{echo \$PATH | tr ':' '\textbackslash n'} no seu terminal (com a sua configuração). Quantas pastas há? Alguma
+        aparece duas vezes?
+  \item Escreva uma função \code{backup} que copie um arquivo para \code{arquivo.AAAA-MM-DD} (use \code{\$(date +\%F)}).
+  \item Ponha \code{alias ..='cd ..'} no seu \code{.zshrc}, rode \code{source \textasciitilde/.zshrc} e teste.
+  \item Rode \code{nome=Ana bash -c 'echo \$nome'} e depois \code{echo \$nome}. O que a forma \code{VAR=valor comando} faz?
+\end{exercicios}

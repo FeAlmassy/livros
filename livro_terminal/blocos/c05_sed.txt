@@ -1,0 +1,27 @@
+$ sed 's/pedra/PEDRA/' poema.txt
+No meio do caminho tinha uma PEDRA
+tinha uma PEDRA no meio do caminho
+tinha uma PEDRA
+no meio do caminho tinha uma PEDRA.
+$ sed 's/pedra/PEDRA/g' poema.txt | head -2
+No meio do caminho tinha uma PEDRA
+tinha uma PEDRA no meio do caminho
+$ sed -n '2,3p' poema.txt
+tinha uma pedra no meio do caminho
+tinha uma pedra
+$ sed '/^tinha/d' poema.txt
+No meio do caminho tinha uma pedra
+no meio do caminho tinha uma pedra.
+$ cp poema.txt copia.txt
+$ sed -i '' 's/caminho/trilho/g' copia.txt
+$ cat copia.txt
+No meio do trilho tinha uma pedra
+tinha uma pedra no meio do trilho
+tinha uma pedra
+no meio do trilho tinha uma pedra.
+$ sed -i 's/trilho/estrada/g' copia.txt
+sed: 1: "copia.txt
+": command c expects \ followed by text
+$ ls copia*
+copia.txt
+$ rm copia*

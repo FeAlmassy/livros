@@ -1,0 +1,428 @@
+\chapter{Estudo de caso: multiplicação de matrizes (GEMM) em CUDA}
+\label{cap:cuda-gemm}
+
+Se existe uma única operação matemática que sustenta a computação científica moderna e a revolução do \termo{deep learning}, ela se chama \sigla{GEMM}{General Matrix Multiply}:
+\[
+  C = \alpha\, A B + \beta\, C
+\]
+onde $A$ é uma matriz $M \times K$, $B$ é $K \times N$ e $C$ é $M \times N$. Camadas densas de redes neurais, mecanismos de atenção em \termo{transformers}, convoluções reescritas via \code{im2col} e simulações físicas de elementos finitos gastam 80\% a 95\% do seu tempo total executando GEMMs.
+
+Neste capítulo final, vamos reunir tudo o que construímos desde o Capítulo~\capnum{silicio} — do transistor até os registradores do SM, coalescência, memória compartilhada e instruções vetorizadas — para pegar uma multiplicação de matrizes ingênua (que desperdiça mais de 95\% da GPU) e otimizá-la passo a passo até nos aproximarmos do limite físico do silício. Ao final, veremos quando escrever seus próprios kernels versus usar bibliotecas profissionais (\code{cuBLAS}, \code{cuDNN}, \code{CUB}) e como integrar C++ moderno e CUDA em um projeto real com CMake.
+
+%----------------------------------------------------------------
+\section{O modelo Roofline e intensidade aritmética}
+
+Antes de otimizar uma única linha de código, um engenheiro de alto desempenho responde a uma pergunta matemática: \textbf{o meu kernel está limitado pela velocidade da memória (\termo{memory-bound}) ou pela velocidade das unidades aritméticas (\termo{compute-bound})?}
+
+A ferramenta clássica para responder a isso é o \textbf{modelo Roofline}, baseado na \textbf{intensidade aritmética} ($I$), definida como a razão entre o número de operações de ponto flutuante (FLOPs) realizadas e o número de bytes trafegados na memória global (VRAM):
+\[
+  I = \frac{\text{FLOPs executados}}{\text{Bytes lidos/escritos na VRAM}} \quad \left[\frac{\text{FLOP}}{\text{byte}}\right]
+\]
+
+Considere uma GPU moderna de referência com desempenho de pico em FP32 de $P_{\text{pico}} \approx 30\text{ TFLOP/s}$ e largura de banda da VRAM de $B_{\text{pico}} \approx 1\text{ TB/s}$ (ordens de grandeza ilustrativas de placas modernas como RTX~4080/4090 ou A100 em FP32/TF32). A razão entre os dois define o \textbf{ponto de joelho} (\termo{ridge point}) da arquitetura:
+\[
+  I_{\text{joelho}} = \frac{P_{\text{pico}}}{B_{\text{pico}}} = \frac{30 \times 10^{12}\text{ FLOP/s}}{1 \times 10^{12}\text{ bytes/s}} = 30\text{ FLOP/byte}
+\]
+
+O significado físico desse número é cristalino:
+\begin{itemize}
+  \item Se o seu kernel executa \textbf{menos de 30 FLOPs para cada byte lido da VRAM} ($I < 30$), é fisicamente impossível atingir os 30\,TFLOP/s da placa — seu desempenho máximo fica preso à rampa $I \times B_{\text{pico}}$ (\textbf{memory-bound}).
+  \item Somente quando você consegue reutilizar os dados em registradores e memória compartilhada o suficiente para ultrapassar $I \ge 30\text{ FLOP/byte}$ é que o seu kernel atinge o teto plano de computação (\textbf{compute-bound}).
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[scale=1.0]
+  % Eixos (escala log conceitual)
+  \draw[->, >=Stealth, thick] (0, 0) -- (11.2, 0) node[right, font=\footnotesize] {Intensidade Aritmética $I$ (FLOP/byte, log)};
+  \draw[->, >=Stealth, thick] (0, 0) -- (0, 4.6) node[above, font=\footnotesize] {Desempenho (TFLOP/s, log)};
+
+  % Teto Roofline
+  \draw[very thick, acento] (0.4, 0.35) -- (5.6, 3.85) -- (10.6, 3.85);
+  \node[font=\scriptsize\color{acento}, rotate=33.8] at (2.8, 2.35) {Teto de Banda ($B_{\text{pico}} \approx 1\text{ TB/s}$)};
+  \node[font=\scriptsize\color{acento}] at (8.2, 4.12) {Teto de Computação ($P_{\text{pico}} \approx 30\text{ TFLOP/s}$)};
+
+  % Ponto de joelho
+  \draw[dashed, gray] (5.6, 0) -- (5.6, 3.85);
+  \node[font=\scriptsize, below] at (5.6, -0.05) {Joelho ($\sim 30$)};
+  \fill[acento] (5.6, 3.85) circle (2.2pt);
+
+  % Regioes
+  \node[font=\scriptsize\bfseries, fill=amarelo!12!fundopagina, draw, thin] at (2.6, 0.7) {Memory-bound};
+  \node[font=\scriptsize\bfseries, fill=verde!10!fundopagina, draw, thin] at (8.2, 0.7) {Compute-bound};
+
+  % Pontos das versoes de GEMM
+  \fill[vermelho] (1.1, 0.82) circle (2.5pt) node[right=3pt, font=\scriptsize] {V1: Ingênua ($I \approx 0{,}25$)};
+  \fill[amarelo] (4.0, 2.65) circle (2.5pt) node[right=3pt, font=\scriptsize] {V2: Tiling \texttt{\_\_shared\_\_} ($I \approx 4\text{--}8$)};
+  \fill[verde] (7.6, 3.45) circle (2.5pt) node[below=4pt, font=\scriptsize, align=center] {V3: Register Tiling + \texttt{float4}};
+\end{tikzpicture}}
+\caption{Modelo Roofline ilustrando a jornada da GEMM: sair do regime severamente \termo{memory-bound} ($I \approx 0{,}25$) até o regime \termo{compute-bound} multiplicando o reuso de dados em memória compartilhada e registradores.}
+\label{fig:roofline-gemm}
+\end{figure}
+
+Para uma multiplicação de duas matrizes $N \times N$ ($N = 4\,096$), o total de operações é $2 N^3$ FLOPs (um produto e uma soma — FMA — para cada passo $k$). O volume mínimo teórico de dados a ler/escrever na VRAM é $3 N^2 \times 4$ bytes (ler $A$, ler $B$, escrever $C$). Logo, a intensidade aritmética \textbf{teórica máxima} do problema é:
+\[
+  I_{\text{teórica}} = \frac{2 N^3}{12 N^2} = \frac{N}{6} \approx 682\text{ FLOP/byte} \quad (\text{para } N = 4\,096)
+\]
+Isso significa que GEMM tem potencial de sobra para saturar 100\% das ALUs da GPU — desde que não desperdicemos leituras repetidas da VRAM!
+
+%----------------------------------------------------------------
+\section{Versão 1: GEMM ingênua (o desastre \termo{memory-bound})}
+
+Na abordagem direta, atribuímos uma thread para calcular cada elemento $C[\text{linha}][\text{col}]$, percorrendo a linha inteira de $A$ e a coluna inteira de $B$:
+
+\begin{codigocuda}
+__global__ void gemm_v1_ingenua(const float* __restrict__ A,
+                                const float* __restrict__ B,
+                                float* __restrict__ C,
+                                int M, int N, int K) {
+    int col   = blockIdx.x * blockDim.x + threadIdx.x;
+    int linha = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (linha < M && col < N) {
+        float acc = 0.0f;
+        for (int k = 0; k < K; ++k) {
+            // Cada iteracao faz 2 leituras na VRAM (8 bytes) para 2 FLOPs!
+            acc += A[linha * K + k] * B[k * N + col];
+        }
+        C[linha * N + col] = acc;
+    }
+}
+\end{codigocuda}
+
+Calculemos a intensidade aritmética dentro do laço interno da Versão 1: para cada passo \code{k}, a thread lê 1 \code{float} de \code{A} (4 bytes) e 1 \code{float} de \code{B} (4 bytes) — total de \textbf{8 bytes} — para executar \textbf{2 FLOPs} (1 multiplicação + 1 soma):
+\[
+  I_{\text{V1}} = \frac{2\text{ FLOPs}}{8\text{ bytes}} = 0{,}25\text{ FLOP/byte}
+\]
+Com $I = 0{,}25$ num hardware cujo joelho está em $30$, estamos presos a no máximo $0{,}25 / 30 < 1\%$ da potência computacional (embora os caches L1/L2 salvem parte do reuso, o desempenho real ainda fica abaixo de 5\% a 10\% do pico)! Por quê? Porque cada elemento de $A$ está sendo lido da VRAM $N$ vezes por diferentes threads, e cada elemento de $B$ está sendo lido $M$ vezes!
+
+%----------------------------------------------------------------
+\section{Versão 2: \termo{Tiling} em memória compartilhada}
+
+Para eliminar essa redundância brutal, dividimos as matrizes em ladrilhos quadrados (\termo{tiles}) de tamanho $T \times T$ (por exemplo, $T = 32$). Em vez de cada thread buscar elementos isolados na VRAM, o bloco inteiro de $32 \times 32$ threads coopera:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item Carrega um ladrilho $32 \times 32$ de $A$ e um ladrilho $32 \times 32$ de $B$ da VRAM para dois arrays \code{\_\_shared\_\_} (\code{As} e \code{Bs}), de forma 100\% coalescida.
+  \item Sincroniza com \code{\_\_syncthreads()}.
+  \item Cada thread executa o produto escalar parcial de comprimento 32 lendo \textbf{apenas da memória compartilhada} (32 vezes mais rápida que a VRAM!).
+  \item Sincroniza novamente com \code{\_\_syncthreads()} antes de sobrescrever \code{As} e \code{Bs} com o próximo par de ladrilhos ao longo da dimensão $K$.
+\end{enumerate}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=0.88]
+  % Matriz A
+  \draw[thick, fill=fundopagina] (0, 0) rectangle (3.2, 3.2);
+  \node[font=\small\bfseries] at (1.6, 3.55) {Matriz $A$ ($M \times K$)};
+  % Faixa de linhas
+  \fill[acento!10!fundopagina] (0, 1.6) rectangle (3.2, 2.4);
+  % Tile atual em A
+  \draw[thick, fill=verde!10!fundopagina] (1.6, 1.6) rectangle (2.4, 2.4);
+  \node[font=\scriptsize\bfseries] at (2.0, 2.0) {\texttt{As}};
+  \draw[->, >=Stealth, thick] (0.2, 1.35) -- (3.0, 1.35) node[midway, below, font=\tiny] {desliza em $k$};
+
+  % Sinal de multiplicacao
+  \node[font=\large\bfseries] at (3.65, 1.6) {$\times$};
+
+  % Matriz B
+  \draw[thick, fill=fundopagina] (4.1, 0) rectangle (7.3, 3.2);
+  \node[font=\small\bfseries] at (5.7, 3.55) {Matriz $B$ ($K \times N$)};
+  % Faixa de colunas
+  \fill[azul!10!fundopagina] (5.7, 0) rectangle (6.5, 3.2);
+  % Tile atual em B
+  \draw[thick, fill=verde!10!fundopagina] (5.7, 1.6) rectangle (6.5, 2.4);
+  \node[font=\scriptsize\bfseries] at (6.1, 2.0) {\texttt{Bs}};
+  \draw[->, >=Stealth, thick] (5.45, 3.0) -- (5.45, 0.2) node[midway, left, font=\tiny, align=right] {desliza\\em $k$};
+
+  % Sinal de igual
+  \node[font=\large\bfseries] at (7.75, 1.6) {$=$};
+
+  % Matriz C
+  \draw[thick, fill=fundopagina] (8.2, 0) rectangle (11.4, 3.2);
+  \node[font=\small\bfseries] at (9.8, 3.55) {Matriz $C$ ($M \times N$)};
+  \draw[thick, fill=amarelo!12!fundopagina] (9.8, 1.6) rectangle (10.6, 2.4);
+  \node[font=\scriptsize\bfseries] at (10.2, 2.0) {Bloco};
+  \node[font=\tiny, align=center] at (9.8, 0.75) {Cada bloco acumula\\um ladrilho $T \times T$ de $C$};
+\end{tikzpicture}
+\caption{Multiplicação de matrizes em blocos (\termo{tiling}): cada bloco desliza ladrilhos \code{As} e \code{Bs} ao longo de $K$, reutilizando cada elemento carregado da VRAM $T$ vezes na memória compartilhada.}
+\label{fig:gemm-tiling}
+\end{figure}
+
+Veja o código completo da Versão 2, incluindo a guarda segura para dimensões que não são múltiplas exatas de \code{TILE}:
+
+\begin{codigocuda}
+constexpr int TILE = 32;
+
+__global__ void gemm_v2_tiled(const float* __restrict__ A,
+                              const float* __restrict__ B,
+                              float* __restrict__ C,
+                              int M, int N, int K) {
+    __shared__ float As[TILE][TILE];
+    __shared__ float Bs[TILE][TILE];
+
+    int linha = blockIdx.y * TILE + threadIdx.y;
+    int col   = blockIdx.x * TILE + threadIdx.x;
+    float acc = 0.0f;
+
+    int numTiles = (K + TILE - 1) / TILE;
+    for (int t = 0; t < numTiles; ++t) {
+        // 1. Carga cooperativa e coalescida para a shared memory
+        int a_col   = t * TILE + threadIdx.x;
+        int b_linha = t * TILE + threadIdx.y;
+
+        As[threadIdx.y][threadIdx.x] =
+            (linha < M && a_col < K) ? A[linha * K + a_col] : 0.0f;
+        Bs[threadIdx.y][threadIdx.x] =
+            (b_linha < K && col < N) ? B[b_linha * N + col] : 0.0f;
+
+        __syncthreads();
+
+        // 2. Produto escalar parcial usando apenas a SRAM on-chip
+        #pragma unroll
+        for (int k = 0; k < TILE; ++k) {
+            acc = fmaf(As[threadIdx.y][k], Bs[k][threadIdx.x], acc);
+        }
+
+        // 3. Garante que todos terminaram de ler antes do proximo tile
+        __syncthreads();
+    }
+
+    if (linha < M && col < N) {
+        C[linha * N + col] = acc;
+    }
+}
+\end{codigocuda}
+
+Veja o salto imediato na intensidade aritmética em relação à VRAM: cada ladrilho carrega $2 \times T^2$ floats ($8 T^2$ bytes) da VRAM e realiza $2 T^3$ FLOPs:
+\[
+  I_{\text{V2}} = \frac{2 T^3}{8 T^2} = \frac{T}{4} = \frac{32}{4} = 8\text{ FLOP/byte}
+\]
+Reduzimos o tráfego de VRAM em um fator exato de \textbf{32 vezes}! E observe um detalhe sutil: na leitura \code{As[threadIdx.y][k]}, todas as 32 threads de uma mesma linha têm o mesmo \code{threadIdx.y} e o mesmo \code{k} — logo elas leem o \emph{mesmo endereço} de \code{As}, disparando um \textbf{broadcast} sem conflito de banco! Já em \code{Bs[k][threadIdx.x]}, \code{threadIdx.x} percorre 0..31 em bancos distintos — também sem conflito de banco!
+
+%----------------------------------------------------------------
+\section{Versão 3: \termo{Register Tiling} e cargas vetorizadas (\code{float4})}
+
+A Versão 2 é dramaticamente mais rápida que a Versão 1, mas ainda fica longe do teto de 30\,TFLOP/s. Por quê? Olhe para o laço interno da Versão 2:
+\begin{codigocuda}
+acc = fmaf(As[threadIdx.y][k], Bs[k][threadIdx.x], acc);
+\end{codigocuda}
+Para executar \textbf{1 instrução FMA} (2 FLOPs), a thread executa \textbf{2 leituras na memória compartilhada}! Mesmo sendo \termo{on-chip}, a memória compartilhada tem uma largura de banda finita e latência de ~20--30 ciclos. Agora o gargalo migrou da VRAM para a \textbf{memória compartilhada}!
+
+Como quebrar esse novo teto? Aplicando o mesmo princípio de \termo{tiling} um nível acima na hierarquia: **nos registradores** (\termo{thread coarsening} ou \termo{register tiling})!
+
+Em vez de cada thread calcular apenas $1 \times 1$ elemento de $C$, fazemos cada thread calcular uma pequena submatriz de $TM \times TN$ elementos (por exemplo, $8 \times 8 = 64$ acumuladores \code{float} mantidos inteiramente em registradores!). A cada passo \code{k}:
+\begin{enumerate}[leftmargin=1.6em]
+  \item A thread carrega $TM = 8$ valores da coluna \code{k} de \code{As} para um pequeno array em registradores \code{regA[8]}.
+  \item Carrega $TN = 8$ valores da linha \code{k} de \code{Bs} para \code{regB[8]}.
+  \item Executa o \textbf{produto externo} (\termo{outer product}): todos os $8 \times 8 = 64$ produtos \code{acc[i][j] += regA[i] * regB[j]} usando \textbf{apenas registradores}!
+\end{enumerate}
+
+Faça as contas: fizemos $8 + 8 = 16$ leituras na memória compartilhada para executar \textbf{64 instruções FMA} (128 FLOPs)! A razão FMA/leitura de \code{\_\_shared\_\_} saltou de $0{,}5$ para $4{,}0$ — um aumento de \textbf{8 vezes} na eficiência das instruções!
+
+Além disso, na hora de trazer os dados da VRAM para \code{As} e \code{Bs}, podemos usar o tipo vetorial \code{float4} (16 bytes / 128 bits). Uma única instrução de carga \code{LDG.E.128} move 4 floats por thread de uma só vez, reduzindo em 4x o número de instruções de memória emitidas pelo escalonador de warp!
+
+Veja o núcleo essencial da Versão 3 (para matrizes com dimensões múltiplas do tamanho do bloco \code{BM = 128}, \code{BN = 128}, \code{BK = 8}, usando blocos de $16 \times 16 = 256$ threads onde cada thread calcula um bloco $8 \times 8$ de $C$):
+
+\begin{codigocuda}
+constexpr int BM = 128, BN = 128, BK = 8;
+constexpr int TM = 8,   TN = 8;
+
+__global__ void gemm_v3_regtile(const float* __restrict__ A,
+                                const float* __restrict__ B,
+                                float* __restrict__ C,
+                                int M, int N, int K) {
+    // As e transposta na carga (BK x BM) para leitura livre de conflitos!
+    __shared__ float As[BK][BM];
+    __shared__ float Bs[BK][BN];
+
+    const int tid = threadIdx.y * blockDim.x + threadIdx.x; // 0..255
+    const int c_row = blockIdx.y * BM;
+    const int c_col = blockIdx.x * BN;
+
+    // 64 acumuladores mantidos 100% em registradores!
+    float acc[TM][TN] = {0.0f};
+    float regA[TM];
+    float regB[TN];
+
+    // Mapeamento para carga vetorizada float4 (256 threads x 4 floats = 1024 = BM*BK)
+    const int a_row = tid / (BK / 4);          // 0..127
+    const int a_col = (tid % (BK / 4)) * 4;    // 0 ou 4
+    const int b_row = tid / (BN / 4);          // 0..7
+    const int b_col = (tid % (BN / 4)) * 4;    // 0, 4, ..., 124
+
+    for (int bk = 0; bk < K; bk += BK) {
+        // 1. Carga vetorizada 128-bit (float4) da VRAM -> shared memory
+        float4 tmpA = reinterpret_cast<const float4*>(
+            &A[(c_row + a_row) * K + bk + a_col])[0];
+        As[a_col + 0][a_row] = tmpA.x;
+        As[a_col + 1][a_row] = tmpA.y;
+        As[a_col + 2][a_row] = tmpA.z;
+        As[a_col + 3][a_row] = tmpA.w;
+
+        float4 tmpB = reinterpret_cast<const float4*>(
+            &B[(bk + b_row) * N + c_col + b_col])[0];
+        reinterpret_cast<float4*>(&Bs[b_row][b_col])[0] = tmpB;
+
+        __syncthreads();
+
+        // 2. Produto externo em registradores (64 FMAs por passo k!)
+        #pragma unroll
+        for (int k = 0; k < BK; ++k) {
+            #pragma unroll
+            for (int i = 0; i < TM; ++i)
+                regA[i] = As[k][threadIdx.y * TM + i];
+            #pragma unroll
+            for (int j = 0; j < TN; ++j)
+                regB[j] = Bs[k][threadIdx.x * TN + j];
+
+            #pragma unroll
+            for (int i = 0; i < TM; ++i)
+                #pragma unroll
+                for (int j = 0; j < TN; ++j)
+                    acc[i][j] = fmaf(regA[i], regB[j], acc[i][j]);
+        }
+        __syncthreads();
+    }
+
+    // 3. Escrita final vetorizada (float4) em C
+    for (int i = 0; i < TM; ++i) {
+        int out_row = c_row + threadIdx.y * TM + i;
+        for (int j = 0; j < TN; j += 4) {
+            int out_col = c_col + threadIdx.x * TN + j;
+            float4 out = {acc[i][j], acc[i][j+1], acc[i][j+2], acc[i][j+3]};
+            reinterpret_cast<float4*>(&C[out_row * N + out_col])[0] = out;
+        }
+    }
+}
+\end{codigocuda}
+
+\begin{porque}[O salto de desempenho real]
+Com menos de 60 linhas de código, a Versão 3 combina \textbf{todas} as otimizações que estudamos na Parte IV: coalescência perfeita com cargas vetorizadas \code{float4}, transposição em voo de \code{As} para evitar conflitos de banco, \termo{tiling} de $128 \times 128$ em memória compartilhada (aumentando a intensidade aritmética em relação à VRAM para $I \approx 32\text{ FLOP/byte}$) e \termo{register tiling} $8 \times 8$ (saturando os pipelines FMA). Em benchmarks práticos de GEMM FP32 em GPUs modernas, um kernel nesse molde costuma atingir \textbf{60\% a 80\% do desempenho da biblioteca comercial cuBLAS}!
+\end{porque}
+
+\subsection{O que falta para chegar a 100\% do cuBLAS?}
+
+Para extrair os últimos 20\%--40\% em FP32 — ou multiplicar o desempenho por mais 4x a 8x em precisão mista (FP16/BF16/FP8) — entram três técnicas avançadas da engenharia de kernels da NVIDIA:
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Double buffering e cópia assíncrona (\code{cp.async} / TMA)}: alocar dois conjuntos de buffers compartilhados (\code{As[2]}, \code{Bs[2]}) para que o hardware carregue o ladrilho $t+1$ da VRAM diretamente para a \code{\_\_shared\_\_} \emph{enquanto} as ALUs ainda estão multiplicando o ladrilho $t$, escondendo completamente a latência da VRAM.
+  \item \textbf{Warp tiling}: organizar explicitamente o layout dos 32 threads de cada warp dentro do bloco de $128 \times 128$ para minimizar ainda mais conflitos de banco e maximizar o reuso no cache L2 entre blocos vizinhos (\termo{swizzling} de blocos).
+  \item \textbf{Tensor Cores (WMMA / MMA / CUTLASS)}: substituir as instruções escalares \code{fmaf} por instruções matriciais de hardware (\code{wmma::mma\_sync} ou instruções PTX \code{mma.sync}) que multiplicam pequenas matrizes inteiras em um único ciclo de clock nos Tensor Cores.
+\end{enumerate}
+
+%----------------------------------------------------------------
+\section{Ecossistema profissional e ferramentas de perfilamento}
+
+Depois de ver o esforço necessário para escrever um GEMM de alto desempenho, surge uma regra prática essencial de engenharia: \textbf{nunca reescreva do zero o que já existe otimizado em assembly SASS pelas bibliotecas oficiais da NVIDIA}.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\textbf{Biblioteca} & \textbf{Quando usar} \\
+\midrule
+\textbf{cuBLAS} / \textbf{cuBLASLt} & Álgebra linear densa (GEMM, multiplicação matriz-vetor, resoluções triangulares). Sempre a primeira escolha para multiplicação de matrizes. \\
+\textbf{cuDNN} & Primitivas de \termo{deep learning} (convoluções, normalização, atenção fundida). \\
+\textbf{cuFFT} / \textbf{cuSPARSE} & Transformadas rápidas de Fourier e álgebra linear esparsa. \\
+\textbf{CUB} & Primitivas de bloco e warp (redução, scan, ordenação \termo{radix sort}) para compor dentro dos seus próprios kernels. \\
+\textbf{Thrust} & Biblioteca de alto nível no estilo da STL (\code{thrust::sort}, \code{thrust::reduce}, \code{thrust::device\_vector}). \\
+\textbf{CUTLASS} & Templates C++ open-source da NVIDIA para criar kernels GEMM fundidos customizados com Tensor Cores. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Quando vale a pena escrever o seu próprio kernel CUDA? Quando você precisa de **fusão de operadores** (\termo{kernel fusion} — por exemplo, fazer uma transformação não-linear complexa, uma máscara e uma redução em uma única passagem pela VRAM, evitando gravar vetores intermediários) ou quando o seu algoritmo científico/gráfico não se encaixa em nenhuma primitiva pronta.
+
+\subsection{Nunca otimize no escuro: Nsight Systems e Nsight Compute}
+
+A NVIDIA disponibiliza duas ferramentas gratuitas de classe mundial que se complementam perfeitamente:
+\begin{itemize}
+  \item \textbf{Nsight Systems (\code{nsys})}: a visão \emph{macro} (linha do tempo inteira do sistema). Mostra quando a CPU está bloqueada, quanto tempo se perde em cópias PCIe, se há ``bolhas'' vazias entre lançamentos de kernels e se suas \code{cudaStream\_t} estão realmente se sobrepondo.
+  \item \textbf{Nsight Compute (\code{ncu})}: a visão \emph{micro} (dentro de um único kernel). Gera automaticamente o **gráfico Roofline real** da sua placa com o ponto exato do seu kernel, relata eficiência de coalescência, número de conflitos de banco na memória compartilhada, ocupação real, uso de registradores e o motivo principal de parada (\termo{warp stall reason}) de cada linha do seu código!
+\end{itemize}
+
+\begin{terminal}
+$ nsys profile --stats=true ./meu_programa
+$ ncu --set full -o relatorio ./meu_programa
+\end{terminal}
+
+%----------------------------------------------------------------
+\section{Integrando C++ moderno e CUDA em um projeto real com CMake}
+
+Em projetos reais, você não coloca a aplicação inteira dentro de um único arquivo \code{main.cu}. A melhor prática é separar claramente:
+\begin{itemize}
+  \item Arquivos \code{.cpp} / \code{.hpp} em C++20 puro (lógica de negócio, leitura de arquivos, testes unitários, interface de linha de comando), compilados rapidamente por \code{g++}/\code{clang++}.
+  \item Arquivos \code{.cu} contendo apenas os kernels e wrappers de lançamento (expondo funções C++ normais num header \code{.hpp} que não depende de \code{<cuda\_runtime.h>}).
+\end{itemize}
+
+O CMake moderno possui suporte nativo de primeira classe à linguagem CUDA. Veja um \code{CMakeLists.txt} limpo e pronto para produção que une C++20, CUDA e cuBLAS:
+
+\begin{codigomake}
+cmake_minimum_required(VERSION 3.24)
+project(MotorNumerico LANGUAGES CXX CUDA)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CUDA_STANDARD 20)
+set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+
+# Compila para a GPU instalada nesta maquina (ou liste ex.: "86;89;90")
+set(CMAKE_CUDA_ARCHITECTURES native)
+
+find_package(CUDAToolkit REQUIRED)
+
+add_executable(gemm_bench
+    src/main.cpp          # C++20 puro (CLI, medicao, validacao)
+    src/gemm_kernels.cu   # Kernels CUDA + wrappers de lancamento
+)
+
+target_include_directories(gemm_bench PRIVATE include)
+target_link_libraries(gemm_bench PRIVATE CUDA::cublas)
+
+# Ativa avisos uteis no host e relatorio de registradores no device
+target_compile_options(gemm_bench PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -O3>
+    $<$<COMPILE_LANGUAGE:CUDA>:-O3 --use_fast_math -Xptxas -v>
+)
+\end{codigomake}
+
+\begin{nota}[Cuidado com \code{--use\_fast\_math}]
+A flag \code{--use\_fast\_math} troca funções transcendentais precisas (\code{expf}, \code{sinf}, divisão IEEE-754) por aproximações ultrarrápidas em hardware nas SFUs e habilita fusão agressiva de FMA. Ela pode acelerar bastante simulações gráficas e redes neurais, mas altera levemente os últimos bits da mantissa. Em simulações científicas que exigem reprodutibilidade estrita IEEE-754, mantenha-a desligada.
+\end{nota}
+
+%----------------------------------------------------------------
+\section*{Do silício à GPU: fechando o arco}
+\addcontentsline{toc}{section}{Do silício à GPU: fechando o arco}
+
+Chegamos ao fim da nossa jornada. Olhe para trás e veja a distância que você percorreu neste livro: começamos no Capítulo~\capnum{silicio} construindo portas lógicas com transistores e somadores de um único bit; subimos para registradores, pipelines e caches da CPU; dominamos ponteiros, layout de memória e alocação explícita em C; construímos abstrações de custo zero com RAII, movimento, templates e concorrência em C++ moderno; e terminamos orquestrando milhares de núcleos simultâneos na GPU para multiplicar matrizes perto do teto físico do silício.
+
+O que une todas essas camadas não é memorizar sintaxe — é \textbf{entender a máquina de verdade}. Quando você enxerga cada linha de código C, C++ ou CUDA como elétrons atravessando registradores, linhas de cache, bancos de SRAM e barramentos de memória, a programação de sistemas deixa de ser um mistério e se torna engenharia precisa.
+
+%----------------------------------------------------------------
+\begin{resumo}
+\begin{itemize}
+  \item O \textbf{modelo Roofline} compara a \textbf{intensidade aritmética} (FLOP/byte) do kernel com o ponto de joelho da GPU ($P_{\text{pico}} / B_{\text{pico}}$), distinguindo gargalos \termo{memory-bound} de \termo{compute-bound}.
+  \item A GEMM ingênua ($I \approx 0{,}25$ FLOP/byte) desperdiça mais de 90\% da GPU; o \textbf{tiling em \code{\_\_shared\_\_}} reduz o tráfego de VRAM em $T\times$; e o \textbf{register tiling} ($TM \times TN$ acumuladores por thread) somado a cargas vetorizadas \code{float4} elimina o gargalo da memória compartilhada.
+  \item Para atingir 100\% do hardware moderno, técnicas como \termo{double buffering} assíncrono (\code{cp.async}) e \textbf{Tensor Cores} (WMMA/MMA) são usadas — ou, preferencialmente, bibliotecas oficiais como \textbf{cuBLAS}, \textbf{cuDNN}, \textbf{CUB} e \textbf{CUTLASS}.
+  \item Sempre guie otimizações medindo com \textbf{Nsight Systems} (\code{nsys}, linha do tempo) e \textbf{Nsight Compute} (\code{ncu}, métricas de SM e Roofline real).
+  \item Em projetos reais, separe lógica C++20 pura (\code{.cpp}) dos kernels (\code{.cu}) e gerencie a compilação heterogênea com \textbf{CMake}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+GEMM & \emph{General Matrix Multiply} — operação fundamental $C = \alpha A B + \beta C$ \\
+FLOP & \emph{Floating-Point Operation} — operação aritmética em ponto flutuante \\
+FMA & \emph{Fused Multiply-Add} — instrução única $a \times b + c$ com um único arredondamento \\
+WMMA & \emph{Warp Matrix Multiply-Accumulate} — API CUDA para programar Tensor Cores \\
+TMA & \emph{Tensor Memory Accelerator} — motor de cópia assíncrona de blocos em GPUs Hopper+ \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Uma GPU fictícia possui desempenho de pico de $40\text{ TFLOP/s}$ em FP32 e largura de banda de memória de $800\text{ GB/s}$. (a) Calcule seu ponto de joelho no modelo Roofline. (b) Qual é o desempenho máximo teoricamente alcançável nessa GPU por um kernel SAXPY ($y_i = a x_i + y_i$, que lê 8 bytes, escreve 4 bytes e faz 2 FLOPs por elemento)? Ele é \termo{memory-bound} ou \termo{compute-bound}?
+  \item Na Versão 2 (\code{gemm\_v2\_tiled}), por que precisamos de \textbf{duas} chamadas a \code{\_\_syncthreads()} dentro do laço \code{for (int t = 0; t < numTiles; ++t)}? O que poderia dar errado se removêssemos apenas a segunda barreira?
+  \item Na Versão 3 (\code{gemm\_v3\_regtile}), cada thread mantém uma submatriz $8 \times 8$ em \code{acc[8][8]} (64 floats), mais \code{regA[8]} e \code{regB[8]} (16 floats). Estime quantos registradores de 32 bits por thread essa versão consome (no mínimo) e calcule a ocupação máxima resultante num SM de 65\,536 registradores com blocos de 256 threads. Por que essa versão ainda é muito mais rápida que a Versão 2, mesmo com ocupação menor?
+  \item Explique a diferença entre o papel do \textbf{Nsight Systems (\code{nsys})} e o do \textbf{Nsight Compute (\code{ncu})}. Se o seu programa gasta 70\% do tempo total em transferências \code{cudaMemcpy}, qual das duas ferramentas revelará o problema imediatamente?
+  \item Proponha a arquitetura de pastas e headers de um projeto CMake que exponha uma função C++ pura \code{void multiplicar\_matrizes(std::span<const float> A, std::span<const float> B, std::span<float> C, int M, int N, int K);} sem que o arquivo \code{main.cpp} precise incluir \code{<cuda\_runtime.h>} ou ser compilado pelo \code{nvcc}.
+\end{exercicios}

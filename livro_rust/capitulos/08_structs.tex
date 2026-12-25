@@ -1,0 +1,701 @@
+\chapter{\emph{Structs} e métodos}
+\label{cap:structs}
+
+Até aqui, os dados estiveram soltos: um \code{f64} para a altura, outro para a velocidade, um \code{Vec}
+para as medidas. Programas reais agrupam dados que andam juntos (as coordenadas de um ponto, o estado de uma
+partícula, os parâmetros de um algoritmo) e definem operações sobre eles. Em Rust, isso se faz com
+\termo{structs} (de \emph{structure}, estrutura) e \termo{métodos}.
+
+Quem vem do Python pode pensar numa \emph{struct} como uma \code{dataclass} e nos métodos como os métodos de
+uma classe. A diferença principal: não há herança. Este capítulo mostra o que existe no lugar dela e,
+principalmente, como \emph{ownership} e empréstimos aparecem nos métodos: \code{\&self}, \code{\&mut self} e
+\code{self} são as três formas de um método receber o objeto, e cada uma diz uma coisa diferente.
+
+%=====================================================================
+\section{Definindo e usando uma \emph{struct}}
+%=====================================================================
+
+\begin{codigo}
+struct Ponto {
+    x: f64,
+    y: f64,
+}
+
+fn main() {
+    let p = Ponto { x: 3.0, y: 4.0 };
+    println!("p = ({}, {})", p.x, p.y);
+    let mut q = Ponto { x: 0.0, y: 0.0 };
+    q.x = 1.5;
+    println!("q = ({}, {})", q.x, q.y);
+}
+\end{codigo}
+
+\begin{terminal}
+p = (3, 4)
+q = (1.5, 0)
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item A definição dá um nome ao tipo (\code{UpperCamelCase}) e lista os \termo{campos}, cada um com nome e
+        tipo. Os tipos são obrigatórios, pelo mesmo motivo dos parâmetros de função: a \emph{struct} é uma
+        fronteira (capítulo~\capnum{fundamentos}).
+  \item Para criar um valor, todos os campos precisam receber um valor. Não existe campo ``não
+        inicializado'' (para valores opcionais, existe \code{Option}, capítulo~\capnum{enums}).
+  \item Campos são acessados com ponto: \code{p.x}.
+  \item A mutabilidade é \textbf{da variável inteira}, não de cada campo. Para mudar \code{q.x}, \code{q}
+        precisa ser \code{mut}:
+\end{itemize}
+
+\begin{terminal}
+error[E0594]: cannot assign to `p.x`, as `p` is not declared as mutable
+ --> imutavel.rs:7:5
+  |
+7 |     p.x = 5.0;
+  |     ^^^^^^^^^ cannot assign
+  |
+help: consider changing this to be mutable
+  |
+6 |     let mut p = Ponto { x: 3.0, y: 4.0 };
+  |         +++
+\end{terminal}
+
+\begin{porque}[Por que não dá para marcar só um campo como mutável?]
+Porque a mutabilidade em Rust é uma propriedade de \emph{quem acessa}, não do dado: \code{let mut} diz ``por
+este nome, pode-se alterar''; uma referência \code{\&mut} diz ``por esta referência, pode-se alterar''. A
+mesma \emph{struct} pode ser imutável num lugar e mutável em outro, conforme como foi emprestada. Isso
+mantém uma única regra (a do capítulo~\capnum{referencias}) para tudo. Quando um campo realmente precisa
+mudar dentro de algo imutável, há ferramentas próprias (mutabilidade interior, capítulo~\capnum{ponteiros}),
+explícitas e raras.
+\end{porque}
+
+\subsection{Atalhos de criação}
+
+Quando uma variável tem o mesmo nome do campo, basta escrever o nome (\termo{field init shorthand}):
+
+\begin{codigo}
+#[derive(Debug)]
+struct Amostra {
+    nome: String,
+    massa: f64,
+    temperatura: f64,
+}
+
+fn nova_amostra(nome: String, massa: f64) -> Amostra {
+    Amostra { nome, massa, temperatura: 25.0 }   // nome: nome, massa: massa
+}
+\end{codigo}
+
+E a \termo{sintaxe de atualização} (\code{..outro}) cria um valor novo copiando os campos que faltam de
+outro:
+
+\begin{codigo}
+let a = nova_amostra(String::from("A1"), 2.5);
+let b = Amostra { massa: 3.0, ..a };      // nome e temperatura vêm de a
+println!("{b:?}");                        // Amostra { nome: "A1", massa: 3.0, temperatura: 25.0 }
+println!("{}", a.temperatura);            // 25: f64 é Copy, a.temperatura continua válida
+\end{codigo}
+
+\begin{atencao}[\code{..a} move os campos que não são \code{Copy}]
+\code{..a} não é uma cópia: os campos são \emph{movidos} de \code{a} para \code{b}, campo a campo. Os que são
+\code{Copy} (\code{temperatura}) continuam válidos em \code{a}; os que não são (\code{nome}, uma
+\code{String}) passam a ser de \code{b}. É o \emph{move} parcial do capítulo~\capnum{ownership}. Se precisar
+das duas, use \code{..a.clone()}.
+\end{atencao}
+
+Tentando usar \code{a.nome} depois do \code{..a}:
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `a.nome`
+  --> atalho.rs:17:20
+   |
+14 |     let b = Amostra { massa: 3.0, ..a };
+   |             --------------------------- value moved here
+...
+17 |     println!("{}", a.nome);
+   |                    ^^^^^^ value borrowed here after move
+\end{terminal}
+
+%=====================================================================
+\section{Imprimindo: \code{Debug}}
+%=====================================================================
+
+\begin{codigo}
+let p = Ponto { x: 3.0, y: 4.0 };
+println!("{p}");
+\end{codigo}
+
+\begin{terminal}
+error[E0277]: `Ponto` doesn't implement `std::fmt::Display`
+ --> sem_display.rs:7:15
+  |
+7 |     println!("{p}");
+  |               ^^^ `Ponto` cannot be formatted with the default formatter
+  |
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+\end{terminal}
+
+O capítulo~1 já adiantou o motivo: não existe um jeito óbvio de mostrar um \code{Ponto} ao usuário
+(\code{(3, 4)}? \code{x=3 y=4}? \code{3+4i}?), então Rust não inventa um. O formato ``para o usuário''
+(\code{Display}) você escreve quando quiser (capítulo~\capnum{traits}). O formato ``para o programador''
+(\code{Debug}, \code{\{:?\}}) pode ser gerado automaticamente, mas também é preciso pedir:
+
+\begin{terminal}
+error[E0277]: `Ponto` doesn't implement `Debug`
+  ...
+help: consider annotating `Ponto` with `#[derive(Debug)]`
+  |
+1 + #[derive(Debug)]
+2 | struct Ponto {
+\end{terminal}
+
+\code{\#[derive(Debug)]} é um \termo{atributo} que pede ao compilador para escrever o código do formato de
+depuração (\emph{derive}, ``derivar'', gerar automaticamente):
+
+\begin{codigo}
+#[derive(Debug)]
+struct Ponto {
+    x: f64,
+    y: f64,
+}
+
+#[derive(Debug)]
+struct Experimento {
+    nome: String,
+    origem: Ponto,
+    medidas: Vec<f64>,
+}
+
+let p = Ponto { x: 3.0, y: 4.0 };
+println!("{p:?}");
+let e = Experimento { nome: String::from("pêndulo"), origem: p, medidas: vec![1.98, 2.01] };
+println!("{e:#?}");          // # = formato "bonito", com quebras de linha
+\end{codigo}
+
+\begin{terminal}
+Ponto { x: 3.0, y: 4.0 }
+Experimento {
+    nome: "pêndulo",
+    origem: Ponto {
+        x: 3.0,
+        y: 4.0,
+    },
+    medidas: [
+        1.98,
+        2.01,
+    ],
+}
+\end{terminal}
+
+(Note que \code{origem: p} moveu \code{p} para dentro de \code{e}. Uma \emph{struct} é dona dos seus
+campos; quando ela sai de escopo, eles são liberados junto.)
+
+\begin{porque}[Por que \code{Debug} não vem de graça em todo tipo?]
+Porque nem todo tipo deve ser impresso (uma \emph{struct} que guarda uma senha, por exemplo) e porque gerar
+o código tem custo de compilação. Rust segue a regra de não fazer nada implícito que você não pediu. Na
+prática, quase todo tipo seu vai ter \code{\#[derive(Debug)]}. Em bibliotecas, dá até para pedir ao compilador
+que avise quando um tipo público não tem, com o aviso opcional \code{missing\_debug\_implementations}
+(capítulo~\capnum{documentacao}).
+\end{porque}
+
+%=====================================================================
+\section{\emph{Tuple structs} e o padrão \emph{newtype}}
+%=====================================================================
+
+Uma \termo{tuple struct} tem campos sem nome, acessados por posição, como numa tupla:
+
+\begin{codigo}
+struct Metros(f64);
+struct Segundos(f64);
+
+fn velocidade(d: Metros, t: Segundos) -> f64 {
+    d.0 / t.0
+}
+\end{codigo}
+
+Para que embrulhar um \code{f64} num tipo novo? Para o compilador não deixar confundir unidades:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308}
+velocidade(Segundos(9.58), Metros(100.0))
+\end{errado}
+\begin{certo}{Certo}
+velocidade(Metros(100.0), Segundos(9.58))
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0308]: arguments to this function are incorrect
+  --> newtype.rs:12:27
+   |
+12 |     println!("{:.2} m/s", velocidade(Segundos(9.58), Metros(100.0)));
+   |                           ^^^^^^^^^^ --------------  ------------- expected `Segundos`, found `Metros`
+   |                                      |
+   |                                      expected `Metros`, found `Segundos`
+   |
+help: swap these arguments
+\end{terminal}
+
+Com dois \code{f64}, trocar a ordem dos argumentos compilaria e daria um resultado errado em silêncio. Com
+tipos diferentes, o compilador percebe e até sugere a troca. Esse padrão, um tipo novo que embrulha um
+existente, se chama \termo{newtype}, e não custa nada:
+
+\begin{terminal}
+Metros: 8 bytes, f64: 8 bytes, Vazio: 0 bytes
+\end{terminal}
+
+Um \code{Metros} ocupa os mesmos 8 bytes de um \code{f64}; a diferença só existe para o compilador. (A
+\termo{unit struct} \code{struct Vazio;}, sem campos, ocupa zero bytes; serve como marcador de tipo, e
+aparece mais adiante no livro.)
+
+\begin{nota}[Um caso famoso]
+Em 1999, a sonda \emph{Mars Climate Orbiter}, da NASA, se perdeu porque um programa calculava impulso em
+libras-força-segundo e outro esperava newtons-segundo. Tipos como \code{Newtons(f64)} e
+\code{LibrasForca(f64)} transformam esse tipo de erro num erro de compilação. Para unidades físicas em geral,
+existe a \emph{crate} \code{uom} (\emph{units of measurement}), que faz isso com todas as unidades do SI.
+\end{nota}
+
+%=====================================================================
+\section{Métodos: o bloco \code{impl}}
+%=====================================================================
+
+Funções que pertencem a um tipo são declaradas num bloco \code{impl} (de \emph{implementation},
+implementação):
+
+\begin{codigo}
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Vetor2 {
+    x: f64,
+    y: f64,
+}
+
+impl Vetor2 {
+    /// Função associada (não recebe self): o "construtor".
+    fn new(x: f64, y: f64) -> Self {
+        Self { x, y }
+    }
+
+    /// Método que só lê: &self.
+    fn norma(&self) -> f64 {
+        (self.x * self.x + self.y * self.y).sqrt()
+    }
+
+    fn produto_escalar(&self, outro: &Vetor2) -> f64 {
+        self.x * outro.x + self.y * outro.y
+    }
+
+    /// Método que altera: &mut self.
+    fn escalar(&mut self, fator: f64) {
+        self.x *= fator;
+        self.y *= fator;
+    }
+
+    /// Método que consome: self.
+    fn normalizado(self) -> Vetor2 {
+        let n = self.norma();
+        Vetor2::new(self.x / n, self.y / n)
+    }
+}
+\end{codigo}
+
+\begin{codigo}
+let mut v = Vetor2::new(3.0, 4.0);
+let w = Vetor2::new(1.0, 0.0);
+println!("norma de {v:?} = {}", v.norma());
+println!("v . w = {}", v.produto_escalar(&w));
+println!("mesma chamada, forma completa: {}", Vetor2::norma(&v));
+v.escalar(2.0);
+println!("depois de escalar: {v:?}");
+let u = v.normalizado();
+println!("normalizado: {u:?}, norma {}", u.norma());
+\end{codigo}
+
+\begin{terminal}
+norma de Vetor2 { x: 3.0, y: 4.0 } = 5
+v . w = 3
+mesma chamada, forma completa: 5
+depois de escalar: Vetor2 { x: 6.0, y: 8.0 }
+normalizado: Vetor2 { x: 0.6, y: 0.8 }, norma 1
+\end{terminal}
+
+\subsection{\code{self}, \code{Self} e as funções associadas}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{Self} (maiúsculo) é um apelido para o tipo do bloco \code{impl}, aqui \code{Vetor2}. Evita
+        repetir o nome e facilita renomear o tipo.
+  \item \code{self} (minúsculo) é o primeiro parâmetro de um método: o valor sobre o qual ele foi chamado.
+  \item Uma função dentro do \code{impl} \emph{sem} \code{self}, como \code{new}, é uma \termo{função
+        associada}: pertence ao tipo, mas não a um valor. É chamada com \code{::}, como
+        \code{Vetor2::new(3.0, 4.0)} ou \code{String::from("...")}. Rust não tem construtores especiais; por
+        convenção, a função associada que cria um valor se chama \code{new}.
+\end{itemize}
+
+\subsection{As três formas de receber \code{self}}
+
+Esta é a parte que conecta métodos a \emph{ownership}. Um método é uma função comum cujo primeiro parâmetro é
+o objeto; a linha \code{Vetor2::norma(\&v)} mostra que \code{v.norma()} é só um jeito mais curto de escrever
+a mesma chamada. Por isso as regras dos capítulos~\capnum{ownership} e~\capnum{referencias} valem para
+\code{self} exatamente como para qualquer parâmetro:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Assinatura} & \textbf{Abreviação de} & \textbf{Significado} \\
+\midrule
+\code{fn norma(\&self)} & \code{self: \&Self} & lê o objeto; quem chamou continua dono \\
+\code{fn escalar(\&mut self, ...)} & \code{self: \&mut Self} & altera o objeto; quem chamou continua dono \\
+\code{fn normalizado(self)} & \code{self: Self} & toma posse do objeto (consome) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Na chamada, Rust cria a referência sozinho (\termo{auto-referência}): \code{v.escalar(2.0)} vira
+\code{Vetor2::escalar(\&mut v, 2.0)}. Por isso não se escreve \code{(\&mut v).escalar(2.0)}, mas a variável
+ainda precisa ser \code{mut}.
+
+\code{Vetor2} é \code{Copy} (está no \code{derive}), então \code{v.normalizado()} consome uma \emph{cópia}
+e \code{v} continua válida. Para um tipo que não é \code{Copy}, um método com \code{self} consome o objeto de
+verdade:
+
+\begin{codigo}
+struct Relatorio {
+    linhas: Vec<String>,
+}
+
+impl Relatorio {
+    fn finalizar(self) -> String {
+        self.linhas.join("\n")
+    }
+}
+
+let r = Relatorio { linhas: vec![String::from("a"), String::from("b")] };
+let texto = r.finalizar();
+println!("{}", r.linhas.len());   // ERRO
+\end{codigo}
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `r`
+  --> consome_sem_copy.rs:13:20
+   |
+11 |     let texto = r.finalizar();
+   |                   ----------- `r` moved due to this method call
+12 |     println!("{texto}");
+13 |     println!("{}", r.linhas.len());
+   |                    ^^^^^^^^ value borrowed here after move
+   |
+note: `Relatorio::finalizar` takes ownership of the receiver `self`, which moves `r`
+\end{terminal}
+
+Isso é proposital: métodos que consomem são usados quando o objeto deixa de fazer sentido depois da operação.
+Aqui, \code{finalizar} transforma as linhas num texto sem copiar nada, e o relatório ``acabou''. Outros
+exemplos da biblioteca padrão: \code{String::into\_bytes(self)}, \code{Vec::into\_iter(self)}. A convenção de
+nomes da comunidade ajuda a saber o que esperar:
+
+\begin{center}
+\small
+\begin{tabular}{l l l}
+\toprule
+\textbf{Prefixo} & \textbf{Recebe} & \textbf{Exemplo} \\
+\midrule
+\code{as\_} & \code{\&self}, barato, sem cópia & \code{v.as\_slice()}, \code{s.as\_bytes()} \\
+\code{to\_} & \code{\&self}, cria um valor novo (pode ser caro) & \code{s.to\_uppercase()}, \code{x.to\_string()} \\
+\code{into\_} & \code{self}, consome e converte & \code{s.into\_bytes()}, \code{v.into\_iter()} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Sem herança}
+
+Rust não tem classes nem herança: uma \emph{struct} não pode ``estender'' outra. Para reaproveitar
+dados, usa-se \textbf{composição} (uma \emph{struct} com outra como campo, como \code{Experimento} tem um
+\code{Ponto}); para reaproveitar comportamento entre tipos diferentes, usam-se \emph{traits}
+(capítulo~\capnum{traits}). Um tipo pode ter vários blocos \code{impl}, inclusive em arquivos diferentes do
+mesmo módulo.
+
+\begin{porque}[Por que Rust não tem herança?]
+Herança mistura duas coisas: reaproveitar código e dizer que um tipo ``é um'' outro. Na prática, hierarquias
+de herança tendem a ficar profundas e frágeis (mudar a classe base quebra classes filhas de formas difíceis
+de prever), e muitas linguagens modernas (Go, Rust) preferiram separar as duas ideias: composição para
+reaproveitar dados, \emph{traits} (interfaces) para comportamento comum. Em código científico, isso raramente
+faz falta: um \code{Vetor2}, uma \code{Matriz} e uma \code{Particula} são tipos distintos que compartilham
+operações (somar, imprimir), não uma hierarquia.
+\end{porque}
+
+%=====================================================================
+\section{\emph{Traits} derivados}
+%=====================================================================
+
+O \code{\#[derive(...)]} de \code{Vetor2} pediu quatro comportamentos prontos:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{\emph{Trait}} & \textbf{O que dá} \\
+\midrule
+\code{Debug} & \code{\{:?\}} e \code{\{:\#?\}} \\
+\code{Clone} & \code{.clone()}: cópia explícita, campo a campo \\
+\code{Copy} & cópia implícita na atribuição (exige \code{Clone}; só se todos os campos forem \code{Copy}) \\
+\code{PartialEq} & \code{==} e \code{!=}, comparando campo a campo \\
+\code{Default} & \code{Tipo::default()}: zero, \code{false}, texto vazio\ldots{} em cada campo \\
+\code{PartialOrd}, \code{Eq}, \code{Ord}, \code{Hash} & ordenação e uso em \code{HashMap} (capítulos~\capnum{colecoes} e~\capnum{traits}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O compilador só aceita derivar quando faz sentido. \code{Copy} num tipo que tem um \code{Vec}:
+
+\begin{terminal}
+error[E0204]: the trait `Copy` cannot be implemented for this type
+ --> copy_vec.rs:2:8
+  |
+1 | #[derive(Clone, Copy)]
+  |                 ---- in this derive macro expansion
+2 | struct Serie {
+  |        ^^^^^
+3 |     valores: Vec<f64>,
+  |     ----------------- this field does not implement `Copy`
+\end{terminal}
+
+Pelo motivo do capítulo~\capnum{ownership}: copiar os bytes de um \code{Vec} criaria dois donos do mesmo
+bloco no \emph{heap}.
+
+\subsection{\code{Default}: parâmetros com valores padrão}
+
+\code{Default} resolve um problema que vai aparecer o tempo todo em bibliotecas: Rust não tem argumentos com
+valor padrão. A solução idiomática é uma \emph{struct} de opções com \code{Default} e a sintaxe de
+atualização:
+
+\begin{codigo}
+#[derive(Debug, Default)]
+struct Config {
+    n_iteracoes: usize,
+    tolerancia: f64,
+    verbose: bool,
+    nome: String,
+}
+
+let c = Config::default();
+println!("{c:?}");
+let d = Config { n_iteracoes: 500, tolerancia: 1e-8, ..Default::default() };
+println!("{d:?}");
+\end{codigo}
+
+\begin{terminal}
+Config { n_iteracoes: 0, tolerancia: 0.0, verbose: false, nome: "" }
+Config { n_iteracoes: 500, tolerancia: 1e-8, verbose: false, nome: "" }
+\end{terminal}
+
+O \code{derive} usa o padrão de cada tipo (0, \code{false}, \code{""}). Quando os padrões certos são outros
+(1000 iterações, por exemplo), escreve-se o \code{impl Default} à mão. É exatamente o \code{TrainOptions}
+da biblioteca do algoritmo genético:
+
+\begin{codigo}
+impl Default for TrainOptions {
+    fn default() -> Self {
+        Self { n_chromosomes: 30, n_mutated_genes: 2, n_offspring: 16, n_generations: 1000, /* ... */ }
+    }
+}
+
+let options = TrainOptions { n_generations: 500, seed: Some(0), ..Default::default() };
+\end{codigo}
+
+\begin{nota}[O compilador avisa sobre campos não lidos]
+Ao compilar exemplos pequenos deste capítulo, aparecem avisos como \code{fields `x` and `y` are never read}.
+O compilador percebe que alguns campos são escritos mas nunca usados (o \code{Debug} derivado não conta) e
+avisa, porque isso costuma indicar código esquecido. Num projeto real, os campos são usados e o aviso some.
+\end{nota}
+
+%=====================================================================
+\section{\emph{Structs} que emprestam}
+%=====================================================================
+
+Todas as \emph{structs} até aqui são donas dos seus campos. Uma \emph{struct} também pode guardar uma
+referência, para olhar dados que pertencem a outro lugar sem copiá-los. Mas o compilador precisa saber que a
+referência não vai viver mais que os dados:
+
+\begin{codigo}
+struct Janela {
+    dados: &[f64],
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0106]: missing lifetime specifier
+ --> struct_ref.rs:2:12
+  |
+2 |     dados: &[f64],
+  |            ^ expected named lifetime parameter
+  |
+help: consider introducing a named lifetime parameter
+  |
+1 ~ struct Janela<'a> {
+2 ~     dados: &'a [f64],
+\end{terminal}
+
+A correção sugerida usa um \termo{parâmetro de tempo de vida} (\emph{lifetime}) \code{'a}:
+
+\begin{codigo}
+struct Janela<'a> {
+    dados: &'a [f64],
+}
+
+impl<'a> Janela<'a> {
+    fn media(&self) -> f64 {
+        self.dados.iter().sum::<f64>() / self.dados.len() as f64
+    }
+}
+
+let serie = vec![1.0, 2.0, 3.0, 4.0, 5.0];
+let j = Janela { dados: &serie[1..4] };
+println!("{}", j.media());    // 3
+\end{codigo}
+
+Lê-se: ``uma \code{Janela} vive no máximo tanto quanto o \code{'a} dos dados que ela empresta''. O compilador
+garante que nenhuma \code{Janela} sobreviva à \code{serie}. O capítulo~\capnum{traits} explica \emph{lifetimes}
+em detalhe. Por ora, a recomendação prática: \textbf{comece com \emph{structs} donas dos dados}
+(\code{Vec<f64>}, \code{String}). Use referências em \emph{structs} só quando copiar for caro demais e a
+\emph{struct} for de vida curta, como uma ``visão'' de um pedaço de dados.
+
+%=====================================================================
+\section{Projeto: uma bola caindo com resistência do ar}
+%=====================================================================
+
+Uma \emph{struct} com o estado de uma partícula e métodos para avançar no tempo: o esqueleto de qualquer
+simulação. A física: a bola sofre a gravidade $g$ e uma força de arrasto proporcional ao quadrado da
+velocidade, contra o movimento, $F = -c\,v|v|$. A aceleração é $a = -g + F/m$. O método de Euler avança o
+estado em passos pequenos $\Delta t$: $h \leftarrow h + v\,\Delta t$, $v \leftarrow v + a\,\Delta t$.
+
+\begin{codigo}
+//! Queda de uma bola com resistência do ar, pelo método de Euler.
+
+#[derive(Debug, Clone, Copy)]
+struct Particula {
+    altura: f64,     // m
+    velocidade: f64, // m/s, positiva para cima
+    massa: f64,      // kg
+    arrasto: f64,    // kg/m: força de arrasto = arrasto * v^2
+}
+
+const G: f64 = 9.80665; // m/s²
+
+impl Particula {
+    fn new(altura: f64, massa: f64, arrasto: f64) -> Self {
+        Self { altura, velocidade: 0.0, massa, arrasto }
+    }
+
+    /// Aceleração: gravidade para baixo, arrasto contra o movimento.
+    fn aceleracao(&self) -> f64 {
+        let forca_arrasto = -self.arrasto * self.velocidade * self.velocidade.abs();
+        -G + forca_arrasto / self.massa
+    }
+
+    /// Avança `dt` segundos (método de Euler).
+    fn passo(&mut self, dt: f64) {
+        let a = self.aceleracao();
+        self.altura += self.velocidade * dt;
+        self.velocidade += a * dt;
+    }
+
+    fn velocidade_terminal(&self) -> f64 {
+        (self.massa * G / self.arrasto).sqrt()
+    }
+}
+
+fn main() {
+    let dt = 0.01;
+    for arrasto in [0.0, 0.01, 0.05] {
+        let mut bola = Particula::new(100.0, 0.5, arrasto);
+        let mut t = 0.0;
+        while bola.altura > 0.0 {
+            bola.passo(dt);
+            t += dt;
+        }
+        let terminal = if arrasto > 0.0 {
+            format!("{:.2} m/s", bola.velocidade_terminal())
+        } else {
+            String::from("—")
+        };
+        println!("arrasto {arrasto:<5} chega ao chão em {t:5.2} s, a {:6.2} m/s (terminal: {terminal})",
+                 -bola.velocidade);
+    }
+    println!("sem ar, pela fórmula: t = {:.2} s, v = {:.2} m/s",
+             (2.0 * 100.0 / G).sqrt(), (2.0 * G * 100.0).sqrt());
+}
+\end{codigo}
+
+\begin{terminal}
+arrasto 0     chega ao chão em  4.53 s, a  44.42 m/s (terminal: —)
+arrasto 0.01  chega ao chão em  6.08 s, a  21.94 m/s (terminal: 22.14 m/s)
+arrasto 0.05  chega ao chão em 10.80 s, a   9.90 m/s (terminal: 9.90 m/s)
+sem ar, pela fórmula: t = 4.52 s, v = 44.29 m/s
+\end{terminal}
+
+Os tipos contam a história: \code{aceleracao} e \code{velocidade\_terminal} recebem \code{\&self} (só leem),
+\code{passo} recebe \code{\&mut self} (muda o estado). Quem lê \code{main} sabe, sem abrir os métodos, que
+só \code{passo} altera a bola.
+
+A física também confere. Com arrasto, a bola se aproxima da velocidade terminal
+$v_t = \sqrt{mg/c}$, em que o arrasto equilibra o peso: com $c = 0{,}05$ ela chega ao chão exatamente na
+terminal. E o caso sem ar mostra uma coisa importante: o resultado da simulação (44,42 m/s em 4,53 s) não
+bate exatamente com a fórmula (44,29 m/s em 4,52 s). A diferença é o \termo{erro do método de Euler}, que
+diminui com $\Delta t$ menor. A Parte~III mostra métodos muito mais precisos com o mesmo número de passos
+(Runge--Kutta), usando exatamente esta estrutura: uma \emph{struct} de estado e um método \code{passo}.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Uma \emph{struct} agrupa campos com nome e tipo; todos precisam de valor; a mutabilidade é da
+        variável inteira.
+  \item \code{..outro} preenche os campos restantes \emph{movendo} de \code{outro}.
+  \item \code{\#[derive(Debug, Clone, Copy, PartialEq, Default)]} gera comportamentos prontos, quando fazem
+        sentido para os campos.
+  \item \emph{Newtypes} (\code{struct Metros(f64)}) dão tipos distintos a valores de mesma representação, sem
+        custo.
+  \item Métodos ficam em \code{impl}; \code{\&self} lê, \code{\&mut self} altera, \code{self} consome;
+        funções sem \code{self} (\code{new}) são chamadas com \code{Tipo::}. Prefixos \code{as\_},
+        \code{to\_}, \code{into\_} sinalizam o custo.
+  \item Não há herança: composição para dados, \emph{traits} para comportamento.
+  \item \emph{Structs} com referências precisam de \emph{lifetime} (\code{<'a>}); comece com \emph{structs}
+        donas dos dados.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{struct} & \emph{structure}: estrutura \\
+\code{impl} & \emph{implementation}: implementação \\
+\code{self} / \code{Self} & o valor sobre o qual o método foi chamado / o tipo do bloco \code{impl} \\
+\code{derive} & ``derivar'': pedir ao compilador que gere a implementação de um \emph{trait} \\
+\emph{newtype} & tipo novo que embrulha um existente \\
+\code{\#[...]} & atributo: instrução para o compilador sobre o item seguinte \\
+\code{'a} & parâmetro de \emph{lifetime} (tempo de vida) \\
+NASA & \emph{National Aeronautics and Space Administration} \\
+\code{uom} & \emph{units of measurement}: unidades de medida \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Crie \code{struct Retangulo \{ largura: f64, altura: f64 \}} com os métodos \code{area},
+        \code{perimetro} e \code{cabe\_dentro(\&self, outro: \&Retangulo) -> bool}, e uma função associada
+        \code{quadrado(lado: f64) -> Self}.
+  \item Acrescente a \code{Vetor2} um método \code{somar(\&self, outro: \&Vetor2) -> Vetor2} e um método
+        \code{rotacionar(\&mut self, angulo: f64)}. Por que um recebe \code{\&self} e o outro \code{\&mut self}?
+  \item Crie os \emph{newtypes} \code{Celsius(f64)} e \code{Kelvin(f64)} e uma função de conversão. Tente
+        passar um \code{Celsius} onde se espera um \code{Kelvin} e leia o erro.
+  \item Escreva uma \emph{struct} \code{Opcoes} para um método numérico (tolerância, máximo de iterações,
+        \code{verbose}) com um \code{impl Default} à mão (tolerância $10^{-10}$, 100 iterações). Crie
+        valores mudando só um campo.
+  \item No projeto da bola, rode com $\Delta t = 0{,}1$, $0{,}01$ e $0{,}001$ sem arrasto e compare a velocidade
+        final com a fórmula. Como o erro muda quando $\Delta t$ cai 10 vezes? (Isso é a ``ordem'' do método de
+        Euler.)
+  \item Acrescente à \code{Particula} uma posição horizontal e uma velocidade horizontal, e simule um
+        lançamento oblíquo com arrasto. Qual ângulo dá o maior alcance sem ar? E com ar?
+  \item \emph{(Para pensar.)} Na biblioteca do algoritmo genético, \code{GeneticClassifier::fit} recebe
+        \code{\&mut self} e \code{predict} recebe \code{\&self}. Explique o que cada escolha garante a quem usa
+        a biblioteca.
+\end{exercicios}

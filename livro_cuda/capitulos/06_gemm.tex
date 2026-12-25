@@ -1,0 +1,194 @@
+\chapter{Estudo de caso: multiplicação de matrizes}
+\label{cap:gemm}
+
+A multiplicação de matrizes (GEMM) é o \emph{kernel} mais importante da computação científica e de redes neurais, e é o
+exemplo que reúne tudo dos capítulos anteriores. O livro principal a otimizou na CPU no capítulo~\caprust{gemm}; este faz o
+caminho na GPU: a versão ingênua, a com ladrilhos na memória compartilhada, o que o PTX revela sobre o limite dessa segunda, e por
+que, no fim, a resposta é o cuBLAS.
+
+%=====================================================================
+\section{A versão ingênua}
+%=====================================================================
+
+$C = AB$, com as três matrizes $n \times n$ guardadas por linhas. Uma thread por elemento de $C$:
+
+\begin{codigo}
+// Uma thread por elemento de C. Cada thread lê uma linha de A e uma coluna de B inteiras da memória global.
+__global__ void gemm_ingenua(const float* a, const float* b, float* c, int n) {
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int lin = blockIdx.y * blockDim.y + threadIdx.y;
+    if (lin >= n || col >= n) return;
+    float soma = 0.0f;
+    for (int k = 0; k < n; k++) soma += a[lin * n + k] * b[k * n + col];
+    c[lin * n + col] = soma;
+}
+\end{codigo}
+
+É a definição, linha por coluna. Os acessos são razoáveis: num warp (\code{col} variando), \code{b[k * n + col]} é coalescido, e
+\code{a[lin * n + k]} é o mesmo endereço para todas as threads do warp (uma leitura distribuída). O problema é a quantidade. Cada
+multiplicação-soma lê dois \code{float}, 8 bytes, para 2 operações: \textbf{0,25 operação por byte}. A A100 precisa de cerca de 10
+operações por byte para deixar de ser limitada pela memória (19,5 TFLOP/s por cerca de 2 TB/s, pela ficha técnica). Sem os
+\emph{caches}, a versão ingênua usaria uma fração pequena do poder de cálculo da placa.
+
+(Os \emph{caches} L1 e L2 ajudam muito aqui: linhas de $A$ e colunas de $B$ são relidas por muitas threads. Mas contar com eles
+é deixar o desempenho por conta da sorte. A técnica a seguir torna o reaproveitamento explícito.)
+
+%=====================================================================
+\section{Ladrilhos na memória compartilhada}
+%=====================================================================
+
+A ideia é a mesma da GEMM em blocos da CPU (capítulo~\caprust{gemm} do livro principal): dividir as matrizes em ladrilhos que
+cabem na memória rápida e reaproveitar cada valor carregado muitas vezes. Cada bloco de $16 \times 16$ threads calcula um
+ladrilho $16 \times 16$ de $C$. Para isso, percorre a dimensão $k$ em passos de 16: em cada passo, carrega um ladrilho de $A$ e um
+de $B$ na memória compartilhada (cada thread carrega um elemento de cada), e todas as threads usam os 16 valores de que precisam.
+
+\begin{codigo}
+#define L 16
+
+// O bloco carrega um ladrilho L × L de A e um de B na memória compartilhada; cada valor carregado é
+// usado L vezes. Volume lido da memória global: dividido por L.
+__global__ void gemm_ladrilhos(const float* a, const float* b, float* c, int n) {
+    __shared__ float la[L][L];
+    __shared__ float lb[L][L];
+    int col = blockIdx.x * L + threadIdx.x;
+    int lin = blockIdx.y * L + threadIdx.y;
+    float soma = 0.0f;
+    for (int t = 0; t < (n + L - 1) / L; t++) {
+        int ka = t * L + threadIdx.x, kb = t * L + threadIdx.y;
+        la[threadIdx.y][threadIdx.x] = (lin < n && ka < n) ? a[lin * n + ka] : 0.0f;
+        lb[threadIdx.y][threadIdx.x] = (kb < n && col < n) ? b[kb * n + col] : 0.0f;
+        __syncthreads();                 // ladrilhos completos antes de usar
+        for (int k = 0; k < L; k++) soma += la[threadIdx.y][k] * lb[k][threadIdx.x];
+        __syncthreads();                 // todos terminaram de usar antes de sobrescrever
+    }
+    if (lin < n && col < n) c[lin * n + col] = soma;
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Duas barreiras por passo}, cada uma com o seu motivo: a primeira garante que o ladrilho inteiro foi carregado antes
+        de qualquer thread usá-lo; a segunda, que todas terminaram de usar antes de a próxima volta sobrescrevê-lo. Esquecer a
+        segunda é o erro mais comum desta técnica, e ele não aparece sempre: depende da ordem em que os warps rodam.
+  \item \textbf{Os zeros} nas bordas tratam \code{n} que não é múltiplo de 16: posições fora da matriz contribuem com zero, e a
+        conta continua certa.
+  \item \textbf{Cada valor carregado da memória global é usado 16 vezes}: o elemento \code{la[y][k]} serve às 16 threads da linha
+        \code{y} do bloco. O tráfego com a memória global cai 16 vezes, e a intensidade passa de 0,25 para cerca de 4 operações por
+        byte.
+\end{itemize}
+
+\subsection{O que o PTX mostra, e o limite desta versão}
+
+Como \code{L} é uma constante, o compilador desenrolou o laço interno inteiro. São 16 instruções de multiplicação-soma
+(\code{fma.rn.f32}, \emph{fused multiply-add}, com um arredondamento só), cada uma precedida de duas leituras da memória
+compartilhada:
+
+\begin{ptx}
+    ld.shared.b32  %r16, [%rd6];
+    ld.shared.b32  %r17, [%rd7];
+    fma.rn.f32  %r18, %r16, %r17, %r68;
+    ld.shared.b32  %r19, [%rd6+4];
+    ld.shared.b32  %r20, [%rd7+64];
+    fma.rn.f32  %r21, %r19, %r20, %r18;
+    ld.shared.b32  %r22, [%rd6+8];
+    ld.shared.b32  %r23, [%rd7+128];
+    ...
+\end{ptx}
+
+Os deslocamentos contam a história: \code{[\%rd6+4]}, \code{+8}\ldots{} avançam um \code{float} por vez na linha de \code{la};
+\code{[\%rd7+64]}, \code{+128}\ldots{} avançam uma linha inteira de \code{lb} ($16 \times 4 = 64$ bytes). E a proporção é o limite:
+\textbf{duas leituras da memória compartilhada para cada FMA}. A memória compartilhada é rápida, mas não tanto quanto as unidades
+de cálculo; com essa proporção, é ela que limita o \emph{kernel}, e não as contas.
+
+\begin{nota}[O que o livro principal mediu com esta mesma técnica]
+O capítulo~\caprust{gpu} do livro principal rodou estes dois \emph{kernels}, escritos em WGSL, na GPU de um Apple A18 Pro: a versão
+ingênua fez 76 bilhões de operações por segundo, e a com ladrilhos $16 \times 16$, \textbf{só 62}, mais lenta. Naquela GPU, os
+\emph{caches} já aproveitavam o reuso da versão simples, e as barreiras custaram mais do que economizaram. Numa GPU NVIDIA o
+resultado pode ser outro (o exercício~1 pede para medir), mas a lição vale para qualquer placa: uma técnica clássica é uma
+hipótese, não uma garantia.
+\end{nota}
+
+\subsection{O próximo passo: ladrilhos em registradores}
+
+A saída é a mesma do micro-\emph{kernel} da CPU (capítulo~\caprust{gemm} do livro principal): cada thread calcula não um, mas um
+pequeno bloco de $C$, por exemplo $8 \times 8$ elementos, guardados em 64 registradores. A cada passo de $k$, ela lê 8 valores de
+$A$ e 8 de $B$ da memória compartilhada e faz $8 \times 8 = 64$ FMAs: 16 leituras para 64 contas, em vez de 2 para 1. É o que as
+GEMMs rápidas fazem, junto com outras técnicas (leituras vetorizadas de 128 bits, ladrilhos duplos para carregar o próximo
+enquanto se calcula com o atual). Repare que cada thread passa a usar muitos registradores, e a ocupação cai: é a troca que o
+capítulo~\capnum{memoria} avisou.
+
+%=====================================================================
+\section{A resposta prática: cuBLAS}
+%=====================================================================
+
+Uma GEMM que chega perto do pico de uma GPU é um projeto de semanas, e muda a cada geração. As GPUs recentes têm ainda os
+\termo{tensor cores}: unidades dedicadas que multiplicam pequenos blocos de matrizes numa instrução, em precisões reduzidas
+(FP16, BF16, TF32, FP8), com vazão muitas vezes maior que a das unidades FP32 comuns. A biblioteca cuBLAS, da NVIDIA, tem
+GEMMs ajustadas para cada placa, que usam essas unidades quando permitido. A regra é a mesma do capítulo~\caprust{bibliotecas-hpc}
+do livro principal, em que o Accelerate fez 2,5 vezes a GEMM escrita à mão: \textbf{para álgebra linear, use a biblioteca}.
+
+\begin{codigo}
+// Uma matriz m × n por linhas é, lida por colunas, a sua transposta n × m. Então, em vez de pedir
+// C = A·B, pede-se Cᵀ = Bᵀ·Aᵀ: o cuBLAS recebe B e A "por colunas", que são Bᵀ e Aᵀ, e escreve Cᵀ
+// por colunas, que é C por linhas. Nenhuma cópia, nenhuma transposição de verdade.
+void gemm_por_linhas(cublasHandle_t h, const float* a, const float* b, float* c, int m, int k, int n) {
+    const float alfa = 1.0f, beta = 0.0f;
+    // dimensões de Cᵀ (n × m) = Bᵀ (n × k) · Aᵀ (k × m)
+    CONFERE_BLAS(cublasSgemm(h, CUBLAS_OP_N, CUBLAS_OP_N, n, m, k, &alfa, b, n, a, k, &beta, c, n));
+}
+\end{codigo}
+
+\begin{porque}[O truque da transposta]
+O cuBLAS herdou do BLAS original (escrito em Fortran) a convenção de guardar matrizes \textbf{por colunas}. Uma matriz guardada
+por linhas, lida por colunas, é a sua transposta. Como $(AB)^T = B^T A^T$, pedir ao cuBLAS ``$B$ vezes $A$'' com as nossas
+matrizes por linhas dá exatamente $C^T$ por colunas, que é $C$ por linhas. Sem copiar nada. Os argumentos \code{lda}, \code{ldb},
+\code{ldc} (\emph{leading dimension}) são o comprimento de cada coluna na memória, que permite trabalhar com submatrizes.
+\end{porque}
+
+Também é preciso compilar ligando a biblioteca: \code{nvcc -O3 -arch=sm\_80 11\_cublas.cu -lcublas}. E, para medir qualquer uma
+das versões, os eventos do capítulo~\capnum{host}, que o \code{07\_gemm.cu} já usa:
+
+\begin{codigo}
+CONFERE(cudaEventRecord(inicio));
+gemm_ladrilhos<<<grade, bloco>>>(a, b, c, n);
+CONFERE(cudaEventRecord(fim));
+CONFERE(cudaEventSynchronize(fim));   // espera o kernel (e o evento) terminarem
+float ms;
+CONFERE(cudaEventElapsedTime(&ms, inicio, fim));
+printf("ladrilhos: %.2f ms, %.1f GFLOP/s\n", ms, 2.0 * n * n * n / (ms * 1e6));
+\end{codigo}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Ingênua: uma thread por elemento, 0,25 operação por byte; limitada pela memória.
+  \item Ladrilhos $16 \times 16$ na memória compartilhada, duas barreiras por passo: cada valor usado 16 vezes.
+  \item O PTX mostra 2 leituras da compartilhada por FMA: o limite seguinte. A saída é cada thread calcular um bloco de $C$ em
+        registradores.
+  \item Na prática: cuBLAS, com o truque $C^T = B^T A^T$ para matrizes por linhas, e os \emph{tensor cores} quando permitido.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+GEMM & \emph{General Matrix Multiply}: $C = \alpha AB + \beta C$ \\
+FMA & \emph{fused multiply-add}: $a \times b + c$ com um só arredondamento \\
+\emph{tensor core} & unidade que multiplica pequenos blocos de matrizes numa instrução \\
+FP16, BF16, TF32, FP8 & formatos de ponto flutuante de 16, 16 (com o expoente do FP32), 19 e 8 bits \\
+cuBLAS & a BLAS da NVIDIA \\
+\emph{leading dimension} & o passo, em elementos, entre colunas (ou linhas) consecutivas na memória \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Numa GPU, meça \code{gemm\_ingenua}, \code{gemm\_ladrilhos} e o cuBLAS com $n = 4096$. Calcule as GFLOP/s de cada um
+        ($2n^3$ operações) e a fração do pico da ficha técnica.
+  \item Mude \code{L} para 32 (blocos de 1024 threads). O que acontece com a memória compartilhada por bloco e com a ocupação?
+  \item Escreva a versão em que cada thread calcula $4 \times 4$ elementos de $C$ (blocos de $16 \times 16$ threads cobrindo um
+        ladrilho $64 \times 64$). Gere o PTX: quantas leituras da compartilhada por FMA?
+  \item Confira o truque da transposta com matrizes $2 \times 3$ e $3 \times 2$ escritas à mão: escreva os números na memória,
+        leia-os ``por colunas'' e faça a conta.
+\end{exercicios}

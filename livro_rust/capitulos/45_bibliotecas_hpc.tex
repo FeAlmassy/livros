@@ -1,0 +1,202 @@
+\chapter{Usando bibliotecas otimizadas}
+\label{cap:bibliotecas-hpc}
+
+Você disse que, quando precisar, vai precisar de desempenho máximo. Para as operações clássicas da matemática numérica, a
+resposta quase sempre é: \textbf{não escreva, chame}. Bibliotecas como a BLAS, a LAPACK e a FFTW são resultado de décadas de
+trabalho, testadas em todo tipo de matriz, e ajustadas para cada processador por quem conhece detalhes que não estão nos
+manuais. Este capítulo mede três delas contra as versões do livro e mostra como chamá-las de Rust. Um dos resultados passa do
+teto que o capítulo~\capnum{hpc-mapa} mediu, e a explicação é uma lição em si.
+
+%=====================================================================
+\section{O mapa das bibliotecas}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Área} & \textbf{O padrão} & \textbf{Em Rust} \\
+\midrule
+Álgebra linear básica (vetores, GEMM) & BLAS (\emph{Basic Linear Algebra Subprograms}): OpenBLAS, Intel MKL, Accelerate (Apple) &
+\code{faer} (Rust puro); \code{ndarray} com a \emph{feature} \code{blas}; FFI direta \\
+Decomposições, sistemas, autovalores & LAPACK (\emph{Linear Algebra PACKage}) & \code{faer}; \code{nalgebra-lapack}; \code{ndarray-linalg} \\
+Transformada de Fourier & FFTW (\emph{Fastest Fourier Transform in the West}) & \code{rustfft} (Rust puro, SIMD) \\
+Matrizes esparsas & SuiteSparse, PETSc & \code{sprs}, \code{faer::sparse} \\
+Funções especiais, estatística & \code{libm}, GSL, Boost & \code{statrs}, \code{special}, \code{libm} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Para cada área há duas rotas: uma biblioteca escrita em Rust (que compila em qualquer lugar com \code{cargo build}, sem
+instalar nada) ou a biblioteca clássica, em C ou Fortran, chamada por FFI (capítulo~\capnum{unsafe}). A biblioteca do algoritmo
+genético usa as duas: um \emph{kernel} próprio por padrão, e a \code{cblas\_dgemm} do Accelerate com a \emph{feature}
+\code{accelerate}.
+
+%=====================================================================
+\section{Chamando a BLAS e a LAPACK do sistema}
+%=====================================================================
+
+No macOS, o Accelerate já vem com o sistema. Um \code{build.rs} (capítulo~\capnum{cargo}) diz ao \emph{linker} para usá-lo:
+
+\begin{codigo}
+fn main() {
+    // liga o framework Accelerate da Apple (BLAS e LAPACK) no macOS
+    println!("cargo:rustc-link-lib=framework=Accelerate");
+}
+\end{codigo}
+
+E as funções são declaradas como no capítulo~\capnum{unsafe}, com as assinaturas da interface C:
+
+\begin{codigo}
+unsafe extern "C" {
+    fn cblas_dgemm(ordem: i32, ta: i32, tb: i32, m: i32, n: i32, k: i32, alfa: f64, a: *const f64, lda: i32,
+                   b: *const f64, ldb: i32, beta: f64, c: *mut f64, ldc: i32);
+    fn dgesv_(n: *const i32, nrhs: *const i32, a: *mut f64, lda: *const i32, ipiv: *mut i32, b: *mut f64,
+              ldb: *const i32, info: *mut i32);
+}
+const POR_LINHAS: i32 = 101;
+const SEM_TRANSPOR: i32 = 111;
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Os nomes contam a história.} \code{dgemm}: \emph{d} de \emph{double} (\code{f64}), \emph{ge} de \emph{general}
+        (matriz qualquer), \emph{mm} de \emph{matrix multiply}. \code{dgesv}: \emph{general}, \emph{solve}. A BLAS calcula
+        $C \leftarrow \alpha\,AB + \beta\,C$, e por isso recebe $\alpha$ e $\beta$.
+  \item \textbf{\code{lda}, \code{ldb}, \code{ldc}} (\emph{leading dimension}) são o passo entre linhas na memória, que pode ser
+        maior que o número de colunas. É o preenchimento contra potências de 2 do capítulo~\capnum{hpc-memoria}, previsto na
+        interface desde 1979.
+  \item \textbf{A LAPACK é Fortran}: o sublinhado no fim de \code{dgesv\_}, todos os argumentos passados por ponteiro, e as
+        matrizes \emph{por colunas}. A versão com ordem por linhas exige transpor (ou usar a interface \code{LAPACKE}).
+        \code{dgesv} sobrescreve a matriz com a sua LU e o vetor $b$ com a solução, e devolve em \code{info} se deu certo
+        (0) ou em que coluna a matriz é singular.
+\end{itemize}
+
+Na prática, encapsule cada chamada numa função segura (capítulo~\capnum{unsafe}) que confira os tamanhos antes, e nunca exponha
+os ponteiros a quem usa.
+
+%=====================================================================
+\section{Os números}
+%=====================================================================
+
+\subsection{Multiplicação de matrizes}
+
+\begin{terminal}
+GEMM 2048: a sua (cap. 39, 6 threads)       176.4 ms    97.4 GFLOP/s
+GEMM 2048: faer                            182.7 ms    94.0 GFLOP/s
+GEMM 2048: Accelerate (cblas_dgemm)          68.8 ms   249.6 GFLOP/s
+   maior diferença entre a sua e a do Accelerate: 8.4e-15
+\end{terminal}
+
+A versão do capítulo~\capnum{gemm} empatou com \code{faer} em $n = 2048$. E o Accelerate fez \textbf{249,6~GFLOP/s}, mais que o
+pico de 176~GFLOP/s que o capítulo~\capnum{hpc-mapa} mediu para os 6 núcleos juntos. O resultado está certo (difere do da versão
+do livro em $8 \times 10^{-15}$, arredondamento).
+
+O pico do capítulo~\capnum{hpc-mapa} é o das unidades NEON, as que o código Rust (e o \code{faer}) usa. Este chip tem outra
+unidade, para matrizes: a \textbf{SME} (\emph{Scalable Matrix Extension}) da arquitetura ARMv9, que o sistema declara presente,
+inclusive para \code{f64}:
+
+\begin{terminal}
+$ sysctl -a | grep -i sme
+hw.optional.arm.FEAT_SME: 1
+hw.optional.arm.FEAT_SME2: 1
+hw.optional.arm.FEAT_SME_F64F64: 1
+...
+\end{terminal}
+
+\begin{porque}[Como uma biblioteca passa do pico do processador?]
+Em vez de multiplicar vetores, ela calcula produtos externos inteiros (um bloco de $C$ de uma vez) num conjunto próprio de
+registradores. Não é possível ver, de fora, que unidade a \code{cblas\_dgemm} usou; mas como ela passou do máximo do NEON, usou
+alguma outra, e a SME é a que existe. O compilador de Rust \emph{stable} ainda não gera instruções SME, e escrever para ela
+exige \emph{assembly} ou intrínsecos instáveis. A biblioteca do fabricante chega lá; o código portátil, não.
+
+A lição vale para qualquer hardware: o \emph{roofline} medido com o código que você consegue escrever não é o limite do
+\emph{chip}. GPUs, TPUs e unidades de matriz (Intel AMX, Apple SME, os \emph{tensor cores} da NVIDIA) só são alcançáveis pelas
+bibliotecas do fabricante ou por compiladores especializados.
+\end{porque}
+
+\subsection{Sistema linear}
+
+\begin{terminal}
+sistema 1500: a sua LU (cap. 27)             299.2 ms
+sistema 1500: faer (LU com pivô parcial)     42.5 ms
+sistema 1500: Accelerate (dgesv)             18.2 ms
+\end{terminal}
+
+A LU do capítulo~\capnum{algebra}, escrita para clareza, é 7 vezes mais lenta que a do \code{faer} e 16 vezes mais que a da
+LAPACK (que ainda inclui, no tempo medido, a cópia para a ordem por colunas). A diferença é a mesma da GEMM: uma LU eficiente
+organiza a eliminação em \termo{blocos}, de forma que quase todo o trabalho vire multiplicações de matrizes, e então usa a GEMM
+otimizada. A LU elemento a elemento nunca chega lá.
+
+\subsection{Transformada de Fourier}
+
+A transformada discreta de Fourier (DFT), $X_k = \sum_j x_j e^{-2\pi i jk/n}$, pela definição custa $n^2$ operações. A FFT
+(\emph{fast Fourier transform}, Cooley e Tukey, 1965) reorganiza a mesma conta em $n \log_2 n$:
+
+\begin{terminal}
+DFT 1024: definição O(n²)      7.04 ms   rustfft O(n log n)   0.004 ms   (  2013x)   diferença 4.0e-13
+DFT 16384: definição O(n²)   1834.52 ms   rustfft O(n log n)   0.095 ms   ( 19379x)   diferença 5.8e-11
+\end{terminal}
+
+\textbf{Dezenove mil vezes} com 16\,384 pontos, e a vantagem cresce com $n$ ($n/\log_2 n$). É o maior ganho deste livro, e não
+vem de \emph{cache}, vetorização ou núcleos: vem do algoritmo, como o capítulo~\capnum{desempenho} disse que a maior otimização
+quase sempre vem. (E a FFT ainda é mais \emph{precisa}: a diferença de $6 \times 10^{-11}$ é principalmente erro da versão
+ingênua, que soma 16 mil termos em fila.) \code{rustfft} planeja a transformada para cada tamanho (\code{plan\_fft\_forward(n)})
+e usa NEON ou AVX automaticamente.
+
+%=====================================================================
+\section{Quando usar o quê}
+%=====================================================================
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Comece por uma biblioteca em Rust} (\code{faer}, \code{rustfft}, \code{nalgebra}): compila em qualquer máquina,
+        sem instalar nada, com a mesma API em todo lugar, e com desempenho próximo das clássicas.
+  \item \textbf{Ofereça a biblioteca do sistema como \emph{feature}} quando o ganho for grande e o público usar aquela
+        plataforma: \code{accelerate} no macOS, \code{mkl} ou \code{openblas} no Linux. É o que o algoritmo genético faz, e o que
+        o NumPy faz por baixo (por isso o NumPy empatou com a versão Rust pura no \emph{benchmark} do \code{mushroom}).
+  \item \textbf{Escreva a sua} para aprender, para operações que não existem prontas (o \emph{kernel} específico do seu
+        modelo), ou quando a operação é pequena e fundida com outras (o custo de chamar a BLAS para uma matriz $3 \times 3$ é
+        maior que a conta).
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item BLAS (vetores, GEMM), LAPACK (decomposições), FFT: chame em vez de escrever. Em Rust: \code{faer}, \code{rustfft};
+        ou FFI com \code{build.rs} e \code{extern "C"}.
+  \item Nomes da BLAS: \code{d}+\code{ge}+\code{mm}; \code{ld*} é o passo entre linhas; a LAPACK é Fortran (por colunas,
+        argumentos por ponteiro, \code{info}).
+  \item GEMM: a versão do livro empatou com \code{faer} (97 contra 94~GFLOP/s); o Accelerate fez 250, acima do pico do NEON,
+        porque usa outra unidade (a SME, presente no chip).
+  \item LU: \code{faer} 7 vezes e LAPACK 16 vezes a versão didática. FFT: 19\,379 vezes a DFT pela definição.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+BLAS & \emph{Basic Linear Algebra Subprograms}: operações básicas de álgebra linear \\
+LAPACK & \emph{Linear Algebra PACKage}: decomposições, sistemas, autovalores \\
+GEMM, GESV & \emph{general matrix multiply} / \emph{general solve} \\
+\emph{leading dimension} & passo entre linhas (ou colunas) na memória \\
+FFT & \emph{fast Fourier transform}: transformada rápida de Fourier \\
+SME & \emph{Scalable Matrix Extension}: unidade de matrizes da arquitetura ARMv9 \\
+AMX & \emph{Advanced Matrix Extensions}: a unidade equivalente da Intel \\
+MKL & \emph{Math Kernel Library}: a BLAS/LAPACK da Intel \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva uma função segura \code{fn resolver(a: \&Matriz, b: \&[f64]) -> Result<Vec<f64>, ErroLu>} que chama
+        \code{dgesv\_} e converte o \code{info} num erro. Teste com a matriz singular do capítulo~\capnum{algebra}.
+  \item Meça \code{cblas\_dgemm} para $n = 64, 128, 256, 512, 1024$. A partir de que tamanho ela ganha da versão do
+        capítulo~\capnum{gemm}? E para $n = 8$?
+  \item Use \code{rustfft} para multiplicar dois polinômios de grau $10^5$ (convolução: transformar, multiplicar ponto a ponto,
+        transformar de volta) e compare com a multiplicação direta.
+  \item Acrescente à biblioteca de mínimos quadrados (capítulo~\capnum{mmq}) uma \emph{feature} \code{accelerate} que resolve com
+        a LAPACK (\code{dgels}).
+  \item \emph{(Para pensar.)} Se a SME é tão mais rápida para GEMM, por que o compilador não a usa para os laços comuns? Que
+        tipo de código ganharia com ela, e qual não?
+\end{exercicios}

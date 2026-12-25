@@ -1,0 +1,597 @@
+\chapter{Coleções}
+\label{cap:colecoes}
+
+Arrays têm tamanho fixo. Quase todo programa real precisa de coleções que crescem: as medidas lidas de um
+arquivo, as palavras de um texto, a contagem de cada resultado de uma simulação. A biblioteca padrão de Rust
+oferece poucas coleções, todas muito bem otimizadas: \code{Vec}, \code{String}, \code{VecDeque},
+\code{HashMap}, \code{BTreeMap}, \code{HashSet} e \code{BTreeSet}.
+
+Este capítulo apresenta cada uma, com o que ela custa (algumas operações que parecem iguais diferem por um
+fator de 40\,000, medido) e por que algumas coisas óbvias em Python não compilam em Rust, como ordenar um
+vetor de \code{f64} com \code{sort()} ou usar um \code{f64} como chave de dicionário.
+
+%=====================================================================
+\section{\code{Vec<T>}}
+%=====================================================================
+
+\code{Vec<T>} (\emph{vector}) é a coleção que você vai usar 90\% do tempo: uma sequência de elementos do mesmo
+tipo, contíguos no \emph{heap}, que cresce conforme preciso (capítulos~\capnum{ownership}
+e~\capnum{referencias}). É o equivalente de um array 1D do NumPy, que também pode crescer.
+
+\subsection{Criando}
+
+\begin{codigo}
+let mut v: Vec<f64> = Vec::new();                                    // vazio
+v.push(1.0);
+v.push(2.0);
+let w = vec![0.0; 5];                                                // 5 zeros
+let quadrados: Vec<f64> = (1..=5).map(|i| (i * i) as f64).collect(); // de um iterador
+let mut c = Vec::with_capacity(1000);                                // vazio, com espaço para 1000
+c.push(1u8);
+println!("{v:?} {w:?} {quadrados:?}  len {} cap {}", c.len(), c.capacity());
+\end{codigo}
+
+\begin{terminal}
+[1.0, 2.0] [0.0, 0.0, 0.0, 0.0, 0.0] [1.0, 4.0, 9.0, 16.0, 25.0]  len 1 cap 1000
+\end{terminal}
+
+\code{collect()} transforma um iterador numa coleção (capítulo~\capnum{iteradores}); é a forma mais comum de
+construir um \code{Vec} a partir de um cálculo. \code{with\_capacity} reserva espaço de uma vez, evitando as
+realocações vistas no capítulo~\capnum{referencias}, quando se sabe (ou se estima) o tamanho final.
+
+\subsection{As operações mais usadas}
+
+\begin{codigo}
+println!("pop: {:?}, depois {:?}", v.pop(), v);   // tira do fim: Some(2.0), [1.0]
+let mut x = vec![10, 20, 30, 40, 50];
+x.insert(1, 15);                    // insere na posição 1
+let removido = x.remove(3);         // remove a posição 3 e a devolve
+x.retain(|&n| n != 40);             // mantém só o que satisfaz a condição
+x.extend([60, 70]);                 // acrescenta vários
+x.truncate(5);                      // corta para 5 elementos
+x.swap(0, 1);
+x.reverse();
+let mut d = vec![3, 1, 3, 2, 1];
+d.sort();
+d.dedup();                          // remove repetidos consecutivos
+\end{codigo}
+
+\begin{terminal}
+pop: Some(2.0), depois [1.0]
+insert/remove: [10, 15, 20, 40, 50] (removido 30)
+retain/extend/truncate: [10, 15, 20, 50, 60]
+contains 15? true  first Some(10)  last Some(60)
+swap/reverse: [60, 50, 20, 10, 15]
+sort/dedup: [1, 2, 3], binary_search(2) = Ok(1)
+\end{terminal}
+
+Repare em quais métodos devolvem \code{Option} (capítulo~\capnum{enums}): \code{pop}, \code{first},
+\code{last}, \code{get}. São as operações que podem não ter resposta (vetor vazio, índice inexistente).
+
+\subsection{O custo de cada operação}
+
+Todas essas operações parecem simples, mas o custo varia muito, e isso decorre diretamente de como o
+\code{Vec} está na memória. Tirar do fim é só diminuir o comprimento; tirar do início obriga a deslocar
+todos os outros elementos uma posição para trás. Medido com 200\,000 elementos:
+
+\begin{codigo}
+let mut v: Vec<u64> = (0..n).collect();
+while !v.is_empty() {
+    black_box(v.remove(0)); // tira do início: desloca todos os outros
+}
+// ... o mesmo com v.pop() e com VecDeque::pop_front()
+\end{codigo}
+
+\begin{terminal}
+Vec::remove(0) x 200000:         2626.1 ms
+Vec::pop() x 200000:              0.060 ms
+VecDeque::pop_front() x 200000:   0.240 ms
+\end{terminal}
+
+Esvaziar pelo início levou 2,6 segundos; pelo fim, 0,06 milissegundo: \textbf{mais de 40\,000 vezes} mais
+rápido, para o mesmo resultado. Com \code{remove(0)}, o primeiro elemento desloca 199\,999 outros, o segundo
+199\,998\ldots{}, cerca de $n^2/2 = 2 \times 10^{10}$ movimentos ao todo.
+
+\begin{atencao}[Medindo do jeito errado: a primeira versão deste teste]
+Na primeira medição, sem \code{black\_box}, \code{pop} e \code{pop\_front} deram \code{0.0 µs}. Não porque fossem
+instantâneos: o valor tirado nunca era usado, e o compilador, no modo \code{--release}, percebeu que o laço
+não tinha efeito visível e o \emph{apagou}. \code{std::hint::black\_box(x)} diz ao compilador ``finja que
+alguém usa \code{x}'', impedindo essa otimização. Toda medição de desempenho precisa disso, e a Parte~IV
+volta ao assunto. A regra: \textbf{um tempo bom demais para ser verdade quase sempre é um teste errado}.
+\end{atencao}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Operação} & \textbf{Custo} & \textbf{Por quê} \\
+\midrule
+\code{v[i]}, \code{v.get(i)}, \code{len} & $O(1)$ & endereço do início $+ i \times$ tamanho do elemento \\
+\code{push}, \code{pop} & $O(1)$ amortizado & no fim; às vezes realoca (dobra a capacidade) \\
+\code{insert(i, x)}, \code{remove(i)} & $O(n)$ & desloca todos os elementos depois de $i$ \\
+\code{swap\_remove(i)} & $O(1)$ & troca com o último e tira do fim (não mantém a ordem) \\
+\code{contains}, \code{iter().position} & $O(n)$ & percorre tudo \\
+\code{sort}, \code{sort\_by} & $O(n \log n)$ & \\
+\code{binary\_search} & $O(\log n)$ & só em vetor já ordenado \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+(A notação $O(n)$ diz como o custo cresce com o tamanho $n$: $O(1)$ é constante, $O(n)$ é proporcional a $n$.
+``Amortizado'' quer dizer: na média de muitas operações, mesmo que uma ou outra, a que realoca, seja mais
+cara.)
+
+Quando se precisa tirar e pôr dos dois lados (uma fila, uma janela deslizante sobre uma série temporal),
+existe \code{VecDeque} (\emph{double-ended queue}, fila de duas pontas), que faz \code{push\_front} e
+\code{pop\_front} em $O(1)$, como mostra a medição.
+
+\subsection{Ordenando números de ponto flutuante}
+
+\begin{codigo}
+let mut v = vec![3.2, 1.5, 2.7];
+v.sort();
+\end{codigo}
+
+\begin{terminal}
+error[E0277]: the trait bound `{float}: Ord` is not satisfied
+   --> sort_f64.rs:3:7
+    |
+  3 |     v.sort();
+    |       ^^^^ the trait `Ord` is not implemented for `{float}`
+    |
+    = help: the following other types implement trait `Ord`:
+              i128
+              i16
+              i32
+              ...
+note: required by a bound in `slice::<impl [T]>::sort`
+\end{terminal}
+
+Ordenar um vetor de números não compila. Isso surpreende todo mundo, e o motivo é o \code{NaN}:
+
+\begin{terminal}
+NaN < 1? false  NaN > 1? false  NaN == NaN? false
+\end{terminal}
+
+\code{sort} exige o \emph{trait} \code{Ord}, a promessa de uma \termo{ordem total}: para quaisquer $a$ e $b$,
+exatamente uma de $a < b$, $a = b$, $a > b$ é verdadeira. O \code{NaN} quebra isso: ele não é menor, nem
+maior, nem igual a nada, nem a si mesmo. Um algoritmo de ordenação que recebe essa ``ordem'' pode dar
+resultados sem sentido (em C++, até comportamento indefinido). Por isso \code{f64} implementa só
+\code{PartialOrd}, ``ordem parcial''. (O compilador até avisa sobre comparações com \code{NaN} no código:
+\code{incorrect NaN comparison, NaN is not orderable}.)
+
+Rust obriga você a escolher o que fazer com os \code{NaN}:
+
+\begin{codigo}
+let mut v = vec![3.2, f64::NAN, 1.5, -0.0, 0.0, 2.7];
+v.sort_by(|a, b| a.total_cmp(b));             // ordem total do IEEE 754
+println!("total_cmp: {v:?}");
+
+let mut w = vec![3.2, 1.5, 2.7];
+w.sort_by(|a, b| b.partial_cmp(a).unwrap());  // decrescente; para se houver NaN
+println!("decrescente: {w:?}");
+\end{codigo}
+
+\begin{terminal}
+total_cmp: [-0.0, 0.0, 1.5, 2.7, 3.2, NaN]
+decrescente: [3.2, 2.7, 1.5]
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{total\_cmp} usa uma ordem total definida no padrão IEEE~754: $-0{,}0$ antes de $+0{,}0$, e
+        \code{NaN} no fim. É a escolha padrão recomendada.
+  \item \code{partial\_cmp} devolve \code{Option<Ordering>} (\code{None} quando há \code{NaN}), e o
+        \code{unwrap()} faz o programa parar se aparecer um. Útil quando um \code{NaN} indica um erro nos dados.
+\end{itemize}
+
+\code{sort\_by} recebe uma \emph{closure} que compara dois elementos; trocar \code{a} e \code{b} inverte a
+ordem. A biblioteca do algoritmo genético usa exatamente isso para ordenar cromossomos pelo \emph{fitness}.
+Para máximo e mínimo, que têm o mesmo problema, use \code{f64::max} num \code{fold}:
+\code{v.iter().cloned().fold(f64::NEG\_INFINITY, f64::max)}.
+
+\subsection{Vetor de vetores ou vetor plano?}
+
+Uma matriz pode ser um \code{Vec<Vec<f64>>} (cada linha é um \code{Vec}) ou um \code{Vec<f64>} com $n \cdot m$
+elementos, acessado como \code{v[i * m + j]}. O primeiro é mais fácil de escrever; o segundo é o que
+bibliotecas numéricas usam, porque:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item cada linha de um \code{Vec<Vec<f64>>} é uma alocação separada no \emph{heap}, em lugares
+        diferentes da memória, e percorrer a matriz pula de bloco em bloco (o problema de \emph{cache} do
+        capítulo~\capnum{memoria});
+  \item nada impede linhas de tamanhos diferentes, o que não faz sentido para uma matriz;
+  \item com um bloco só, a matriz inteira é uma fatia \code{\&[f64]}, que pode ser passada para
+        qualquer função, inclusive para bibliotecas em C.
+\end{itemize}
+
+A Parte~III constrói um tipo \code{Matriz} sobre um \code{Vec<f64>} plano, como o \code{Matrix} da biblioteca
+do algoritmo genético.
+
+%=====================================================================
+\section{\code{String}}
+%=====================================================================
+
+Uma \code{String} é um \code{Vec<u8>} com a garantia de que os bytes formam um texto UTF-8 válido
+(capítulo~\capnum{memoria}).
+
+\begin{codigo}
+let mut s = String::from("Olá");
+s.push_str(", mundo");                     // acrescenta um texto
+s.push('!');                               // acrescenta um caractere
+let a = String::from("x = ");
+let b = a + "3.5";                         // + consome a (move) e devolve uma String nova
+let nome = "Ada";
+let t = format!("{nome} tem {} letras", nome.len());
+\end{codigo}
+
+\begin{terminal}
+Olá, mundo!
+x = 3.5
+Ada tem 3 letras
+\end{terminal}
+
+\code{a + "3.5"} \emph{move} \code{a} (o texto de \code{a} é reaproveitado, sem cópia); depois disso, \code{a}
+não pode mais ser usada. Para juntar vários pedaços, \code{format!} é mais claro e não consome nada.
+
+\subsection{Processando texto}
+
+Ler dados de arquivos é, quase sempre, cortar e converter texto:
+
+\begin{codigo}
+let frase = "  a casa  é  azul ";
+println!("trim: [{}]", frase.trim());                     // tira espaços das pontas
+let palavras: Vec<&str> = frase.split_whitespace().collect();
+println!("palavras: {palavras:?}");
+
+let csv = "1.5,2.0,abc,4.25";
+for campo in csv.split(',') {
+    match campo.parse::<f64>() {
+        Ok(x) => println!("  número {x}"),
+        Err(e) => println!("  '{campo}' não é número: {e}"),
+    }
+}
+println!("maiúsculas: {}", "ação".to_uppercase());
+println!("replace: {}", "1,5;2,7".replace(',', "."));    // vírgula decimal para ponto
+\end{codigo}
+
+\begin{terminal}
+trim: [a casa  é  azul]
+palavras: ["a", "casa", "é", "azul"]
+  número 1.5
+  número 2
+  'abc' não é número: invalid float literal
+  número 4.25
+maiúsculas: AÇÃO
+replace: 1.5;2.7
+\end{terminal}
+
+\code{split} e \code{split\_whitespace} não copiam nada: devolvem fatias \code{\&str} do texto original. E
+\code{parse} devolve um \code{Result} (\code{Ok} ou \code{Err}), o primo do \code{Option} para operações que
+podem falhar com um motivo, assunto do capítulo~\capnum{erros}.
+
+\begin{atencao}[Vírgula decimal]
+Em português, $1{,}5$ se escreve com vírgula; \code{"1,5".parse::<f64>()} falha, porque Rust (como Python e
+C) só aceita o ponto. Planilhas exportadas em português costumam vir assim, e um \code{replace(',', ".")} antes
+do \code{parse} resolve. A Parte~V trata disso ao ler arquivos reais.
+\end{atencao}
+
+\subsection{Não há \code{texto[0]}}
+
+\begin{terminal}
+error[E0277]: the type `str` cannot be indexed by `{integer}`
+   --> string_indice.rs:3:15
+    |
+  3 |     let c = s[0];
+    |               ^ string indices are ranges of `usize`
+    |
+    = help: the trait `SliceIndex<str>` is not implemented for `{integer}`
+    = note: you can use `.chars().nth()` or `.bytes().nth()`
+            for more information, see chapter 8 in The Book:
+            <https://doc.rust-lang.org/book/ch08-02-strings.html#indexing-into-strings>
+\end{terminal}
+
+O motivo vem do UTF-8: o ``elemento 0'' de um texto não tem um significado único. Pode ser o primeiro
+\emph{byte} (que, em \code{"ç"}, é metade de uma letra) ou o primeiro \emph{caractere} (que só se encontra
+percorrendo o texto desde o início, porque os caracteres têm tamanhos diferentes). Rust não escolhe por você
+e oferece as duas coisas, com nomes explícitos. (Note a referência na mensagem: ``capítulo 8 do livro'', o
+\emph{The Rust Programming Language}.)
+
+\begin{codigo}
+for (i, c) in "Olá".char_indices() {
+    println!("  caractere {c:?} começa no byte {i}");
+}
+let invertido: String = "Olá".chars().rev().collect();
+\end{codigo}
+
+\begin{terminal}
+  caractere 'O' começa no byte 0
+  caractere 'l' começa no byte 1
+  caractere 'á' começa no byte 2
+invertido: álO
+\end{terminal}
+
+\code{chars()} percorre os caracteres; \code{bytes()}, os bytes; \code{char\_indices()}, os caracteres com o
+byte em que cada um começa (útil para fatiar com segurança). Para tarefas como ``letras com acento contam como
+uma letra só?'', em que a resposta depende do idioma, existe a \emph{crate} \code{unicode-segmentation}.
+
+%=====================================================================
+\section{\code{HashMap<K, V>}}
+%=====================================================================
+
+Um \code{HashMap} associa \termo{chaves} a \termo{valores}, como um \code{dict} do Python: busca, inserção e
+remoção em tempo $O(1)$ em média, calculando um \emph{hash} (um número derivado da chave) para decidir onde
+guardar cada par.
+
+\begin{codigo}
+use std::collections::HashMap;
+
+let mut densidade: HashMap<&str, f64> = HashMap::new();
+densidade.insert("água", 1000.0);
+densidade.insert("ferro", 7874.0);
+densidade.insert("ouro", 19300.0);
+println!("ferro: {:?}", densidade.get("ferro"));    // Some(7874.0)
+println!("prata: {:?}", densidade.get("prata"));    // None
+densidade.insert("água", 997.0);                    // mesma chave: substitui
+if let Some(d) = densidade.get_mut("ouro") {
+    *d = 19320.0;                                   // altera no lugar
+}
+println!("tem chumbo? {}", densidade.contains_key("chumbo"));
+for (material, d) in &densidade {
+    println!("  {material}: {d}");
+}
+\end{codigo}
+
+\begin{terminal}
+ferro: Some(7874.0)
+prata: None
+tem chumbo? false
+  ferro: 7874
+  água: 997
+  ouro: 19320
+\end{terminal}
+
+(\code{HashMap} não está no ``prelúdio'', o conjunto de nomes disponíveis sem importar, então precisa de
+\code{use std::collections::HashMap}. O capítulo~\capnum{modulos} explica \code{use}.)
+
+\begin{atencao}[A ordem de um \code{HashMap} é imprevisível]
+Os materiais saíram na ordem ferro, água, ouro, que não é nem a de inserção nem a alfabética, e pode mudar de
+uma execução para outra: Rust sorteia uma semente para a função de \emph{hash} a cada execução, para se
+proteger de ataques que escolhem chaves de propósito para colidir. Se a ordem importa (para imprimir um
+relatório, por exemplo), use \code{BTreeMap} ou ordene as chaves antes.
+\end{atencao}
+
+\subsection{A API \code{entry}: contar e agrupar}
+
+A operação mais comum com dicionários em ciência de dados é contar ocorrências. Em Python,
+\code{contagem[p] = contagem.get(p, 0) + 1}. Em Rust:
+
+\begin{codigo}
+let texto = "o rato roeu a roupa do rei de roma o rato";
+let mut contagem: HashMap<&str, usize> = HashMap::new();
+for palavra in texto.split_whitespace() {
+    *contagem.entry(palavra).or_insert(0) += 1;
+}
+let mut ordenado: Vec<(&str, usize)> = contagem.into_iter().collect();
+ordenado.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+println!("mais frequentes: {:?}", &ordenado[..3]);
+\end{codigo}
+
+\begin{terminal}
+mais frequentes: [("o", 2), ("rato", 2), ("a", 1)]
+\end{terminal}
+
+\code{entry(palavra)} procura a chave \emph{uma vez} e devolve uma ``vaga'' para ela; \code{or\_insert(0)}
+põe 0 se a vaga estava vazia e devolve uma referência mutável ao valor; \code{*... += 1} incrementa. Uma única
+busca no \emph{hash}, em vez das duas da versão do Python. A ordenação usa \code{then} para desempatar:
+primeiro por contagem decrescente, depois por ordem alfabética.
+
+\subsection{Quem pode ser chave}
+
+\begin{codigo}
+let mut m: HashMap<f64, &str> = HashMap::new();
+m.insert(1.5, "um e meio");
+\end{codigo}
+
+\begin{terminal}
+error[E0599]: the method `insert` exists for struct `HashMap<f64, &str>`, but its trait bounds were not
+satisfied
+ --> hashmap_f64.rs:4:7
+  |
+4 |     m.insert(1.5, "um e meio");
+  |       ^^^^^^
+  |
+  = note: the following trait bounds were not satisfied:
+          `f64: Eq`
+          `f64: Hash`
+\end{terminal}
+
+Uma chave precisa implementar \code{Eq} (igualdade que vale sempre, inclusive $x = x$) e \code{Hash}.
+\code{f64} não implementa \code{Eq} pelo mesmo motivo de antes: \code{NaN != NaN}, então uma chave \code{NaN}
+inserida nunca seria encontrada de novo. Em Python, \code{d[float('nan')] = 1} é aceito e cria exatamente esse
+problema. Se você precisa agrupar por um número real, agrupe por uma versão discreta dele (a classe de um
+histograma, um \code{i64} em milésimos) ou use os bits (\code{x.to\_bits()}) com consciência do que isso
+significa.
+
+%=====================================================================
+\section{\code{BTreeMap}, \code{HashSet} e \code{BTreeSet}}
+%=====================================================================
+
+\begin{codigo}
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+let mut idades = BTreeMap::new();
+idades.insert("Carlos", 40);
+idades.insert("Ana", 31);
+idades.insert("Bruno", 25);
+println!("{idades:?}");                                   // sempre em ordem de chave
+println!("primeiro: {:?}", idades.first_key_value());
+
+let a: HashSet<i32> = [1, 2, 3, 4].into_iter().collect();
+let b: HashSet<i32> = [3, 4, 5].into_iter().collect();
+let mut inter: Vec<_> = a.intersection(&b).collect();
+inter.sort();
+println!("interseção: {inter:?}");
+
+let unicos: BTreeSet<char> = "abracadabra".chars().collect();
+println!("letras únicas, em ordem: {unicos:?}");
+\end{codigo}
+
+\begin{terminal}
+{"Ana": 31, "Bruno": 25, "Carlos": 40}
+primeiro: Some(("Ana", 31))
+interseção: [3, 4]
+letras únicas, em ordem: {'a', 'b', 'c', 'd', 'r'}
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{BTreeMap} guarda as chaves em ordem (numa árvore B, \emph{B-tree}): busca e inserção em
+        $O(\log n)$, um pouco mais lento que o \code{HashMap}, mas a iteração é sempre ordenada e permite
+        consultar faixas (\code{range(a..b)}). A chave precisa de \code{Ord}.
+  \item \code{HashSet} e \code{BTreeSet} são conjuntos: guardam só chaves, sem repetição. Têm união,
+        interseção e diferença.
+\end{itemize}
+
+%=====================================================================
+\section{Qual coleção usar}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Coleção} & \textbf{Use quando\ldots} & \textbf{Equivalente Python} \\
+\midrule
+\code{Vec<T>} & quase sempre: sequência, acesso por índice, dados numéricos & \code{list}, \code{np.ndarray} 1D \\
+\code{VecDeque<T>} & fila, janela deslizante, tirar e pôr nas duas pontas & \code{collections.deque} \\
+\code{HashMap<K, V>} & buscar por chave, contar, agrupar; a ordem não importa & \code{dict} \\
+\code{BTreeMap<K, V>} & buscar por chave com saída ordenada ou consulta por faixa & \code{dict} + \code{sorted} \\
+\code{HashSet<T>} & conjunto de itens únicos; testar pertinência & \code{set} \\
+\code{BTreeSet<T>} & conjunto ordenado & \code{sorted(set(...))} \\
+\code{String} & texto que pertence à variável e pode crescer & \code{str} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{nota}[Por que tão poucas?]
+A biblioteca padrão de Rust é propositalmente pequena: inclui só o que quase todo programa precisa e que
+precisa ser muito estável. Estruturas mais especializadas (\code{IndexMap}, que mantém a ordem de inserção;
+filas de prioridade além do \code{BinaryHeap} padrão; matrizes esparsas; grafos) estão em \emph{crates} do
+crates.io, como \code{indexmap} e \code{petgraph}, e podem evoluir no ritmo delas.
+\end{nota}
+
+%=====================================================================
+\section{Projeto: o histograma da soma de dois dados}
+%=====================================================================
+
+Somar dois dados dá resultados de 2 a 12, mas não com a mesma chance: há 6 formas de somar 7 e só uma de
+somar 2. Simulando 100\,000 lançamentos, contando com um \code{BTreeMap} (para a saída sair em ordem) e
+comparando com a probabilidade exata, $P(s) = \frac{6 - |s - 7|}{36}$:
+
+\begin{codigo}
+//! Histograma da soma de dois dados: simulação contra a probabilidade exata.
+use std::collections::BTreeMap;
+
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
+
+fn main() {
+    let mut rng = StdRng::seed_from_u64(42); // semente fixa: resultado reprodutível
+    let n = 100_000;
+
+    let mut contagem: BTreeMap<u32, usize> = BTreeMap::new();
+    for _ in 0..n {
+        let soma = rng.random_range(1..=6) + rng.random_range(1..=6);
+        *contagem.entry(soma).or_insert(0) += 1;
+    }
+
+    println!("soma  simulado  exato    histograma");
+    for (&soma, &vezes) in &contagem {
+        let simulado = vezes as f64 / n as f64;
+        let exato = (6 - (soma as i32 - 7).abs()) as f64 / 36.0;
+        let barra = "#".repeat((simulado * 300.0).round() as usize);
+        println!("{soma:>4}  {simulado:8.4}  {exato:6.4}   {barra}");
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+soma  simulado  exato    histograma
+   2    0.0272  0.0278   ########
+   3    0.0566  0.0556   #################
+   4    0.0841  0.0833   #########################
+   5    0.1127  0.1111   ##################################
+   6    0.1381  0.1389   #########################################
+   7    0.1658  0.1667   ##################################################
+   8    0.1373  0.1389   #########################################
+   9    0.1113  0.1111   #################################
+  10    0.0836  0.0833   #########################
+  11    0.0561  0.0556   #################
+  12    0.0272  0.0278   ########
+\end{terminal}
+
+O triângulo aparece, e as frequências simuladas ficam a menos de 0,002 das exatas. (O erro típico de uma
+frequência estimada com $n$ amostras é da ordem de $\sqrt{p(1-p)/n}$, cerca de $0{,}001$ aqui; a Parte~III
+explica.) Detalhes do código:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{StdRng::seed\_from\_u64(42)}: um gerador com semente fixa. Rodando de novo, sai o mesmo
+        histograma, essencial para resultados científicos reprodutíveis. (\code{rand::rng()}, do
+        capítulo~\capnum{cargo}, sorteia a semente.)
+  \item \code{for (\&soma, \&vezes) in \&contagem}: percorre o \code{BTreeMap} em ordem de chave; os \code{\&} no
+        padrão desestruturam as referências, como no capítulo~\capnum{enums}.
+  \item \code{"\#".repeat(k)} cria uma \code{String} com $k$ cerquilhas: um gráfico de barras sem biblioteca
+        nenhuma. A Parte~V mostra gráficos de verdade, com \code{plotters}.
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{Vec<T>} é a coleção principal: contígua, acesso $O(1)$, \code{push}/\code{pop} no fim em $O(1)$;
+        inserir ou remover no início é $O(n)$ (medido: 40\,000 vezes mais lento). \code{VecDeque} para as duas
+        pontas.
+  \item \code{f64} não tem ordem total por causa do \code{NaN}: use \code{sort\_by(|a, b| a.total\_cmp(b))}; e
+        não pode ser chave de \code{HashMap} (falta \code{Eq} e \code{Hash}).
+  \item Para matrizes, prefira um \code{Vec<f64>} plano a \code{Vec<Vec<f64>>}.
+  \item \code{String} é UTF-8: \code{chars()}, \code{bytes()}, \code{char\_indices()} em vez de \code{s[0]};
+        \code{split}, \code{trim}, \code{parse} para ler dados.
+  \item \code{HashMap} para buscar e contar (ordem imprevisível); \code{entry().or\_insert()} para contar com
+        uma busca só; \code{BTreeMap} quando a ordem importa; \code{HashSet}/\code{BTreeSet} para conjuntos.
+  \item Ao medir, use \code{black\_box}: o compilador apaga código cujo resultado ninguém usa.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{Vec} & \emph{vector}: vetor \\
+\code{VecDeque} & \emph{vector double-ended queue}: fila de duas pontas \\
+\code{HashMap} & mapa (dicionário) baseado em \emph{hash} \\
+\code{BTreeMap} & mapa baseado numa árvore B (\emph{B-tree}), com chaves em ordem \\
+\code{Ord} / \code{PartialOrd} & ordem total / parcial \\
+\code{Eq} / \code{PartialEq} & igualdade total / parcial \\
+$O(n)$ & notação ``O grande'': como o custo cresce com o tamanho da entrada \\
+\code{dedup} & \emph{deduplicate}: remover repetidos \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva \code{fn mediana(v: \&[f64]) -> Option<f64>}: copie a fatia para um \code{Vec}, ordene com
+        \code{total\_cmp} e pegue o elemento do meio (ou a média dos dois do meio). Devolva \code{None} para
+        fatia vazia.
+  \item Escreva uma função que recebe uma linha de CSV com vírgula decimal e ponto e vírgula como separador
+        (\code{"1,5;2,25;abc;4"}) e devolve \code{Vec<f64>} só com os campos válidos.
+  \item Conte a frequência de cada \emph{letra} (não palavra) de um texto em português, ignorando maiúsculas e
+        espaços. Use um \code{BTreeMap<char, usize>}. Como ficam as letras acentuadas?
+  \item Repita a medição de \code{remove(0)} com $n = 50\,000$, $100\,000$ e $200\,000$. O tempo cresce
+        proporcionalmente a $n$ ou a $n^2$? Troque por \code{swap\_remove(0)} e meça de novo.
+  \item Implemente uma média móvel de janela 5 sobre uma série de 1000 valores usando um \code{VecDeque} (tire
+        o mais antigo, ponha o mais novo, atualize a soma). Por que um \code{Vec} com \code{remove(0)} seria
+        uma má escolha?
+  \item No projeto dos dados, troque para três dados (somas de 3 a 18). Calcule a probabilidade exata contando
+        as $6^3 = 216$ combinações com três laços aninhados e um segundo \code{BTreeMap}.
+  \item \emph{(Para pensar.)} Em Python, \code{\{float('nan'): 1\}[float('nan')]} dá \code{KeyError}. Explique
+        por quê, e por que Rust preferiu proibir \code{f64} como chave em vez de permitir esse comportamento.
+\end{exercicios}

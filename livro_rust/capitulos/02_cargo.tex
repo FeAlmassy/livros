@@ -1,0 +1,762 @@
+\chapter{Cargo e a anatomia de um projeto}
+\label{cap:cargo}
+
+No capítulo anterior, o \code{cargo} apareceu como o programa que cria e roda projetos. Ele faz muito mais:
+baixa e compila dependências, garante que todos que compilam o projeto usem as mesmas versões, roda testes,
+gera documentação, formata o código e publica bibliotecas. Quem vem do Python pode pensar no \code{cargo}
+como \code{pip}, \code{venv}, \code{pytest}, \code{black} e \code{build} juntos, com uma diferença
+importante: é uma única ferramenta oficial, que todo projeto Rust usa do mesmo jeito.
+
+Este capítulo explica cada arquivo e cada pasta de um projeto, o que significam os números de versão, como
+funcionam os modos de compilação e quais comandos você vai usar todo dia. É um capítulo de base: quase tudo
+nele volta na Parte II, quando organizarmos bibliotecas de verdade.
+
+%=====================================================================
+\section{Pacote, \emph{crate} e módulo}
+%=====================================================================
+
+Três palavras aparecem o tempo todo e costumam ser confundidas. Vale fixá-las agora.
+
+\begin{description}[leftmargin=1.5em]
+  \item[\emph{Crate}] (em inglês, ``caixote'') é a unidade que o compilador \code{rustc} compila de uma
+        vez. Existem dois tipos:
+        \begin{itemize}
+          \item \termo{crate binária} (\emph{binary crate}): vira um executável. Tem uma função
+                \code{main}. Começa, por convenção, em \code{src/main.rs};
+          \item \termo{crate de biblioteca} (\emph{library crate}): não vira executável; oferece funções e
+                tipos para outras \emph{crates} usarem. Não tem \code{main}. Começa em \code{src/lib.rs}.
+        \end{itemize}
+        Quando alguém diz ``a \emph{crate} \code{rand}'', quer dizer a biblioteca \code{rand}. É o
+        equivalente Rust de um ``pacote'' ou ``biblioteca'' no Python.
+  \item[Pacote] (\emph{package}) é o que o \code{cargo} gerencia: uma pasta com um \code{Cargo.toml}. Um
+        pacote contém \textbf{no máximo uma} \emph{crate} de biblioteca e \textbf{quantas quiser}
+        \emph{crates} binárias.
+  \item[Módulo] (\emph{module}) é uma divisão \emph{dentro} de uma \emph{crate}, normalmente um arquivo.
+        É o que permite separar o código em vários arquivos. O capítulo~\capnum{modulos} inteiro é sobre
+        isso.
+\end{description}
+
+\begin{center}
+\begin{tikzpicture}[
+  pacote/.style={draw=azul!70!fundopagina,fill=azul!4!fundopagina,rounded corners=3pt,inner sep=8pt},
+  crate/.style={draw=acento!70!fundopagina,fill=acento!6!fundopagina,rounded corners=2pt,minimum width=3.2cm,minimum height=0.8cm,align=center,font=\small},
+  modulo/.style={draw=gray!60!fundopagina,fill=fundopagina,rounded corners=1pt,font=\scriptsize\ttfamily,minimum width=1.3cm}]
+\node[crate] (lib) {\emph{crate} de biblioteca\\\code{src/lib.rs}};
+\node[modulo,below left=0.35cm and -1.3cm of lib] (m1) {fitness.rs};
+\node[modulo,below right=0.35cm and -1.3cm of lib] (m2) {mutation.rs};
+\node[crate,right=1.2cm of lib] (bin1) {\emph{crate} binária\\\code{src/main.rs}};
+\node[crate,right=0.6cm of bin1] (bin2) {\emph{crate} binária\\\code{src/bin/outro.rs}};
+\node[pacote,fit=(lib)(m1)(m2)(bin1)(bin2),label={[font=\small\bfseries,text=azul]above:Pacote (pasta com \code{Cargo.toml})}] {};
+\end{tikzpicture}
+\end{center}
+
+\begin{porque}[Por que separar biblioteca e executável?]
+Porque a biblioteca pode ser usada por outros projetos, e o executável não. Se todo o código de cálculo do
+seu algoritmo genético estiver em \code{main.rs}, ninguém (nem você, em outro projeto) consegue
+reaproveitá-lo sem copiar e colar. Se estiver em \code{lib.rs} e nos módulos dele, qualquer projeto pode
+declarar a dependência e chamar as funções. O \code{main.rs}, quando existe, fica pequeno: lê
+argumentos, chama a biblioteca e mostra o resultado. Esse é o padrão recomendado para quem escreve
+bibliotecas, e é o que este livro usa.
+\end{porque}
+
+%=====================================================================
+\section{Criando uma biblioteca}
+%=====================================================================
+
+\code{cargo new} cria um executável; com \code{--lib}, uma biblioteca:
+
+\begin{terminal}
+$ cargo new --lib estatistica
+    Creating library `estatistica` package
+$ find estatistica -not -path '*/.git/*'
+estatistica
+estatistica/.gitignore
+estatistica/Cargo.toml
+estatistica/src
+estatistica/src/lib.rs
+\end{terminal}
+
+A diferença está em \code{src/lib.rs} no lugar de \code{src/main.rs}. O \code{cargo} já escreve um
+exemplo:
+
+\begin{codigo}
+pub fn add(left: u64, right: u64) -> u64 {
+    left + right
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_works() {
+        let result = add(2, 2);
+        assert_eq!(result, 4);
+    }
+}
+\end{codigo}
+
+Muita coisa nova, e cada uma tem capítulo próprio. Por ora, o suficiente para ler:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{pub} (de \emph{public}, público): a função pode ser usada por quem depende desta biblioteca.
+        Sem \code{pub}, ela seria privada, visível só dentro da própria \emph{crate}. Em Rust,
+        \textbf{tudo é privado por padrão} (capítulo~\capnum{modulos}).
+  \item \code{left: u64}: o parâmetro \code{left} é um inteiro sem sinal de 64 bits (\code{u} de
+        \emph{unsigned}, sem sinal). \code{-> u64}: a função devolve um \code{u64}.
+  \item \code{\#[cfg(test)]}: um \termo{atributo}. \code{cfg} vem de \emph{configuration}: o bloco
+        seguinte só é compilado na configuração de teste, ou seja, só em \code{cargo test}. Os testes
+        não entram no programa final.
+  \item \code{mod tests} declara um módulo chamado \code{tests}; \code{use super::*} importa tudo do
+        módulo ``de cima'' (\code{super}), onde está \code{add}.
+  \item \code{\#[test]} marca uma função de teste; \code{assert\_eq!} é uma macro que falha o teste se
+        os dois valores forem diferentes.
+\end{itemize}
+
+\subsection{Biblioteca e executável no mesmo pacote}
+
+Vamos trocar o exemplo por algo útil e, no mesmo pacote, acrescentar um executável que usa a biblioteca.
+Em \code{src/lib.rs}:
+
+\begin{codigo}
+//! Funções de estatística descritiva.
+
+/// Média aritmética dos valores.
+pub fn media(valores: &[f64]) -> f64 {
+    valores.iter().sum::<f64>() / valores.len() as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_de_tres_notas() {
+        assert_eq!(media(&[7.0, 8.0, 9.0]), 8.0);
+    }
+}
+\end{codigo}
+
+(\code{\&[f64]} é uma \emph{fatia}, uma referência para uma sequência de \code{f64}; o
+capítulo~\capnum{referencias} explica. \code{//!} e \code{///} são comentários de documentação.)
+
+E crie \code{src/main.rs}:
+
+\begin{codigo}
+use estatistica::media;
+
+fn main() {
+    let notas = [7.5, 8.0, 9.5];
+    println!("média = {:.2}", media(&notas));
+}
+\end{codigo}
+
+\begin{terminal}
+$ cargo run
+   Compiling estatistica v0.1.0 (/Users/.../estatistica)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running `target/debug/estatistica`
+média = 8.33
+\end{terminal}
+
+A linha \code{use estatistica::media} é o ponto importante. Para o \code{main.rs}, a biblioteca
+\code{src/lib.rs} é uma \emph{crate} externa, como se fosse uma dependência baixada da internet, com o
+nome do pacote: \code{estatistica}. O executável só enxerga o que a biblioteca marcou como \code{pub}.
+
+\begin{ladoalado}
+\begin{errado}{Errado: main.rs declarando o módulo}
+// src/main.rs
+mod lib;              // NÃO faça isso
+use lib::media;
+
+fn main() { /* ... */ }
+\end{errado}
+\begin{certo}{Certo: main.rs usando a crate}
+// src/main.rs
+use estatistica::media;
+
+fn main() { /* ... */ }
+\end{certo}
+\end{ladoalado}
+
+O lado esquerdo compila, mas o compilador avisa:
+
+\begin{terminal}
+warning: found module declaration for lib.rs
+ --> src/main.rs:1:1
+  |
+1 | mod lib;
+  | ^^^^^^^^
+  |
+  = note: lib.rs is the root of this crate's library target
+  = help: to refer to it from other targets, use the library's name as the path
+\end{terminal}
+
+O aviso existe porque \code{mod lib} faz o \code{lib.rs} ser compilado \emph{duas vezes}: uma como
+biblioteca e outra como módulo dentro do executável. São duas cópias de tudo, e os tipos de uma cópia não
+são os mesmos da outra, o que gera erros confusos assim que o projeto cresce. A própria mensagem dá a
+solução: ``para usá-lo de outros alvos, use o nome da biblioteca como caminho''. A regra: \code{main.rs} e \code{lib.rs} são raízes de \emph{crates}
+diferentes; um usa o outro pelo nome do pacote, nunca com \code{mod}. Esse é exatamente o padrão que você
+vai querer para separar as funções auxiliares do \code{main} (capítulo~\capnum{modulos}).
+
+\subsection{Rodando os testes e gerando a documentação}
+
+\begin{terminal}
+$ cargo test
+   Compiling estatistica v0.1.0 (/Users/.../estatistica)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running unittests src/lib.rs (target/debug/...)
+running 1 test
+test tests::media_de_tres_notas ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+     Running unittests src/main.rs (target/debug/...)
+running 0 tests
+   Doc-tests estatistica
+running 0 tests
+\end{terminal}
+
+O \code{cargo test} compilou e rodou três grupos de testes: os da biblioteca (um, o nosso), os do
+executável (nenhum) e os \emph{doc-tests}, exemplos escritos dentro dos comentários \code{///}, que também
+são executados (capítulo~\capnum{testes}).
+
+\begin{terminal}
+$ cargo doc --open
+ Documenting estatistica v0.1.0 (/Users/.../estatistica)
+   Generated /Users/.../estatistica/target/doc/estatistica/index.html
+\end{terminal}
+
+O \code{cargo doc} transforma os comentários \code{///} e \code{//!} em páginas HTML, no mesmo formato
+da documentação oficial de Rust e de todas as bibliotecas em \url{https://docs.rs}. Com \code{--open}, abre
+no navegador.
+
+%=====================================================================
+\section{O \code{Cargo.toml} campo a campo}
+%=====================================================================
+
+O \code{Cargo.toml} gerado tem só o essencial. Um projeto real tem mais. Este é um exemplo completo e
+comentado, próximo do que a biblioteca do algoritmo genético usa:
+
+\begin{codigotoml}
+[package]
+name = "genetic-classifier"          # nome no crates.io; no código vira genetic_classifier
+version = "3.1.0"                    # versão SemVer (seção seguinte)
+edition = "2024"                     # edição da linguagem
+rust-version = "1.85"                # versão mínima do compilador (MSRV)
+description = "Classificador linear treinado por algoritmo genético"
+license = "MIT"                      # identificador SPDX da licença
+authors = ["Fellipe Almassy", "Matheus Gomes"]
+repository = "https://github.com/FeAlmassy/Genetic-Classifier"
+readme = "README.md"
+keywords = ["genetic-algorithm", "classification"]   # até 5, para a busca do crates.io
+categories = ["science", "algorithms"]
+
+[dependencies]                       # usadas pelo código da biblioteca e dos executáveis
+rand = "0.10"
+csv = "1.4"
+calamine = { version = "0.40", default-features = false }
+
+[dev-dependencies]                   # usadas só em testes, exemplos e benchmarks
+approx = "0.5"
+
+[features]                           # funcionalidades opcionais
+parallel = []
+
+[profile.release]                    # ajustes do modo otimizado (seção 2.7)
+lto = "fat"
+\end{codigotoml}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{name}: nomes de pacote usam hífen (\code{genetic-classifier}); dentro do código Rust, o
+        hífen vira sublinhado (\code{use genetic\_classifier::...}), porque \code{-} não é válido num
+        identificador.
+  \item \code{rust-version}: a MSRV (\emph{Minimum Supported Rust Version}, versão mínima suportada do
+        Rust). Quem tentar compilar com um compilador mais antigo recebe uma mensagem clara, em vez de um
+        erro estranho.
+  \item \code{license}: um identificador SPDX (\emph{Software Package Data Exchange}, um padrão de nomes
+        de licenças): \code{"MIT"}, \code{"Apache-2.0"}, \code{"MIT OR Apache-2.0"}\ldots{} É obrigatório
+        para publicar no crates.io.
+  \item \code{[dependencies]} e \code{[dev-dependencies]}: a diferença importa para bibliotecas. Quem usa a
+        sua biblioteca baixa as \code{dependencies}, mas nunca as \code{dev-dependencies}. Uma biblioteca de
+        testes como \code{approx} (comparar números de ponto flutuante com tolerância) não deve pesar
+        para os usuários.
+  \item \code{[features]}: funcionalidades que o usuário liga com \code{--features}. Aparecem na
+        Parte~II.
+\end{itemize}
+
+\subsection{Formas de declarar uma dependência}
+
+\begin{codigotoml}
+[dependencies]
+rand = "0.10"                                        # do crates.io, versão compatível com 0.10
+serde = { version = "1.0", features = ["derive"] }   # ligando uma feature opcional
+calamine = { version = "0.40", default-features = false }  # sem as features padrão
+minha_lib = { path = "../minha_lib" }                # de uma pasta local
+outra = { git = "https://github.com/usuario/outra", tag = "v0.2.0" }  # de um repositório git
+\end{codigotoml}
+
+A dependência por \code{path} é a que você vai usar para desenvolver duas bibliotecas suas ao mesmo
+tempo: as mudanças numa aparecem na outra sem publicar nada.
+
+%=====================================================================
+\section{Versões: SemVer}
+%=====================================================================
+
+Toda versão de pacote Rust segue o SemVer (\emph{Semantic Versioning}, versionamento semântico):
+\code{MAIOR.MENOR.CORREÇÃO}, por exemplo \code{3.1.0}.
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X l}
+\toprule
+\textbf{Parte} & \textbf{Muda quando\ldots} & \textbf{Exemplo} \\
+\midrule
+MAIOR (\emph{major}) & uma mudança quebra código de quem usa (função removida, parâmetro novo, tipo diferente) & \code{3.1.0} $\to$ \code{4.0.0} \\
+MENOR (\emph{minor}) & algo é acrescentado sem quebrar nada (função nova) & \code{3.1.0} $\to$ \code{3.2.0} \\
+CORREÇÃO (\emph{patch}) & um erro é corrigido sem mudar a interface & \code{3.1.0} $\to$ \code{3.1.1} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Versões que começam com \code{0} (\code{0.10.5}) significam ``ainda instável'', e a regra anda uma casa
+para a direita: de \code{0.10} para \code{0.11} pode quebrar; de \code{0.10.4} para \code{0.10.5}, não.
+
+\subsection{O que \code{rand = "0.10"} significa}
+
+No \code{Cargo.toml}, \code{"0.10"} não quer dizer ``exatamente a versão 0.10''. Quer dizer ``qualquer
+versão compatível com 0.10 pelas regras do SemVer''. É o requisito \termo{circunflexo}
+(\emph{caret}), o padrão:
+
+\begin{center}
+\small
+\begin{tabular}{l l l}
+\toprule
+\textbf{Escrito} & \textbf{Aceita} & \textbf{Por quê} \\
+\midrule
+\code{"1.4"} ou \code{"\^{}1.4"} & $\ge 1.4.0$ e $< 2.0.0$ & versões 1.x não quebram código \\
+\code{"0.10"} & $\ge 0.10.0$ e $< 0.11.0$ & em 0.x, a segunda casa é a ``maior'' \\
+\code{"0.10.5"} & $\ge 0.10.5$ e $< 0.11.0$ & idem, mas exige pelo menos a 0.10.5 \\
+\code{"\textasciitilde 1.4"} & $\ge 1.4.0$ e $< 1.5.0$ & só correções \\
+\code{"=1.4.2"} & exatamente 1.4.2 & raramente uma boa ideia \\
+\code{"*"} & qualquer versão & nunca use (o crates.io nem aceita) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{porque}[Por que aceitar uma faixa, e não uma versão exata?]
+Imagine que a sua biblioteca exige \code{rand = "=0.10.4"} e outra biblioteca que o usuário também usa
+exige \code{rand = "=0.10.5"}. Não existe versão que satisfaça as duas, e o projeto do usuário não compila.
+Com faixas (\code{"0.10"}), o \code{cargo} escolhe uma versão que serve para as duas (a 0.10.5). Faixas
+permitem que o ecossistema inteiro conviva; o SemVer é o acordo que torna as faixas seguras.
+\end{porque}
+
+\subsection{\code{Cargo.lock}: as versões exatas}
+
+Se o \code{Cargo.toml} aceita faixas, como garantir que você e um colega compilam exatamente as mesmas
+versões? Com o \code{Cargo.lock}. Na primeira compilação, o \code{cargo} escolhe as versões, inclusive das
+dependências das dependências, e grava todas no \code{Cargo.lock}. Nas compilações seguintes, usa
+exatamente o que está lá, mesmo que saiam versões novas.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{cargo update}: atualiza todas as versões para as mais novas dentro das faixas e reescreve o
+        \code{Cargo.lock};
+  \item \code{cargo update -p rand}: só a \code{rand};
+  \item \textbf{coloque o \code{Cargo.lock} no git}, em executáveis e também em bibliotecas. Assim o seu
+        CI (integração contínua, capítulo~\capnum{github}) compila sempre as mesmas versões. Quem usa a
+        sua biblioteca como dependência ignora o seu \code{Cargo.lock} e resolve as versões no próprio
+        projeto, então não há prejuízo para eles.
+\end{itemize}
+
+O \code{Cargo.lock} faz o papel de um \code{requirements.txt} ``congelado'' (com \code{==} em tudo), só
+que gerado e mantido automaticamente.
+
+%=====================================================================
+\section{Adicionando uma dependência}
+%=====================================================================
+
+Vamos usar uma biblioteca de verdade: \code{rand}, para números aleatórios, que não fazem parte da
+biblioteca padrão.
+
+\begin{terminal}
+$ cargo new dados
+$ cd dados
+$ cargo add rand
+    Updating crates.io index
+      Adding rand v0.10.5 to dependencies
+             Features:
+             + alloc
+             + std
+             + std_rng
+             + sys_rng
+             + thread_rng
+             - chacha
+             - log
+             - serde
+             - simd_support
+             - unbiased
+     Locking 8 packages to highest Rust 1.100.1 compatible versions
+\end{terminal}
+
+O \code{cargo add} consultou o índice do crates.io, encontrou a versão mais recente (0.10.5), escreveu
+\code{rand = "0.10.5"} no \code{Cargo.toml} e listou as \emph{features} da biblioteca: com \code{+} as
+ligadas por padrão, com \code{-} as opcionais. ``\emph{Locking} 8 \emph{packages}'' quer dizer que o
+\code{rand} depende de outros pacotes, e o \code{cargo} escolheu e gravou no \code{Cargo.lock} a versão de
+todos os 8.
+
+Um programa que lança um dado 6000 vezes e conta quantas vezes saiu cada face:
+
+\begin{codigo}
+use rand::RngExt;
+
+fn main() {
+    let mut rng = rand::rng();
+    let mut contagem = [0u32; 6];
+    for _ in 0..6000 {
+        let face: usize = rng.random_range(1..=6);
+        contagem[face - 1] += 1;
+    }
+    println!("vezes que cada face saiu em 6000 lançamentos: {contagem:?}");
+}
+\end{codigo}
+
+\begin{terminal}
+$ cargo run
+   Compiling libc v0.2.192
+   Compiling rand_core v0.10.1
+   Compiling cfg-if v1.0.5
+   Compiling getrandom v0.4.4
+   Compiling chacha20 v0.10.2
+   Compiling rand v0.10.5
+   Compiling dados v0.1.0 (/Users/.../dados)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.17s
+     Running `target/debug/dados`
+vezes que cada face saiu em 6000 lançamentos: [1006, 992, 990, 1010, 1007, 995]
+\end{terminal}
+
+Na primeira compilação, o \code{cargo} baixou e compilou cada dependência a partir do código-fonte. Em Rust,
+bibliotecas são distribuídas como código, não como binários prontos; isso garante que tudo seja compilado
+para o seu processador, com as mesmas opções, mas faz a primeira compilação demorar. Nas seguintes, só o seu
+código é recompilado. O código baixado fica em \code{\textasciitilde/.cargo/registry/} e é compartilhado
+por todos os seus projetos.
+
+(\code{rand::rng()} cria um gerador com semente aleatória; \code{random\_range(1..=6)} sorteia um inteiro de
+1 a 6, inclusive; \code{use rand::RngExt} importa o \emph{trait} que oferece esse método, conceito do
+capítulo~\capnum{traits}. Rodando de novo, a contagem muda: a semente é diferente a cada execução.)
+
+\subsection{A árvore de dependências}
+
+\begin{terminal}
+$ cargo tree
+dados v0.1.0 (/Users/.../dados)
+└── rand v0.10.5
+    ├── chacha20 v0.10.2
+    │   ├── cfg-if v1.0.5
+    │   └── rand_core v0.10.1
+    ├── getrandom v0.4.4
+    │   ├── cfg-if v1.0.5
+    │   ├── libc v0.2.192
+    │   └── rand_core v0.10.1
+    └── rand_core v0.10.1
+\end{terminal}
+
+\code{chacha20} é o algoritmo do gerador; \code{getrandom} pede ao sistema operacional uma semente
+aleatória; \code{libc} é a ponte para as funções do sistema. \code{rand\_core} aparece três vezes, mas é
+compilada uma vez só: todos concordaram com a mesma versão.
+
+\begin{atencao}[Como escolher uma dependência]
+Cada dependência é código de outra pessoa rodando no seu programa, e mais tempo de compilação. Antes de
+\code{cargo add}, olhe na página da \emph{crate} no crates.io: número de downloads, data da última versão,
+licença, se tem documentação no docs.rs, e quantas dependências ela traz (\code{cargo tree} depois de
+adicionar). Para bibliotecas suas, prefira poucas dependências e bem conhecidas.
+\end{atencao}
+
+%=====================================================================
+\section{A pasta \code{target/}}
+%=====================================================================
+
+Tudo o que o \code{cargo} gera fica em \code{target/}: executáveis, bibliotecas compiladas das
+dependências, documentação, dados da compilação incremental.
+
+\begin{terminal}
+$ du -sh target
+ 14M    target
+$ cargo clean
+     Removed 150 files, 14.0MiB total
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{target/debug/}: resultado do perfil \code{dev};
+  \item \code{target/release/}: resultado do perfil \code{release};
+  \item \code{target/doc/}: a documentação do \code{cargo doc}.
+\end{itemize}
+
+A pasta pode ser apagada a qualquer momento (\code{cargo clean}); a próxima compilação recria tudo. Por isso
+ela nunca vai para o git (o \code{.gitignore} que o \code{cargo new} cria já a exclui). Em projetos com
+muitas dependências ela passa facilmente de 1~GB, e \code{cargo clean} em projetos antigos é um jeito rápido
+de liberar espaço.
+
+%=====================================================================
+\section{Perfis: \code{dev} e \code{release}}
+\label{sec:perfis}
+%=====================================================================
+
+Um \termo{perfil} (\emph{profile}) é um conjunto de opções de compilação. Os dois principais:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l c c X}
+\toprule
+\textbf{Opção} & \textbf{\code{dev}} & \textbf{\code{release}} & \textbf{O que faz} \\
+\midrule
+\code{opt-level} & 0 & 3 & nível de otimização, de 0 (nenhuma) a 3 (máxima) \\
+\code{debug} & sim & não & informações para o depurador \\
+\code{debug-assertions} & sim & não & liga as verificações \code{debug\_assert!} \\
+\code{overflow-checks} & sim & não & verifica estouro em operações com inteiros \\
+\code{incremental} & sim & não & recompila só o que mudou \\
+\code{codegen-units} & 256 & 16 & em quantas partes o código é dividido para compilar em paralelo \\
+\code{lto} & não & não & otimização entre \emph{crates} na ligação (LTO, \emph{link-time optimization}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O perfil \code{dev} é otimizado para \emph{compilar} rápido e facilitar a caça a erros; o \code{release},
+para o programa \emph{rodar} rápido. \code{cargo build}, \code{run} e \code{test} usam \code{dev};
+com \code{--release}, usam \code{release}. (Há também os perfis \code{test}, que herda de \code{dev}, e
+\code{bench}, que herda de \code{release}.)
+
+\subsection{A diferença que mais surpreende: estouro de inteiros}
+
+Um \code{u8} guarda inteiros de 0 a 255. O que acontece com $250 + 10$?
+
+\begin{codigo}
+fn main() {
+    // lê um número da linha de comando, para o compilador não calcular tudo antes
+    let texto = std::env::args().nth(1).unwrap_or(String::from("250"));
+    let x: u8 = texto.parse().unwrap();
+    let y = x + 10; // u8 vai de 0 a 255
+    println!("{x} + 10 = {y}");
+}
+\end{codigo}
+
+\begin{terminal}
+$ cargo run
+thread 'main' panicked at src/main.rs:5:13:
+attempt to add with overflow
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+$ cargo run --release
+250 + 10 = 4
+\end{terminal}
+
+No perfil \code{dev}, o programa para com um \termo{panic} (uma parada controlada, com mensagem e
+local do erro): ``tentativa de somar com estouro''. No \code{release}, a verificação é desligada e o
+resultado ``dá a volta'': $260 - 256 = 4$, como num hodômetro.
+
+\begin{porque}[Por que comportamentos diferentes?]
+Verificar o estouro em \emph{cada} soma, subtração e multiplicação de inteiros custa um pouco de tempo. Rust
+escolheu verificar durante o desenvolvimento, quando você quer encontrar erros, e não verificar no
+programa otimizado, quando você quer velocidade. Note que o resultado no \code{release} não é
+``indefinido'' como em C: é definido pela linguagem que ele dá a volta. Se o seu cálculo precisa de um
+comportamento específico em qualquer modo, diga explicitamente: \code{x.checked\_add(10)} (devolve
+``nada'' se estourar), \code{x.wrapping\_add(10)} (sempre dá a volta) ou \code{x.saturating\_add(10)}
+(para em 255). O capítulo~\capnum{fundamentos} mostra todos.
+\end{porque}
+
+Isso tem uma consequência prática: \textbf{teste sempre no perfil \code{dev}}, para pegar estouros, e
+\textbf{meça sempre no \code{release}}.
+
+\subsection{Mudando os perfis}
+
+Os perfis podem ser ajustados no \code{Cargo.toml}. Dois ajustes comuns em projetos numéricos:
+
+\begin{codigotoml}
+# o modo otimizado, ainda mais otimizado (compila mais devagar)
+[profile.release]
+lto = "fat"          # otimiza o programa inteiro junto, entre crates
+codegen-units = 1    # uma unidade só: mais otimização, compilação mais lenta
+
+# no modo dev, otimiza as DEPENDÊNCIAS (compiladas uma vez) mas não o seu código
+[profile.dev.package."*"]
+opt-level = 3
+\end{codigotoml}
+
+O segundo é especialmente útil em computação científica: uma biblioteca de álgebra linear sem otimização
+pode ser 50 vezes mais lenta, a ponto de tornar os testes no modo \code{dev} insuportáveis. Com esse
+ajuste, as dependências rodam rápido e o seu código continua compilando rápido e com verificações de
+estouro. A Parte~IV volta a esses ajustes com medições.
+
+%=====================================================================
+\section{Os comandos do dia a dia}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Comando} & \textbf{O que faz} \\
+\midrule
+\code{cargo new nome} / \code{--lib} & cria um pacote executável / de biblioteca \\
+\code{cargo check} & verifica se compila, sem gerar executável (o mais rápido) \\
+\code{cargo build} [\code{--release}] & compila \\
+\code{cargo run} [\code{--release}] [\code{-- args}] & compila e executa; o que vem depois de \code{--} vai para o programa \\
+\code{cargo test} & compila e roda os testes \\
+\code{cargo doc --open} & gera e abre a documentação \\
+\code{cargo fmt} & formata todo o código \\
+\code{cargo clippy} & verificações extras de estilo, desempenho e erros comuns \\
+\code{cargo add} / \code{cargo remove} & acrescenta / remove dependência \\
+\code{cargo update} & atualiza as versões do \code{Cargo.lock} \\
+\code{cargo tree} & mostra a árvore de dependências \\
+\code{cargo clean} & apaga \code{target/} \\
+\code{cargo bench} & roda \emph{benchmarks} (perfil \code{bench}) \\
+\code{cargo install nome} & instala um programa escrito em Rust (ex.: \code{cargo install cargo-show-asm}) \\
+\code{cargo publish} & publica no crates.io (capítulo~\capnum{github}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Passando argumentos ao programa}
+
+No exemplo do estouro, o número veio da linha de comando. Para o \code{cargo} não confundir os argumentos
+dele com os do seu programa, use \code{--}:
+
+\begin{terminal}
+$ cargo run -q -- 100
+100 + 10 = 110
+\end{terminal}
+
+Tudo antes do \code{--} é para o \code{cargo} (\code{-q}, de \emph{quiet}); tudo depois vai para o
+programa, que lê com \code{std::env::args()}.
+
+\subsection{\code{cargo fmt} e \code{cargo clippy}}
+
+Estas duas ferramentas resolvem discussões de estilo e encontram problemas que o compilador aceita. Considere
+este código, que funciona, mas está mal formatado e escrito de um jeito pouco idiomático:
+
+\begin{codigo}
+fn media(v:&[f64])->f64{
+let mut soma=0.0;
+    for i in 0..v.len() { soma+=v[i]; }
+  soma/v.len() as f64
+}
+fn main(){ let notas=[7.5,8.0,9.5]; println!("{}",media(&notas)); }
+\end{codigo}
+
+O \code{clippy} aponta:
+
+\begin{terminal}
+$ cargo clippy
+warning: the loop variable `i` is only used to index `v`
+ --> src/main.rs:3:14
+  |
+3 |     for i in 0..v.len() { soma+=v[i]; }
+  |              ^^^^^^^^^^
+  |
+  = help: for further information visit https://rust-lang.github.io/rust-clippy/...
+  = note: `#[warn(clippy::needless_range_loop)]` on by default
+help: consider using an iterator
+  |
+3 -     for i in 0..v.len() { soma+=v[i]; }
+3 +     for <item> in &v { soma+=v[i]; }
+\end{terminal}
+
+O aviso diz: o índice \code{i} só é usado para ler \code{v[i]}; percorra os elementos diretamente. A
+sugestão é um modelo (\code{<item>} é para você trocar por um nome), e a versão completa seria
+\code{for x in v \{ soma += x; \}}. Por que importa? Porque \code{v[i]} exige que o programa confira, a
+cada acesso, se \code{i} está dentro do vetor (capítulo~\capnum{fundamentos}); percorrer os elementos
+diretamente dispensa essa conferência e deixa claro que todos são visitados.
+
+E o \code{cargo fmt} reescreve o arquivo no estilo oficial:
+
+\begin{codigo}
+fn media(v: &[f64]) -> f64 {
+    let mut soma = 0.0;
+    for i in 0..v.len() {
+        soma += v[i];
+    }
+    soma / v.len() as f64
+}
+fn main() {
+    let notas = [7.5, 8.0, 9.5];
+    println!("{}", media(&notas));
+}
+\end{codigo}
+
+\begin{nota}[Um estilo só para todo mundo]
+Em Python há vários formatadores e vários estilos; em Rust, o \code{rustfmt} é o padrão de praticamente
+todos os projetos. Isso tem uma vantagem pouco óbvia: qualquer código Rust que você abrir no GitHub tem a
+mesma aparência que o seu, o que torna a leitura muito mais rápida. Configure o editor para rodar o
+\code{rustfmt} ao salvar e esqueça o assunto.
+\end{nota}
+
+%=====================================================================
+\section{crates.io e docs.rs}
+%=====================================================================
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \url{https://crates.io} é o repositório oficial de bibliotecas (o PyPI do Rust). É de lá que o
+        \code{cargo} baixa as dependências.
+  \item \url{https://docs.rs} gera e hospeda automaticamente a documentação de toda versão de toda
+        \emph{crate} publicada. A documentação de \code{rand} está em \url{https://docs.rs/rand}.
+  \item \url{https://lib.rs} é um catálogo alternativo, organizado por categorias, útil para descobrir
+        bibliotecas (``qual é a biblioteca de álgebra linear mais usada?'').
+\end{itemize}
+
+Como a documentação de todas as bibliotecas tem o mesmo formato, aprender a navegar uma vale para todas.
+Na página de uma \emph{crate} no docs.rs: o texto inicial explica o propósito e tem exemplos; a lista à
+esquerda mostra módulos, \emph{structs}, funções e \emph{traits}; a busca no topo encontra qualquer
+item; o link \emph{Source} em cada item mostra o código-fonte.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \emph{Crate} é o que o compilador compila (binária, com \code{main.rs}, ou de biblioteca, com
+        \code{lib.rs}); pacote é a pasta com \code{Cargo.toml}, com no máximo uma biblioteca e vários
+        executáveis.
+  \item Para escrever bibliotecas: código em \code{lib.rs} e seus módulos; \code{main.rs} pequeno, usando
+        a biblioteca pelo nome do pacote (\code{use nome::funcao}), nunca com \code{mod lib}.
+  \item Versões seguem o SemVer; \code{"0.10"} no \code{Cargo.toml} aceita qualquer versão compatível; o
+        \code{Cargo.lock} congela as versões exatas e vai para o git.
+  \item \code{dev} compila rápido e verifica estouros; \code{release} roda rápido. Teste em \code{dev},
+        meça em \code{release}.
+  \item \code{cargo fmt} e \code{cargo clippy} sempre: um estilo único e centenas de verificações de graça.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{pub} & \emph{public}: público, visível fora da \emph{crate} ou do módulo \\
+\code{mod} & \emph{module}: módulo \\
+\code{cfg} & \emph{configuration}: compilação condicional (\code{\#[cfg(test)]}) \\
+\code{u64}, \code{u8} & \emph{unsigned}: inteiros sem sinal de 64 e de 8 bits \\
+\code{lib} & \emph{library}: biblioteca \\
+\code{-q} & \emph{quiet}: silencioso \\
+LTO & \emph{link-time optimization}: otimização na ligação, entre \emph{crates} \\
+MSRV & \emph{Minimum Supported Rust Version}: versão mínima suportada do compilador \\
+SemVer & \emph{Semantic Versioning}: versionamento semântico \\
+SPDX & \emph{Software Package Data Exchange}: padrão de identificadores de licença \\
+CI & \emph{continuous integration}: integração contínua \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Crie com \code{cargo new --lib} um pacote \code{geometria} com uma função pública
+        \code{area\_circulo}, que recebe \code{raio: f64} e devolve um \code{f64}. Acrescente um \code{src/main.rs} que imprime a área de um
+        círculo de raio 2. Rode com \code{cargo run}.
+  \item No mesmo pacote, tire o \code{pub} da função e compile. Leia o erro: o que ele diz sobre
+        privacidade? Por que o \code{main.rs} não consegue usar a função, se estão no mesmo pacote?
+  \item Escreva um teste para \code{area\_circulo} e rode \code{cargo test}. Faça o teste falhar de propósito
+        e leia a saída.
+  \item Rode o programa do estouro de inteiros com os argumentos 245, 246 e 255, nos dois perfis. Depois,
+        troque \code{x + 10} por \code{x.checked\_add(10)}, \code{x.wrapping\_add(10)} e
+        \code{x.saturating\_add(10)} e compare os resultados (imprima com \code{\{:?\}}).
+  \item Para cada requisito, diga se a versão indicada é aceita: \code{"1.4"} e 1.9.0; \code{"0.4"} e 0.5.0;
+        \code{"0.4.2"} e 0.4.1; \code{"\textasciitilde 2.1"} e 2.2.0.
+  \item Adicione a dependência \code{rand} a um projeto, rode \code{cargo tree} e \code{du -sh target} depois
+        de compilar. Depois rode \code{cargo clean}. Quanto espaço foi liberado?
+  \item Escreva de propósito um código mal formatado e com um laço por índice, como o da seção sobre
+        \code{clippy}. Rode \code{cargo clippy}, corrija o aviso seguindo a sugestão e depois rode
+        \code{cargo fmt}.
+\end{exercicios}

@@ -1,0 +1,154 @@
+\chapter{O neurônio}
+\label{cap:neuronio}
+
+A regressão do capítulo anterior previa um número. Muitos problemas pedem uma \emph{decisão}: doente ou não, gato ou cachorro, que
+algarismo é este. Este capítulo faz a menor mudança possível na regressão para que ela decida: passar o resultado por uma função
+que o transforma numa probabilidade. O resultado é um \termo{neurônio artificial}, o tijolo de toda rede neural, e ele é testado no
+mesmo problema, com os mesmos dados e as mesmas dobras do capítulo~\capnum{projeto-dados}, contra o $k$-NN e o seu classificador
+genético.
+
+%=====================================================================
+\section{Da reta para a probabilidade}
+%=====================================================================
+
+Um neurônio faz duas coisas. Primeiro, a mesma soma ponderada da regressão, com um peso por entrada e um viés:
+\[
+  z = w_1 x_1 + w_2 x_2 + \cdots + w_d x_d + b = w \cdot x + b .
+\]
+Depois, passa $z$ por uma \termo{função de ativação}. Para uma decisão entre duas classes, a \termo{sigmoide}:
+\[
+  \sigma(z) = \frac{1}{1 + e^{-z}} ,
+\]
+que leva qualquer número real para o intervalo $(0, 1)$: $z$ muito negativo dá perto de 0, $z = 0$ dá $0{,}5$, $z$ muito positivo
+dá perto de 1. O resultado se lê como a \textbf{probabilidade} de a resposta ser ``sim''. A decisão é ``sim'' se $\sigma(z) > 0{,}5$,
+ou seja, se $z > 0$. (O nome vem de uma analogia antiga e frouxa com os neurônios biológicos, que somam estímulos e ``disparam''
+acima de um limiar; a matemática não precisa da analogia.)
+
+\begin{codigo}
+fn sigmoide(z: f64) -> f64 {
+    1.0 / (1.0 + (-z).exp())
+}
+\end{codigo}
+
+%=====================================================================
+\section{A perda certa: entropia cruzada}
+%=====================================================================
+
+Para uma probabilidade, o erro quadrático não é a melhor medida. A perda padrão é a \termo{entropia cruzada} (\emph{log loss}):
+para um exemplo com resposta $y$ (0 ou 1) e probabilidade prevista $p$,
+\[
+  L = -\bigl[\,y \ln p + (1 - y) \ln(1 - p)\,\bigr].
+\]
+Se $y = 1$, a perda é $-\ln p$: zero se $p = 1$ (certeza correta), enorme se $p \to 0$ (certeza errada). Ela pune muito a
+confiança errada, que é o que se quer de um classificador.
+
+E ela tem uma propriedade que parece coincidência e não é: combinada com a sigmoide, a derivada da perda em relação a $z$ é
+simplesmente
+\[
+  \frac{\partial L}{\partial z} = p - y,
+\]
+``o quanto a probabilidade errou''. Pela regra da cadeia, $\frac{\partial L}{\partial w_j} = (p - y)\,x_j$ e
+$\frac{\partial L}{\partial b} = p - y$: a mesma forma do gradiente da regressão linear. (O exercício~1 do capítulo~\capnum{ml-matematica} derivou
+$\sigma' = \sigma(1 - \sigma)$; multiplicar pela derivada da entropia cruzada cancela tudo, e sobra $p - y$.)
+
+\begin{codigo}
+/// Treina um neurônio (regressão logística) por gradiente descendente na entropia cruzada.
+fn treinar(x: &[Vec<f64>], y: &[usize], taxa: f64, passos: usize) -> (Vec<f64>, f64, Vec<f64>) {
+    let d = x[0].len();
+    let (mut w, mut b) = (vec![0.0; d], 0.0);
+    let mut historico = vec![];
+    for passo in 0..passos {
+        let (mut gw, mut gb, mut perda) = (vec![0.0; d], 0.0, 0.0);
+        for (xi, &yi) in x.iter().zip(y) {
+            let z: f64 = xi.iter().zip(&w).map(|(a, b)| a * b).sum::<f64>() + b;
+            let p = sigmoide(z);
+            let yf = yi as f64;
+            perda -= yf * p.max(1e-15).ln() + (1.0 - yf) * (1.0 - p).max(1e-15).ln();
+            // derivada da entropia cruzada com sigmoide: (p - y), vezes a entrada
+            let e = p - yf;
+            for (g, xv) in gw.iter_mut().zip(xi) { *g += e * xv; }
+            gb += e;
+        }
+        let n = x.len() as f64;
+        if passo % 100 == 0 { historico.push(perda / n); }
+        for (wj, g) in w.iter_mut().zip(&gw) { *wj -= taxa * g / n; }
+        b -= taxa * gb / n;
+    }
+    (w, b, historico)
+}
+\end{codigo}
+
+(O \code{p.max(1e-15)} evita $\ln 0 = -\infty$ quando o neurônio fica muito confiante: o cuidado do capítulo~\capnum{flutuante}.)
+Este modelo, um neurônio com sigmoide e entropia cruzada, tem nome próprio em estatística: \termo{regressão logística}.
+
+%=====================================================================
+\section{No coração}
+%=====================================================================
+
+Com a mesma preparação (faltantes tratados, \emph{one-hot}, padronização com as estatísticas do treino) e as mesmas 5 dobras do
+capítulo~\capnum{projeto-dados}, taxa 0,5 e 2000 passos:
+
+\begin{terminal}
+dobra 0, perda a cada 100 passos: [0.693, 0.306, 0.306, 0.306, 0.306, 0.306, 0.306, 0.306]
+um neurônio: acurácia 0.862 ± 0.033   dobras: [0.848, 0.815, 0.864, 0.88, 0.902]
+\end{terminal}
+
+A perda começa em $0{,}693 = \ln 2$ (com todos os pesos zero, $p = 0{,}5$ para todos, e $-\ln 0{,}5 = \ln 2$) e cai para 0,306 em
+menos de 100 passos. A acurácia, \textbf{0,862 $\pm$ 0,033}, empata com o $k$-NN (0,863) e com o classificador genético (0,867) do
+capítulo~\capnum{projeto-dados}. Não é surpresa: o classificador genético também é um modelo linear (um vetor de pesos e um viés),
+só que treinado por evolução em vez de gradiente. O neurônio chegou ao mesmo lugar em 2000 passos de uma conta simples.
+
+\subsection{O que o neurônio aprendeu}
+
+Com as entradas padronizadas, o tamanho de cada peso diz o quanto aquela variável pesa na decisão:
+
+\begin{terminal}
+dobra 0, os maiores pesos (entradas padronizadas):
+  colesterol medido   -0.743
+  sexo M               0.693
+  ST Up               -0.614
+  ST Flat              0.592
+  dor ASY              0.587
+  dor ATA             -0.499
+\end{terminal}
+
+Sexo masculino, segmento ST plano e dor ``assintomática'' aumentam a probabilidade de doença; ST ascendente e dor ``atípica''
+diminuem. Tudo conhecido da cardiologia. Mas \textbf{o maior peso de todos é ``colesterol medido'', negativo}: não ter o colesterol
+medido é, para este modelo, o sinal mais forte de doença. É a coluna criada no capítulo~\capnum{projeto-dados}, e confirma a
+suspeita de lá: o modelo está usando, acima de tudo, um artefato de como os dados foram coletados. Num hospital que mede o
+colesterol de todos, ele perderia o seu atributo mais forte. Um modelo interpretável, como este, deixa ver isso; uma rede grande
+esconderia.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Neurônio: $z = w \cdot x + b$, seguido de uma ativação. A sigmoide transforma $z$ numa probabilidade.
+  \item Entropia cruzada como perda; com a sigmoide, $\partial L/\partial z = p - y$, e o gradiente tem a forma da regressão linear.
+  \item No coração, com as mesmas dobras: 0,862, empatado com $k$-NN e com o genético (também um modelo linear).
+  \item Os pesos mostram o que o modelo usa: o maior é ``colesterol medido'', um artefato da coleta.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+sigmoide & $\sigma(z) = 1/(1 + e^{-z})$: leva qualquer real para $(0, 1)$ \\
+função de ativação & a função não linear aplicada à saída de um neurônio \\
+entropia cruzada & \emph{cross-entropy}, \emph{log loss}: $-[y \ln p + (1 - y)\ln(1 - p)]$ \\
+regressão logística & o neurônio com sigmoide e entropia cruzada \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Treine o neurônio sem a coluna ``colesterol medido'' e com os zeros substituídos pela mediana. A acurácia cai quanto? Qual
+        passa a ser o maior peso?
+  \item Troque a entropia cruzada pelo erro quadrático (mantendo a sigmoide) e calcule o gradiente novo. O treino fica mais lento?
+        Por quê? (Dica: o que acontece com $\sigma'(z)$ quando $z$ é muito grande?)
+  \item Faça o neurônio devolver a probabilidade e calcule, para cada dobra, a acurácia com limiar 0,3 e 0,7 em vez de 0,5. Como
+        mudam a sensibilidade e a especificidade?
+  \item \emph{(Para pensar.)} Um neurônio só traça uma fronteira reta (um hiperplano) entre as classes. Desenhe um conjunto de pontos
+        em 2D que nenhuma reta separa. O capítulo~\capnum{camadas} resolve esse caso.
+\end{exercicios}

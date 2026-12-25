@@ -1,0 +1,472 @@
+\chapter{Desempenho: medir antes de otimizar}
+\label{cap:desempenho}
+
+Este capítulo fecha a Parte~I com um método, não com truques. A frase mais citada sobre o assunto é de Donald Knuth:
+``a otimização prematura é a raiz de todo mal''. A frase completa diz que se deve ignorar as pequenas eficiências em
+97\% do tempo, \emph{mas não perder as oportunidades nos 3\% críticos}. A dificuldade está em saber quais são os 3\%. A
+intuição erra com frequência, inclusive a de programadores experientes, e este capítulo tem um exemplo disso, medido.
+
+O método tem quatro passos, que se repetem:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{medir} o programa inteiro, do jeito certo (\code{--release}, várias repetições);
+  \item \textbf{encontrar} onde o tempo vai, com um \emph{profiler}, em vez de adivinhar;
+  \item \textbf{mudar uma coisa só} e medir de novo, conferindo que o resultado continua o mesmo;
+  \item parar quando estiver rápido o suficiente.
+\end{enumerate}
+
+A Parte~IV (HPC) aprofunda cada técnica. Aqui, o objetivo é o hábito.
+
+%=====================================================================
+\section{O problema: o vizinho mais próximo}
+%=====================================================================
+
+Dados $N$ pontos em $D$ dimensões, encontrar, para cada um, o ponto mais próximo. É a base do classificador
+$k$-NN (\emph{k nearest neighbors}, $k$ vizinhos mais próximos, Parte~V), de agrupamentos e de muita análise de dados. A
+versão direta compara todos os pares: $N^2$ distâncias. Com $N = 4000$ e $D = 8$, são 16 milhões de distâncias.
+
+\subsection{A versão ingênua}
+
+\begin{codigo}
+fn distancia(a: &Vec<f64>, b: &Vec<f64>) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt()
+}
+
+fn v1_ingenua(pontos: &Vec<Vec<f64>>) -> Vec<usize> {
+    let mut resposta = Vec::new();
+    for i in 0..pontos.len() {
+        let mut dists: Vec<(f64, usize)> = Vec::new();
+        for j in 0..pontos.len() {
+            dists.push((distancia(&pontos[i], &pontos[j]), j));
+        }
+        dists.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        resposta.push(dists[1].1); // dists[0] é o próprio ponto
+    }
+    resposta
+}
+\end{codigo}
+
+É o código que muita gente escreveria primeiro, e não tem nada de errado: está correto, é claro, e é a referência contra
+a qual as versões rápidas serão conferidas. Medido (\code{cargo run --release}, melhor de 3 execuções):
+
+\begin{terminal}
+4000 pontos em 8 dimensões
+v1 ingênua (ordena tudo)         223.3 ms     1.0x
+\end{terminal}
+
+Onde está o tempo? Há três candidatos óbvios: a raiz quadrada (16 milhões delas), o \code{Vec<Vec<f64>>} (cada ponto num
+lugar diferente da memória) e a ordenação. Em vez de adivinhar, pergunte a um \emph{profiler}.
+
+%=====================================================================
+\section{\emph{Profiling}: onde o tempo vai}
+%=====================================================================
+
+Um \termo{profiler} de amostragem interrompe o programa centenas de vezes por segundo e anota em que função ele estava
+(e quem a chamou). As funções que aparecem em mais amostras são as que gastam mais tempo. Ferramentas:
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\cabtab{Ferramenta} & \cabtab{Onde} \\
+\midrule
+\code{samply} (\code{cargo install samply}) & macOS e Linux; abre o resultado no navegador, com gráfico de chamas \\
+\code{perf} & Linux; o padrão em servidores e \emph{clusters} \\
+Instruments (Xcode) & macOS, interface gráfica \\
+\code{sample} & macOS, já instalado; texto puro \\
+\code{cargo flamegraph} & gera um gráfico de chamas (\emph{flamegraph}) em SVG \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+Para o \emph{profiler} mostrar nomes de funções e números de linha, o executável precisa da informação de depuração. No
+\code{Cargo.toml}:
+
+\begin{codigotoml}
+[profile.release]
+debug = true   # símbolos para o profiler; não muda a otimização
+\end{codigotoml}
+
+Com o \code{sample} do macOS, rodando a versão ingênua 20 vezes (resumido; os nomes internos traduzidos):
+
+\begin{terminal}
+$ target/release/vizinhos perfil &
+$ sample <pid> 3 -file amostra.txt
+Call graph:
+    2304 main                              main.rs:126
+      1932 v1_ingenua                      main.rs:24     ← dists.sort_by(...)
+        1923 core::slice::sort::stable::driftsort_main
+          1889 ...::drift::sort
+            1654 ...::quicksort::quicksort
+      244 v1_ingenua                       main.rs:22     ← dists.push(distancia(...))
+      71 v1_ingenua                        main.rs:22
+        71 alloc::raw_vec::RawVec::grow_one
+\end{terminal}
+
+\textbf{84\% do tempo} (1932 de 2304 amostras) está na linha 24, a ordenação. As distâncias, com raiz quadrada e tudo,
+somam cerca de 11\% (244 amostras), e o crescimento do vetor (\code{grow\_one}, as realocações do
+capítulo~\capnum{colecoes}), 3\%. Quem apostou na raiz quadrada apostou na coisa errada.
+
+E a ordenação é desnecessária: ordenar $N$ distâncias custa $O(N \log N)$ por ponto, quando só se quer o menor valor, que
+custa $O(N)$. É o tipo de problema que nenhuma \emph{flag} de compilação resolve: \textbf{a maior otimização é quase
+sempre de algoritmo}.
+
+%=====================================================================
+\section{Uma mudança por vez}
+%=====================================================================
+
+\subsection{v2: só o mínimo}
+
+\begin{codigo}
+fn v2_minimo(pontos: &Vec<Vec<f64>>) -> Vec<usize> {
+    let mut resposta = Vec::with_capacity(pontos.len());
+    for i in 0..pontos.len() {
+        let (mut melhor, mut melhor_d) = (usize::MAX, f64::INFINITY);
+        for j in 0..pontos.len() {
+            if i == j { continue; }
+            let d = distancia(&pontos[i], &pontos[j]);
+            if d < melhor_d { melhor_d = d; melhor = j; }
+        }
+        resposta.push(melhor);
+    }
+    resposta
+}
+\end{codigo}
+
+Sem o vetor de distâncias (sem alocação, sem ordenação), e com \code{with\_capacity} no vetor de respostas:
+
+\begin{terminal}
+v2 só o mínimo                    30.9 ms      7.2x
+\end{terminal}
+
+Sete vezes mais rápido, exatamente o que o \emph{profiler} prometia (se 84\% sumir, sobram 16\%, e $1/0{,}16 \approx 6$).
+
+\subsection{v3: sem a raiz quadrada}
+
+A raiz é monótona: se $d_1 < d_2$, então $\sqrt{d_1} < \sqrt{d_2}$. Para \emph{comparar} distâncias, basta o quadrado:
+
+\begin{codigo}
+fn distancia2(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum()
+}
+\end{codigo}
+
+\begin{terminal}
+v3 sem raiz quadrada              28.7 ms      7.8x
+\end{terminal}
+
+Quase nada (7\%, perto do ruído de medição). Medida isoladamente, a raiz custa cerca de 3~ns por distância
+(seção~\ref{sec:criterion}); mas no programa inteiro, o tempo está em outro lugar: em buscar os pontos na memória.
+
+\subsection{v4: memória contígua}
+
+Um \code{Vec<Vec<f64>>} é um vetor de ponteiros: cada ponto mora num bloco separado do \emph{heap}, e ler um ponto exige
+primeiro ler o ponteiro (capítulo~\capnum{memoria}). Com \code{[f64; D]}, os pontos ficam um depois do outro, 64 bytes cada,
+e o processador percorre a memória em sequência, o caso ideal para o \emph{cache} e para a pré-busca
+(capítulo~\capnum{hardware}). E o tamanho conhecido na compilação deixa o compilador desenrolar o laço das 8 coordenadas.
+
+\begin{codigo}
+const D: usize = 8;
+
+fn vizinho_de(pontos: &[[f64; D]], i: usize) -> usize {
+    let p = &pontos[i];
+    let (mut melhor, mut melhor_d) = (usize::MAX, f64::INFINITY);
+    for (j, q) in pontos.iter().enumerate() {
+        if i == j {
+            continue;
+        }
+        let d = distancia2(p, q);
+        if d < melhor_d {
+            melhor_d = d;
+            melhor = j;
+        }
+    }
+    melhor
+}
+\end{codigo}
+
+\begin{terminal}
+v4 memória contígua               20.2 ms     11.0x
+\end{terminal}
+
+\subsection{A surpresa: uma condição no lugar errado}
+
+Uma variação que parece equivalente, e até mais elegante, juntando as duas condições num \code{if} só:
+
+\begin{ladoalado}
+\begin{errado}{Errado: 47 ms}
+for (j, q) in pontos.iter().enumerate() {
+    let d = distancia2(p, q);
+    if d < melhor_d && j != i {
+        melhor_d = d;
+        melhor = j;
+    }
+}
+\end{errado}
+\begin{certo}{Certo: 20 ms}
+for (j, q) in pontos.iter().enumerate() {
+    if i == j {
+        continue;
+    }
+    let d = distancia2(p, q);
+    if d < melhor_d {
+        melhor_d = d;
+        melhor = j;
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+v4 memória contígua               20.2 ms     11.0x
+v4 com a condição junta           47.4 ms      4.7x
+\end{terminal}
+
+\textbf{Duas vezes e meia mais lenta}, pela posição de uma condição. A primeira versão deste capítulo usava a forma da
+esquerda, e a medição mostrou a v4 mais lenta que a v3, o contrário do esperado. Só o \emph{assembly}
+(capítulo~\capnum{compilador}) explicou. O final do laço, nas duas versões:
+
+\begin{ladoalado}
+\begin{errado}{Condição junta}
+fcmp  d5, d4          ; d < melhor_d ?
+ccmp  x2, x10, #4, mi ; ... e j != i ?
+csel  x8, x10, x8, ne
+fcsel d4, d5, d4, ne  ; novo melhor_d
+\end{errado}
+\begin{certo}{Com continue}
+fcmp  d1, d0          ; d < melhor_d ?
+fcsel d0, d1, d0, mi  ; novo melhor_d
+csel  x8, x11, x8, mi
+\end{certo}
+\end{ladoalado}
+
+Nas duas, o compilador eliminou o \code{if}: em vez de um desvio, usa \code{fcsel} (``escolha um dos dois valores conforme a
+comparação''). Isso cria uma \termo{cadeia de dependência} entre iterações: a comparação da volta seguinte precisa do
+\code{melhor\_d} desta, que só sai depois do \code{fcsel}. Todo o resto do laço (carregar o ponto, as 8 subtrações e
+multiplicações) é independente de uma volta para a outra e pode ser adiantado pelo processador; essa cadeia não. Na versão
+da esquerda, a cadeia tem uma instrução a mais, \code{ccmp} (\emph{conditional compare}), que combina as duas condições
+antes da escolha. Com \code{continue}, o teste \code{i == j} vira um
+desvio separado, que o processador prevê sem erro (só é verdadeiro uma vez em 4000), e sai da cadeia.
+
+O tempo por par de pontos dá a dimensão: $47{,}4\text{ ms} / 16 \times 10^6 \approx 3\text{ ns}$, contra
+$1{,}25\text{ ns}$; com o processador a cerca de 4~GHz, é a diferença entre umas 12 e umas 5 voltas do relógio por
+iteração. O custo exato de cada instrução eu não medi; a medição do conjunto é o que importa aqui.
+
+\begin{porque}[A lição não é ``use \code{continue}'']
+A lição é que \textbf{nem um programador experiente prevê o desempenho de duas linhas equivalentes}. A diferença dependeu
+de como o LLVM traduziu a condição e de como este processador executa a tradução; em outro processador ou em outra versão
+do compilador, as duas poderiam empatar. É por isso que o método é medir, e não aplicar regras. Se a medição tivesse
+sido pulada, a ``otimização'' para memória contígua teria entrado no código como uma piora.
+\end{porque}
+
+\subsection{v5: paralela}
+
+Cada ponto é independente dos outros: o paralelismo de dados do capítulo~\capnum{concorrencia}, com uma palavra.
+
+\begin{codigo}
+fn v5_paralela(pontos: &[[f64; D]]) -> Vec<usize> {
+    (0..pontos.len()).into_par_iter().map(|i| vizinho_de(pontos, i)).collect()
+}
+\end{codigo}
+
+\begin{terminal}
+4000 pontos em 8 dimensões
+v1 ingênua (ordena tudo)         223.3 ms     1.0x
+v2 só o mínimo                    30.9 ms      7.2x
+v3 sem raiz quadrada              28.7 ms      7.8x
+v4 memória contígua               20.2 ms     11.0x
+v5 paralela (rayon)                6.4 ms     34.8x
+v4 com a condição junta           47.4 ms      4.7x
+mesma resposta em todas? true
+\end{terminal}
+
+Trinta e cinco vezes mais rápida que a primeira versão, e \textbf{a mesma resposta em todas}: o programa confere, a cada
+execução, que todas as versões devolvem exatamente os mesmos vizinhos que a ingênua. Uma otimização que muda o resultado
+não é uma otimização, é um \emph{bug}. Mantenha a versão simples como referência, nos testes (capítulo~\capnum{testes}).
+
+Repare de onde veio cada ganho: algoritmo (7$\times$), \emph{layout} de memória (1,4$\times$), paralelismo (3,2$\times$). A
+raiz quadrada, a suspeita óbvia, quase nada. E ainda há espaço: com $N$ grande, estruturas como a \emph{k-d tree} evitam
+comparar todos os pares (de $O(N^2)$ para perto de $O(N \log N)$), mais um ganho de algoritmo, maior que todos os outros
+juntos.
+
+%=====================================================================
+\section{Medindo direito: \code{criterion}}
+\label{sec:criterion}
+%=====================================================================
+
+Medir com \code{Instant::now()} serve para programas inteiros, mas é frágil para funções rápidas: o ruído (outros
+programas, a frequência do processador, o \emph{cache}) pode ser maior que a diferença procurada. A \emph{crate}
+\code{criterion} faz a medição estatística: aquece, repete milhares de vezes, estima um intervalo de confiança e compara
+com a execução anterior.
+
+\begin{terminal}
+$ cargo add --dev criterion
+\end{terminal}
+
+\begin{codigotoml}
+# Cargo.toml
+[[bench]]
+name = "distancia"
+harness = false
+\end{codigotoml}
+
+\begin{codigo}
+// benches/distancia.rs
+use std::hint::black_box;
+
+use criterion::{Criterion, criterion_group, criterion_main};
+
+fn distancia(a: &[f64; 8], b: &[f64; 8]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt()
+}
+
+fn distancia2(a: &[f64; 8], b: &[f64; 8]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum()
+}
+
+fn bench(c: &mut Criterion) {
+    let a = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+    let b = [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1];
+    c.bench_function("distancia (com sqrt)", |bch| bch.iter(|| distancia(black_box(&a), black_box(&b))));
+    c.bench_function("distancia2 (sem sqrt)", |bch| bch.iter(|| distancia2(black_box(&a), black_box(&b))));
+}
+
+criterion_group!(benches, bench);
+criterion_main!(benches);
+\end{codigo}
+
+\code{harness = false} desliga o sistema de \emph{benchmarks} embutido (que só existe no \emph{nightly}) e deixa o
+\code{criterion} comandar. \code{black\_box} impede que o compilador, vendo valores constantes, calcule o resultado na
+compilação (capítulo~\capnum{hardware}). Rodando duas vezes:
+
+\begin{terminal}
+$ cargo bench
+distancia (com sqrt)    time:   [13.273 ns 13.301 ns 13.336 ns]
+                        change: [−0.0673% +0.2037% +0.5387%] (p = 0.20 > 0.05)
+                        No change in performance detected.
+distancia2 (sem sqrt)   time:   [10.437 ns 10.450 ns 10.463 ns]
+                        change: [+0.6787% +1.6022% +2.5812%] (p = 0.00 < 0.05)
+                        Change within noise threshold.
+\end{terminal}
+
+Os três números de \code{time} são o intervalo de confiança: limite inferior, estimativa, limite superior. A raiz custa
+cerca de 3~ns por chamada: real, mas pequeno diante do resto do programa, como a v3 mostrou. A linha \code{change} compara
+com a execução anterior (os resultados ficam em \code{target/criterion/}, com relatórios HTML), e o \emph{p-valor} diz se
+a diferença é estatisticamente significativa. Na segunda linha, ela é significativa (1,6\%), mas o \code{criterion} a
+considera dentro do ruído típico. Com isso, ``ficou mais rápido'' deixa de ser impressão.
+
+%=====================================================================
+\section{As opções de compilação}
+%=====================================================================
+
+O perfil \code{release} já é bom. Algumas opções extras, no \code{Cargo.toml}:
+
+\begin{codigotoml}
+[profile.release]
+lto = "fat"          # otimização entre crates, na ligação
+codegen-units = 1    # o crate inteiro otimizado de uma vez
+panic = "abort"      # panic encerra o programa, sem desenrolar a pilha
+\end{codigotoml}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{lto} (\emph{link-time optimization}): normalmente, cada \emph{crate} é otimizada sozinha, e uma função de uma
+        dependência não pode ser expandida (\emph{inlined}) no seu código. Com LTO, o LLVM otimiza tudo junto na ligação.
+  \item \code{codegen-units = 1}: o \code{rustc} divide cada \emph{crate} em 16 partes, compiladas em paralelo; uma parte só
+        compila mais devagar, mas dá ao otimizador a visão inteira.
+  \item \code{panic = "abort"}: um executável menor e, às vezes, um pouco mais rápido; mas um \emph{panic} não roda mais os
+        destrutores, e uma \emph{thread} em pânico derruba o programa inteiro.
+  \item \code{RUSTFLAGS="-C target-cpu=native"}: gera instruções para o processador \emph{desta} máquina (por exemplo,
+        AVX-512 num x86 que o tenha). O executável pode não rodar em outra máquina.
+\end{itemize}
+
+Quanto ganham? Para este programa:
+
+\begin{terminal}
+### padrão
+v1 ingênua (ordena tudo)         223.9 ms
+v4 memória contígua               21.7 ms
+v5 paralela (rayon)                6.4 ms
+### lto = "fat", codegen-units = 1
+v1 ingênua (ordena tudo)         244.4 ms
+v4 memória contígua               23.5 ms
+v5 paralela (rayon)                7.0 ms
+### -C target-cpu=native
+v1 ingênua (ordena tudo)         250.8 ms
+v4 memória contígua               24.0 ms
+v5 paralela (rayon)                7.0 ms
+\end{terminal}
+
+\textbf{Nada.} As diferenças estão dentro do ruído: a configuração padrão, rodada de novo no fim, deu 228 a 239~ms para a
+v1, porque a máquina esquenta e o processador reduz a frequência ao longo das execuções (por isso a ordem das medições
+importa, e um teste sério as alterna). O código quente aqui é um laço pequeno, numa \emph{crate} só, que o LLVM já
+otimiza por completo no padrão. Essas opções ajudam em programas com muitas dependências e funções pequenas entre
+\emph{crates}, e \code{target-cpu} ajuda quando há instruções novas que o código possa usar; é preciso medir em cada caso.
+Compare com os 35$\times$ das mudanças no código.
+
+%=====================================================================
+\section{O \emph{checklist}}
+%=====================================================================
+
+Em ordem aproximada de impacto, para código numérico:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Algoritmo e complexidade.} Uma ordenação desnecessária, um $O(N^2)$ que poderia ser $O(N \log N)$, um
+        \code{Vec::remove(0)} num laço (capítulo~\capnum{colecoes}: 2626~ms contra 0,06~ms).
+  \item \textbf{Alocações no laço quente.} \code{Vec::new()}, \code{clone()}, \code{format!}, \code{collect()} dentro de laços
+        que rodam milhões de vezes. Reaproveite \emph{buffers}; use \code{with\_capacity}.
+  \item \textbf{\emph{Layout} de memória.} Dados contíguos (\code{Vec<f64>} com índice calculado, ou \code{[f64; D]}) em vez de
+        \code{Vec<Vec<f64>>}; percorrer na ordem em que estão na memória (capítulo~\capnum{hardware}: linhas contra colunas,
+        3$\times$).
+  \item \textbf{Paralelismo}, quando as partes são independentes: \code{rayon}.
+  \item \textbf{Vetorização}: vários acumuladores, tamanhos fixos (capítulo~\capnum{unsafe}: 4,5$\times$).
+  \item \textbf{Opções de compilação}: \code{lto}, \code{codegen-units}, \code{target-cpu}. Por último, e medindo.
+\end{enumerate}
+
+Duas coisas que \emph{não} costumam importar, ao contrário do que se ouve: iteradores contra laços com índice (medido no
+capítulo~\capnum{iteradores}: empate) e verificações de limites (\emph{bounds checks}) de \code{v[i]} em laços simples, que o
+compilador remove quando consegue provar o limite. Quando uma delas importar, o \emph{profiler} vai mostrar.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Medir, encontrar com \emph{profiler}, mudar uma coisa, medir de novo, conferir o resultado. Parar quando bastar.
+  \item O \emph{profiler} mostrou 84\% do tempo numa ordenação desnecessária; a suspeita óbvia (raiz quadrada) era 11\%.
+  \item Ganhos medidos: algoritmo 7$\times$, memória contígua 1,4$\times$, \code{rayon} 3,2$\times$; total 35$\times$, mesma
+        resposta. Opções de compilação: nada mensurável neste caso.
+  \item Duas linhas equivalentes custaram 20~ms e 47~ms (uma condição na cadeia de dependência). Não adivinhe: meça.
+  \item \code{criterion} para medir funções com estatística; \code{debug = true} no \code{release} para o \emph{profiler}.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{profiler} & ferramenta que mede onde um programa gasta o tempo \\
+\emph{flamegraph} & gráfico de chamas: as chamadas empilhadas, com largura proporcional ao tempo \\
+$k$-NN & \emph{k nearest neighbors}: $k$ vizinhos mais próximos \\
+LTO & \emph{link-time optimization}: otimização na hora da ligação \\
+\code{codegen-units} & unidades de geração de código: em quantas partes a \emph{crate} é otimizada \\
+\emph{bench} & \emph{benchmark}: medição de desempenho \\
+\emph{p-valor} & probabilidade de ver a diferença medida se não houvesse diferença real \\
+\code{fcsel}, \code{ccmp} & \emph{floating-point conditional select} / \emph{conditional compare} (ARM) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode o programa \code{vizinhos} na sua máquina. As proporções entre as versões são as mesmas? E a diferença entre
+        as duas v4?
+  \item Escreva um teste que confere que \code{v5\_paralela} dá a mesma resposta que \code{v1\_ingenua} para 200 pontos
+        aleatórios, com várias sementes.
+  \item Aumente $N$ para 20\,000. Quanto tempo a v1 levaria (estime pela complexidade, sem rodar)? E a v5?
+  \item Troque \code{f64} por \code{f32} na v4 e na v5. Fica mais rápido? Por quê? (Pense em quantos números cabem num
+        registrador SIMD e numa linha de \emph{cache}.) A resposta continua a mesma?
+  \item Instale o \code{samply} e faça o perfil da v4. Onde está o tempo agora?
+  \item Use o \code{criterion} para comparar \code{v.iter().sum::<f64>()} com o produto escalar de 8 acumuladores do
+        capítulo~\capnum{unsafe}, para vetores de 1000 e de 1\,000\,000 de elementos. A razão é a mesma nos dois tamanhos?
+  \item \emph{(Para pensar.)} O \emph{profiler} da versão ingênua mostrou 3\% do tempo em \code{grow\_one}. Valeria a pena
+        trocar \code{Vec::new()} por \code{Vec::with\_capacity(n)} ali, antes de resolver a ordenação? Use a lei de Amdahl:
+        acelerar infinitamente uma parte que ocupa uma fração $f$ do tempo dá, no máximo, um ganho de $1/(1-f)$.
+\end{exercicios}

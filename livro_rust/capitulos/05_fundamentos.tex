@@ -1,0 +1,1040 @@
+\chapter{Fundamentos}
+\label{cap:fundamentos}
+
+Este capítulo apresenta o que toda linguagem tem: variáveis, tipos, operações, funções e controle de fluxo.
+Se você já programa, muita coisa vai parecer familiar, e é justamente aí que mora o perigo: em vários
+pontos Rust toma decisões diferentes das que você conhece, e cada uma tem um motivo. O capítulo dá
+atenção especial a números (inteiros, ponto flutuante, estouro, conversões), porque é com eles que se faz
+modelagem matemática, e porque é onde as decisões de Rust mais diferem de Python.
+
+O capítulo~\capnum{memoria} mostrou como inteiros e \code{f64} são guardados em bits; aqui o foco é
+como usá-los. No fim, um pequeno projeto numérico junta tudo: aproximar $e^x$ por uma série de Taylor e medir o erro.
+
+%=====================================================================
+\section{Variáveis e mutabilidade}
+%=====================================================================
+
+\subsection{\code{let}: imutável por padrão}
+
+\code{let} cria uma variável. Diferente de quase todas as linguagens populares, a variável é
+\textbf{imutável}: depois de receber um valor, não pode receber outro.
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0384}
+fn main() {
+    let x = 5;
+    println!("x = {x}");
+    x = 6;
+    println!("x = {x}");
+}
+\end{errado}
+\begin{certo}{Certo}
+fn main() {
+    let mut x = 5;
+    println!("x = {x}");
+    x = 6;
+    println!("x = {x}");
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0384]: cannot assign twice to immutable variable `x`
+ --> imutavel.rs:4:5
+  |
+2 |     let x = 5;
+  |         - first assignment to `x`
+3 |     println!("x = {x}");
+4 |     x = 6;
+  |     ^^^^^ cannot assign twice to immutable variable
+  |
+help: consider making this binding mutable
+  |
+2 |     let mut x = 5;
+  |         +++
+\end{terminal}
+
+\code{mut} (de \emph{mutable}, mutável) declara que a variável pode mudar.
+
+\begin{porque}[Por que imutável por padrão?]
+Três motivos, do mais simples ao mais profundo.
+\begin{enumerate}[leftmargin=1.2em]
+  \item \textbf{Leitura}: ao ler um código, ver \code{let x = ...} garante que \code{x} vale aquilo até o
+        fim do bloco. Não é preciso procurar se alguma linha lá embaixo mudou o valor. Ver \code{let mut}
+        avisa: ``atenção, esta muda''.
+  \item \textbf{Intenção}: na maior parte do código numérico, a maioria dos valores é calculada uma vez e
+        lida depois. Fazer disso o padrão torna as poucas variáveis que mudam (acumuladores, contadores)
+        fáceis de encontrar.
+  \item \textbf{Segurança}: as regras de empréstimo (capítulo~\capnum{referencias}) dependem de saber
+        quem pode alterar o quê. Um valor imutável pode ser lido por muitas partes do programa, inclusive
+        por várias \emph{threads}, sem risco.
+\end{enumerate}
+Se uma variável \code{mut} nunca for alterada, o compilador avisa (\emph{variable does not need to be
+mutable}), para que a intenção no código seja sempre verdadeira.
+\end{porque}
+
+\subsection{\emph{Shadowing}: redeclarar com \code{let}}
+
+Pode-se declarar uma variável nova com o mesmo nome de uma anterior. A nova ``faz sombra''
+(\emph{shadowing}) à antiga, que deixa de ser acessível por esse nome:
+
+\begin{codigo}
+fn main() {
+    let medida = "  42.5  ";                         // texto lido de um arquivo
+    let medida: f64 = medida.trim().parse().unwrap(); // agora um número
+    let medida = medida * 2.0;                        // agora o dobro
+    println!("{medida}");                             // 85
+}
+\end{codigo}
+
+Cada \code{let} cria uma variável nova, que pode até ter outro tipo. Isso é diferente de \code{mut}, que
+muda o \emph{valor}, mas nunca o tipo:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308}
+let mut medida = "  42.5  ";
+medida = medida.trim()
+    .parse::<f64>().unwrap();
+\end{errado}
+\begin{certo}{Certo: shadowing}
+let medida = "  42.5  ";
+let medida: f64 = medida.trim()
+    .parse().unwrap();
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0308]: mismatched types
+ --> mut_troca_tipo.rs:3:14
+  |
+2 |     let mut medida = "  42.5  ";
+  |                      ---------- expected due to this value
+3 |     medida = medida.trim().parse::<f64>().unwrap();
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&str`, found `f64`
+\end{terminal}
+
+O \emph{shadowing} é muito usado em transformações sucessivas de um dado (texto $\to$ número $\to$
+número normalizado), em que o valor antigo não interessa mais e inventar nomes novos
+(\code{medida\_texto}, \code{medida\_numero}\ldots) só atrapalha.
+
+\subsection{Constantes: \code{const} e \code{static}}
+
+\begin{codigo}
+const GRAVIDADE: f64 = 9.80665;          // m/s²
+const N_AMOSTRAS: usize = 1_000;
+static VERSAO: &str = "1.0.0";
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{const} (de \emph{constant}): um valor fixo, conhecido na compilação. O tipo é
+        \textbf{obrigatório} (não há inferência) e o valor precisa poder ser calculado pelo compilador. O
+        compilador copia o valor em cada lugar onde a constante é usada. Pode ficar fora de funções.
+  \item \code{static}: também fixo, mas com \textbf{um único endereço} na memória durante todo o
+        programa. Raramente necessário; usado para dados grandes que não devem ser copiados ou que precisam
+        de endereço fixo (por exemplo, ao conversar com C, capítulo~\capnum{unsafe}).
+\end{itemize}
+
+\begin{porque}[Por que \code{const} exige o tipo, se \code{let} não exige?]
+Porque constantes costumam ficar fora de funções, visíveis em vários lugares, e fazem parte da interface do
+código. Inferir o tipo de \code{const N = 1000} pelos usos espalhados tornaria a constante frágil: mudar um
+uso mudaria o tipo. A regra geral de Rust é \textbf{tipos explícitos nas fronteiras} (constantes,
+parâmetros e retornos de funções) e \textbf{inferência dentro} (variáveis locais).
+\end{porque}
+
+\subsection{Convenções de nomes}
+
+\begin{center}
+\small
+\begin{tabular}{l l l}
+\toprule
+\textbf{O quê} & \textbf{Estilo} & \textbf{Exemplo} \\
+\midrule
+variáveis, funções, módulos & \code{snake\_case} & \code{taxa\_de\_juros}, \code{calcular\_media} \\
+tipos, \emph{traits}, \emph{enums} & \code{UpperCamelCase} & \code{Matrix}, \code{GeneticClassifier} \\
+constantes e \code{static} & \code{SCREAMING\_SNAKE\_CASE} & \code{N\_AMOSTRAS}, \code{GRAVIDADE} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Não é só sugestão: o compilador avisa quando o estilo não é seguido.
+
+\begin{terminal}
+warning: variable `taxaDeJuros` should have a snake case name
+ --> nome_camel.rs:2:9
+  |
+2 |     let taxaDeJuros = 0.05;
+  |         ^^^^^^^^^^^ help: convert the identifier to snake case: `taxa_de_juros`
+\end{terminal}
+
+Com a convenção, um nome diz o que é: \code{Matrix} é um tipo, \code{matrix} é uma variável,
+\code{MATRIX} é uma constante, sem precisar olhar a declaração.
+
+%=====================================================================
+\section{Tipos escalares}
+%=====================================================================
+
+Um tipo \termo{escalar} representa um único valor: um número, um booleano ou um caractere.
+
+\subsection{Inteiros}
+
+\begin{center}
+\small
+\begin{tabular}{l l l r}
+\toprule
+\textbf{Com sinal} & \textbf{Sem sinal} & \textbf{Bytes} & \textbf{Faixa (com sinal / sem sinal)} \\
+\midrule
+\code{i8} & \code{u8} & 1 & $-128$ a $127$ \;/\; $0$ a $255$ \\
+\code{i16} & \code{u16} & 2 & $-32\,768$ a $32\,767$ \;/\; $0$ a $65\,535$ \\
+\code{i32} & \code{u32} & 4 & $\pm 2{,}1 \times 10^{9}$ \;/\; $0$ a $4{,}3 \times 10^{9}$ \\
+\code{i64} & \code{u64} & 8 & $\pm 9{,}2 \times 10^{18}$ \;/\; $0$ a $1{,}8 \times 10^{19}$ \\
+\code{i128} & \code{u128} & 16 & $\pm 1{,}7 \times 10^{38}$ \;/\; $0$ a $3{,}4 \times 10^{38}$ \\
+\code{isize} & \code{usize} & 8\textsuperscript{*} & tamanho de um endereço de memória \\
+\bottomrule
+\end{tabular}
+\end{center}
+{\small \textsuperscript{*}8 bytes em sistemas de 64 bits (quase todos hoje); 4 em sistemas de 32 bits.}
+
+O \code{i} vem de \emph{integer} (inteiro) e o \code{u} de \emph{unsigned} (sem sinal). O número é a
+quantidade de bits. Os limites estão disponíveis como constantes:
+
+\begin{codigo}
+println!("i32: {} a {}", i32::MIN, i32::MAX);
+println!("u64: {} a {}", u64::MIN, u64::MAX);
+\end{codigo}
+
+\begin{terminal}
+i32: -2147483648 a 2147483647
+u64: 0 a 18446744073709551615
+\end{terminal}
+
+Dois tipos merecem atenção especial:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{i32} é o tipo que o compilador escolhe quando nada indica outro (\code{let x = 5}). É
+        rápido em todos os processadores e grande o bastante para a maioria das contagens.
+  \item \code{usize} (de \emph{unsigned size}) é o tipo dos \textbf{índices e tamanhos}: \code{v.len()}
+        devolve \code{usize}, \code{v[i]} exige \code{i: usize}. Ele tem o tamanho de um endereço de
+        memória, então pode indexar qualquer coisa que caiba na memória.
+\end{itemize}
+
+\begin{porque}[Por que tantos tipos de inteiro, se o Python tem um só?]
+O \code{int} do Python cresce sem limite, mas cada número é um objeto no \emph{heap}, e cada operação
+verifica se o resultado ainda cabe na representação atual. Em Rust, um \code{u8} ocupa exatamente 1 byte e
+uma soma de \code{i64} é uma única instrução do processador. Para uma matriz de um milhão de pixels em
+tons de cinza, \code{u8} ocupa 1~MB; \code{i64}, 8~MB; \code{int} do Python, mais de 28~MB. Escolher o
+tipo é escolher quanta memória e quanto tempo se gasta.
+\end{porque}
+
+\textbf{Literais.} Números podem ser escritos de várias formas:
+
+\begin{codigo}
+let milhao = 1_000_000;    // _ separa os dígitos, só para leitura
+let hexa = 0xff;           // 255 em hexadecimal
+let octal = 0o17;          // 15 em octal
+let binario = 0b1010_0101; // 165 em binário
+let byte = b'A';           // 65: o código ASCII de 'A', tipo u8
+let pequeno = 200u8;       // o sufixo fixa o tipo: u8
+let grande = 5_i64;        // i64
+\end{codigo}
+
+(ASCII é o \emph{American Standard Code for Information Interchange}, a tabela que associa números de 0 a
+127 a letras sem acento, dígitos e símbolos.)
+
+\subsection{Ponto flutuante}
+
+\code{f64} (64 bits, ``precisão dupla'') e \code{f32} (32 bits, ``precisão simples''), no padrão IEEE~754
+(\emph{Institute of Electrical and Electronics Engineers}, a organização que publicou o padrão). O padrão
+é \code{f64}: \code{let x = 2.5} é \code{f64}.
+
+\begin{terminal}
+f64: menor positivo normal 2.2250738585072014e-308, máximo 1.7976931348623157e308,
+     epsilon 2.220446049250313e-16
+\end{terminal}
+
+\code{f64::EPSILON} é a distância entre $1{,}0$ e o próximo número representável. Ela dá a
+\emph{precisão relativa} de um \code{f64}: cerca de 16 dígitos decimais significativos. Um \code{f32} tem
+cerca de 7.
+
+\begin{atencao}[Ponto flutuante não é número real]
+Um \code{f64} tem apenas $2^{64}$ valores possíveis, então a maioria dos números reais não tem
+representação exata. $0{,}1$, por exemplo, não existe em binário com um número finito de dígitos (como
+$1/3$ em decimal):
+\begin{codigo}
+println!("{}", 0.1 + 0.2);   // 0.30000000000000004
+\end{codigo}
+Isso não é um defeito de Rust; acontece em Python, C, Java e qualquer linguagem que use o hardware. As
+consequências para cálculo numérico (comparar com tolerância, ordem das somas, cancelamento) ocupam um
+capítulo inteiro da Parte~III. Por enquanto, a regra prática: \textbf{nunca compare \code{f64} com
+\code{==}} quando os valores vêm de contas.
+\end{atencao}
+
+O padrão IEEE~754 também define valores especiais, e Rust os segue:
+
+\begin{codigo}
+println!("{}", 1.0 / 0.0);        // inf     (infinito)
+println!("{}", 0.0_f64 / 0.0);    // NaN     (Not a Number, "não é um número")
+\end{codigo}
+
+Dividir um \code{f64} por zero não é erro: dá infinito ou \code{NaN}. Dividir um \emph{inteiro} por zero,
+sim (seção~\ref{sec:operacoes}).
+
+\subsection{Booleano e caractere}
+
+\code{bool} tem dois valores, \code{true} e \code{false}, e ocupa 1 byte. \code{char} é \textbf{um
+caractere Unicode}, entre aspas simples, e ocupa 4 bytes:
+
+\begin{codigo}
+let ativo = true;
+let letra = 'a';
+let acento = 'ç';
+let simbolo = '∑';
+\end{codigo}
+
+\begin{terminal}
+i8: 1  i16: 2  i32: 4  i64: 8  i128: 16
+usize: 8  f32: 4  f64: 8  bool: 1  char: 4
+\end{terminal}
+
+(Saída de \code{std::mem::size\_of::<T>()}, que dá o tamanho de um tipo em bytes.)
+
+\begin{porque}[Por que um \code{char} tem 4 bytes?]
+Porque precisa representar qualquer um dos mais de 1,1 milhão de pontos de código do Unicode, de \code{'a'}
+a \code{'∑'} e a emojis, e isso não cabe em 1 ou 2 bytes. Textos (\code{String}), por outro lado, não são
+listas de \code{char}: são guardados em UTF-8, em que \code{'a'} ocupa 1 byte e \code{'ç'} ocupa 2. O
+capítulo~\capnum{colecoes} explica por que isso importa.
+\end{porque}
+
+%=====================================================================
+\section{Estouro de inteiros}
+%=====================================================================
+
+O capítulo~\capnum{cargo} mostrou que $250 + 10$ num \code{u8} para o programa no perfil \code{dev} e
+``dá a volta'' (resulta 4) no \code{release}. Vale ver o assunto por inteiro, porque é uma fonte clássica
+de erros em código numérico (contadores que estouram, índices negativos que viram números enormes).
+
+\textbf{Quando o compilador vê o estouro, recusa:}
+
+\begin{terminal}
+error: literal out of range for `u8`
+ --> literal_estouro.rs:2:17
+  |
+2 |     let x: u8 = 256;
+  |                 ^^^
+  |
+  = note: the literal `256` does not fit into the type `u8` whose range is `0..=255`
+\end{terminal}
+
+\textbf{Quando só a execução revela, a escolha é sua.} Os tipos inteiros têm métodos que dizem
+explicitamente o que fazer quando o resultado não cabe:
+
+\begin{codigo}
+let x: u8 = 250;
+println!("{:?}", x.checked_add(10));     // None       não cabe: "nada"
+println!("{:?}", x.checked_add(5));      // Some(255)  cabe: o valor
+println!("{}", x.wrapping_add(10));      // 4          dá a volta (módulo 256)
+println!("{}", x.saturating_add(10));    // 255        para no limite
+println!("{:?}", x.overflowing_add(10)); // (4, true)  o valor e se estourou
+\end{codigo}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Família} & \textbf{Quando usar} \\
+\midrule
+\code{checked\_} & quando estourar é um erro que você quer tratar (o resultado é um \code{Option},
+                   capítulo~\capnum{enums}) \\
+\code{wrapping\_} & quando a aritmética modular é o que você quer (\emph{hashes}, geradores pseudoaleatórios) \\
+\code{saturating\_} & quando faz sentido parar no limite (intensidade de pixel, contadores de exibição) \\
+\code{overflowing\_} & quando você precisa do valor e de saber se estourou (aritmética de precisão múltipla) \\
+operador comum (\code{+}) & quando estourar seria um \emph{bug}: em \code{dev}, o programa para e mostra onde \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Existem as mesmas famílias para subtração, multiplicação, potência etc. (\code{checked\_mul},
+\code{saturating\_sub}, \code{wrapping\_pow}\ldots).
+
+%=====================================================================
+\section{Operações}
+\label{sec:operacoes}
+%=====================================================================
+
+\begin{codigo}
+println!("7 / 2 = {}", 7 / 2);                         // 3     divisão inteira trunca
+println!("-7 / 2 = {}", -7 / 2);                       // -3    trunca em direção a zero
+println!("7 % 3 = {}", 7 % 3);                         // 1     resto
+println!("-7 % 3 = {}", -7 % 3);                       // -1    sinal do dividendo
+println!("{}", (-7i32).rem_euclid(3));                 // 2     resto sempre >= 0
+println!("{}", (-7i32).div_euclid(3));                 // -3    divisão euclidiana
+println!("7.0 / 2.0 = {}", 7.0 / 2.0);                 // 3.5
+println!("2i32.pow(10) = {}", 2i32.pow(10));           // 1024  potência inteira
+println!("2.0f64.powi(10) = {}", 2.0f64.powi(10));     // 1024  float ^ inteiro
+println!("2.0f64.powf(0.5) = {}", 2.0f64.powf(0.5));   // 1.4142135623730951
+println!("2.0f64.sqrt() = {}", 2.0f64.sqrt());         // 1.4142135623730951
+\end{codigo}
+
+\begin{atencao}[\code{\%} com números negativos]
+Em Python, \code{-7 \% 3} dá \code{2}; em Rust (e em C), dá \code{-1}. Os dois estão ``certos'', são
+convenções diferentes. Para índices circulares (por exemplo, o vizinho à esquerda de uma posição numa
+grade periódica, \code{(i - 1) \% n}), o resultado negativo quebra o código. Use \code{rem\_euclid}, que
+sempre devolve um resto entre $0$ e $n-1$, como o \code{\%} do Python.
+\end{atencao}
+
+Não existe \code{x++} nem \code{x--}. Use \code{x += 1}. (Os operadores \code{+=}, \code{-=}, \code{*=},
+\code{/=}, \code{\%=} existem.)
+
+\begin{porque}[Por que não há \code{++}?]
+Em C, \code{x++} e \code{++x} produzem valores diferentes e podem aparecer no meio de expressões
+(\code{a[i++] = i}), criando código cujo resultado depende de detalhes de ordem de avaliação, fonte de
+\emph{bugs} famosos. Rust preferiu uma só forma, \code{x += 1}, que é uma instrução e não produz valor.
+\end{porque}
+
+\textbf{Divisão inteira por zero} não dá infinito: para o programa, em qualquer perfil.
+
+\begin{terminal}
+thread 'main' panicked at div_zero_int.rs:4:20:
+attempt to divide by zero
+\end{terminal}
+
+\subsection{Funções matemáticas são métodos}
+
+Em Rust, as funções matemáticas são chamadas \emph{no} número, com ponto: \code{x.sqrt()},
+\code{x.sin()}, \code{x.exp()}, \code{x.ln()}, \code{x.abs()}, \code{x.max(y)}, \code{x.powi(2)}.
+Isso traz uma armadilha logo no começo:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0689}
+fn main() {
+    let x = 2.0;
+    println!("{}", x.sqrt());
+}
+\end{errado}
+\begin{certo}{Certo: tipo explícito}
+fn main() {
+    let x: f64 = 2.0;
+    println!("{}", x.sqrt());
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0689]: can't call method `sqrt` on ambiguous numeric type `{float}`
+ --> ambiguo.rs:3:22
+  |
+3 |     println!("{}", x.sqrt());
+  |                      ^^^^
+  |
+help: you must specify a type for this binding, like `f32`
+  |
+2 |     let x: f32 = 2.0;
+  |          +++++
+\end{terminal}
+
+Por que o compilador não usa \code{f64}, se é o padrão? Porque o padrão só é aplicado \emph{no fim} da
+inferência, quando nada mais indica o tipo. Para escolher qual \code{sqrt} chamar (a de \code{f32} ou a
+de \code{f64}, que são funções diferentes), ele precisa saber o tipo \emph{antes}. O ``\code{\{float\}}''
+na mensagem significa ``algum tipo de ponto flutuante, ainda não decidido''. As soluções:
+\code{let x: f64 = 2.0}, o sufixo (\code{2.0\_f64}) ou a forma completa \code{f64::sqrt(x)}.
+
+(O compilador sugere \code{f32}, mas em cálculo científico quase sempre se quer \code{f64}.)
+
+%=====================================================================
+\section{Conversões entre tipos}
+%=====================================================================
+
+\subsection{Não há conversão automática}
+
+Em Rust, um \code{i32} não se mistura com um \code{i64}, e um inteiro não se mistura com um \code{f64}, nem
+quando a conversão seria ``óbvia'':
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0277}
+fn main() {
+    let n: usize = 3;
+    let soma = 24.0;
+    let media = soma / n;
+}
+\end{errado}
+\begin{certo}{Certo: conversão explícita}
+fn main() {
+    let n: usize = 3;
+    let soma = 24.0;
+    let media = soma / n as f64;
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0277]: cannot divide `{float}` by `usize`
+ --> mistura_float.rs:4:22
+  |
+4 |     let media = soma / n;
+  |                      ^ no implementation for `{float} / usize`
+  |
+  = help: the trait `Div<usize>` is not implemented for `{float}`
+\end{terminal}
+
+(A mensagem real continua com uma lista dos tipos que \emph{podem} ser divididos; foi cortada aqui. Ela
+fala em \emph{trait} \code{Div}: em Rust, cada operador é um \emph{trait}, assunto do
+capítulo~\capnum{traits}, e é assim que tipos novos, como matrizes, ganham \code{+} e \code{*}.)
+
+Essa é provavelmente a regra que mais irrita no começo, porque calcular uma média exige escrever
+\code{as f64}. Ela existe porque toda conversão entre tipos numéricos pode perder informação, e o lugar onde
+isso acontece deve estar visível no código.
+
+\begin{porque}[O que pode dar errado numa conversão ``óbvia''?]
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{i64} $\to$ \code{f64}: um \code{f64} só representa exatamente os inteiros até $2^{53}$. Acima
+        disso, perde-se o dígito final. Um identificador de 64 bits convertido silenciosamente para
+        \code{f64} pode virar outro identificador.
+  \item \code{f64} $\to$ inteiro: a parte fracionária some, e valores grandes não cabem.
+  \item \code{i32} $\to$ \code{u32}: números negativos viram números enormes.
+\end{itemize}
+Em C, essas conversões acontecem sozinhas, sem aviso, e são origem de \emph{bugs} difíceis de encontrar.
+\end{porque}
+
+\subsection{\code{as}: conversão que nunca falha (mas pode perder informação)}
+
+\begin{codigo}
+println!("{}", 3.99_f64 as i32);         // 3            trunca em direção a zero
+println!("{}", -3.99_f64 as i32);        // -3
+println!("{}", 1e20_f64 as i32);         // 2147483647   satura no máximo
+println!("{}", f64::NAN as i32);         // 0            NaN vira 0
+println!("{}", 300_i32 as u8);           // 44           pega os 8 bits de baixo: 300 - 256
+println!("{}", -1_i32 as u32);           // 4294967295   mesmos bits, outro significado
+println!("{}", 16_777_217_i32 as f32);   // 16777216     f32 não representa 2^24 + 1
+\end{codigo}
+
+\code{as} sempre produz um valor, com regras definidas para todos os casos. Use-o quando você sabe que o
+valor cabe (\code{n as f64} para um tamanho de vetor, por exemplo) ou quando a perda é a intenção
+(truncar um \code{f64}).
+
+\subsection{\code{From} e \code{TryFrom}: conversões verificadas}
+
+Quando a conversão \textbf{nunca} perde informação, existe \code{From}:
+
+\begin{codigo}
+let pequeno: u8 = 200;
+let grande = i32::from(pequeno);   // u8 -> i32 sempre cabe
+let x = f64::from(grande);         // i32 -> f64 sempre é exato
+\end{codigo}
+
+\code{f64::from(um\_i64)} \emph{não} existe, justamente porque nem todo \code{i64} é exato em \code{f64}.
+O compilador recusa, e você precisa escolher conscientemente o \code{as}.
+
+Quando a conversão \textbf{pode} falhar, existe \code{TryFrom}, que devolve um \code{Result}: \code{Ok} com
+o valor, ou \code{Err} com o motivo (capítulo~\capnum{erros}):
+
+\begin{codigo}
+let r = u8::try_from(300_i32);   // Err(TryFromIntError(PosOverflow))
+let r = u8::try_from(200_i32);   // Ok(200)
+\end{codigo}
+
+\subsection{Texto para número: \code{parse}}
+
+\begin{codigo}
+let n: i32 = "42".parse().unwrap();
+let f = "3.5".parse::<f64>().unwrap();
+println!("{:?}", "abc".parse::<i32>());   // Err(ParseIntError { kind: InvalidDigit })
+\end{codigo}
+
+\code{parse} também devolve um \code{Result}, porque o texto pode não ser um número. O \code{unwrap()} diz
+``se for erro, pare o programa''; serve para exemplos e protótipos, e o capítulo~\capnum{erros} mostra
+como tratar o erro de verdade. O tipo de destino é indicado de uma de duas formas: na variável
+(\code{let n: i32}) ou com a sintaxe \code{::<f64>}, apelidada de \termo{turbofish} (``peixe turbo'', pelo
+formato \code{::<>}).
+
+%=====================================================================
+\section{Tuplas e arrays}
+%=====================================================================
+
+\subsection{Tuplas}
+
+Uma \termo{tupla} agrupa um número fixo de valores, que podem ter tipos diferentes:
+
+\begin{codigo}
+let ponto = (1.5, -2.0);
+let (x, y) = ponto;                          // desestruturação
+println!("x = {x}, y = {y}, primeiro = {}", ponto.0);
+let registro: (&str, u32, f64) = ("Ada", 36, 1.65);
+println!("{registro:?}");
+\end{codigo}
+
+\begin{terminal}
+x = 1.5, y = -2, primeiro = 1.5
+("Ada", 36, 1.65)
+\end{terminal}
+
+(Note \code{y = -2}: o formato normal omite o \code{.0} de um \code{f64} inteiro; o formato de depuração
+\code{\{:?\}} o mantém.) Os elementos são acessados por posição: \code{ponto.0}, \code{ponto.1}. Tuplas são
+úteis para devolver mais de um valor de uma função (``média e desvio padrão'').
+
+A tupla vazia, \code{()}, se chama \termo{unit} (unidade). Ela tem um único valor possível, também escrito
+\code{()}, e é o que funções ``sem retorno'' devolvem. Parece um detalhe, mas aparece em mensagens de erro o
+tempo todo (``\emph{expected f64, found ()}'').
+
+\subsection{Arrays}
+
+Um \termo{array} tem um número fixo de elementos do mesmo tipo, guardados lado a lado na memória:
+
+\begin{codigo}
+let notas = [7.5, 8.0, 9.5];          // tipo [f64; 3]
+let zeros = [0.0; 5];                 // [0.0, 0.0, 0.0, 0.0, 0.0]
+println!("{}", notas[0]);              // 7.5
+println!("{}", notas.len());           // 3
+let matriz = [[1, 2, 3], [4, 5, 6]];  // tipo [[i32; 3]; 2]
+println!("{}", matriz[1][2]);          // 6
+\end{codigo}
+
+O tipo de um array inclui o tamanho: \code{[f64; 3]} e \code{[f64; 4]} são tipos diferentes. Por isso o
+tamanho precisa ser conhecido na compilação. Para coleções que crescem, use \code{Vec}
+(capítulo~\capnum{colecoes}); arrays servem para coisas pequenas e de tamanho fixo (as 3 coordenadas de um
+ponto, os 6 lados de um dado, os coeficientes de um método numérico).
+
+\subsection{Acesso fora dos limites}
+
+Acessar uma posição que não existe, em Rust, \textbf{sempre} é detectado:
+
+\begin{terminal}
+thread 'main' panicked at indice_fora.rs:4:20:
+index out of bounds: the len is 3 but the index is 3
+\end{terminal}
+
+E se o índice for uma constante, o compilador recusa antes de rodar:
+
+\begin{terminal}
+error: this operation will panic at runtime
+ --> indice_fora_const.rs:3:20
+  |
+3 |     println!("{}", notas[3]);
+  |                    ^^^^^^^^ index out of bounds: the length is 3 but the index is 3
+\end{terminal}
+
+Em C, \code{notas[3]} leria silenciosamente o que estivesse na memória depois do array (o famoso
+\emph{buffer overflow}, outra grande fonte de falhas de segurança).
+
+\begin{porque}[E o custo de verificar cada acesso?]
+É pequeno e, muitas vezes, zero: quando o compilador consegue provar que o índice está dentro dos limites
+(por exemplo, num laço \code{for x in \&notas}, ou depois de um \code{assert!(i < notas.len())}), ele remove
+a verificação. Em laços críticos de desempenho, a Parte~IV mostra como escrever o código para que isso
+aconteça. A regra de Rust é: \textbf{segurança por padrão, velocidade quando você mostra ao compilador que
+é seguro}.
+\end{porque}
+
+%=====================================================================
+\section{Funções}
+%=====================================================================
+
+\begin{codigo}
+fn hipotenusa(a: f64, b: f64) -> f64 {
+    (a * a + b * b).sqrt()
+}
+
+fn main() {
+    let c = hipotenusa(3.0, 4.0);
+    println!("{c}");   // 5
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Os tipos dos parâmetros são \textbf{obrigatórios}, e o tipo de retorno vem depois de \code{->}.
+        Sem \code{->}, a função devolve \code{()}.
+  \item A ordem de declaração não importa: \code{main} pode chamar uma função definida mais abaixo.
+  \item Não existem argumentos com valor padrão nem duas funções com o mesmo nome e parâmetros diferentes
+        (sobrecarga). O capítulo~\capnum{api} mostra as alternativas (\emph{structs} de opções e o padrão
+        \emph{builder}), já usadas na biblioteca do algoritmo genético.
+\end{itemize}
+
+\begin{porque}[Por que tipos obrigatórios nos parâmetros, se dentro da função há inferência?]
+Porque a assinatura de uma função é um contrato com quem a chama. Se os tipos fossem inferidos a partir do
+corpo, mudar uma linha dentro da função poderia mudar o tipo dos parâmetros e quebrar código em outro
+arquivo, sem que você percebesse. Com tipos explícitos, o compilador verifica cada função isoladamente: o
+corpo tem de respeitar a assinatura, e quem chama também. Os erros aparecem perto da causa, e a assinatura
+documenta a função.
+\end{porque}
+
+\subsection{Expressões e instruções}
+
+Este é um dos conceitos de Rust que mais diferem do Python, e explica o papel do ponto e vírgula.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Uma \termo{expressão} produz um valor: \code{5}, \code{a + b}, \code{hipotenusa(3.0, 4.0)},
+        \code{if x > 0 \{ 1 \} else \{ -1 \}}.
+  \item Uma \termo{instrução} (\emph{statement}) faz algo e não produz valor: \code{let x = 5;}, ou
+        qualquer expressão seguida de \code{;}.
+\end{itemize}
+
+O ponto e vírgula transforma uma expressão em instrução, descartando o valor. E um \textbf{bloco}
+\code{\{ ... \}} é uma expressão cujo valor é o da última expressão dentro dele, se ela não tiver
+\code{;}:
+
+\begin{codigo}
+let c = {
+    let a: f64 = 3.0;
+    let b: f64 = 4.0;
+    (a * a + b * b).sqrt()   // sem ; : é o valor do bloco
+};
+println!("{c}");              // 5
+\end{codigo}
+
+O corpo de uma função é um bloco; por isso \code{hipotenusa} devolve o resultado sem \code{return}. O
+\code{return} existe, mas é usado só para sair \emph{antes} do fim. A consequência é o erro mais comum de
+quem começa:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308}
+fn quadrado(x: f64) -> f64 {
+    x * x;
+}
+\end{errado}
+\begin{certo}{Certo}
+fn quadrado(x: f64) -> f64 {
+    x * x
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0308]: mismatched types
+ --> ponto_virgula_retorno.rs:1:24
+  |
+1 | fn quadrado(x: f64) -> f64 {
+  |    --------            ^^^ expected `f64`, found `()`
+  |    |
+  |    implicitly returns `()` as its body has no tail or `return` expression
+2 |     x * x;
+  |          - help: remove this semicolon to return this value
+\end{terminal}
+
+Com o \code{;}, \code{x * x} vira instrução e seu valor é descartado; o bloco termina sem expressão final
+e vale \code{()}. A função prometeu um \code{f64} e entregou \code{()}. A mensagem explica exatamente isso
+e aponta o ponto e vírgula a remover.
+
+(Por curiosidade: o bloco do exemplo acima, sem os \code{: f64}, não compila, com o mesmo erro E0689 de
+``tipo numérico ambíguo'' da seção de operações, porque \code{.sqrt()} é chamado antes de o compilador
+decidir o tipo de \code{a} e \code{b}.)
+
+%=====================================================================
+\section{Controle de fluxo}
+%=====================================================================
+
+\subsection{\code{if} é uma expressão}
+
+\begin{codigo}
+let nota = 6.5;
+let situacao = if nota >= 7.0 { "aprovado" } else { "recuperação" };
+\end{codigo}
+
+Como \code{if} produz um valor, não há operador ternário (\code{a ? b : c} em C, \code{b if a else c} em
+Python): o próprio \code{if} faz esse papel. Duas regras decorrem disso, e ambas evitam erros comuns:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308}
+let n = 3;
+if n {
+    println!("diferente de zero");
+}
+\end{errado}
+\begin{certo}{Certo: condição booleana}
+let n = 3;
+if n != 0 {
+    println!("diferente de zero");
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0308]: mismatched types
+ --> if_inteiro.rs:3:8
+  |
+3 |     if n {
+  |        ^ expected `bool`, found integer
+\end{terminal}
+
+A condição tem de ser um \code{bool}. Em Python e em C, \code{if n} vale para qualquer número diferente de
+zero, e também para listas não vazias, textos não vazios\ldots{} Em Rust, a condição diz exatamente o que
+está sendo testado.
+
+E os dois ramos de um \code{if} usado como valor precisam ter o mesmo tipo:
+
+\begin{terminal}
+error[E0308]: `if` and `else` have incompatible types
+ --> if_tipos.rs:3:37
+  |
+3 |     let y = if x > 0 { 1.0 } else { "negativo" };
+  |                        ---          ^^^^^^^^^^ expected floating-point number, found `&str`
+  |                        |
+  |                        expected because of this
+\end{terminal}
+
+Se \code{y} pudesse ser um número ou um texto dependendo de uma condição, todo código que usasse \code{y}
+teria de lidar com os dois casos. Em Rust, uma variável tem um tipo só, conhecido na compilação.
+
+\subsection{Laços: \code{loop}, \code{while} e \code{for}}
+
+\code{loop} repete para sempre, até um \code{break}. Ele também é uma expressão: o \code{break} pode levar
+um valor. É a forma natural de escrever métodos iterativos, que repetem até convergir. Exemplo: a raiz
+quadrada pelo método de Newton, $x_{k+1} = \tfrac{1}{2}\left(x_k + \tfrac{a}{x_k}\right)$:
+
+\begin{codigo}
+/// Raiz quadrada pelo método de Newton: x_{k+1} = (x_k + a / x_k) / 2.
+fn raiz_quadrada(a: f64) -> f64 {
+    let mut x = a.max(1.0);              // chute inicial
+    let resultado = loop {
+        let proximo = 0.5 * (x + a / x);
+        if (proximo - x).abs() <= 1e-15 * proximo {
+            break proximo;               // convergiu: sai do laço com este valor
+        }
+        x = proximo;
+    };
+    resultado
+}
+\end{codigo}
+
+\begin{terminal}
+√2 ≈ 1.414213562373095  (std: 1.414213562373095, diferença 2.220446049250313e-16)
+√10 ≈ 3.162277660168379  (std: 3.162277660168380, diferença 4.440892098500626e-16)
+√1000000 ≈ 1000.000000000000000  (std: 1000.000000000000000, diferença 0e0)
+\end{terminal}
+
+(Com 6, 7 e 16 iterações. A diferença para a função \code{sqrt} da biblioteca, de $2 \times 10^{-16}$, é de
+um único ``degrau'' de \code{f64} no último dígito: o critério de parada aceita um erro relativo de
+$10^{-15}$. A Parte~III discute como escolher critérios de parada.)
+
+\code{while} repete enquanto a condição for verdadeira. A sequência de Collatz (divida por 2 se par;
+senão, multiplique por 3 e some 1; pare em 1):
+
+\begin{codigo}
+let mut n = 27u64;
+let mut passos = 0;
+while n != 1 {
+    n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 };
+    passos += 1;
+}
+println!("Collatz de 27: {passos} passos");   // 111
+\end{codigo}
+
+\code{for} percorre uma sequência. Os \termo{intervalos} (\emph{ranges}) são a sequência mais comum:
+
+\begin{codigo}
+for i in 0..5 { }           // 0, 1, 2, 3, 4       (5 excluído)
+for i in 0..=5 { }          // 0, 1, 2, 3, 4, 5    (5 incluído)
+for i in (1..=3).rev() { }  // 3, 2, 1             ao contrário
+for i in (0..10).step_by(3) { }   // 0, 3, 6, 9
+for nota in notas { }       // cada elemento de um array
+\end{codigo}
+
+\begin{atencao}[Laços com passo fracionário]
+Não existe \code{for t in 0.0..1.0 step 0.1}, e isso é proposital. Somar $0{,}1$ repetidamente acumula
+erro de arredondamento: o laço abaixo nunca encontra $t = 1{,}0$ exato, e passa direto.
+\begin{codigo}
+let mut t = 0.0;
+while t != 1.0 { t += 0.1; }   // nunca termina!
+\end{codigo}
+O jeito correto é iterar sobre inteiros e calcular o valor real em cada passo:
+\begin{codigo}
+for k in 0..=4 {
+    let t = k as f64 * 0.25;   // 0, 0.25, 0.5, 0.75, 1
+}
+\end{codigo}
+Assim o número de passos é exato e o erro de cada \code{t} não se acumula.
+\end{atencao}
+
+\subsection{Rótulos: sair de laços aninhados}
+
+\code{break} sai do laço mais interno, e \code{continue} pula para a próxima volta dele. Para agir sobre um
+laço externo, dê um \termo{rótulo} (\emph{label}) a ele, um nome começando com apóstrofo:
+
+\begin{codigo}
+'externo: for i in 2..50 {
+    for j in 2..i {
+        if i % j == 0 {
+            continue 'externo;   // i não é primo: próximo i
+        }
+    }
+    if i > 40 {
+        println!("primeiro primo acima de 40: {i}");   // 41
+        break 'externo;
+    }
+}
+\end{codigo}
+
+%=====================================================================
+\section{Comentários}
+%=====================================================================
+
+\begin{codigo}
+// comentário de linha
+/* comentário de bloco, raramente usado */
+
+/// Comentário de documentação do item seguinte (função, tipo, constante).
+/// Aceita Markdown e vira HTML com `cargo doc`.
+fn media(valores: &[f64]) -> f64 { /* ... */ }
+
+//! Comentário de documentação do módulo ou da crate onde ele está
+//! (fica no topo do arquivo).
+\end{codigo}
+
+A convenção da comunidade: comentários comuns explicam o \emph{porquê} de um trecho não óbvio; o
+\emph{quê} deve estar claro pelo próprio código. Comentários de documentação explicam como usar a função,
+para quem nunca vai ler o código dela.
+
+%=====================================================================
+\section{Projeto: a série de Taylor de \texorpdfstring{$e^x$}{e\^{}x}}
+%=====================================================================
+
+Para fechar, um programa que usa quase tudo deste capítulo: aproximar
+\[
+  e^x = \sum_{k=0}^{\infty} \frac{x^k}{k!} = 1 + x + \frac{x^2}{2} + \frac{x^3}{6} + \cdots
+\]
+somando os primeiros $n$ termos, e medir o erro em relação à função \code{exp} da biblioteca padrão.
+
+Calcular $x^k$ e $k!$ separadamente seria caro e estouraria rápido ($21!$ já não cabe num \code{u64}). Em
+vez disso, cada termo é obtido do anterior: $\frac{x^{k+1}}{(k+1)!} = \frac{x^k}{k!} \cdot
+\frac{x}{k+1}$.
+
+\begin{codigo}
+//! Série de Taylor de e^x, comparada com a função da biblioteca padrão.
+
+/// e^x somando os primeiros `n_termos` termos de x^k / k!.
+fn exp_taylor(x: f64, n_termos: u32) -> f64 {
+    let mut soma = 0.0;
+    let mut termo = 1.0; // x^0 / 0! = 1
+    for k in 0..n_termos {
+        soma += termo;
+        termo *= x / f64::from(k + 1); // passa de x^k/k! para x^(k+1)/(k+1)!
+    }
+    soma
+}
+
+fn main() {
+    let x = 1.0;
+    println!("{:>8} {:>22} {:>12}", "termos", "aproximação de e", "erro");
+    for n in [1, 2, 4, 8, 12, 16, 20] {
+        let aproximacao = exp_taylor(x, n);
+        let erro = (aproximacao - x.exp()).abs();
+        println!("{n:>8} {aproximacao:>22.16} {erro:>12.2e}");
+    }
+}
+\end{codigo}
+
+Alguns detalhes: \code{f64::from(k + 1)} converte o contador \code{u32} sem perda (\code{From} existe
+porque todo \code{u32} é exato em \code{f64}); \code{\{:>8\}} alinha à direita em 8 colunas;
+\code{\{erro:>12.2e\}} mostra o erro em notação científica com 2 casas. E o \code{x.exp()} funciona sem
+anotar o tipo de \code{x} porque \code{exp\_taylor(x, n)}, chamada antes, já fixou \code{x} como \code{f64}.
+
+\begin{terminal}
+$ cargo run --release
+  termos       aproximação de e         erro
+       1     1.0000000000000000       1.72e0
+       2     2.0000000000000000      7.18e-1
+       4     2.6666666666666665      5.16e-2
+       8     2.7182539682539684      2.79e-5
+      12     2.7182818261984929      2.26e-9
+      16     2.7182818284589949     5.02e-14
+      20     2.7182818284590455     4.44e-16
+\end{terminal}
+
+A convergência é rapidíssima: com 20 termos, o erro é de $4 \times 10^{-16}$, o limite da precisão de um
+\code{f64}. Parece que a série resolve o problema. Agora, $x = -20$, com cada vez mais termos:
+
+\begin{codigo}
+let verdadeiro = (-20.0_f64).exp();
+for n in [60, 80, 100, 150] {
+    println!("e^-20 pela série ({n:>3} termos): {:e}", exp_taylor(-20.0, n));
+}
+println!("e^-20 por 1 / e^20 (100 termos): {:e}", 1.0 / exp_taylor(20.0, 100));
+println!("e^-20 verdadeiro:                {verdadeiro:e}");
+\end{codigo}
+
+\begin{terminal}
+e^-20 pela série ( 60 termos): -1.0423444271595637e-4
+e^-20 pela série ( 80 termos): 6.147560474891326e-9
+e^-20 pela série (100 termos): 6.147561828914626e-9
+e^-20 pela série (150 termos): 6.147561828914626e-9
+e^-20 por 1 / e^20 (100 termos): 2.061153622438557e-9
+e^-20 verdadeiro:                2.061153622438558e-9
+\end{terminal}
+
+Há \textbf{dois} erros diferentes aqui, e vale separá-los.
+
+\textbf{Com 60 termos, o resultado é negativo} porque a série ainda não convergiu: para $x = -20$, os
+termos crescem antes de diminuir, e o 60º termo ainda vale cerca de $10^{-4}$, muito mais que o resultado.
+Isso é \termo{erro de truncamento}: parar a soma cedo demais. Ele se resolve somando mais termos.
+
+\textbf{Com 100 ou 150 termos, a soma para de mudar, mas no valor errado}: $6{,}15 \times 10^{-9}$, o triplo
+do correto. Somar mais termos não ajuda, porque o problema agora é outro. Os termos alternam de sinal e o
+maior deles vale $20^{20}/20! \approx 4{,}3 \times 10^{7}$, enquanto o resultado é da ordem de $10^{-9}$. Um
+\code{f64} guarda cerca de 16 dígitos significativos; num número de $10^{7}$, isso quer dizer que tudo abaixo
+de $10^{-9}$ se perde em cada soma. Somar e subtrair números enormes para chegar a um número minúsculo deixa
+um erro do tamanho do próprio resultado. Isso se chama \termo{cancelamento catastrófico}, e é um
+\termo{erro de arredondamento}, não de truncamento.
+
+A correção, calcular $1/e^{20}$, soma só termos positivos, sem cancelamento, e acerta 15 dígitos.
+
+\begin{nota}[A lição numérica]
+Uma fórmula matematicamente correta pode ser numericamente inútil. Nenhuma linguagem protege contra isso:
+o mesmo programa em Python dá o mesmo número negativo. O que Rust oferece é que, uma vez escolhida a fórmula
+certa, ela roda rápido. Escolher a fórmula certa é o assunto da Parte~III.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Variáveis são imutáveis por padrão; \code{mut} permite mudar o valor; \emph{shadowing} (novo
+        \code{let}) permite reaproveitar o nome, inclusive com outro tipo.
+  \item Tipos explícitos nas fronteiras (constantes, parâmetros, retornos); inferência dentro das funções.
+  \item Inteiros têm tamanho fixo; \code{i32} é o padrão, \code{usize} é o tipo dos índices. Estouro para o
+        programa em \code{dev}; use \code{checked\_}, \code{wrapping\_} ou \code{saturating\_} para escolher
+        o comportamento.
+  \item \code{f64} é o padrão de ponto flutuante; não compare com \code{==} resultados de contas.
+  \item Não há conversão automática entre tipos numéricos: \code{as} (nunca falha, pode perder),
+        \code{From} (nunca perde) e \code{TryFrom}/\code{parse} (podem falhar, devolvem \code{Result}).
+  \item Blocos, \code{if} e \code{loop} são expressões; o ponto e vírgula descarta o valor. A última
+        expressão de uma função, sem \code{;}, é o retorno.
+  \item Arrays e índices são sempre verificados; laços com passo fracionário iteram sobre inteiros.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{let} & do inglês ``\emph{let}'' (``seja''), como em ``seja $x = 5$'' na matemática \\
+\code{mut} & \emph{mutable}: mutável \\
+\code{const} & \emph{constant}: constante \\
+\code{i32}, \code{u8}\ldots & \emph{integer} (com sinal) / \emph{unsigned} (sem sinal), seguido do número de bits \\
+\code{usize}, \code{isize} & \emph{unsigned size} / \emph{signed size}: inteiros do tamanho de um endereço \\
+\code{f64}, \code{f32} & \emph{float}: ponto flutuante de 64 / 32 bits \\
+\code{bool} & \emph{boolean}: booleano, de George Boole \\
+\code{char} & \emph{character}: caractere \\
+\code{rem\_euclid} & \emph{remainder} (resto) euclidiano \\
+ASCII & \emph{American Standard Code for Information Interchange} \\
+IEEE & \emph{Institute of Electrical and Electronics Engineers} \\
+NaN & \emph{Not a Number}: ``não é um número'' \\
+UTF-8 & \emph{Unicode Transformation Format}, 8 bits \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva uma função \code{fahrenheit\_para\_celsius(f: f64) -> f64} e imprima uma tabela de $-40$ a
+        $100$\,°F, de 20 em 20, iterando sobre inteiros.
+  \item Calcule $20!$ com \code{u64}. Depois tente $21!$: o que acontece em \code{cargo run} e em
+        \code{cargo run --release}? Reescreva usando \code{checked\_mul} para imprimir ``não cabe'' quando
+        estourar. Qual é o maior fatorial que cabe em \code{u128}?
+  \item Escreva uma função que recebe a posição \code{i} e o tamanho \code{n} de uma grade periódica e
+        devolve o vizinho à esquerda. Teste com \code{i = 0}. Por que \code{(i - 1) \% n} não funciona com
+        \code{usize}? E com \code{i64}? Corrija com \code{rem\_euclid}.
+  \item Converta $2^{53} + 1$ (como \code{i64}) para \code{f64} com \code{as} e de volta para \code{i64}. O
+        número volta igual? Explique com o que foi dito sobre a precisão de \code{f64}.
+  \item Implemente a raiz cúbica pelo método de Newton ($x_{k+1} = \tfrac{1}{3}(2x_k + a/x_k^2)$), usando
+        \code{loop} com \code{break} valor. Compare com \code{f64::cbrt}.
+  \item Modifique o projeto da série de Taylor para calcular $\sin x$ ($\sum (-1)^k x^{2k+1}/(2k+1)!$).
+        Para $x = 30$, o resultado tem o mesmo problema de $e^{-20}$? Como você poderia corrigir usando o
+        fato de que $\sin$ é periódica?
+  \item \emph{(Para pensar.)} Liste três situações em que a falta de conversão automática entre tipos
+        numéricos evitaria um \emph{bug} real num programa científico.
+\end{exercicios}

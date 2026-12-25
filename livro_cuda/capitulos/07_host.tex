@@ -1,0 +1,181 @@
+\chapter{Memória do host, streams e medição de tempo}
+\label{cap:host}
+
+Os capítulos anteriores olharam para dentro da GPU. Este olha para a fronteira: como os dados vão e voltam pelo PCIe, como fazer
+cópias e cálculos acontecerem ao mesmo tempo com \termo{streams}, a memória unificada que esconde as cópias, e como medir o
+tempo de um \emph{kernel} sem enganar a si mesmo.
+
+%=====================================================================
+\section{Memória paginável e memória fixa}
+%=====================================================================
+
+A memória que \code{malloc} devolve é \termo{paginável}: o sistema operacional pode mover as suas páginas, ou mandá-las para o
+disco. A GPU copia por DMA (\emph{Direct Memory Access}: o próprio controlador lê a memória da CPU, sem ela participar), e para
+isso precisa de páginas que não se movam. Por isso, \code{cudaMemcpy} a partir de memória paginável é feito em duas etapas: o
+\emph{driver} copia os dados para uma área fixa intermediária, e de lá para a GPU.
+
+\code{cudaMallocHost} reserva memória \termo{fixa} (\emph{pinned}, ou \emph{page-locked}) diretamente: a cópia é feita de uma vez,
+é mais rápida, e, mais importante, pode ser \textbf{assíncrona}, isto é, acontecer enquanto a CPU e a GPU fazem outras coisas. O
+custo: memória fixa é um recurso do sistema inteiro, e reservar demais deixa o resto do sistema sem memória paginável. Use-a para
+os \emph{buffers} de transferência, não para tudo.
+
+%=====================================================================
+\section{Streams: sobrepor cópias e cálculo}
+%=====================================================================
+
+Um \termo{stream} é uma fila de operações (cópias e \emph{kernels}) que a GPU executa em ordem. Operações em streams
+\emph{diferentes} podem acontecer ao mesmo tempo, se o hardware permitir: as GPUs têm motores de cópia separados das unidades
+de cálculo, e as de centro de dados têm dois (um para cada sentido). Sem streams explícitos, tudo vai para o \emph{stream}
+padrão, e cada operação espera a anterior:
+
+\begin{center}
+\begin{tikzpicture}[x=0.75cm,y=0.6cm,
+  cp/.style={draw=azul!70!fundopagina,fill=azul!15!fundopagina,minimum height=0.5cm,font=\tiny,inner sep=1pt},
+  kr/.style={draw=verde!70!fundopagina,fill=verde!15!fundopagina,minimum height=0.5cm,font=\tiny,inner sep=1pt},
+  vt/.style={draw=acento!70!fundopagina,fill=acento!12!fundopagina,minimum height=0.5cm,font=\tiny,inner sep=1pt}]
+  \node[font=\scriptsize,anchor=east] at (-0.2,0) {um stream};
+  \node[cp,minimum width=3cm,anchor=west] at (0,0) {CPU$\to$GPU (tudo)};
+  \node[kr,minimum width=3cm,anchor=west] at (4,0) {kernel (tudo)};
+  \node[vt,minimum width=3cm,anchor=west] at (8,0) {GPU$\to$CPU (tudo)};
+  \foreach \k in {0,1,2,3} {
+    \node[font=\scriptsize,anchor=east] at (-0.2,-1.2-\k*0.8) {stream \k};
+    \node[cp,minimum width=0.75cm,anchor=west] at (\k*1,-1.2-\k*0.8) {};
+    \node[kr,minimum width=0.75cm,anchor=west] at (\k*1+1,-1.2-\k*0.8) {};
+    \node[vt,minimum width=0.75cm,anchor=west] at (\k*1+2,-1.2-\k*0.8) {};
+  }
+  \draw[-{Stealth},gray] (0,-4.4) -- (12,-4.4) node[right,font=\scriptsize] {tempo};
+\end{tikzpicture}
+\end{center}
+
+O diagrama é esquemático (supõe as três etapas com a mesma duração). Com quatro pedaços em quatro streams, enquanto o pedaço 1 é
+processado, o 2 já está sendo copiado e o 0 está voltando: no caso ideal, o tempo total cai para perto do da etapa mais lenta, mais
+um pedaço. O código:
+
+\begin{codigo}
+// memória fixa (pinned): a única que a GPU copia de forma assíncrona
+float* h;
+CONFERE(cudaMallocHost((void**)&h, bytes));
+float* d;
+CONFERE(cudaMalloc((void**)&d, bytes));
+
+cudaStream_t s[pedacos];
+for (int k = 0; k < pedacos; k++) CONFERE(cudaStreamCreate(&s[k]));
+
+// cada stream: copia o seu pedaço, processa, traz de volta. Streams diferentes se sobrepõem.
+for (int k = 0; k < pedacos; k++) {
+    float* hk = h + (size_t)k * m;
+    float* dk = d + (size_t)k * m;
+    CONFERE(cudaMemcpyAsync(dk, hk, bytes_pedaco, cudaMemcpyHostToDevice, s[k]));
+    processa<<<(m + 255) / 256, 256, 0, s[k]>>>(dk, m);
+    CONFERE(cudaMemcpyAsync(hk, dk, bytes_pedaco, cudaMemcpyDeviceToHost, s[k]));
+}
+CONFERE(cudaDeviceSynchronize());
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{cudaMemcpyAsync} recebe o \emph{stream} como último argumento e volta imediatamente.
+  \item O lançamento ganha dois argumentos: \code{<<<grade, bloco, memória compartilhada dinâmica, stream>>>}. O terceiro (0 aqui)
+        reserva memória compartilhada de tamanho decidido ao rodar, declarada no \emph{kernel} como
+        \code{extern \_\_shared\_\_ float s[];}.
+  \item Dentro de cada \emph{stream}, a ordem é garantida: o \emph{kernel} do pedaço $k$ só começa depois da cópia do pedaço $k$.
+\end{itemize}
+
+\begin{atencao}[O \emph{stream} padrão sincroniza com todos os outros]
+No modo tradicional, uma operação no \emph{stream} padrão (o \code{0}, usado quando nenhum é indicado) espera todas as operações
+dos outros \emph{streams} terminarem, e elas esperam por ela. Um único \code{cudaMemcpy} sem \emph{stream} no meio do laço
+acima destruiria a sobreposição. A opção \code{--default-stream per-thread} do \code{nvcc} muda esse comportamento. E sem memória
+fixa, \code{cudaMemcpyAsync} perde a assincronia: a cópia para a área intermediária é síncrona.
+\end{atencao}
+
+%=====================================================================
+\section{Memória unificada}
+%=====================================================================
+
+\code{cudaMallocManaged} devolve um ponteiro válido na CPU \emph{e} na GPU. O \emph{driver} move as páginas para onde elas são
+usadas, sob demanda: quando a GPU toca uma página que está na CPU, ocorre uma falta de página, e ela é transferida.
+
+\begin{codigo}
+float* x;
+CONFERE(cudaMallocManaged((void**)&x, n * sizeof(float)));
+for (int i = 0; i < n; i++) x[i] = i;                       // a CPU escreve
+int gpu = 0;
+CONFERE(cudaMemPrefetchAsync(x, n * sizeof(float), gpu));  // opcional: mover antes, não sob demanda
+dobra<<<(n + 255) / 256, 256>>>(x, n);                      // a GPU usa o mesmo ponteiro
+CONFERE(cudaDeviceSynchronize());                           // obrigatório antes de a CPU ler
+printf("x[10] = %.1f\n", x[10]);
+\end{codigo}
+
+É o jeito mais simples de começar: o código fica parecido com o de CPU, sem \code{cudaMemcpy}. Os custos: cada falta de página
+transfere pouco e tem latência alta, então o primeiro acesso da GPU a dados que estão na CPU pode ser muito mais lento que uma
+cópia explícita; \code{cudaMemPrefetchAsync} resolve isso movendo tudo antes, de uma vez. E o \code{cudaDeviceSynchronize} antes
+de a CPU ler é obrigatório: sem ele, a CPU leria a página antes de o \emph{kernel} terminar. (Nas versões mais recentes do CUDA,
+\code{cudaMemPrefetchAsync} ganhou uma assinatura nova, com uma estrutura de localização no lugar do número da GPU; a forma acima é
+a clássica.)
+
+%=====================================================================
+\section{Medir o tempo de um \emph{kernel}}
+%=====================================================================
+
+\begin{errado}{Relógio da CPU em volta de um lançamento}
+auto t0 = std::chrono::steady_clock::now();
+gemm<<<grade, bloco>>>(a, b, c, n);
+auto t1 = std::chrono::steady_clock::now();
+// mede só o tempo de enfileirar: microssegundos
+\end{errado}
+
+O lançamento é assíncrono (capítulo~\capnum{primeiro}): \code{t1} é lido assim que o \emph{kernel} entra na fila, não quando ele
+termina. O resultado parece fantástico e é falso. Há dois jeitos certos: sincronizar antes de ler o relógio
+(\code{cudaDeviceSynchronize()} antes de \code{t1}), ou usar \termo{eventos}, marcas colocadas na própria fila da GPU, que registram
+o instante em que a GPU passa por elas:
+
+\begin{certo}{Eventos na fila da GPU}
+cudaEvent_t inicio, fim;
+CONFERE(cudaEventCreate(&inicio));
+CONFERE(cudaEventCreate(&fim));
+CONFERE(cudaEventRecord(inicio));
+gemm<<<grade, bloco>>>(a, b, c, n);
+CONFERE(cudaEventRecord(fim));
+CONFERE(cudaEventSynchronize(fim));
+float ms;
+CONFERE(cudaEventElapsedTime(&ms, inicio, fim));
+\end{certo}
+
+E as regras de medição do livro principal (capítulo~\caprust{medir}) valem igual: a primeira execução inclui custos únicos (a
+inicialização do contexto da GPU, que pode levar centenas de milissegundos, e a compilação do PTX pelo \emph{driver}, se for o caso),
+então aqueça antes de medir; repita e olhe a variação; e confira o resultado, porque um \emph{kernel} que falhou também é rápido.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Memória paginável copia em duas etapas; memória fixa (\code{cudaMallocHost}) copia direto e permite assincronia.
+  \item \emph{Streams}: filas independentes; com pedaços em \emph{streams} diferentes, cópias e cálculo se sobrepõem. Cuidado com o
+        \emph{stream} padrão, que sincroniza com todos.
+  \item Memória unificada (\code{cudaMallocManaged}): um ponteiro para CPU e GPU; \emph{prefetch} para evitar faltas de página;
+        sincronizar antes de a CPU ler.
+  \item Medir com eventos (ou sincronizando), depois de aquecer, e conferindo o resultado.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+DMA & \emph{Direct Memory Access}: transferência feita pelo controlador, sem a CPU \\
+memória fixa & \emph{pinned}, \emph{page-locked}: páginas que o sistema não move nem manda para o disco \\
+\emph{stream} & fila de operações da GPU executadas em ordem \\
+evento & marca na fila da GPU que registra quando ela foi alcançada \\
+memória unificada & \emph{unified memory}: um espaço de endereços para CPU e GPU, com migração automática \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Numa GPU, meça \code{cudaMemcpy} de 256 MiB a partir de memória paginável (\code{malloc}) e de memória fixa
+        (\code{cudaMallocHost}). Compare as duas bandas com a do PCIe da sua máquina.
+  \item Rode \code{08\_streams.cu} com 1, 2, 4 e 8 pedaços e meça o tempo total. A partir de quantos pedaços o ganho para?
+  \item Troque, no laço de \code{08\_streams.cu}, um \code{cudaMemcpyAsync} por \code{cudaMemcpy}. O que acontece com a
+        sobreposição? Use o Nsight Systems (capítulo~\capnum{ecossistema}) para ver a linha do tempo.
+  \item Em \code{09\_unificada.cu}, tire o \code{cudaMemPrefetchAsync} e meça o \emph{kernel}. Depois, rode o \emph{kernel} duas
+        vezes seguidas e meça a segunda. Por que a segunda é mais rápida?
+\end{exercicios}

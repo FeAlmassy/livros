@@ -1,0 +1,592 @@
+\chapter{O projeto no GitHub}
+\label{cap:github}
+
+Um repositório é a vitrine de uma biblioteca. Antes de ler uma linha de código, quem chega olha a lista de arquivos, o
+\code{README} e a marca verde (ou vermelha) da integração contínua, e decide em segundos se vale a pena confiar no projeto.
+Uma estrutura conhecida também ajuda quem mantém: cada coisa tem um lugar, e as ferramentas (Cargo, GitHub, crates.io,
+docs.rs) encontram tudo sozinhas.
+
+Você perguntou se o estilo que usou no algoritmo genético é o correto. Este capítulo responde com a análise dos dois
+repositórios, o Python e a versão Rust, arquivo por arquivo. A resposta curta: \textbf{para Python, a estrutura está certa;
+para Rust, ela precisa de uma adaptação}, porque as duas linguagens têm convenções diferentes sobre onde fica o código. O
+capítulo mostra a reorganização feita de verdade numa cópia da versão Rust, a integração contínua rodando localmente (e os
+dois problemas reais que ela encontrou) e a publicação no crates.io até o último passo antes do envio.
+
+%=====================================================================
+\section{A estrutura de um projeto Rust}
+%=====================================================================
+
+O Cargo trabalha por \termo{convenção}: se os arquivos estiverem nos lugares esperados, ele os encontra sem nenhuma
+configuração. Esta é a tabela que define a estrutura (capítulos~\capnum{cargo} e~\capnum{modulos}):
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Caminho} & \textbf{O Cargo trata como} \\
+\midrule
+\code{src/lib.rs} & a raiz da biblioteca (o nome vem do \code{Cargo.toml}) \\
+\code{src/main.rs} & o executável principal \\
+\code{src/bin/nome.rs} ou \code{src/bin/nome/main.rs} & executáveis extras (\code{cargo run --bin nome}) \\
+\code{examples/nome.rs} ou \code{examples/nome/main.rs} & exemplos (\code{cargo run --example nome}) \\
+\code{tests/nome.rs} & testes de integração, uma \emph{crate} cada \\
+\code{benches/nome.rs} & \emph{benchmarks} (\code{cargo bench}) \\
+\code{build.rs} & script de compilação, roda antes de compilar o pacote \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Um repositório completo de biblioteca, com o papel de cada arquivo:
+
+\begin{terminal}
+minha-biblioteca/
+├── .github/
+│   └── workflows/
+│       └── ci.yml           integração contínua: testes a cada push
+├── benches/                 benchmarks (cargo bench)
+├── examples/                exemplos executáveis, um por arquivo ou pasta
+│   └── basico/
+│       ├── main.rs
+│       └── dados.csv
+├── src/
+│   ├── lib.rs               raiz: documentação da crate, mod e pub use
+│   ├── modulo_a.rs
+│   └── modulo_b.rs
+├── tests/                   testes de integração (API pública)
+│   ├── comum/mod.rs         funções auxiliares compartilhadas
+│   └── integracao.rs
+├── .gitignore               o que o git não deve guardar (target/!)
+├── Cargo.toml               o manifesto
+├── Cargo.lock               versões exatas das dependências
+├── CHANGELOG.md             o que mudou em cada versão
+├── LICENSE                  a licença (sem ela, ninguém pode usar legalmente)
+├── README.md                a página de entrada
+└── rustfmt.toml             configuração do formatador (opcional)
+\end{terminal}
+
+Duas perguntas frequentes:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{O \code{Cargo.lock} vai para o git?} Sim, também em bibliotecas. Até 2023 a recomendação era não guardá-lo
+        em bibliotecas; a equipe do Cargo mudou a orientação: guardar o arquivo torna a integração contínua reprodutível
+        (todos testam com as mesmas versões). Quem usa a sua biblioteca não é afetado: o Cargo ignora o \code{Cargo.lock}
+        das dependências.
+  \item \textbf{E a pasta \code{target/}?} Nunca. Ela é recriada por \code{cargo build}, e é grande: a cópia do algoritmo
+        genético deste capítulo, depois de compilada em todos os modos, tem \textbf{427~MB} em \code{target/}, contra menos
+        de 7~MB do projeto inteiro.
+\end{itemize}
+
+%=====================================================================
+\section{O repositório Python do algoritmo genético}
+%=====================================================================
+
+O repositório \code{algoritmogenetico} (pacote \code{genetic-classifier} 3.1.0, no PyPI), como está:
+
+\begin{terminal}
+algoritmogenetico/
+├── .github/workflows/publish.yml     publica no PyPI a cada tag v*
+├── .gitignore
+├── LICENSE                           MIT
+├── README.md
+├── docs/                             guia em PT e EN (PDF), algoritmo em Markdown
+├── examples/                         5 exemplos: notebook + dados em cada pasta
+│   ├── example_binary/
+│   ├── example_multiclass/
+│   ├── mushroom_classification/ ...
+│   └── template/
+├── pyproject.toml
+├── requirements.txt
+└── src/
+    └── genetic_classifier/           o pacote: um arquivo por etapa do algoritmo
+        ├── __init__.py
+        ├── creation.py  fitness.py  selection.py  crossover.py ...
+\end{terminal}
+
+\subsection{O que está certo, e por quê}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{O \emph{src layout}} (\code{src/genetic\_classifier/}) é o recomendado pela PyPA (\emph{Python Packaging
+        Authority}). Ele obriga os testes a usar o pacote \emph{instalado}, e não os arquivos soltos da pasta, o que pega
+        erros de empacotamento (um arquivo esquecido no pacote) antes de quem instala.
+  \item \textbf{Um módulo por etapa do algoritmo} (\code{creation}, \code{fitness}, \code{selection}, \code{crossover},
+        \code{mutation}, \code{update}): a organização segue o domínio, e quem conhece algoritmos genéticos encontra cada parte
+        pelo nome. É exatamente o que o capítulo~\capnum{modulos} recomenda.
+  \item \textbf{\code{pyproject.toml} moderno}: versão lida do \code{\_\_init\_\_.py} (uma fonte só para o número), licença,
+        autores, classificadores, URLs.
+  \item \textbf{Publicação automática com \emph{Trusted Publishing}}: o PyPI confia no repositório, sem \emph{token} guardado
+        em lugar nenhum. É a forma mais segura que existe, e muita gente não usa.
+  \item \textbf{Exemplos com os dados ao lado} e um \code{template.xlsx} para quem quer usar com os próprios dados.
+  \item \textbf{\emph{Tags} de versão} (\code{v1.0.0}, \code{v1.1.0}, \code{v2.0.0}, \code{v3.0.0}) e um \code{.gitignore} que
+        mantém fora do git o ambiente virtual e os \code{\_\_pycache\_\_}: dos 37 arquivos rastreados, nenhum é lixo.
+\end{itemize}
+
+\subsection{O que mudar}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{X X}
+\toprule
+\textbf{Situação} & \textbf{Sugestão} \\
+\midrule
+Não há pasta \code{tests/} no git (o \code{.gitignore} exclui \code{tests/*.ipynb}: os testes são \emph{notebooks}
+locais) & Testes com \code{pytest} em \code{tests/}, versionados; os \emph{fixtures} de paridade da versão Rust já são
+um bom começo \\
+A única \emph{workflow} publica; nenhuma roda testes & Uma \emph{workflow} de CI que roda os testes a cada \emph{push},
+e a de publicação dependendo dela \\
+O último \emph{commit} é ``Version 3.1.0'', mas a última \emph{tag} é \code{v3.0.0} & \code{git tag v3.1.0} e
+\code{git push --tags} (o que dispararia a publicação) \\
+Não há \code{CHANGELOG.md} & Criar, no formato \emph{Keep a Changelog} (seção~\ref{sec:arquivos}) \\
+\code{requirements.txt} repete as dependências do \code{pyproject.toml} & Apagar, ou deixá-lo só para o ambiente dos
+\emph{notebooks}, com um comentário dizendo isso: duas fontes para a mesma informação acabam divergindo \\
+O \code{remote} local ainda aponta para \code{AlgoritmoGenetico}, e o \code{pyproject.toml} para
+\code{Genetic-Classifier} & \code{git remote set-url origin} com o nome novo (o GitHub redireciona, mas é melhor não depender
+disso) \\
+Pasta local \code{src/algoritmo\_genetico/} só com \code{\_\_pycache\_\_} (não rastreada) & Apagar: é resto de uma versão
+antiga e confunde quem abre a pasta \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Nada disso é grave. O mais importante da lista são os testes no CI: hoje, uma mudança que quebre o algoritmo só é
+descoberta quando alguém roda um \emph{notebook}.
+
+%=====================================================================
+\section{A versão Rust: o que muda}
+%=====================================================================
+
+Na versão Rust que fiz no começo deste trabalho, você pediu ``o mesmo sistema de organização de pastas''. Ela imita o Python
+exatamente: o código em \code{src/genetic\_classifier/lib.rs}, e cada exemplo dentro da pasta com os dados. Funciona, mas
+contra as convenções do Cargo, e o preço aparece no \code{Cargo.toml}:
+
+\begin{codigotoml}
+[lib]
+name = "genetic_classifier"
+# same layout as the Python package: src/genetic_classifier/
+path = "src/genetic_classifier/lib.rs"
+
+# one example per folder, like the Python notebooks
+[[example]]
+name = "binary_example"
+path = "examples/example_binary/binary_example.rs"
+
+[[example]]
+name = "multiclass_example"
+path = "examples/example_multiclass/multiclass_example.rs"
+# ... mais três blocos iguais, e um para o benchmark
+\end{codigotoml}
+
+\begin{porque}[Por que a pasta com o nome do pacote existe em Python e não em Rust?]
+Em Python, o nome com que se importa (\code{import genetic\_classifier}) \emph{é} o nome da pasta: o interpretador procura
+uma pasta com esse nome. Por isso ela é obrigatória. Em Rust, o nome da \emph{crate} vem do \code{Cargo.toml}
+(\code{name = "genetic-classifier"}, que vira \code{genetic\_classifier} no código), e o Cargo procura sempre
+\code{src/lib.rs}. A pasta extra não acrescenta informação nenhuma; só obriga a dizer ao Cargo onde estão as coisas. Quem
+abre o repositório (ou o \emph{rust-analyzer}, ou o docs.rs) espera \code{src/lib.rs}.
+\end{porque}
+
+A reorganização, feita numa cópia (\code{codigo/cap24/genetic-classifier}; a original não foi tocada):
+
+\begin{ladoalado}
+\begin{errado}{Antes: imitando o Python}
+src/
+`-- genetic_classifier/
+    |-- lib.rs
+    |-- core.rs
+    `-- ...
+examples/
+`-- example_binary/
+    |-- binary_example.rs
+    `-- binary_data_1.xlsx
+benchmarks/
+`-- bench_rust.rs
+\end{errado}
+\begin{certo}{Depois: convenção do Cargo}
+src/
+|-- lib.rs
+|-- core.rs
+`-- ...
+examples/
+`-- example_binary/
+    |-- main.rs
+    `-- binary_data_1.xlsx
+benches/
+`-- bench_rust.rs
+\end{certo}
+\end{ladoalado}
+
+Os exemplos continuam cada um na sua pasta, com os dados ao lado (a parte boa da organização original), porque o Cargo
+também reconhece \code{examples/nome/main.rs}. O exemplo passa a se chamar pelo nome da pasta:
+\code{cargo run --example example\_binary}. O \code{Cargo.toml} ficou 25 linhas menor: o bloco \code{[lib]} e os cinco
+\code{[[example]]} sumiram, e o \code{[[bench]]} ficou só com o necessário (\code{harness = false}, porque o
+\emph{benchmark} tem a sua própria função \code{main} de medição, capítulo~\capnum{desempenho}). Depois da mudança, tudo continua passando:
+
+\begin{terminal}
+$ cargo run --example example_binary
+...
+GeneticClassifier fitness: 0.7730
+$ cargo test
+test result: ok. 24 passed; 0 failed; ...      (tests/test_library.rs)
+test result: ok. 5 passed; 0 failed; ...       (tests/test_python_parity.rs)
+test result: ok. 15 passed; 0 failed; ...      (doc-tests)
+\end{terminal}
+
+\textbf{Resumo da opinião que você pediu}: a ideia por trás da sua organização (um módulo por etapa, exemplos com os dados,
+documentação separada, publicação automática) está certa e vale para as duas linguagens. O que não se transfere é a
+\emph{pasta com o nome do pacote} dentro de \code{src/}: em Python ela é necessária, em Rust ela atrapalha.
+
+%=====================================================================
+\section{Os arquivos da raiz}
+\label{sec:arquivos}
+%=====================================================================
+
+\subsection{\code{README.md}}
+
+O \code{README} responde, nesta ordem, às perguntas de quem chega: o que é (uma frase), por que usar, como instalar, um
+exemplo mínimo que funciona copiado e colado, onde está a documentação completa, a licença. As \emph{badges} no topo
+mostram o estado do projeto:
+
+\begin{codigo}
+# genetic-classifier
+
+[![CI](https://github.com/FeAlmassy/Genetic-Classifier/actions/workflows/ci.yml/badge.svg)](https://github.com/FeAlmassy/Genetic-Classifier/actions)
+[![crates.io](https://img.shields.io/crates/v/genetic-classifier.svg)](https://crates.io/crates/genetic-classifier)
+[![docs.rs](https://docs.rs/genetic-classifier/badge.svg)](https://docs.rs/genetic-classifier)
+
+Classificador linear (binário e ordinal) treinado por um algoritmo genético.
+\end{codigo}
+
+O README do crates.io é o mesmo arquivo (\code{readme = "README.md"} no \code{Cargo.toml}), então ele precisa fazer sentido
+fora do GitHub também: \emph{links} absolutos, não relativos.
+
+\subsection{\code{LICENSE}}
+
+Sem licença, o código é, legalmente, de uso exclusivo do autor: ninguém pode copiar, modificar ou distribuir, mesmo
+estando público no GitHub. O algoritmo genético usa MIT, curta e permissiva. Em Rust, a convenção da comunidade (seguida
+pela própria linguagem) é a licença dupla \code{MIT OR Apache-2.0}: quem usa escolhe; a Apache acrescenta uma proteção
+explícita sobre patentes. No \code{Cargo.toml}, o campo \code{license} usa a notação SPDX (\emph{Software Package Data
+Exchange}): \code{license = "MIT OR Apache-2.0"}, com os dois arquivos \code{LICENSE-MIT} e \code{LICENSE-APACHE}.
+
+\subsection{\code{CHANGELOG.md}}
+
+O histórico de mudanças para humanos (o \code{git log} é para máquinas e para quem mantém). O formato \emph{Keep a Changelog}
+agrupa por versão e por tipo:
+
+\begin{codigo}
+# Changelog
+
+Todas as mudanças relevantes deste projeto. O formato segue
+[Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as versões seguem
+[SemVer](https://semver.org/lang/pt-BR/).
+
+## [Não lançado]
+
+## [3.1.0] - 2026-12-24
+
+### Adicionado
+- Primeira versão em Rust, com a mesma numeração do pacote Python 3.1.0.
+- Features opcionais `accelerate` (BLAS da Apple) e `parallel` (todos os núcleos).
+- Testes de paridade contra resultados gerados pela versão Python.
+\end{codigo}
+
+As categorias são \emph{Adicionado}, \emph{Alterado}, \emph{Obsoleto} (\emph{Deprecated}), \emph{Removido},
+\emph{Corrigido} e \emph{Segurança}. A seção \emph{Não lançado} acumula as mudanças até a próxima versão; quem decide o número
+da versão olha para ela: só correções, \emph{correção}; algo adicionado, \emph{menor}; algo removido ou alterado de forma
+incompatível, \emph{maior} (capítulo~\capnum{api}).
+
+\subsection{\code{.gitignore}}
+
+\begin{codigo}
+# compilação do Cargo (pode ter centenas de MB; é recriada por cargo build)
+/target
+
+# resultados gerados pelos benchmarks
+/benchmarks/results/*.json
+
+# sistema e editores
+.DS_Store
+.idea/
+.vscode/
+
+# Python dos scripts de comparação
+__pycache__/
+*.pyc
+.venv/
+\end{codigo}
+
+A barra inicial em \code{/target} restringe à pasta da raiz. A versão Rust original não tinha \code{.gitignore} (nem era um
+repositório git); com este, a cópia tem 73 arquivos rastreados e nenhum dentro de \code{target/}.
+
+\subsection{Configuração das ferramentas}
+
+\code{rustfmt.toml} (capítulo~\capnum{documentacao}) e, se o projeto tiver uma política de \emph{lints}, a seção
+\code{[lints]} do \code{Cargo.toml}. Um \code{CONTRIBUTING.md} curto (como rodar os testes, o estilo esperado, como propor
+mudanças) vale a pena quando outras pessoas começam a contribuir.
+
+%=====================================================================
+\section{Integração contínua com GitHub Actions}
+%=====================================================================
+
+\termo{Integração contínua} (CI, \emph{continuous integration}) é rodar automaticamente as verificações do projeto a cada
+mudança, numa máquina limpa. No GitHub, isso é feito pelo GitHub Actions, configurado por arquivos YAML em
+\code{.github/workflows/}. YAML (\emph{YAML Ain't Markup Language}) é um formato de configuração em que a indentação define a
+estrutura.
+
+\begin{codigo}
+# Roda a cada push e a cada pull request: formatação, lints, testes e documentação.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"        # qualquer aviso do compilador vira erro
+
+jobs:
+  qualidade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --all-features
+      - run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+  testes:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
+      - run: cargo test --features parallel
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85    # o rust-version do Cargo.toml
+      - run: cargo check
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{on}: quando roda. Aqui, a cada \emph{push} na \code{main} e a cada \emph{pull request}.
+  \item \code{jobs}: tarefas independentes, que rodam em paralelo, cada uma numa máquina virtual nova.
+        \code{runs-on} escolhe o sistema.
+  \item \code{steps}: os passos. \code{uses} usa uma \emph{action} pronta: \code{checkout} baixa o repositório,
+        \code{rust-toolchain} instala o Rust, \code{rust-cache} guarda a pasta \code{target/} entre execuções (sem ele, cada
+        execução recompila todas as dependências). \code{run} executa um comando.
+  \item \code{matrix}: o mesmo \emph{job} em três sistemas. Diferenças de caminhos de arquivo, fins de linha e
+        bibliotecas do sistema aparecem aqui, e não no computador de quem usa Windows. (A \emph{feature} \code{accelerate},
+        só de macOS, fica de fora do Linux e do Windows; \code{--all-features} no \emph{job} de qualidade, que roda em
+        Linux, só funciona porque ela não liga nada fora do macOS. Se ligasse, seria preciso listá-las.)
+  \item \code{RUSTFLAGS: "-D warnings"}: um aviso faz a CI falhar. Sem isso, avisos se acumulam até ninguém mais lê-los.
+  \item O \emph{job} \code{msrv} confirma que o \code{rust-version = "1.85"} declarado é verdade.
+\end{itemize}
+
+\subsection{Rodando localmente: a CI encontrou dois problemas reais}
+
+Antes de enviar, rode os mesmos comandos na sua máquina. Na cópia reorganizada da versão Rust:
+
+\begin{terminal}
+$ cargo fmt --check
+Diff in .../benches/bench_rust.rs:37:
+ const MULTICLASS_ORDER: [&str; 5] = ["P", "D", "G", "M", "S"];
+...
+$ echo $?
+1
+$ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+error: unresolved link to `0`
+  --> src/matrix.rs:51:33
+   |
+51 |     /// Number of rows (X.shape[0]).
+   |                                 ^ no item named `0` in scope
+   |
+   = help: to escape `[` and `]` characters, add '\' before them like `\[` or `\]`
+   = note: `-D rustdoc::broken-intra-doc-links` implied by `-D warnings`
+\end{terminal}
+
+Os dois são falhas da versão Rust que eu escrevi no começo deste trabalho, e nenhum teste as tinha pego:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{O código nunca tinha passado pelo \code{cargo fmt}}: 21 arquivos tinham diferenças em relação ao formato
+        padrão. Funcionalmente, nada muda; mas o primeiro colaborador que rodasse \code{cargo fmt} geraria um
+        \emph{commit} com centenas de linhas alteradas sem mudança real, misturado com a mudança dele.
+  \item \textbf{Quatro comentários de documentação com colchetes}: \code{X.shape[0]}, escrito pensando no NumPy, é lido pelo
+        \code{rustdoc} como um \emph{link} para um item chamado \code{0} (capítulo~\capnum{documentacao}). A documentação
+        gerada mostrava o texto errado. A correção é pôr o trecho entre crases: \code{`X.shape[0]`}.
+\end{enumerate}
+
+Depois de \code{cargo fmt} e das quatro crases, as quatro verificações passam, e o \emph{clippy} com \code{-D warnings}
+não reclama de nada. É exatamente para isso que a CI existe: pegar o que ninguém lembra de verificar, toda vez.
+
+\begin{nota}[CI também para a publicação]
+A \emph{workflow} de publicação do projeto Python pode depender da de testes, para que uma versão com testes falhando
+nunca chegue ao PyPI: no \emph{job} de publicação, \code{needs: [testes]}. Em Rust, a publicação no crates.io costuma ser
+feita à mão (seção seguinte), mas pode ser automatizada da mesma forma, inclusive com \emph{Trusted Publishing}, que o
+crates.io também oferece.
+\end{nota}
+
+%=====================================================================
+\section{Publicando no crates.io}
+%=====================================================================
+
+\subsection{O que vai no pacote}
+
+O pacote publicado é um arquivo \code{.crate} com o código-fonte. Por padrão, ele inclui tudo o que o git rastreia. Para
+uma biblioteca com 6~MB de planilhas de exemplo, é melhor listar o que entra:
+
+\begin{codigotoml}
+# o que vai para o crates.io: só o necessário para compilar e testar
+include = ["src/**/*.rs", "tests/**", "examples/**/*.rs", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
+\end{codigotoml}
+
+\code{cargo package --list} mostra exatamente o que vai:
+
+\begin{terminal}
+$ cargo package --list
+.cargo_vcs_info.json
+CHANGELOG.md
+Cargo.lock
+Cargo.toml
+Cargo.toml.orig
+LICENSE
+README.md
+examples/diabetes_classification/main.rs
+examples/example_binary/main.rs
+...
+src/classifier.rs
+src/core.rs
+...
+tests/fixtures/binary_fitness.csv
+...
+\end{terminal}
+
+\subsection{O ensaio: \code{--dry-run}}
+
+\begin{terminal}
+$ cargo publish --dry-run
+    Updating crates.io index
+   Packaging genetic-classifier v3.1.0 (.../genetic-classifier)
+warning: ignoring benchmark `bench_rust` as `benches/bench_rust.rs` is not included in the published package
+    Packaged 50 files, 443.5KiB (135.5KiB compressed)
+   Verifying genetic-classifier v3.1.0 (.../genetic-classifier)
+   Compiling genetic-classifier v3.1.0 (.../target/package/genetic-classifier-3.1.0)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.53s
+   Uploading genetic-classifier v3.1.0 (.../genetic-classifier)
+warning: aborting upload due to dry run
+\end{terminal}
+
+O passo \code{Verifying} é o importante: o Cargo desempacota o \code{.crate} numa pasta separada e compila de lá, sem
+acesso a nada que não esteja no pacote. Um arquivo esquecido no \code{include} aparece aqui como erro de compilação, e não
+para o primeiro usuário. O aviso sobre o \emph{benchmark} é esperado (ele usa as planilhas, que ficaram de fora). 50
+arquivos, 135~KB comprimidos: bem abaixo do limite de 10~MB do crates.io.
+
+\subsection{Publicando de verdade}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Verifique o nome.} Nomes no crates.io são únicos e de quem chegar primeiro. Hoje (24/12/2026), a API do
+        crates.io responde \code{crate `genetic-classifier` does not exist}: o nome está livre.
+  \item \textbf{Crie a conta e o \emph{token}}: entre em \url{https://crates.io} com a conta do GitHub, gere um \emph{token}
+        em \emph{Account Settings} $\to$ \emph{API Tokens} e rode \code{cargo login} (ele pede o \emph{token}).
+  \item \textbf{Confirme a versão} no \code{Cargo.toml} e no \code{CHANGELOG.md}, com a CI verde.
+  \item \textbf{\code{cargo publish}}.
+  \item \textbf{Marque a versão no git}: \code{git tag -a v3.1.0 -m "genetic-classifier 3.1.0"} e
+        \code{git push origin v3.1.0}. No GitHub, \emph{Releases} $\to$ \emph{Draft a new release} a partir da \emph{tag}, com
+        o trecho do \code{CHANGELOG}.
+\end{enumerate}
+
+\begin{atencao}[Publicar é para sempre]
+Uma versão publicada no crates.io \textbf{não pode ser apagada nem substituída}. O máximo possível é \code{cargo yank
+--version 3.1.0}, que impede projetos \emph{novos} de escolher essa versão, mas mantém o código disponível para quem já a
+usa (para que nenhum projeto existente deixe de compilar). Por isso o \code{--dry-run}, a CI verde e a revisão do
+\code{package --list} antes. Se a ideia ainda é testar, use a versão \code{0.x}, que sinaliza ``ainda pode mudar''.
+\end{atencao}
+
+Minutos depois da publicação, o docs.rs compila a documentação e a hospeda em
+\url{https://docs.rs/genetic-classifier}, com a mesma aparência da documentação da biblioteca padrão. É mais um motivo
+para o \code{cargo doc} com \code{-D warnings} na CI: a documentação que o docs.rs mostra é a que o seu código gera.
+
+%=====================================================================
+\section{E quando houver Python e Rust no mesmo projeto?}
+%=====================================================================
+
+O capítulo seguinte liga a biblioteca Rust ao Python com PyO3. Nesse momento, a pergunta volta: um repositório ou dois? Para
+uma biblioteca em que o Python é só uma interface para o núcleo em Rust, o padrão é um repositório com um \emph{workspace}
+(capítulo~\capnum{modulos}):
+
+\begin{terminal}
+genetic-classifier/
+├── Cargo.toml                 [workspace] members = ["crates/*"]
+├── crates/
+│   ├── genetic-classifier/    a biblioteca Rust (publicada no crates.io)
+│   └── genetic-classifier-py/ a ponte PyO3 (publicada no PyPI via maturin)
+│       ├── Cargo.toml
+│       ├── pyproject.toml
+│       └── src/lib.rs
+├── examples/
+└── .github/workflows/
+\end{terminal}
+
+O núcleo não sabe que o Python existe; a ponte depende dele. Cada um tem a sua versão, o seu \code{CHANGELOG} e o seu
+destino de publicação, e a CI testa os dois juntos.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O Cargo acha tudo por convenção: \code{src/lib.rs}, \code{src/bin/}, \code{examples/} (inclusive
+        \code{nome/main.rs}), \code{tests/}, \code{benches/}. \code{Cargo.lock} vai para o git; \code{target/} (427~MB), não.
+  \item O repositório Python do algoritmo genético está bem organizado (\emph{src layout}, um módulo por etapa,
+        \emph{Trusted Publishing}); faltam testes versionados na CI, a \emph{tag} \code{v3.1.0} e um \code{CHANGELOG}.
+  \item Em Rust, a pasta com o nome do pacote dentro de \code{src/} não faz sentido: o nome vem do \code{Cargo.toml}.
+        Reorganizada, a versão Rust ficou com 25 linhas a menos no \code{Cargo.toml} e manteve os exemplos com os dados.
+  \item \code{README} com \emph{badges}, \code{LICENSE} (\code{MIT OR Apache-2.0} é a convenção), \code{CHANGELOG} no formato
+        \emph{Keep a Changelog}, \code{.gitignore}.
+  \item CI no GitHub Actions: \code{fmt --check}, \code{clippy}, \code{test} em três sistemas, \code{doc}, MSRV. Rodada
+        localmente, achou formatação em 21 arquivos e quatro \emph{links} de documentação quebrados.
+  \item Publicação: \code{include}, \code{package --list}, \code{publish --dry-run}, \code{cargo publish}, \emph{tag}.
+        Publicar é irreversível (\code{yank} não apaga). O docs.rs gera a documentação sozinho.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+CI & \emph{continuous integration}: integração contínua \\
+YAML & \emph{YAML Ain't Markup Language}: formato de configuração por indentação \\
+PyPA & \emph{Python Packaging Authority}: o grupo que mantém as ferramentas de empacotamento do Python \\
+PyPI & \emph{Python Package Index}: o repositório de pacotes Python \\
+SPDX & \emph{Software Package Data Exchange}: padrão de nomes de licenças (\code{MIT}, \code{Apache-2.0}) \\
+MIT, Apache & licenças permissivas (do \emph{Massachusetts Institute of Technology} / da \emph{Apache Software Foundation}) \\
+\emph{badge} & selo no README com o estado do projeto \\
+\emph{yank} & ``puxar'': retirar uma versão da escolha automática, sem apagá-la \\
+\emph{dry run} & ensaio: faz tudo menos a ação final \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Faça as mudanças sugeridas no repositório Python: \emph{tag} \code{v3.1.0}, \code{CHANGELOG.md}, \code{remote}
+        atualizado. Depois escreva três testes com \code{pytest} que usem os \emph{fixtures} de paridade da versão Rust.
+  \item Escreva uma \emph{workflow} \code{tests.yml} para o projeto Python que rode \code{pytest} em Python 3.10 e 3.13 (o
+        \code{requires-python} diz 3.10 no mínimo) e faça a de publicação depender dela.
+  \item Crie um repositório no GitHub para a biblioteca de regressão do capítulo~\capnum{api}, com CI, e provoque uma falha
+        de propósito (um \code{let x = 1;} sem uso, que vira erro com \code{-D warnings}). Veja o X vermelho no
+        \emph{commit}.
+  \item Rode \code{cargo package --list} sem a linha \code{include} e compare o tamanho. O que entraria que não deveria?
+  \item Leia o \code{Cargo.toml} de uma \emph{crate} conhecida (\code{rand}, \code{serde}, \code{nalgebra}) no GitHub. Que
+        campos e seções ela usa que você ainda não conhece?
+  \item \emph{(Para pensar.)} Publicar a versão Rust com o mesmo nome e número do pacote Python (\code{genetic-classifier}
+        3.1.0) ajuda ou confunde? Que outra convenção de versões você poderia adotar para as duas?
+\end{exercicios}

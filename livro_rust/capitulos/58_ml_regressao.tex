@@ -1,0 +1,135 @@
+\chapter{O primeiro modelo: regressão linear com gradiente descendente}
+\label{cap:ml-regressao}
+
+O capítulo~\capnum{ml-intro} ajustou um parâmetro seguindo uma inclinação medida por tentativas. Este junta o que o capítulo
+anterior ensinou: vários parâmetros, a inclinação de cada um calculada exatamente (o gradiente), e o laço de treino completo.
+O modelo é uma regressão linear, que tem resposta exata (os mínimos quadrados do capítulo~\capnum{mmq}); por isso dá para conferir
+que o gradiente descendente chega lá, e para ver, com números, os dois problemas que todo treino de rede neural enfrenta: a escolha
+da taxa de aprendizado e a escala dos dados.
+
+%=====================================================================
+\section{O modelo, a perda e o gradiente}
+%=====================================================================
+
+Prever a frequência cardíaca máxima a partir da idade e do \emph{oldpeak} (a depressão do segmento ST no eletrocardiograma):
+\[
+  \hat y = w_1 \cdot \text{idade} + w_2 \cdot \text{oldpeak} + b,
+\]
+com três parâmetros, $w_1$, $w_2$ e $b$. A perda é o erro quadrático médio, $L = \frac{1}{n}\sum_i (\hat y_i - y_i)^2$. Pela regra
+da cadeia (capítulo~\capnum{ml-matematica}): a derivada de $(\hat y - y)^2$ em relação a $\hat y$ é $2(\hat y - y)$, e a de
+$\hat y$ em relação a $w_1$ é a idade. Então
+\[
+  \frac{\partial L}{\partial w_1} = \frac{1}{n}\sum_i 2(\hat y_i - y_i)\,\text{idade}_i, \quad
+  \frac{\partial L}{\partial w_2} = \frac{1}{n}\sum_i 2(\hat y_i - y_i)\,\text{oldpeak}_i, \quad
+  \frac{\partial L}{\partial b} = \frac{1}{n}\sum_i 2(\hat y_i - y_i).
+\]
+
+\begin{codigo}
+/// Perda (EQM) e gradiente analítico em relação a (w1, w2, b).
+fn perda_e_gradiente(x: &[[f64; 2]], y: &[f64], w: [f64; 3]) -> (f64, [f64; 3]) {
+    let n = x.len() as f64;
+    let (mut perda, mut g) = (0.0, [0.0; 3]);
+    for (xi, &yi) in x.iter().zip(y) {
+        let previsto = w[0] * xi[0] + w[1] * xi[1] + w[2];
+        let erro = previsto - yi;
+        perda += erro * erro;
+        // d(erro²)/dw = 2·erro·d(previsto)/dw, e d(previsto)/dw1 = x1, /dw2 = x2, /db = 1
+        g[0] += 2.0 * erro * xi[0];
+        g[1] += 2.0 * erro * xi[1];
+        g[2] += 2.0 * erro;
+    }
+    (perda / n, g.map(|v| v / n))
+}
+\end{codigo}
+
+O laço de treino é o do capítulo~\capnum{ml-intro}, agora com três parâmetros e o gradiente exato:
+
+\begin{codigo}
+let mut w = [0.0; 3];
+for passo in 0..passos {
+    let (p, g) = perda_e_gradiente(x, y, w);
+    // ... para quando a perda chega perto da ótima, ou fica infinita
+    for k in 0..3 { w[k] -= taxa * g[k]; }
+}
+\end{codigo}
+
+Um detalhe: os três gradientes saem de \emph{uma} passada pelos dados. Com diferenças finitas, seriam seis passadas (duas por
+parâmetro). Para três parâmetros, a diferença é pequena; para cem mil, é a diferença entre possível e impossível.
+
+%=====================================================================
+\section{A taxa de aprendizado, e a escala dos dados}
+%=====================================================================
+
+A resposta exata, pela decomposição QR da biblioteca \code{mmq}:
+
+\begin{terminal}
+exato (QR): w1 = -0.9849, w2 = -1.5833, b = 190.918, perda 550.353
+\end{terminal}
+
+(A frequência máxima cai cerca de 1 batimento por ano de idade e 1,6 por unidade de \emph{oldpeak}.) O gradiente descendente,
+partindo de zero, com várias \termo{taxas de aprendizado} (o tamanho do passo, $\eta$, capítulo~\capnum{otimizacao}), parando ao
+chegar a um milionésimo da perda ótima ou em 200 mil passos:
+
+\begin{terminal}
+dados originais:
+  taxa 1e-5: 200000 passos, perda   1403.159, w = (2.1405, -4.8195, 21.515)
+  taxa 1e-4: 200000 passos, perda    650.877, w = (0.0885, -2.7193, 132.758)
+  taxa 4e-4: divergiu (a perda virou infinita no passo 1119)
+  taxa 5e-4: divergiu (a perda virou infinita no passo 518)
+\end{terminal}
+
+Com os dados como estão, nenhuma taxa funciona: as pequenas não chegam lá em 200 mil passos (com $10^{-5}$, o viés $b$ ainda está
+em 21, longe de 191), e a partir de $4 \times 10^{-4}$ o treino \textbf{diverge}: cada passo passa do mínimo e cai do outro lado,
+mais longe, até os números estourarem para infinito (capítulo~\capnum{flutuante}).
+
+\subsection{Por que: a escala}
+
+A idade vai de 28 a 77; o \emph{oldpeak}, de $-2{,}6$ a 6,2; e a constante do viés é 1. A perda é muito mais sensível a $w_1$ (que
+multiplica números em torno de 50) do que a $b$ (que multiplica 1): a superfície da perda é um vale estreito, como o de Rosenbrock
+(capítulo~\capnum{otimizacao}). Uma taxa pequena o bastante para não divergir na direção de $w_1$ é pequena demais para andar na
+direção de $b$. A solução é a do capítulo~\capnum{projeto-dados}: \textbf{padronizar} as entradas (média 0, desvio 1).
+
+\begin{terminal}
+dados padronizados:
+  taxa 0.01:    432 passos, perda    550.354, na escala original w = (-0.9843, -1.5888, 190.866)
+  taxa 0.1 :     40 passos, perda    550.354, na escala original w = (-0.9842, -1.5890, 190.869)
+  taxa 0.5 :      5 passos, perda    550.353, na escala original w = (-0.9851, -1.5933, 190.938)
+  taxa 1   : divergiu (a perda virou infinita no passo 838)
+  taxa 1.1 : divergiu (a perda virou infinita no passo 613)
+\end{terminal}
+
+\textbf{Com as entradas padronizadas, 5 passos bastam} (taxa 0,5), contra mais de 200 mil sem convergir antes. Os parâmetros,
+convertidos de volta para a escala original, batem com o QR nas três primeiras casas. E o limite de divergência continua existindo
+(taxa 1), mas agora num valor previsível: com entradas padronizadas, a curvatura da perda é próxima de 2 em todas as direções, e o
+gradiente descendente diverge quando a taxa passa de 2 dividido pela maior curvatura.
+
+\begin{porque}[As duas lições que valem para qualquer rede neural]
+\textbf{A taxa de aprendizado é o parâmetro mais importante do treino}: pequena demais, nada acontece; grande demais, tudo explode;
+e a faixa boa depende do problema. Os otimizadores do capítulo~\capnum{otimizadores} existem para torná-la menos crítica.
+\textbf{A escala dos dados decide se o treino é possível}: padronizar as entradas é obrigatório, não opcional. Nas redes, o mesmo
+problema aparece \emph{dentro} da rede, entre as camadas, e é o motivo da inicialização cuidadosa dos pesos do
+capítulo~\capnum{treino}.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Modelo linear, perda EQM, gradiente pela regra da cadeia: todos os gradientes numa passada pelos dados.
+  \item Com os dados originais: taxas pequenas não convergem em 200 mil passos, grandes divergem.
+  \item Padronizando: 5 passos, e os mesmos parâmetros do QR. Taxa e escala são as duas alavancas que decidem um treino.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Acrescente a pressão em repouso como terceira variável (lembrando do zero do capítulo~\capnum{estatistica}). A perda ótima
+        cai quanto?
+  \item Encontre, por busca binária, a maior taxa que ainda converge com os dados padronizados. Compare com $2/\lambda_{\max}$, em
+        que $\lambda_{\max}$ é o maior autovalor de $\frac{2}{n} X^T X$.
+  \item Implemente o gradiente descendente \emph{estocástico}: a cada passo, use um único paciente sorteado em vez de todos. Ele
+        converge? Com que taxa?
+  \item \emph{(Para pensar.)} Se existe a fórmula exata (QR), por que usar gradiente descendente? Para que tipo de modelo não existe
+        fórmula exata?
+\end{exercicios}

@@ -1,0 +1,29 @@
+$ echo "olá, terminal"
+olá, terminal
+$ date
+sex 25 dez 2026 14:21:09 -03
+$ whoami
+almassy
+$ hostname
+MacBook-Almassy
+$ uname -s
+Darwin
+$ uname -m
+arm64
+$ ls
+contar_v1.sh    contar.sh       poema.txt       projeto         seguro.sh
+$ ls -l poema.txt
+-rw-r--r--  1 almassy  staff  122 24 dez 09:00 poema.txt
+$ ls -l -h -a projeto
+total 16
+drwxr-xr-x  7 almassy  staff   224B 24 dez 09:00 .
+drwxr-xr-x  7 almassy  staff   224B 24 dez 09:00 ..
+-rw-r--r--  1 almassy  staff     8B 24 dez 09:00 .gitignore
+drwxr-xr-x  3 almassy  staff    96B 24 dez 09:00 dados
+drwxr-xr-x  3 almassy  staff    96B 24 dez 09:00 docs
+-rw-r--r--  1 almassy  staff    34B 24 dez 09:00 README.md
+drwxr-xr-x  4 almassy  staff   128B 24 dez 09:00 src
+$ type ls cd echo
+ls is /bin/ls
+cd is a shell builtin
+echo is a shell builtin

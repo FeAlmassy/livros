@@ -1,0 +1,570 @@
+\chapter{\emph{Enums} e \emph{pattern matching}}
+\label{cap:enums}
+
+Uma \emph{struct} junta valores: um ponto tem \code{x} \emph{e} \code{y}. Muitas vezes o que se precisa é o
+contrário: um valor que é \emph{uma coisa ou outra}. Um método numérico é Euler \emph{ou} Runge--Kutta; uma
+forma é um círculo \emph{ou} um retângulo; o resultado de uma busca é ``encontrei, está aqui'' \emph{ou}
+``não encontrei''. Para isso Rust tem os \termo{enums} (de \emph{enumeration}, enumeração), e a ferramenta
+para trabalhar com eles, o \code{match}.
+
+Os \emph{enums} de Rust são bem mais poderosos que os de C ou do módulo \code{enum} do Python: cada variante
+pode carregar dados diferentes. Isso permite resolver de vez um dos problemas mais caros da história da
+programação, o valor nulo, com o tipo \code{Option}. Este capítulo é sobre esse trio: \emph{enums},
+\code{match} e \code{Option}.
+
+%=====================================================================
+\section{\emph{Enums} simples}
+%=====================================================================
+
+\begin{codigo}
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Metodo {
+    Euler,
+    RungeKutta4,
+    Adaptativo,
+}
+
+fn ordem(m: Metodo) -> u32 {
+    match m {
+        Metodo::Euler => 1,
+        Metodo::RungeKutta4 => 4,
+        Metodo::Adaptativo => 5,
+    }
+}
+
+fn main() {
+    let m = Metodo::RungeKutta4;
+    println!("{m:?} tem ordem {}", ordem(m));
+    println!("tamanho: {} byte", std::mem::size_of::<Metodo>());
+}
+\end{codigo}
+
+\begin{terminal}
+RungeKutta4 tem ordem 4
+tamanho: 1 byte
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{enum Metodo} define um tipo com exatamente três valores possíveis, as \termo{variantes}.
+        Elas são escritas com o nome do tipo: \code{Metodo::Euler}.
+  \item Um valor de \code{Metodo} ocupa 1 byte: por dentro é só um número (0, 1 ou 2), o
+        \termo{discriminante}, mas o compilador não deixa confundi-lo com um inteiro.
+  \item \code{match} compara o valor com cada \termo{padrão} (à esquerda de \code{=>}) e executa o ramo do
+        primeiro que casar. Como \code{if}, \code{match} é uma expressão: aqui, o valor do \code{match} é o
+        valor da função.
+\end{itemize}
+
+\begin{nota}[Comparação: usar \emph{strings} ou números]
+Em Python é comum escrever \code{metodo="euler"} e comparar textos. Um erro de digitação
+(\code{"eulr"}) só aparece quando aquela linha roda, se aparecer. Em Rust, \code{Metodo::Eulr} não compila, e
+o editor completa os nomes possíveis.
+\end{nota}
+
+\subsection{\code{match} é exaustivo}
+
+Se uma variante ficar de fora, o programa não compila:
+
+\begin{terminal}
+error[E0004]: non-exhaustive patterns: `Metodo::Adaptativo` not covered
+  --> nao_exaustivo.rs:7:11
+   |
+ 7 |     match m {
+   |           ^ pattern `Metodo::Adaptativo` not covered
+   |
+note: `Metodo` defined here
+  --> nao_exaustivo.rs:1:6
+   |
+ 1 | enum Metodo {
+   |      ^^^^^^
+...
+ 4 |     Adaptativo,
+   |     ---------- not covered
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern
+or an explicit pattern as shown
+   |
+ 9 ~         Metodo::RungeKutta4 => 4,
+10 ~         Metodo::Adaptativo => todo!(),
+\end{terminal}
+
+\begin{porque}[Por que exaustivo?]
+Pense no que acontece quando a biblioteca cresce. Você acrescenta \code{Metodo::Verlet} ao \emph{enum}. Em
+Python, todo \code{if metodo == "euler": ... elif ...} espalhado pelo código continua ``funcionando'' e cai no
+\code{else} (ou em nenhum ramo) para o método novo, em silêncio. Em Rust, \emph{todo} \code{match} sobre
+\code{Metodo} deixa de compilar, e o compilador lista cada lugar que precisa tratar \code{Verlet}. Acrescentar
+um caso vira uma lista de tarefas gerada automaticamente.
+\end{porque}
+
+(O \code{todo!()} da sugestão é uma macro que compila e, se executada, para o programa com ``\emph{not yet
+implemented}''. Serve para deixar um ramo ``a fazer'' sem impedir a compilação do resto.)
+
+Quando realmente se quer tratar ``todos os outros casos'' juntos, existe o padrão \code{\_} (``qualquer
+coisa''), mas use-o com cuidado: ele desliga justamente a lista de tarefas acima.
+
+%=====================================================================
+\section{Variantes com dados}
+%=====================================================================
+
+Cada variante pode carregar dados próprios, com campos nomeados (como uma \emph{struct}) ou por posição (como
+uma tupla):
+
+\begin{codigo}
+#[derive(Debug)]
+enum Forma {
+    Circulo { raio: f64 },
+    Retangulo { largura: f64, altura: f64 },
+    Triangulo(f64, f64, f64), // lados
+}
+
+impl Forma {
+    fn area(&self) -> f64 {
+        match self {
+            Forma::Circulo { raio } => std::f64::consts::PI * raio * raio,
+            Forma::Retangulo { largura, altura } => largura * altura,
+            Forma::Triangulo(a, b, c) => {
+                // fórmula de Herão
+                let s = (a + b + c) / 2.0;
+                (s * (s - a) * (s - b) * (s - c)).sqrt()
+            }
+        }
+    }
+}
+\end{codigo}
+
+\begin{codigo}
+let formas = vec![
+    Forma::Circulo { raio: 1.0 },
+    Forma::Retangulo { largura: 2.0, altura: 3.0 },
+    Forma::Triangulo(3.0, 4.0, 5.0),
+];
+for f in &formas {
+    println!("{f:?}: área {:.4}", f.area());
+}
+\end{codigo}
+
+\begin{terminal}
+Circulo { raio: 1.0 }: área 3.1416
+Retangulo { largura: 2.0, altura: 3.0 }: área 6.0000
+Triangulo(3.0, 4.0, 5.0): área 6.0000
+tamanho de Forma: 32 bytes
+\end{terminal}
+
+O padrão \code{Forma::Circulo \{ raio \}} faz duas coisas ao mesmo tempo: testa se a forma é um círculo e,
+se for, cria a variável \code{raio} com o valor do campo. Isso se chama \termo{desestruturar}. Não há como ler
+o \code{raio} de um retângulo: o dado só existe dentro do ramo certo.
+
+O tamanho, 32 bytes, é o da maior variante (o triângulo, com três \code{f64} = 24 bytes) mais o
+discriminante, arredondado pelo alinhamento (capítulo~\capnum{memoria}). Um \code{Vec<Forma>} guarda formas
+diferentes lado a lado na memória, sem ponteiros.
+
+\begin{nota}[Comparação: herança]
+Em Python ou Java, isso seria uma classe base \code{Forma} com subclasses \code{Circulo}, \code{Retangulo},
+\code{Triangulo}, cada uma com seu método \code{area}. Os dois desenhos têm vantagens opostas: com herança, é
+fácil acrescentar um \emph{tipo} novo (uma subclasse) e difícil acrescentar uma \emph{operação} nova (todas as
+classes mudam); com \emph{enum}, é fácil acrescentar uma \emph{operação} (mais um \code{match}) e o compilador
+avisa todos os lugares quando se acrescenta um \emph{tipo}. Quando se quer o primeiro estilo, Rust tem os
+\emph{traits} (capítulo~\capnum{traits}).
+\end{nota}
+
+%=====================================================================
+\section{\code{Option}: o fim do valor nulo}
+%=====================================================================
+
+Em 2009, Tony Hoare, que criou a referência nula em 1965 para a linguagem ALGOL W, chamou-a de ``o meu erro de
+um bilhão de dólares'': em quase toda linguagem, qualquer variável pode conter \code{null} (ou \code{None},
+\code{nil}), e esquecer de verificar causa \code{NullPointerException}, \code{AttributeError: 'NoneType' object
+has no attribute\ldots}, falhas de segmentação.
+
+Rust não tem valor nulo. Um valor que pode estar ausente tem um tipo diferente, \code{Option<T>}, um
+\emph{enum} da biblioteca padrão:
+
+\begin{codigo}
+enum Option<T> {
+    Some(T),   // há um valor, do tipo T
+    None,      // não há
+}
+\end{codigo}
+
+(\code{<T>} quer dizer ``para qualquer tipo \code{T}'', capítulo~\capnum{traits}. \code{Option},
+\code{Some} e \code{None} são tão usados que estão disponíveis sem \code{use}.)
+
+Um exemplo de onde ele aparece: \code{v[i]} com um índice fora do vetor para o programa; \code{v.get(i)}
+devolve um \code{Option}:
+
+\begin{codigo}
+let notas = vec![7.5, 8.0, 9.5];
+let terceira: Option<&f64> = notas.get(2);
+let decima: Option<&f64> = notas.get(10);
+println!("{terceira:?} {decima:?}");          // Some(9.5) None
+match notas.get(10) {
+    Some(n) => println!("a décima nota é {n}"),
+    None => println!("não há décima nota"),
+}
+\end{codigo}
+
+O ponto central: \textbf{um \code{Option<f64>} não é um \code{f64}}. Não dá para usá-lo como número sem antes
+decidir o que fazer quando ele é \code{None}:
+
+\begin{terminal}
+error[E0369]: cannot add `{float}` to `Option<&{float}>`
+   --> option_soma.rs:3:26
+    |
+  3 |     let x = notas.get(0) + 1.0;
+    |             ------------ ^ --- {float}
+    |             |
+    |             Option<&{float}>
+\end{terminal}
+
+\begin{porque}[Por que isso resolve o problema do nulo]
+Numa linguagem com nulo, o tipo \code{double} (ou \code{float}, ou um objeto) significa ``um número, ou talvez
+nulo''; o programador precisa lembrar de verificar, e o compilador não ajuda. Em Rust, \code{f64}
+significa ``sempre um número'', e \code{Option<f64>} significa ``talvez um número''. Para passar de um para o
+outro é preciso tratar o \code{None}, e o compilador obriga. Funções que nunca falham devolvem \code{f64};
+funções que podem não ter resposta devolvem \code{Option<f64>}, e isso fica escrito na assinatura.
+\end{porque}
+
+\subsection{Trabalhando com \code{Option}}
+
+Um exemplo: o maior elemento de uma fatia. Para uma fatia vazia, não existe maior, então a função devolve
+\code{Option<f64>}:
+
+\begin{codigo}
+fn maior(v: &[f64]) -> Option<f64> {
+    let mut resultado: Option<f64> = None;
+    for &x in v {
+        resultado = match resultado {
+            None => Some(x),
+            Some(m) if x > m => Some(x),
+            Some(m) => Some(m),
+        };
+    }
+    resultado
+}
+\end{codigo}
+
+(\code{for \&x in v} desestrutura a referência: \code{x} é o \code{f64} em si. \code{Some(m) if x > m} é um
+padrão com \termo{guarda}, uma condição extra, explicada na seção seguinte.)
+
+As formas de tirar o valor de um \code{Option}, da mais segura à mais arriscada:
+
+\begin{codigo}
+let dados = [3.0, 9.5, 1.2];
+let vazio: [f64; 0] = [];
+
+// 1. match: trata os dois casos explicitamente
+match maior(&dados) {
+    Some(m) => println!("o maior é {m}"),
+    None => println!("não há elementos"),
+}
+
+// 2. if let: só interessa o caso Some
+if let Some(m) = maior(&dados) {
+    println!("if let: o maior é {m}");
+}
+
+// 3. let else: tira o valor ou sai da função
+let Some(m) = maior(&dados) else {
+    println!("vazio");
+    return;
+};
+println!("let else: {m}");
+
+// 4. um valor padrão para o caso None
+println!("unwrap_or: {}", maior(&vazio).unwrap_or(f64::NAN));     // NaN
+
+// 5. transformar o valor de dentro, se houver
+println!("map: {:?}", maior(&dados).map(|m| m * 2.0));            // Some(19.0)
+
+// 6. perguntar
+println!("{} {}", maior(&dados).is_some(), maior(&vazio).is_none());   // true true
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{if let} é um \code{match} de um ramo só: ``se casar com este padrão, faça isto''.
+  \item \code{let ... else} é o inverso: ``tire o valor; se não der, execute o bloco \code{else}'', que
+        \emph{precisa} sair (com \code{return}, \code{break}, \code{continue} ou \emph{panic}). Evita aninhar
+        o resto da função dentro de um \code{if let}.
+  \item \code{map} aplica uma função ao valor de dentro, se existir, e mantém o \code{None} se não. Existem
+        dezenas de métodos assim (\code{and\_then}, \code{filter}, \code{ok\_or}, \code{zip}\ldots); o
+        capítulo~\capnum{erros} mostra os mais usados, junto com o operador \code{?}.
+\end{itemize}
+
+\subsection{\code{unwrap} e \code{expect}}
+
+\code{unwrap()} devolve o valor se for \code{Some} e \textbf{para o programa} se for \code{None}:
+
+\begin{terminal}
+thread 'main' panicked at unwrap_none.rs:3:30:
+called `Option::unwrap()` on a `None` value
+\end{terminal}
+
+\code{expect("mensagem")} faz o mesmo com uma mensagem sua, muito mais útil quando o erro acontecer:
+
+\begin{codigo}
+let primeiro = v.first().expect("a série de medidas não pode estar vazia");
+\end{codigo}
+
+\begin{terminal}
+thread 'main' panicked at expect_none.rs:3:30:
+a série de medidas não pode estar vazia
+\end{terminal}
+
+\begin{atencao}[Quando \code{unwrap} é aceitável]
+Em exemplos, testes e protótipos, à vontade. Em código de biblioteca, só quando o \code{None} for
+\emph{impossível} por construção (e então prefira \code{expect} explicando por quê). Se o \code{None} pode
+acontecer por causa dos dados de quem usa a biblioteca, devolva um \code{Option} ou um \code{Result}
+(capítulo~\capnum{erros}) e deixe quem chamou decidir. Parar o programa do usuário porque uma lista veio
+vazia é um \emph{bug} da biblioteca.
+\end{atencao}
+
+\subsection{Quanto custa um \code{Option}}
+
+\begin{terminal}
+tamanhos: Option<f64> 16 bytes, Option<&f64> 8 bytes, Option<u8> 2 bytes
+\end{terminal}
+
+\code{Option<f64>} precisa de um discriminante além dos 8 bytes do número (todos os padrões de bits de um
+\code{f64} são válidos, inclusive o \code{NaN}), e o alinhamento leva o total a 16. Mas \code{Option<\&f64>}
+custa os mesmos 8 bytes de uma referência: como uma referência nunca é nula, o compilador usa o endereço 0
+para representar \code{None} (é a mesma otimização do \code{Option<Box<f64>>} do capítulo~\capnum{memoria}).
+Ou seja, \textbf{um \code{Option} de referência tem exatamente o custo de um ponteiro de C que pode ser
+nulo}, mas com a verificação obrigatória.
+
+%=====================================================================
+\section{Padrões}
+%=====================================================================
+
+Os padrões do \code{match} vão muito além de nomes de variantes:
+
+\begin{codigo}
+fn classificar_imc(imc: f64) -> &'static str {
+    match imc {
+        x if x < 18.5 => "abaixo do peso",      // guarda: condição extra
+        x if x < 25.0 => "normal",
+        x if x < 30.0 => "sobrepeso",
+        _ => "obesidade",                        // qualquer outro valor
+    }
+}
+
+fn dia(n: u8) -> &'static str {
+    match n {
+        1..=5 => "dia útil",                     // intervalo
+        6 | 7 => "fim de semana",                // alternativas
+        _ => "inválido",
+    }
+}
+
+fn quadrante(p: (f64, f64)) -> String {
+    match p {
+        (0.0, 0.0) => String::from("origem"),    // valores exatos
+        (x, 0.0) => format!("eixo x, em {x}"),   // desestrutura e liga x
+        (0.0, y) => format!("eixo y, em {y}"),
+        (x, y) if x > 0.0 && y > 0.0 => String::from("primeiro quadrante"),
+        _ => String::from("outro quadrante"),
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+IMC 17: abaixo do peso
+IMC 22.4: normal
+IMC 27: sobrepeso
+IMC 31.5: obesidade
+dia útil fim de semana inválido
+(0.0, 0.0): origem
+(2.0, 0.0): eixo x, em 2
+(0.0, -1.0): eixo y, em -1
+(1.0, 1.0): primeiro quadrante
+(-1.0, 2.0): outro quadrante
+\end{terminal}
+
+\begin{quadrotabela}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\cabtab{Padrão} & \cabtab{Casa com} \\
+\midrule
+\code{5}, \code{'a'}, \code{0.0} & o valor exato \\
+\code{x} & qualquer valor, e o guarda em \code{x} \\
+\code{\_} & qualquer valor, sem guardar \\
+\code{1..=5}, \code{0.0..1.0} & um valor no intervalo (inteiros, \code{char} e ponto flutuante) \\
+\code{6 | 7} & qualquer uma das alternativas \\
+\code{(a, 0.0)} & tuplas, desestruturando as partes \\
+\code{Forma::Circulo \{ raio \}} & a variante, ligando os campos \\
+\code{Some(m) if m > 0.0} & o padrão, se a guarda também for verdadeira \\
+\code{x @ 1..=100} & o intervalo, e guarda o valor em \code{x} \\
+\code{..} & ``o resto'' (\code{(primeiro, ..)}, \code{Ponto \{ x, .. \}}) \\
+\bottomrule
+\end{tabularx}
+\end{quadrotabela}
+
+Os ramos são testados em ordem, de cima para baixo, e o primeiro que casar vence. Por isso, em
+\code{classificar\_imc}, \code{x if x < 25.0} só é testado quando \code{x < 18.5} já falhou.
+
+\begin{atencao}[\emph{Match} em \code{f64}]
+Para inteiros, o compilador verifica se os intervalos cobrem todos os valores: para um \code{u8},
+\code{0..=9} e \code{10..=255} bastam, sem \code{\_}. Para \code{f64}, intervalos são permitidos
+(\code{0.0..=1.0}), mas \textbf{nunca} são considerados exaustivos, mesmo que pareçam cobrir tudo (exemplo
+logo abaixo). O motivo é o \code{NaN}: ele não é menor que zero nem maior ou igual a zero, então nenhum
+ramo de intervalo casaria com ele; o ramo \code{\_} é onde o \code{NaN} cai. O mesmo vale para guardas
+(\code{x if x < 18.5}): o compilador não analisa condições, então um \code{match} com guardas sempre precisa
+de um ramo final \code{\_}. Note também que o padrão \code{0.0} casa com \code{-0.0}, porque $0{,}0 = -0{,}0$
+em ponto flutuante.
+\end{atencao}
+
+\begin{codigo}
+match x {
+    ..0.0 => println!("negativo"),
+    0.0.. => println!("não negativo"),
+}
+\end{codigo}
+
+\begin{terminal}
+error[E0004]: non-exhaustive patterns: `_` not covered
+ --> range_f64b.rs:3:11
+  |
+3 |     match x {
+  |           ^ pattern `_` not covered
+  |
+  = note: the matched value is of type `f64`
+\end{terminal}
+
+Os mesmos padrões funcionam em \code{let}, em parâmetros de função e em \code{for}:
+
+\begin{codigo}
+let (media, desvio) = (8.2, 0.7);                  // desestrutura uma tupla
+let Ponto { x, y } = p;                            // desestrutura uma struct
+for (i, nota) in notas.iter().enumerate() { }      // (índice, valor)
+\end{codigo}
+
+E a macro \code{matches!} testa um padrão e devolve \code{bool}: \code{matches!(n, 40..=50)}.
+
+%=====================================================================
+\section{Projeto: o método de Newton com um resultado que conta o que aconteceu}
+%=====================================================================
+
+O método de Newton encontra uma raiz de $f$ repetindo $x_{k+1} = x_k - f(x_k)/f'(x_k)$. Ele pode dar certo,
+pode não convergir em um número razoável de passos e pode falhar porque a derivada é zero (divisão por
+zero). Em muitas linguagens, essas três saídas viram ``devolve um número e imprime um aviso'' ou ``devolve
+\code{None}''. Com um \emph{enum}, cada saída carrega os dados que interessam a ela:
+
+\begin{codigo}
+#[derive(Debug)]
+enum Resultado {
+    Convergiu { raiz: f64, iteracoes: u32 },
+    NaoConvergiu { ultimo: f64 },
+    DerivadaNula { em: f64 },
+}
+
+fn newton(f: fn(f64) -> f64, df: fn(f64) -> f64, mut x: f64, tolerancia: f64, max_iter: u32) -> Resultado {
+    for k in 1..=max_iter {
+        let d = df(x);
+        if d.abs() < 1e-12 {
+            return Resultado::DerivadaNula { em: x };
+        }
+        let proximo = x - f(x) / d;
+        if (proximo - x).abs() < tolerancia {
+            return Resultado::Convergiu { raiz: proximo, iteracoes: k };
+        }
+        x = proximo;
+    }
+    Resultado::NaoConvergiu { ultimo: x }
+}
+
+fn f(x: f64) -> f64 { x * x * x - 2.0 * x - 5.0 }
+fn df(x: f64) -> f64 { 3.0 * x * x - 2.0 }
+fn g(x: f64) -> f64 { x.cbrt() }
+fn dg(x: f64) -> f64 { 1.0 / (3.0 * x.cbrt().powi(2)) }
+\end{codigo}
+
+(\code{fn(f64) -> f64} é o tipo ``função que recebe e devolve \code{f64}'': funções podem ser passadas como
+valores. O capítulo~\capnum{iteradores} mostra as \emph{closures}, que generalizam isso.)
+
+\begin{codigo}
+let casos = [
+    ("x³ - 2x - 5, x0 = 2", newton(f, df, 2.0, 1e-12, 50)),
+    ("x³ - 2x - 5, x0 = √(2/3)", newton(f, df, (2.0f64 / 3.0).sqrt(), 1e-12, 50)),
+    ("∛x, x0 = 1", newton(g, dg, 1.0, 1e-12, 50)),
+];
+for (descricao, r) in casos {
+    let texto = match r {
+        Resultado::Convergiu { raiz, iteracoes } => format!("raiz {raiz:.15} em {iteracoes} iterações"),
+        Resultado::NaoConvergiu { ultimo } => format!("não convergiu (último x = {ultimo:e})"),
+        Resultado::DerivadaNula { em } => format!("derivada zero em x = {em}"),
+    };
+    println!("{descricao:<26} {texto}");
+}
+\end{codigo}
+
+\begin{terminal}
+derivada em √(2/3), calculada: -2.220446049250313e-16
+x³ - 2x - 5, x0 = 2        raiz 2.094551481542327 em 5 iterações
+x³ - 2x - 5, x0 = √(2/3)   derivada zero em x = 0.816496580927726
+∛x, x0 = 1                 não convergiu (último x = 1.1258999068426243e15)
+\end{terminal}
+
+Os três destinos possíveis aparecem:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item $x^3 - 2x - 5$ (o exemplo clássico que o próprio Newton usou) converge em 5 iterações a partir de 2.
+  \item Começando em $\sqrt{2/3}$, onde $f'(x) = 3x^2 - 2 = 0$, a derivada é ``nula''. Note a primeira linha
+        da saída: calculada em ponto flutuante, ela dá $-2{,}2 \times 10^{-16}$, não zero. A primeira versão
+        deste programa testava \code{d == 0.0} e o caso nunca era detectado: o método dividia por
+        $10^{-16}$ e saltava para longe. Por isso o teste usa uma tolerância, \code{d.abs() < 1e-12}, mais uma
+        vez a regra de não comparar \code{f64} com \code{==} (capítulo~\capnum{fundamentos}).
+  \item Para $\sqrt[3]{x}$, o método de Newton diverge de qualquer ponto que não seja a raiz: cada passo dá
+        $x_{k+1} = -2x_k$, e depois de 50 passos $|x| = 2^{50} \approx 1{,}1 \times 10^{15}$.
+\end{itemize}
+
+E quem usa a função \textbf{não consegue ignorar} os casos de falha: para pegar a raiz, é preciso um
+\code{match}, que obriga a decidir o que fazer em cada um. Esse é o desenho que a biblioteca padrão usa com
+\code{Result} (capítulo~\capnum{erros}), e que você vai usar nas suas bibliotecas numéricas.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Um \emph{enum} é um tipo com um número fixo de variantes; cada variante pode carregar dados próprios.
+  \item \code{match} é exaustivo: acrescentar uma variante gera erros em todos os lugares que precisam
+        tratá-la. \code{\_} casa com o resto, mas desliga essa verificação.
+  \item Padrões desestruturam: \code{Forma::Circulo \{ raio \}} testa e extrai ao mesmo tempo. Há intervalos,
+        alternativas, guardas, \code{@} e \code{..}.
+  \item Não existe nulo: \code{Option<T>} (\code{Some(valor)} ou \code{None}) torna a ausência explícita no
+        tipo, e o compilador obriga a tratá-la. \code{Option} de referência custa o mesmo que um ponteiro.
+  \item Para tirar o valor: \code{match}, \code{if let}, \code{let else}, \code{unwrap\_or}, \code{map};
+        \code{unwrap}/\code{expect} param o programa no \code{None} e são para testes ou casos impossíveis.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{enum} & \emph{enumeration}: enumeração \\
+\code{match} & ``casar'': comparar com padrões \\
+\code{Some} / \code{None} & ``algum'' (há valor) / ``nenhum'' \\
+\code{unwrap} & ``desembrulhar'': tirar o valor de dentro (ou parar o programa) \\
+\code{todo!} & ``a fazer'': marca um trecho ainda não implementado \\
+\code{\_} & curinga: casa com qualquer valor \\
+ALGOL & \emph{ALGOrithmic Language}, linguagem de 1958 que influenciou quase todas as atuais \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Crie \code{enum Moeda \{ Real, Dolar, Euro \}} e uma função \code{para\_reais(valor: f64, moeda: Moeda)
+        -> f64}. Depois acrescente \code{Moeda::Iene} e veja o erro de \code{match} não exaustivo.
+  \item Acrescente a \code{Forma} a variante \code{Elipse \{ a: f64, b: f64 \}} e um método
+        \code{perimetro} (para a elipse, use a aproximação de Ramanujan).
+  \item Escreva \code{fn media(v: \&[f64]) -> Option<f64>}, que devolve \code{None} para fatias vazias. Use-a
+        com \code{match}, \code{if let}, \code{let else} e \code{unwrap\_or}.
+  \item Escreva \code{fn primeiro\_negativo(v: \&[f64]) -> Option<usize>} que devolve o índice do primeiro
+        número negativo. Teste com uma fatia sem negativos.
+  \item Reescreva \code{classificar\_imc} para devolver um \emph{enum} \code{ClasseImc} em vez de texto, e
+        implemente um método que dá a descrição de cada classe. Que vantagem isso tem sobre devolver
+        \code{\&str}?
+  \item No projeto de Newton, acrescente a variante \code{Resultado::ValorInvalido \{ em: f64 \}} para quando
+        $f(x)$ ou $f'(x)$ der \code{NaN} (teste com $f(x) = \sqrt{x}$ começando em $x = -1$). Quais
+        \code{match} precisaram mudar?
+  \item \emph{(Para pensar.)} Por que \code{v.get(i)} devolve \code{Option<\&f64>} e não \code{Option<f64>}? O
+        que mudaria se \code{v} fosse um \code{Vec<String>}?
+\end{exercicios}

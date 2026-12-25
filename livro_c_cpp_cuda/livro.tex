@@ -1,0 +1,59 @@
+\documentclass[11pt,twoside,openright]{book}
+\input{estilo.tex}
+
+\begin{document}
+
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{3.2cm}
+{\fontsize{34}{40}\selectfont\bfseries\color{acento} Do Silício à GPU:\\[0.2em] C, C++23 e CUDA\par}
+\vspace{1cm}
+{\LARGE Como computadores funcionam, o elo hardware--software,\\ HPC, GPU e os bastidores de NumPy, pandas e scikit-learn\\[0.3em] \large(com paralelos constantes em Rust)\par}
+\vfill
+{\large 20 capítulos e 2 apêndices\par}
+\vspace{0.5em}
+{\large Dezembro de 2026\par}
+\end{titlepage}
+
+\tableofcontents
+
+\input{capitulos/00_como_ler.tex}
+
+\mainmatter
+
+\part{Como funcionam computadores e o elo hardware--software}
+\input{capitulos/01_silicio_logica.tex}
+\input{capitulos/02_arquitetura_cpu.tex}
+\input{capitulos/03_elo_hardware_software.tex}
+
+\part{A linguagem C: falando diretamente com a máquina}
+\input{capitulos/04_c_fundamentos.tex}
+\input{capitulos/05_c_ponteiros_memoria.tex}
+\input{capitulos/06_c_alocacao_structs.tex}
+\input{capitulos/07_c_preprocessador_projetos.tex}
+
+\part{C++23 moderno e computação de alto desempenho (HPC)}
+\input{capitulos/08_cpp_de_c_a_cpp.tex}
+\input{capitulos/09_cpp_movimento_ponteiros.tex}
+\input{capitulos/10_cpp_templates_stl.tex}
+\input{capitulos/11_cpp_concorrencia_desempenho.tex}
+\input{capitulos/12_cpp_hpc.tex}
+
+\part{CUDA e computação massivamente paralela em GPU}
+\input{capitulos/12_arquitetura_gpu_cuda.tex}
+\input{capitulos/13_cuda_primeiro_kernel.tex}
+\input{capitulos/14_cuda_hierarquia_memoria.tex}
+\input{capitulos/15_cuda_sincronizacao_padroes.tex}
+\input{capitulos/16_cuda_gemm_projeto.tex}
+
+\part{Python chamando código nativo e os bastidores de NumPy, pandas e scikit-learn}
+\input{capitulos/17_python_chama_nativo.tex}
+\input{capitulos/18_bastidores_numpy_pandas_sklearn.tex}
+\input{capitulos/19_construindo_biblioteca_cientifica.tex}
+
+\appendix
+\input{capitulos/a1_glossario.tex}
+\input{capitulos/a2_referencia_rapida.tex}
+
+\end{document}

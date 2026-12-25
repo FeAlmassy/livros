@@ -1,0 +1,147 @@
+\chapter{Referência rápida do Cargo}
+\label{ap:cargo}
+
+Os comandos e os campos do \code{Cargo.toml} usados neste livro, agrupados por tarefa. Para todos, \code{cargo help <comando>}
+mostra as opções completas.
+
+\section*{Projetos}
+\addcontentsline{toc}{section}{Projetos}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Comando} & \textbf{O que faz} \\
+\midrule
+\code{cargo new nome} & cria um programa (\code{src/main.rs}) com Git \\
+\code{cargo new --lib nome} & cria uma biblioteca (\code{src/lib.rs}) \\
+\code{cargo init} & o mesmo, na pasta atual \\
+\code{cargo add rand} & acrescenta a dependência na versão mais recente compatível \\
+\code{cargo add rand -F small\_rng} & com uma \emph{feature} \\
+\code{cargo add --dev criterion} & dependência só de testes e \emph{benchmarks} \\
+\code{cargo add aprendiz --path ../aprendiz} & dependência local \\
+\code{cargo remove rand} & retira a dependência \\
+\code{cargo update} & atualiza o \code{Cargo.lock} dentro das faixas permitidas \\
+\code{cargo tree} & a árvore de dependências (\code{-d}: só as duplicadas) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section*{Compilar e rodar}
+\addcontentsline{toc}{section}{Compilar e rodar}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Comando} & \textbf{O que faz} \\
+\midrule
+\code{cargo check} & verifica os tipos sem gerar código: o mais rápido para corrigir erros \\
+\code{cargo build} & compila em modo de depuração (\code{target/debug}) \\
+\code{cargo build --release} & com otimizações (\code{target/release}); \textbf{sempre} para medir tempo \\
+\code{cargo run -- arg1 arg2} & compila e roda, passando argumentos ao programa \\
+\code{cargo run --example xor} & roda \code{examples/xor.rs} \\
+\code{cargo run -p membro} & roda um membro de um \emph{workspace} \\
+\code{cargo build -F accelerate} & liga uma \emph{feature} (\code{--features}) \\
+\code{cargo clean} & apaga \code{target/} \\
+\code{RUSTFLAGS="-C target-cpu=native"} & variável de ambiente: gera código para o processador da máquina \\
+\code{cargo rustc --release -- --emit asm} & gera o \emph{assembly} (capítulo~\capnum{compilador}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section*{Qualidade}
+\addcontentsline{toc}{section}{Qualidade}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Comando} & \textbf{O que faz} \\
+\midrule
+\code{cargo test} & testes de unidade, de integração (\code{tests/}) e da documentação \\
+\code{cargo test nome} & só os testes cujo nome contém \code{nome} \\
+\code{cargo test -- --nocapture} & mostra o \code{println!} dos testes \\
+\code{cargo test --doc} & só os exemplos da documentação \\
+\code{cargo bench} & \emph{benchmarks} (com \code{criterion}, capítulo~\capnum{desempenho}) \\
+\code{cargo fmt} & formata o código (\code{--check}: só verifica, para o CI) \\
+\code{cargo clippy --all-targets} & centenas de verificações a mais (\code{-- -D warnings}: avisos viram erros) \\
+\code{cargo doc --open} & gera e abre a documentação, incluindo a das dependências \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section*{Publicar}
+\addcontentsline{toc}{section}{Publicar}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Comando} & \textbf{O que faz} \\
+\midrule
+\code{cargo package --list} & os arquivos que iriam no pacote \\
+\code{cargo publish --dry-run} & monta, compila numa pasta limpa e para antes de enviar \\
+\code{cargo login} & guarda o \emph{token} do \emph{crates.io} \\
+\code{cargo publish} & publica (não se desfaz) \\
+\code{cargo yank --version 0.1.0} & marca uma versão como retirada (ela continua existindo) \\
+\code{cargo install ripgrep} & instala um programa publicado em \code{\~{}/.cargo/bin} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section*{O \code{Cargo.toml}}
+\addcontentsline{toc}{section}{O Cargo.toml}
+
+\begin{codigotoml}
+[package]
+name = "minha-crate"
+version = "0.1.0"              # versionamento semântico (capítulo de APIs)
+edition = "2024"
+rust-version = "1.88"          # compilador mínimo
+description = "Uma frase"
+license = "MIT"
+repository = "https://github.com/voce/minha-crate"
+
+[dependencies]
+rand = "0.10"                  # "0.10" = qualquer 0.10.x
+serde = { version = "1", features = ["derive"] }
+local = { path = "../local" }
+
+[dev-dependencies]             # só para testes, exemplos e benchmarks
+criterion = "0.8"
+
+[features]
+default = []
+accelerate = []                # cfg(feature = "accelerate") no código
+
+[profile.release]
+lto = "fat"                    # otimização entre crates (capítulo de compilação)
+codegen-units = 1
+debug = true                   # símbolos para o perfilador, sem perder otimização
+
+[[bench]]
+name = "meu_bench"
+harness = false                # o criterion tem o seu próprio main
+
+[workspace]                    # na raiz de um workspace
+members = ["auxiliar", "programa"]
+\end{codigotoml}
+
+\section*{Faixas de versão}
+\addcontentsline{toc}{section}{Faixas de versão}
+
+\begin{center}
+\small
+\begin{tabular}{l l}
+\toprule
+\textbf{Escrito} & \textbf{Aceita} \\
+\midrule
+\code{"1.2.3"} ou \code{"\^{}1.2.3"} & $\geq$ 1.2.3 e $<$ 2.0.0 \\
+\code{"0.10.5"} & $\geq$ 0.10.5 e $<$ 0.11.0 (antes de 1.0, o número do meio é o que quebra) \\
+\code{"\~{}1.2.3"} & $\geq$ 1.2.3 e $<$ 1.3.0 \\
+\code{"=1.2.3"} & exatamente 1.2.3 \\
+\code{"*"} & qualquer uma (não aceito no \emph{crates.io}) \\
+\bottomrule
+\end{tabular}
+\end{center}

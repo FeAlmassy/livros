@@ -1,0 +1,20 @@
+$ pwd
+/Users/almassy/modelagens/livro_terminal/lab
+$ cd projeto/src
+$ pwd
+/Users/almassy/modelagens/livro_terminal/lab/projeto/src
+$ ls
+lib.rs  main.rs
+$ cd ..
+$ pwd
+/Users/almassy/modelagens/livro_terminal/lab/projeto
+$ cd ../projeto/dados
+$ pwd
+/Users/almassy/modelagens/livro_terminal/lab/projeto/dados
+$ cd -
+~/modelagens/livro_terminal/lab/projeto
+$ cd ~
+$ pwd
+/Users/almassy
+$ cd -
+~/modelagens/livro_terminal/lab/projeto
