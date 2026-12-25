@@ -1,0 +1,402 @@
+\chapter{Cálculo: a intuição}
+\label{cap:mat-calculo}
+
+O cálculo é a matemática da mudança. Duas ideias o resumem: a \termo{derivada} mede quão depressa uma coisa muda, e a
+\termo{integral} soma as pequenas mudanças até dar o total. Quase tudo o que este livro faz depois depende delas: o método de
+Newton usa a derivada para achar raízes (capítulo~\capnum{otimizacao}), as equações diferenciais dizem como um sistema muda e pedem
+para reconstruir a trajetória (capítulos~\capnum{edo} e~\capnum{edp}), a integração numérica calcula áreas que não têm fórmula
+(capítulo~\capnum{integracao}), e uma rede neural aprende descendo pelo gradiente, que é a derivada em várias dimensões
+(capítulo~\capnum{autograd}).
+
+Como no capítulo anterior, a ênfase é na intuição e nos números: cada ideia vem com um gráfico e com contas feitas por um programa
+(\code{codigo/mat-calculo/intuicao}). Quem quiser as demonstrações encontra-as em qualquer livro de cálculo; aqui interessa saber o
+que cada ideia \emph{faz}, e reconhecê-la quando aparecer no código.
+
+%=====================================================================
+\section{A derivada: a inclinação num ponto}
+%=====================================================================
+
+A inclinação de uma reta é quanto ela sobe para cada unidade andada para a direita. Uma curva não tem uma inclinação só, mas, de
+perto, toda curva lisa parece uma reta. A derivada é a inclinação dessa reta: a da curva \emph{naquele ponto}.
+
+Para calculá-la, pegue dois pontos da curva, $x$ e $x + h$, e meça a inclinação da reta que passa por eles (a \termo{secante}):
+\[
+  \frac{f(x + h) - f(x)}{h}.
+\]
+Depois aproxime os pontos, encolhendo $h$. A inclinação para onde as secantes convergem é a derivada, $f'(x)$. Para $f(x) = x^2$ em
+$x = 1$:
+
+\begin{terminal}
+inclinação da secante de x² entre 1 e 1+h:
+  h = 1        (4.000000 - 1) / h = 3.000000
+  h = 0.1      (1.210000 - 1) / h = 2.100000
+  h = 0.01     (1.020100 - 1) / h = 2.010000
+  h = 0.001    (1.002001 - 1) / h = 2.001000
+  h = 0.000001 (1.000002 - 1) / h = 2.000001
+\end{terminal}
+
+As inclinações são $3$, $2{,}1$, $2{,}01$, $2{,}001$\ldots: o padrão é $2 + h$, que vai para $2$. A derivada de $x^2$ em $1$ é $2$. Fazendo
+a mesma conta com letras, $\frac{(x+h)^2 - x^2}{h} = 2x + h$, que vai para $2x$: a derivada de $x^2$ é $2x$, em qualquer ponto.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=6cm,xmin=-0.2,xmax=2.3,ymin=-0.5,ymax=4.5,xlabel=$x$,ylabel=$y$,
+             legend pos=north west]
+  \addplot[corpotexto,very thick,domain=-0.2:2.3,samples=60] {x^2};
+  \addlegendentry{$x^2$}
+  \addplot[acento!50!fundopagina,domain=-0.2:2.3] {1 + 3*(x-1)};
+  \addlegendentry{secante, $h = 1$ (inclinação 3)}
+  \addplot[acento,domain=-0.2:2.3] {1 + 2.5*(x-1)};
+  \addlegendentry{secante, $h = 0{,}5$ (inclinação 2,5)}
+  \addplot[azul,very thick,domain=-0.2:2.3] {1 + 2*(x-1)};
+  \addlegendentry{tangente (inclinação 2)}
+  \addplot[only marks,mark=*,corpotexto] coordinates {(1,1) (2,4) (1.5,2.25)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{nota}[As duas leituras da derivada]
+Geometricamente, a derivada é a inclinação da tangente. Fisicamente, é uma \textbf{taxa}: se $f(t)$ é a posição de um carro no
+instante $t$, $f'(t)$ é a velocidade; se é a quantidade de dinheiro numa conta, é quanto ela rende por unidade de tempo. Sinal
+positivo: a função está subindo; negativo: descendo; zero: está num ponto plano (um topo, um fundo, ou uma pausa). É por isso que
+os mínimos de uma função se procuram onde a derivada é zero (capítulo~\capnum{otimizacao}).
+\end{nota}
+
+Encolher $h$ no computador tem um limite: em ponto flutuante, $f(x + h) - f(x)$ com $h$ minúsculo subtrai dois números quase
+iguais, e os dígitos significativos somem (o cancelamento do capítulo~\capnum{flutuante}). Na seção sobre derivação numérica do
+capítulo~\capnum{integracao}, o erro é medido para cada $h$, e o melhor fica perto de $10^{-8}$, não em zero. Para derivadas exatas,
+o caminho é outro: derivar as fórmulas pelas regras, que é o que a diferenciação automática do capítulo~\capnum{autograd} faz
+sozinha.
+
+\subsection{As regras, sem demonstração}
+
+Ninguém deriva pelo limite toda vez. Meia dúzia de regras resolvem quase tudo:
+
+\begin{center}
+\small
+\begin{tabular}{ll@{\qquad}ll}
+\toprule
+\textbf{função} & \textbf{derivada} & \textbf{função} & \textbf{derivada} \\
+\midrule
+$c$ (constante) & $0$ & $e^x$ & $e^x$ \\
+$x^n$ & $n x^{n-1}$ & $\ln x$ & $1/x$ \\
+$\sin x$ & $\cos x$ & $\cos x$ & $-\sin x$ \\
+$a f + b g$ & $a f' + b g'$ & $f g$ & $f' g + f g'$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A primeira linha da direita é a razão de ser do número $e$: $e^x$ é a única função (a menos de uma constante) que é a própria
+derivada, ou seja, cresce a uma taxa igual ao seu tamanho. Juros compostos, populações e decaimento radioativo crescem (ou
+decrescem) assim, e por isso a exponencial aparece em todo modelo de crescimento.
+
+%=====================================================================
+\section{A aproximação linear e a de Taylor}
+%=====================================================================
+
+Se de perto a curva parece a tangente, então perto de um ponto $a$ conhecido
+\[
+  f(x) \approx f(a) + f'(a)\,(x - a).
+\]
+É a \termo{aproximação linear}, e é a ideia mais usada do cálculo aplicado. Para $\sqrt{x}$ perto de $a = 4$: $f(4) = 2$ e
+$f'(x) = \frac{1}{2\sqrt{x}}$, que dá $f'(4) = \frac14$. Então $\sqrt{x} \approx 2 + \frac{x - 4}{4}$:
+
+\begin{terminal}
+raiz quadrada perto de 4, pela reta tangente √x ≈ 2 + (x - 4)/4:
+  x = 4.1  tangente = 2.02500   √x = 2.02485   erro = 1.5e-4
+  x = 4.5  tangente = 2.12500   √x = 2.12132   erro = 3.7e-3
+  x = 5    tangente = 2.25000   √x = 2.23607   erro = 1.4e-2
+  x = 9    tangente = 3.25000   √x = 3.00000   erro = 2.5e-1
+\end{terminal}
+
+Perto de 4, a reta é excelente (erro de $10^{-4}$ em $4{,}1$); longe, piora. E repare no padrão: andar $10$ vezes menos
+($0{,}1$ em vez de $1$) reduziu o erro cerca de $100$ vezes. O erro da aproximação linear cresce com o \emph{quadrado} da distância.
+É isso que faz o método de Newton convergir tão depressa (capítulo~\capnum{otimizacao}): ele troca a função pela tangente, acha onde
+a tangente corta o zero, e repete; perto da raiz, cada passo eleva o erro ao quadrado, e os dígitos corretos dobram.
+
+\subsection{Mais termos: a série de Taylor}
+
+A reta usa a inclinação. Acrescentando a curvatura (a segunda derivada), a aproximação vira uma parábola; acrescentando mais
+derivadas, um polinômio cada vez melhor:
+\[
+  f(x) \approx f(a) + f'(a)(x - a) + \frac{f''(a)}{2}(x - a)^2 + \frac{f'''(a)}{6}(x - a)^3 + \cdots
+\]
+É a \termo{série de Taylor}. Para $e^x$ em torno de $0$, todas as derivadas valem $1$, e a série é
+$1 + x + \frac{x^2}{2} + \frac{x^3}{6} + \cdots$:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=6cm,xmin=-2,xmax=2,ymin=-1,ymax=7.5,xlabel=$x$,legend pos=north west]
+  \addplot[corpotexto,very thick,domain=-2:2,samples=60] {exp(x)};
+  \addlegendentry{$e^x$}
+  \addplot[acento!50!fundopagina,domain=-2:2] {1 + x};
+  \addlegendentry{2 termos}
+  \addplot[acento,domain=-2:2,samples=40] {1 + x + x^2/2};
+  \addlegendentry{3 termos}
+  \addplot[azul,dashed,domain=-2:2,samples=40] {1 + x + x^2/2 + x^3/6};
+  \addlegendentry{4 termos}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{terminal}
+e^x pelos primeiros termos de Taylor, 1 + x + x²/2 + x³/6 + ...; erro com n termos:
+               n = 1     n = 2     n = 3     n = 4     n = 6     n = 8
+  x = 0.5     6.5e-1    1.5e-1    2.4e-2    2.9e-3    2.3e-5    1.0e-7
+  x = 2        6.4e0     4.4e0     2.4e0     1.1e0    1.2e-1    8.1e-3
+\end{terminal}
+
+Em $x = 0{,}5$, oito termos dão sete dígitos; em $x = 2$, longe do centro, os mesmos oito termos ainda erram na terceira casa. As
+séries de Taylor estão em toda parte, mesmo quando não aparecem: é por elas que se analisa o erro de um método numérico (a ordem de
+convergência do capítulo~\capnum{integracao}, o erro local do método de Euler adiante), e uma variação delas, com truques para manter
+$x$ pequeno, é o que a biblioteca de matemática usa para calcular \code{exp}, \code{sin} e \code{ln}.
+
+%=====================================================================
+\section{A regra da cadeia: derivar uma composição}
+%=====================================================================
+
+Quase toda função interessante é uma composição: $\sin(x^2 + 1)$ é ``some 1 ao quadrado de $x$, e tire o seno''. A
+\termo{regra da cadeia} diz que a taxa de variação de uma composição é o \textbf{produto das taxas} de cada etapa:
+\[
+  \frac{d}{dx} f\big(g(x)\big) = f'\big(g(x)\big) \cdot g'(x).
+\]
+A intuição é a de engrenagens: se $g$ anda 3 vezes mais depressa que $x$, e $f$ anda 2 vezes mais depressa que $g$, então $f$ anda
+$2 \cdot 3 = 6$ vezes mais depressa que $x$. Para $\sin(x^2 + 1)$: a etapa de fora, $\sin$, tem derivada $\cos$; a de dentro,
+$x^2 + 1$, tem derivada $2x$. O programa compara com a derivada numérica:
+
+\begin{terminal}
+regra da cadeia em x = 0.7: numérica = 0.11299183   cos(x²+1)·2x = 0.11299183
+\end{terminal}
+
+\begin{porque}[A regra mais importante para quem treina redes neurais]
+Uma rede neural é uma composição longa: entrada, camada 1, ativação, camada 2, ativação, \ldots, perda. A derivada da perda em
+relação a um peso da primeira camada é, pela regra da cadeia, o produto das derivadas de todas as etapas entre o peso e a perda.
+Calcular esse produto de trás para a frente, reaproveitando os produtos parciais, é a \textbf{retropropagação}
+(\emph{backpropagation}), e é exatamente o que o capítulo~\capnum{autograd} implementa. Não há nada além da regra da cadeia nela:
+só uma ordem inteligente de fazer as multiplicações.
+\end{porque}
+
+%=====================================================================
+\section{Várias variáveis: derivadas parciais e o gradiente}
+%=====================================================================
+
+Uma função de duas variáveis, como $f(x, y) = x^2 + 3y^2$, é uma superfície: a altura do terreno em cada ponto do mapa. A
+\termo{derivada parcial} em $x$, $\frac{\partial f}{\partial x}$, é a inclinação andando só na direção $x$, com $y$ congelado: deriva-se
+tratando $y$ como constante, e dá $2x$. A parcial em $y$ dá $6y$. As duas juntas formam o \termo{gradiente}:
+\[
+  \nabla f = \left( \frac{\partial f}{\partial x}, \frac{\partial f}{\partial y} \right) = (2x,\ 6y).
+\]
+
+O gradiente é um vetor, e tem um significado geométrico preciso: \textbf{ele aponta para onde a função sobe mais depressa}, e o seu
+comprimento é essa taxa máxima. O programa verifica isso andando a partir de $(2, 1)$ em várias direções e medindo a taxa de
+variação de $f$ em cada uma:
+
+\begin{terminal}
+f(x, y) = x² + 3y² em (2, 1): gradiente = (4, 6), |∇f| = 7.2111
+  taxa de variação de f andando em cada direção (passo 1e-6):
+      0.00°:   4.0000   ∇f·direção =   4.0000
+     30.00°:   6.4641   ∇f·direção =   6.4641
+     56.31°:   7.2111   ∇f·direção =   7.2111
+     90.00°:   6.0000   ∇f·direção =   6.0000
+    180.00°:  -4.0000   ∇f·direção =  -4.0000
+    236.31°:  -7.2111   ∇f·direção =  -7.2111
+\end{terminal}
+
+A taxa numa direção qualquer é o produto escalar do gradiente com a direção (a segunda coluna bate com a primeira em todas as
+linhas). Pelo capítulo anterior, um produto escalar com um vetor de comprimento 1 é máximo quando os dois apontam para o mesmo lado:
+a $56{,}31^\circ$, que é a direção de $(4, 6)$, a taxa é a máxima, $7{,}2111 = |\nabla f|$. Na direção oposta, $236{,}31^\circ$, a função
+\textbf{desce} o mais depressa possível. E perpendicular ao gradiente, a taxa é zero: andando assim, a altura não muda, e é por isso
+que o gradiente é sempre perpendicular às \termo{curvas de nível} (as linhas de mesma altura de um mapa topográfico).
+
+\subsection{Descer pelo gradiente}
+
+Se o gradiente aponta para cima, $-\nabla f$ aponta para baixo. O \termo{gradiente descendente} é a receita mais simples para achar um
+mínimo: dê um passo pequeno na direção $-\nabla f$, recalcule o gradiente, repita.
+\[
+  (x, y) \leftarrow (x, y) - \eta\, \nabla f(x, y),
+\]
+com $\eta$ (a \termo{taxa de aprendizado}) controlando o tamanho do passo.
+
+\begin{terminal}
+  descida pelo gradiente, taxa 0.1, a partir de (2, 1):
+    passo  0: (2.000, 1.000)   f = 7.0000
+    passo  5: (0.655, 0.010)   f = 0.4298
+    passo 10: (0.215, 0.000)   f = 0.0461
+    passo 15: (0.070, 0.000)   f = 0.0050
+    passo 20: (0.023, 0.000)   f = 0.0005
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.75\textwidth,height=5.6cm,axis equal image,xmin=-2.6,xmax=2.6,ymin=-1.5,ymax=1.5,
+             xlabel=$x$,ylabel=$y$,grid=none]
+  \foreach \c in {0.25,1,2.5,4.5,7} {
+    \edef\curva{\noexpand\addplot[gray!70!fundopagina,domain=0:360,samples=80]
+      ({sqrt(\c)*cos(x)},{sqrt(\c/3)*sin(x)});}
+    \curva
+  }
+  \addplot[acento,very thick,mark=*,mark size=1.3pt] table[x=x,y=y,col sep=comma]{figuras/dados/mat-calculo/descida.csv};
+  \draw[-{Stealth},very thick,azul] (axis cs:2,1) -- (axis cs:2.26,1.39);
+  \node[azul,font=\small,anchor=east] at (axis cs:2.12,1.3) {$\nabla f$};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+As elipses são curvas de nível de $f$; os pontos laranja, os 21 passos gravados pelo programa. Repare em duas coisas. A primeira
+seta (azul, o gradiente em $(2, 1)$, encurtada) é perpendicular à elipse que passa pelo ponto. E o caminho não vai em linha reta
+para o mínimo: a função é três vezes mais íngreme em $y$, então a coordenada $y$ despenca nos primeiros passos (de $1$ para
+$0{,}01$ em cinco), e depois o caminho se arrasta ao longo de $x$, o eixo raso. Funções com direções muito mais íngremes que outras
+(mal condicionadas, a mesma ideia do capítulo~\capnum{algebra}) tornam a descida lenta; o capítulo~\capnum{otimizadores} mostra os
+truques (momento, Adam) que as redes neurais usam para contornar isso.
+
+\begin{nota}[A segunda derivada em várias dimensões]
+Em uma variável, a segunda derivada mede a curvatura: positiva, a função tem a forma de um vale; negativa, de um morro. Em várias
+variáveis, a curvatura vira uma matriz, a \termo{hessiana}, com todas as segundas derivadas parciais. Para $x^2 + 3y^2$, ela é
+$\left(\begin{smallmatrix} 2 & 0 \\ 0 & 6 \end{smallmatrix}\right)$, e os seus autovalores, $2$ e $6$, são as curvaturas nas duas
+direções principais. A razão entre eles, $3$, é o número de condição do problema: quanto maior, mais alongadas as elipses e mais
+lenta a descida.
+\end{nota}
+
+%=====================================================================
+\section{A integral: somar pequenos pedaços}
+%=====================================================================
+
+A integral responde à pergunta oposta da derivada. Se a derivada transforma ``posição'' em ``velocidade'', a integral transforma
+``velocidade'' em ``distância percorrida'': soma, instante a instante, velocidade vezes tempo. Geometricamente, é a \textbf{área sob a
+curva}.
+
+Para calculá-la, corte o intervalo em $n$ fatias de largura $\Delta x$, aproxime cada fatia por um retângulo da altura da função, e
+some as áreas (uma \termo{soma de Riemann}). Com mais fatias, os retângulos acompanham melhor a curva:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.62\textwidth,height=5.2cm,xmin=0,xmax=1.05,ymin=0,ymax=1.1,xlabel=$x$,grid=none,
+             legend pos=north west]
+  \addplot[ybar interval,fill=azul!25!fundopagina,draw=azul,domain=0:1,samples=11] {x^2};
+  \addlegendentry{10 retângulos: área 0,285}
+  \addplot[corpotexto,very thick,domain=0:1,samples=50] {x^2};
+  \addlegendentry{$x^2$: área exata $1/3$}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{terminal}
+soma de Riemann de x² em [0, 1] (retângulos pela esquerda):
+  n = 4       soma = 0.218750   erro = 1.1e-1
+  n = 10      soma = 0.285000   erro = 4.8e-2
+  n = 100     soma = 0.328350   erro = 5.0e-3
+  n = 1000    soma = 0.332834   erro = 5.0e-4
+  n = 100000  soma = 0.333328   erro = 5.0e-6
+\end{terminal}
+
+A soma vai para $\frac13$, que é a integral $\int_0^1 x^2\,dx$. Mas devagar: multiplicar as fatias por 10 só divide o erro por 10
+(o erro é proporcional a $1/n$). Os retângulos pela esquerda são a regra mais ingênua; o capítulo~\capnum{integracao} mostra regras
+(trapézio, Simpson, Gauss) que, com o mesmo número de avaliações, ganham muitos dígitos a mais, e mede essas ordens.
+
+\subsection{O teorema fundamental: derivada e integral se desfazem}
+
+Defina $A(b)$ como a área sob $x^2$ de $0$ até $b$. Quanto $A$ cresce quando $b$ anda um pouquinho? Ganha uma fatia fina de largura
+$d$ e altura $b^2$, então a taxa de crescimento de $A$ é $b^2$, a própria função. O programa calcula $A$ por somas e mede a inclinação
+numericamente:
+
+\begin{terminal}
+A(b) = área sob x² de 0 a b; a inclinação de A deve ser b²:
+  b = 0.5: (A(b+d) - A(b-d)) / 2d = 0.250000   b² = 0.250000
+  b = 1: (A(b+d) - A(b-d)) / 2d = 1.000000   b² = 1.000000
+  b = 2: (A(b+d) - A(b-d)) / 2d = 4.000000   b² = 4.000000
+\end{terminal}
+
+É o \termo{teorema fundamental do cálculo}: \textbf{derivar a área acumulada devolve a função}. Consequência prática: para integrar
+$f$, basta achar uma função $F$ cuja derivada é $f$ (uma \termo{primitiva}), e a área de $a$ a $b$ é $F(b) - F(a)$. Para $x^2$, a
+primitiva é $x^3/3$, e a área de $0$ a $1$ é $\frac13$, como as somas indicavam. Quando a primitiva não tem fórmula (e para
+$e^{-x^2}$, a curva do sino, não tem), volta-se às somas, só que feitas com inteligência: é a integração numérica.
+
+%=====================================================================
+\section{Equações diferenciais: a derivada diz para onde ir}
+%=====================================================================
+
+Muitas leis da natureza não dizem quanto uma coisa vale, mas \emph{como ela muda}. ``Uma população cresce a uma taxa proporcional ao
+seu tamanho'' é $y' = k y$. ``Um corpo esfria a uma taxa proporcional à diferença de temperatura para o ambiente'' é
+$T' = -k (T - T_{\text{amb}})$. Uma equação que relaciona uma função com as suas derivadas é uma \termo{equação diferencial}, e
+resolvê-la é reconstruir a trajetória a partir da regra de mudança.
+
+A ideia mais simples para resolver, o \termo{método de Euler}, é a aproximação linear usada como passo: se sei onde estou ($y$) e a
+regra me dá a inclinação ($y' = k y$), ando um passo $\Delta t$ em linha reta, $y \leftarrow y + \Delta t \cdot k y$, e repito. Para
+$y' = 0{,}5\, y$ com $y(0) = 1$, a solução exata é $e^{t/2}$:
+
+\begin{terminal}
+y' = 0,5 y, y(0) = 1, até t = 4 (exato: e² = 7.3891), método de Euler:
+  passo 1     y(4) = 5.0625   erro = 2.3266
+  passo 0.5   y(4) = 5.9605   erro = 1.4286
+  passo 0.1   y(4) = 7.0400   erro = 0.3491
+  passo 0.01  y(4) = 7.3523   erro = 0.0367
+  passo 0.001 y(4) = 7.3854   erro = 0.0037
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=6cm,xmin=0,xmax=4.1,ymin=0.8,ymax=7.8,xlabel=$t$,ylabel=$y$,legend pos=north west]
+  \addplot[corpotexto,very thick,domain=0:4,samples=60] {exp(x/2)};
+  \addlegendentry{exata, $e^{t/2}$}
+  \addplot[acento,mark=*,mark size=1.6pt] table[x=t,y=y,col sep=comma]{figuras/dados/mat-calculo/euler_1.csv};
+  \addlegendentry{Euler, passo 1}
+  \addplot[azul,mark=square*,mark size=1.3pt] table[x=t,y=y,col sep=comma]{figuras/dados/mat-calculo/euler_05.csv};
+  \addlegendentry{Euler, passo 0,5}
+  \addplot[verde] table[x=t,y=y,col sep=comma]{figuras/dados/mat-calculo/euler_01.csv};
+  \addlegendentry{Euler, passo 0,1}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Euler fica sempre abaixo, e a razão está na figura: a cada passo ele segue a tangente, mas a exponencial curva para cima, e a reta
+fica por baixo dela. Os erros se acumulam. Dividir o passo por 10 (de $1$ para $0{,}1$) dividiu o erro só por $6{,}7$; as divisões
+seguintes já dão $9{,}5$ e $9{,}9$, cada vez mais perto de 10: Euler é um método de \textbf{primeira ordem}, o erro final é proporcional ao passo. O
+capítulo~\capnum{edo} mede isso com cuidado e apresenta os métodos de Runge--Kutta, que olham a inclinação em vários pontos do passo e
+chegam à quarta ordem; o capítulo~\capnum{edp} estende a ideia para funções de várias variáveis, como a temperatura numa placa.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Derivada: o limite das inclinações das secantes; a inclinação da tangente; a taxa de variação.
+  \item Aproximação linear $f(a) + f'(a)(x - a)$: erro proporcional ao quadrado da distância. Taylor acrescenta termos.
+  \item Regra da cadeia: a derivada da composição é o produto das derivadas. Retropropagação é só isso, em ordem inteligente.
+  \item Gradiente: aponta para a subida mais rápida, perpendicular às curvas de nível. Descer por $-\nabla f$ acha mínimos.
+  \item Integral: a soma das fatias, a área sob a curva. Teorema fundamental: derivar a área acumulada devolve a função.
+  \item Equação diferencial: a regra de mudança; Euler a segue em passos retos, com erro proporcional ao passo.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+derivada & a inclinação da tangente; a taxa de variação instantânea \\
+secante & reta que passa por dois pontos da curva \\
+aproximação linear & trocar a função pela tangente perto de um ponto \\
+série de Taylor & polinômio que aproxima a função a partir das suas derivadas num ponto \\
+regra da cadeia & a derivada de $f(g(x))$ é $f'(g(x))\,g'(x)$ \\
+derivada parcial & a derivada numa só variável, com as outras fixas \\
+gradiente & o vetor das derivadas parciais; aponta para a subida mais rápida \\
+curva de nível & o conjunto dos pontos em que a função tem o mesmo valor \\
+hessiana & a matriz das segundas derivadas parciais: a curvatura \\
+soma de Riemann & a soma das áreas de retângulos sob a curva \\
+primitiva & função cuja derivada é a função dada \\
+equação diferencial & equação entre uma função e as suas derivadas \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Repita a tabela das secantes para $f(x) = x^3$ em $x = 2$. Para que número as inclinações vão? Confira com a regra
+        $n x^{n-1}$.
+  \item Use a aproximação linear de $\sin x$ em torno de $0$ para estimar $\sin(0{,}1)$ e $\sin(1)$. Compare com \code{f64::sin} e
+        explique a diferença dos erros.
+  \item Derive $e^{-x^2}$ pela regra da cadeia e confira com uma derivada numérica centrada em três pontos.
+  \item No programa, troque a taxa da descida por $0{,}3$ e depois por $0{,}34$. O que acontece com a coordenada $y$? Relacione com
+        a curvatura $6$ nessa direção (um passo de $0{,}34$ vezes a inclinação $6y$ passa do fundo do vale).
+  \item Troque, na soma de Riemann, os retângulos pela esquerda pelos de ponto médio (altura em $x_i + \Delta x/2$). Quanto o erro
+        cai a cada vez que $n$ é multiplicado por 10?
+  \item Resolva $y' = -2y$, $y(0) = 1$, até $t = 5$ com Euler e passos $0{,}1$, $0{,}5$, $0{,}9$ e $1{,}1$. Explique o que acontece
+        com o último (o capítulo~\capnum{edo} chama isso de instabilidade).
+\end{exercicios}

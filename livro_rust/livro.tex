@@ -12,7 +12,7 @@
 \vspace{1cm}
 {\LARGE Da linguagem à rede neural: modelagem,\\ alto desempenho e dados, em Rust\par}
 \vfill
-{\large 67 capítulos e 4 apêndices\par}
+{\large 72 capítulos e 4 apêndices\par}
 \vspace{0.5em}
 {\large Dezembro de 2026\par}
 \end{titlepage}
@@ -22,11 +22,12 @@
 \input{capitulos/00_como_ler.tex}
 
 \mainmatter
-\part{A linguagem Rust}
+\part{Fundamentos da computação}\label{parte:fundamentos}
 \input{capitulos/01_por_que_rust.tex}
 \input{capitulos/02_cargo.tex}
 \input{capitulos/03_memoria.tex}
 \input{capitulos/04_hardware.tex}
+\part{Rust, nível engenheiro de software}\label{parte:rust}
 \input{capitulos/05_fundamentos.tex}
 \input{capitulos/06_ownership.tex}
 \input{capitulos/07_referencias.tex}
@@ -45,56 +46,61 @@
 \input{capitulos/20_unsafe.tex}
 \input{capitulos/21_compilador.tex}
 \input{capitulos/22_desempenho.tex}
-\part{Bibliotecas e projetos profissionais}
 \input{capitulos/23_api.tex}
 \input{capitulos/24_github.tex}
 \input{capitulos/25_pyo3.tex}
-\part{Modelagem matemática e computação científica}
-\input{capitulos/26_flutuante.tex}
-\input{capitulos/27_algebra.tex}
-\input{capitulos/28_mmq.tex}
-\input{capitulos/29_autovalores.tex}
-\input{capitulos/30_interpolacao.tex}
-\input{capitulos/31_integracao.tex}
-\input{capitulos/32_edo.tex}
-\input{capitulos/33_edp.tex}
-\input{capitulos/34_esparsos.tex}
-\input{capitulos/35_otimizacao.tex}
-\input{capitulos/36_probabilidade.tex}
-\part{Computação de alto desempenho}
-\input{capitulos/37_hpc_mapa.tex}
-\input{capitulos/38_processador.tex}
-\input{capitulos/39_medir.tex}
-\input{capitulos/40_memoria_hpc.tex}
-\input{capitulos/41_simd.tex}
-\input{capitulos/42_paralelo.tex}
-\input{capitulos/43_gemm.tex}
-\input{capitulos/44_kernels.tex}
-\input{capitulos/45_bibliotecas_hpc.tex}
-\input{capitulos/46_compilando.tex}
-\input{capitulos/47_gpu.tex}
-\input{capitulos/48_distribuida.tex}
-\input{capitulos/49_checklist.tex}
-\part{Ciência de dados}
-\input{capitulos/50_dados_io.tex}
-\input{capitulos/51_estatistica.tex}
-\input{capitulos/52_polars.tex}
-\input{capitulos/53_sql.tex}
-\input{capitulos/54_graficos.tex}
-\input{capitulos/55_projeto_dados.tex}
-\part{Projeto final: a sua biblioteca de redes neurais}
-\input{capitulos/56_ml_intro.tex}
-\input{capitulos/57_ml_matematica.tex}
-\input{capitulos/58_ml_regressao.tex}
-\input{capitulos/59_neuronio.tex}
-\input{capitulos/60_tensor.tex}
-\input{capitulos/61_autograd.tex}
-\input{capitulos/62_camadas.tex}
-\input{capitulos/63_otimizadores.tex}
-\input{capitulos/64_treino.tex}
-\input{capitulos/65_mnist.tex}
-\input{capitulos/66_ml_rapido.tex}
-\input{capitulos/67_publicar.tex}
+\input{capitulos/26_cpp.tex}
+\part{Fundamentos matemáticos}\label{parte:matematica}
+\input{capitulos/27_mat_algebra.tex}
+\input{capitulos/28_mat_calculo.tex}
+\input{capitulos/29_mat_probabilidade.tex}
+\input{capitulos/30_mat_estatistica.tex}
+\part{Modelagem matemática e computação científica}\label{parte:modelagem}
+\input{capitulos/31_flutuante.tex}
+\input{capitulos/32_algebra.tex}
+\input{capitulos/33_mmq.tex}
+\input{capitulos/34_autovalores.tex}
+\input{capitulos/35_interpolacao.tex}
+\input{capitulos/36_integracao.tex}
+\input{capitulos/37_edo.tex}
+\input{capitulos/38_edp.tex}
+\input{capitulos/39_esparsos.tex}
+\input{capitulos/40_otimizacao.tex}
+\input{capitulos/41_probabilidade.tex}
+\part{Computação de alto desempenho}\label{parte:hpc}
+\input{capitulos/42_hpc_mapa.tex}
+\input{capitulos/43_processador.tex}
+\input{capitulos/44_medir.tex}
+\input{capitulos/45_memoria_hpc.tex}
+\input{capitulos/46_simd.tex}
+\input{capitulos/47_paralelo.tex}
+\input{capitulos/48_gemm.tex}
+\input{capitulos/49_kernels.tex}
+\input{capitulos/50_bibliotecas_hpc.tex}
+\input{capitulos/51_compilando.tex}
+\input{capitulos/52_gpu.tex}
+\input{capitulos/53_distribuida.tex}
+\input{capitulos/54_checklist.tex}
+\part{Dados, aprendizado de máquina e IA}\label{parte:dados}
+\input{capitulos/55_dados_io.tex}
+\input{capitulos/56_estatistica.tex}
+\input{capitulos/57_polars.tex}
+\input{capitulos/58_sql.tex}
+\input{capitulos/59_graficos.tex}
+\input{capitulos/60_projeto_dados.tex}
+\input{capitulos/61_ml_intro.tex}
+\input{capitulos/62_ml_matematica.tex}
+\input{capitulos/63_ml_regressao.tex}
+\input{capitulos/64_neuronio.tex}
+\input{capitulos/65_tensor.tex}
+\input{capitulos/66_autograd.tex}
+\input{capitulos/67_camadas.tex}
+\input{capitulos/68_otimizadores.tex}
+\input{capitulos/69_treino.tex}
+\input{capitulos/70_mnist.tex}
+\input{capitulos/71_ml_rapido.tex}
+\part{Construindo bibliotecas científicas}\label{parte:bibliotecas}
+\input{capitulos/72_publicar.tex}
 
 \appendix
 \input{capitulos/a1_glossario.tex}

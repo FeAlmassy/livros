@@ -264,7 +264,7 @@ println!("{}", 0.1 + 0.2);   // 0.30000000000000004
 \end{codigo}
 Isso não é um defeito de Rust; acontece em Python, C, Java e qualquer linguagem que use o hardware. As
 consequências para cálculo numérico (comparar com tolerância, ordem das somas, cancelamento) ocupam um
-capítulo inteiro da Parte~III. Por enquanto, a regra prática: \textbf{nunca compare \code{f64} com
+capítulo inteiro da \parte{modelagem}. Por enquanto, a regra prática: \textbf{nunca compare \code{f64} com
 \code{==}} quando os valores vêm de contas.
 \end{atencao}
 
@@ -617,7 +617,7 @@ Em C, \code{notas[3]} leria silenciosamente o que estivesse na memória depois d
 \begin{porque}[E o custo de verificar cada acesso?]
 É pequeno e, muitas vezes, zero: quando o compilador consegue provar que o índice está dentro dos limites
 (por exemplo, num laço \code{for x in \&notas}, ou depois de um \code{assert!(i < notas.len())}), ele remove
-a verificação. Em laços críticos de desempenho, a Parte~IV mostra como escrever o código para que isso
+a verificação. Em laços críticos de desempenho, a \parte{hpc} mostra como escrever o código para que isso
 aconteça. A regra de Rust é: \textbf{segurança por padrão, velocidade quando você mostra ao compilador que
 é seguro}.
 \end{porque}
@@ -800,7 +800,7 @@ fn raiz_quadrada(a: f64) -> f64 {
 
 (Com 6, 7 e 16 iterações. A diferença para a função \code{sqrt} da biblioteca, de $2 \times 10^{-16}$, é de
 um único ``degrau'' de \code{f64} no último dígito: o critério de parada aceita um erro relativo de
-$10^{-15}$. A Parte~III discute como escolher critérios de parada.)
+$10^{-15}$. A \parte{modelagem} discute como escolher critérios de parada.)
 
 \code{while} repete enquanto a condição for verdadeira. A sequência de Collatz (divida por 2 se par;
 senão, multiplique por 3 e some 1; pare em 1):
@@ -859,6 +859,8 @@ laço externo, dê um \termo{rótulo} (\emph{label}) a ele, um nome começando c
     }
 }
 \end{codigo}
+
+\input{capitulos/fundamentos_lacos.tex}
 
 %=====================================================================
 \section{Comentários}
@@ -976,7 +978,7 @@ A correção, calcular $1/e^{20}$, soma só termos positivos, sem cancelamento, 
 \begin{nota}[A lição numérica]
 Uma fórmula matematicamente correta pode ser numericamente inútil. Nenhuma linguagem protege contra isso:
 o mesmo programa em Python dá o mesmo número negativo. O que Rust oferece é que, uma vez escolhida a fórmula
-certa, ela roda rápido. Escolher a fórmula certa é o assunto da Parte~III.
+certa, ela roda rápido. Escolher a fórmula certa é o assunto da \parte{modelagem}.
 \end{nota}
 
 %=====================================================================

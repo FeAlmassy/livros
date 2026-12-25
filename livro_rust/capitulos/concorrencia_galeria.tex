@@ -1,0 +1,225 @@
+% GERADO por ferramentas/preencher_saidas.py a partir de concorrencia_galeria.molde.tex: não edite este arquivo.
+%=====================================================================
+\section{Galeria de concorrência: os erros que compilam}
+\label{sec:galeria-concorrencia}
+%=====================================================================
+
+As seções anteriores mostraram o que Rust impede: corridas de dados, \emph{threads} que usam variáveis que já morreram, \code{Rc}
+entre \emph{threads}. O que ele \emph{não} impede é o que esta galeria reúne: programas corretos do ponto de vista da memória, que
+compilam sem aviso, e travam, perdem contas, ficam mais lentos que a versão serial ou dão resultados diferentes a cada execução
+(\code{codigo/concorrencia/galeria}; o \code{rodar.sh} compila tudo otimizado e interrompe depois de 5 segundos o que travar).
+
+\paragraph{1. Travar o \code{Mutex} a cada parcela.} Somar 12 milhões de números com 6 \emph{threads}, todas acumulando no mesmo
+total protegido por um \code{Mutex}:
+
+\begin{ladoalado}
+\begin{errado}{Trava por item}
+for x in pedaco {
+    *total.lock().unwrap() += x;
+}
+\end{errado}
+\begin{certo}{Soma local, trava uma vez}
+let parcial: u64 = pedaco.iter().sum();
+*total.lock().unwrap() += parcial;
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+serial:                       11.43 ms   soma 5994000000
+6 threads, trava por item:   247.21 ms   soma 5994000000
+6 threads, soma local:         1.90 ms   soma 5994000000
+\end{terminal}
+
+Com seis \emph{threads}, a versão errada ficou \textbf{mais de 20 vezes mais lenta que a serial}, e a certa, seis vezes mais rápida. Cada \code{lock} é uma operação atômica
+sobre uma linha de \emph{cache} que todas as \emph{threads} disputam: a linha viaja de um núcleo para outro a cada parcela, e as
+\emph{threads} passam quase todo o tempo esperando. A versão certa faz o trabalho de verdade sem compartilhar nada, e só no fim
+combina seis números. A regra vale para qualquer recurso compartilhado: \textbf{compartilhe o mínimo, o mais raramente possível}.
+(Uma primeira versão deste exemplo somava \code{0..N} diretamente, e a soma serial levava zero milissegundo: o compilador trocou o
+laço pela fórmula $n(n-1)/2$. Medir exige dar ao compilador um trabalho que ele não consiga adivinhar, como o capítulo~\capnum{medir}
+discute.)
+
+\paragraph{2. Dois \code{Mutex} travados em ordens opostas.} Transferências entre duas contas, cada uma com o seu \code{Mutex}: uma
+\emph{thread} trava A e depois B; a outra, B e depois A.
+
+\begin{ladoalado}
+\begin{errado}{Impasse}
+// thread 1
+let mut ca = a.lock().unwrap();
+let mut cb = b.lock().unwrap();
+// thread 2
+let mut cb = b.lock().unwrap();
+let mut ca = a.lock().unwrap();
+\end{errado}
+\begin{certo}{A mesma ordem em todo lugar}
+// thread 1
+let mut ca = a.lock().unwrap();
+let mut cb = b.lock().unwrap();
+// thread 2
+let mut ca = a.lock().unwrap();
+let mut cb = b.lock().unwrap();
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+[código de saída: 142]
+\end{terminal}
+
+\begin{terminal}
+a = 100, b = 100
+\end{terminal}
+
+A versão errada não imprimiu nada: em algum momento, a \emph{thread} 1 tinha A e esperava B, enquanto a 2 tinha B e esperava A, e as
+duas esperariam para sempre (um \termo{impasse}, \emph{deadlock}); o \code{rodar.sh} a interrompeu depois de 5 segundos (o código 142
+é o do sinal de alarme). Rust garante que não há corrida de dados, mas não que não há impasse: isso depende da ordem das travas, que
+o compilador não analisa. A defesa é uma disciplina: \textbf{todo código trava os \code{Mutex} na mesma ordem} (por exemplo, sempre
+a conta de menor número primeiro). Melhor ainda é não precisar de dois ao mesmo tempo.
+
+\paragraph{3. Um atômico lido e escrito em dois passos.} Um \code{AtomicU64} garante que cada operação isolada é indivisível; não
+que uma sequência delas seja:
+
+\begin{ladoalado}
+\begin{errado}{Perde atualizações}
+let v = contador.load(Ordering::Relaxed);
+contador.store(v + 1, Ordering::Relaxed);
+\end{errado}
+\begin{certo}{\code{fetch\_add}: uma operação só}
+contador.fetch_add(1, Ordering::Relaxed);
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+contador = 2114097 (esperado 6000000)
+\end{terminal}
+
+\begin{terminal}
+contador = 6000000 (esperado 6000000)
+\end{terminal}
+
+Seis \emph{threads} somando 1 um milhão de vezes cada deviam dar seis milhões; a versão errada contou 2,1 milhões, e perdeu quase
+dois terços. Entre o \code{load} de uma \emph{thread} e o seu \code{store}, outras leram o mesmo valor antigo, e todas escreveram
+``antigo + 1''. É a mesma corrida do capítulo, só que com operações que, individualmente, são seguras: o compilador não tem como saber
+que as duas linhas deveriam ser uma. \code{fetch\_add} (e \code{compare\_exchange}, para operações mais complexas) faz a leitura, a
+conta e a escrita numa operação indivisível do processador.
+
+\paragraph{4. Uma \emph{thread} por item.} Criar uma \emph{thread} custa microssegundos (memória para a pilha, uma chamada ao
+sistema operacional: uns 9 microssegundos nesta máquina, 173 ms divididos por 20\,000). Calcular uma raiz quadrada custa um nanossegundo.
+
+\begin{ladoalado}
+\begin{errado}{20\,000 \emph{threads}}
+for (ri, xi) in r.iter_mut().zip(&x) {
+    s.spawn(move || *ri = xi.sqrt());
+}
+\end{errado}
+\begin{certo}{Uma \emph{thread} por pedaço}
+for (rp, xp) in r.chunks_mut(tam)
+                 .zip(x.chunks(tam)) {
+    s.spawn(move || for (ri, xi)
+        in rp.iter_mut().zip(xp) {
+        *ri = xi.sqrt(); });
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+uma thread por número (20 000 threads):   173.466 ms
+uma thread por pedaço (6 threads):          0.071 ms
+serial:                                     0.013 ms   resultados iguais: true
+\end{terminal}
+
+Uma \emph{thread} por número foi mais de dez mil vezes mais lenta que o serial. E repare na terceira linha: mesmo com seis pedaços,
+a versão paralela perdeu para a serial, porque 20\,000 raízes levam 13 microssegundos, menos que o custo de criar seis
+\emph{threads}. O paralelismo só compensa quando cada \emph{thread} tem trabalho suficiente para pagar o seu custo; o \code{rayon}
+da seção anterior resolve isso dividindo o trabalho em pedaços de tamanho adequado e reaproveitando as mesmas \emph{threads}.
+
+\paragraph{5. Uma soma paralela que muda com o número de \emph{threads}.} A soma de ponto flutuante não é associativa:
+$(a + b) + c$ pode diferir de $a + (b + c)$ no último bit (capítulo~\capnum{flutuante}). Dividir a soma em pedaços que dependem do
+número de \emph{threads} muda a ordem das somas:
+
+\begin{ladoalado}
+\begin{errado}{Pedaços conforme as \emph{threads}}
+let tam = x.len().div_ceil(threads);
+// cada thread soma um pedaço de tamanho tam
+\end{errado}
+\begin{certo}{64 pedaços fixos}
+let tam = x.len().div_ceil(PEDACOS);
+// as threads dividem os 64 pedaços;
+// os 64 parciais somados na mesma ordem
+\end{certo}
+\end{ladoalado}
+
+\begin{ladoalado}
+\begin{terminallado}
+1 threads: 4999491.0354889249
+2 threads: 4999491.0354880523
+3 threads: 4999491.0354882441
+4 threads: 4999491.0354884602
+6 threads: 4999491.0354884416
+\end{terminallado}
+\begin{terminallado}
+1 threads: 4999491.0354884360
+2 threads: 4999491.0354884360
+3 threads: 4999491.0354884360
+4 threads: 4999491.0354884360
+6 threads: 4999491.0354884360
+\end{terminallado}
+\end{ladoalado}
+
+As cinco somas da esquerda diferem a partir da sétima casa decimal: uma diferença relativa de $2 \times 10^{-13}$, sem importância para a conta em si. O
+problema é outro: \textbf{o mesmo programa, com os mesmos dados, dá resultados diferentes em máquinas com números diferentes de
+núcleos}. Um teste que compara com um valor gravado falha no servidor de integração contínua; uma simulação caótica diverge depois
+de algumas iterações; duas pessoas não conseguem reproduzir o resultado uma da outra. A versão certa fixa a decomposição (64 pedaços,
+qualquer que seja o número de \emph{threads}) e soma os parciais sempre na mesma ordem: o resultado passa a ser idêntico, bit a bit.
+É o que bibliotecas sérias de computação científica fazem quando prometem reprodutibilidade.
+
+\paragraph{6. O \code{main} que não espera as \emph{threads}.} Quando o \code{main} termina, o programa termina, e as \emph{threads}
+criadas com \code{thread::spawn} morrem junto, no ponto em que estiverem:
+
+\begin{ladoalado}
+\begin{errado}{O resultado se perde}
+thread::spawn(|| {
+    thread::sleep(...); // calcula
+    println!("resultado gravado ...");
+});
+println!("fim do main");
+\end{errado}
+\begin{certo}{\code{join}}
+let h = thread::spawn(|| {
+    thread::sleep(...);
+    println!("resultado gravado ...");
+});
+h.join().unwrap();
+println!("fim do main");
+\end{certo}
+\end{ladoalado}
+
+\begin{ladoalado}
+\begin{terminallado}
+fim do main
+\end{terminallado}
+\begin{terminallado}
+resultado gravado em resultado.csv
+fim do main
+\end{terminallado}
+\end{ladoalado}
+
+Sem erro, sem aviso: o resultado simplesmente não foi gravado. \code{join} espera a \emph{thread} terminar (e devolve o valor dela, ou
+o pânico, se ela entrou em pânico). O \code{thread::scope} da primeira seção do capítulo é ainda mais seguro: todas as \emph{threads}
+criadas dentro dele terminam antes de ele terminar, sem que seja preciso lembrar de nada.
+
+\subsection{Resumo da galeria}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.38\textwidth} X}
+\toprule
+\textbf{em vez de} & \textbf{prefira} \\
+\midrule
+\code{lock()} a cada pequena operação & acumular localmente e travar uma vez \\
+travar dois \code{Mutex} em ordens diferentes & uma ordem fixa em todo o programa \\
+\code{load} seguido de \code{store} num atômico & \code{fetch\_add}, \code{compare\_exchange} \\
+uma \emph{thread} por item & pedaços grandes; \code{rayon} \\
+pedaços que dependem do número de \emph{threads} & decomposição fixa e ordem fixa de combinação \\
+\code{thread::spawn} sem \code{join} & \code{join}, ou \code{thread::scope} \\
+\bottomrule
+\end{tabularx}
+\end{center}

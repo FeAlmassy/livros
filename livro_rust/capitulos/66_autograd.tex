@@ -1,0 +1,286 @@
+\chapter{Autograd: derivadas automáticas}
+\label{cap:autograd}
+
+Este é o coração da biblioteca, e do PyTorch, do TensorFlow, do JAX. Até aqui, cada gradiente foi derivado à mão: o da regressão
+no capítulo~\capnum{ml-regressao}, o do neurônio no~\capnum{neuronio}. Para uma rede com várias camadas, ativações e perdas
+diferentes, derivar à mão cada combinação é inviável. A \termo{diferenciação automática} (\emph{autograd}) faz isso sozinha: cada
+operação registra o que fez, formando um grafo, e uma única chamada, \code{retropropagar()}, percorre o grafo de trás para frente
+aplicando a regra da cadeia (capítulo~\capnum{ml-matematica}). O resultado é exato (a menos do arredondamento), e custa o mesmo
+que umas duas avaliações da rede, qualquer que seja o número de parâmetros.
+
+%=====================================================================
+\section{O grafo de cálculo}
+%=====================================================================
+
+Uma expressão como $L = \text{soma}\bigl((x \cdot w)^2\bigr)$ é uma sequência de operações: um \code{matmul}, depois um
+\code{quadrado}, depois uma \code{soma}. Cada resultado intermediário é um \termo{nó} do grafo, que guarda o valor calculado, o
+gradiente (a derivada de $L$ em relação a ele, preenchida na retropropagação) e a operação que o criou, com ponteiros para os nós
+de entrada:
+
+\begin{codigo}
+/// A operação que criou um nó, com os nós de entrada.
+enum Op {
+    Folha,
+    Matmul(Var, Var),
+    MaisLinha(Var, Var),
+    Soma(Var, Var),
+    Menos(Var, Var),
+    Vezes(Var, Var),
+    Escala(Var, f32),
+    Relu(Var),
+    Sigmoide(Var),
+    Tanh(Var),
+    Quadrado(Var),
+    SomaTudo(Var),
+    Media(Var),
+    /// softmax + entropia cruzada, com os rótulos e as probabilidades guardadas para o gradiente.
+    EntropiaCruzada(Var, Vec<usize>, Tensor),
+}
+
+struct No {
+    valor: Tensor,
+    grad: Tensor,
+    op: Op,
+    exige_grad: bool,
+}
+
+/// Um valor no grafo de cálculo. Clonar uma `Var` copia só o ponteiro (é um `Rc`).
+#[derive(Clone)]
+pub struct Var(Rc<RefCell<No>>);
+\end{codigo}
+
+Aqui se fecha um círculo aberto no capítulo~\capnum{ponteiros}, que avisou: ``o grafo de diferenciação automática da \parte{dados} é
+feito de \code{Rc<RefCell<\ldots>>}''. O motivo:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{Rc}}: um nó pode ser entrada de vários outros (o peso $w$ é usado em todos os exemplos do lote; a saída de
+        uma camada, em duas operações), então precisa de vários donos.
+  \item \textbf{\code{RefCell}}: na retropropagação, cada nó \emph{altera} o gradiente das suas entradas, que são compartilhadas.
+        É a mutabilidade interior: alterar através de uma referência compartilhada, com a regra de empréstimo verificada ao rodar.
+  \item \textbf{\code{enum Op}}: cada operação sabe quais são as suas entradas e como propagar o gradiente para elas. É a árvore de
+        expressões do capítulo~\capnum{ponteiros} (\code{Soma(Box<Expr>, Box<Expr>)}), com \code{Rc} no lugar de \code{Box}
+        e valores calculados no lugar de símbolos. Lá, derivar a expressão fazia a árvore crescer; aqui, só se calcula o
+        \emph{valor} da derivada, e nada cresce.
+\end{itemize}
+
+E \code{exige\_grad}: um parâmetro (\code{Var::parametro}) aprende; um dado de entrada (\code{Var::constante}) não. Um nó exige
+gradiente se alguma entrada exigir, e a retropropagação ignora os que não exigem (o que, no capítulo~\capnum{ml-rapido}, vai
+economizar cerca de um quarto do tempo de treino).
+
+%=====================================================================
+\section{A ida: cada operação constrói um nó}
+%=====================================================================
+
+\begin{codigo}
+pub fn matmul(&self, o: &Var) -> Var {
+    let v = self.0.borrow().valor.matmul(&o.0.borrow().valor);
+    self.derivado(v, Op::Matmul(self.clone(), o.clone()), &[o])
+}
+
+pub fn relu(&self) -> Var {
+    let v = self.0.borrow().valor.map(|a| a.max(0.0));
+    self.derivado(v, Op::Relu(self.clone()), &[])
+}
+\end{codigo}
+
+Cada operação faz duas coisas: calcula o valor (com o \code{Tensor} do capítulo anterior) e cria um nó que lembra de onde veio.
+\code{self.clone()} só copia o ponteiro (\code{Rc::clone}). Escrever a rede é escrever a conta: \code{x.matmul(\&w).mais\_linha(\&b).relu()},
+e o grafo se monta sozinho.
+
+%=====================================================================
+\section{A volta: a regra da cadeia em cada operação}
+%=====================================================================
+
+Para cada operação, uma regra: dado o gradiente da saída ($g = \partial L / \partial \text{saída}$), quanto ele contribui para o
+gradiente de cada entrada. Pela regra da cadeia, é $g$ vezes a derivada local da operação:
+
+\begin{codigo}
+/// A regra da cadeia de uma operação: dado o gradiente da saída (g), soma nas entradas.
+fn propagar_para_entradas(&self) {
+    let no = self.0.borrow();
+    if !no.exige_grad { return; }
+    let g = &no.grad;
+    match &no.op {
+        Op::Folha => {}
+        Op::Matmul(a, b) => {
+            // C = A·B  =>  dA = dC·Bᵀ,  dB = Aᵀ·dC  (só para quem precisa; sem montar transpostas)
+            if a.exige_grad() {
+                let d = g.matmul_nt(&b.0.borrow().valor);
+                a.acumula(&d);
+            }
+            if b.exige_grad() {
+                let d = a.0.borrow().valor.matmul_tn(g);
+                b.acumula(&d);
+            }
+        }
+        Op::MaisLinha(a, b) => {
+            a.acumula(g);
+            b.acumula(&g.soma_linhas());
+        }
+        Op::Relu(a) => a.acumula(&g.zip(&a.valor(), |gv, x| if x > 0.0 { gv } else { 0.0 })),
+        Op::Sigmoide(a) => a.acumula(&g.zip(&no.valor, |gv, s| gv * s * (1.0 - s))),
+        Op::Quadrado(a) => a.acumula(&g.zip(&a.valor(), |gv, x| gv * 2.0 * x)),
+        // ... as outras operações
+    }
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{Matmul}}: se $C = AB$, então $\partial L/\partial A = (\partial L/\partial C)\,B^T$ e
+        $\partial L/\partial B = A^T\,(\partial L/\partial C)$. É a versão matricial de ``a derivada de $ab$ em relação a $a$ é $b$''.
+  \item \textbf{\code{MaisLinha}} (o viés): o viés foi somado a todas as linhas, então o gradiente dele é a soma dos gradientes de
+        todas as linhas.
+  \item \textbf{\code{Relu}}: deixa passar o gradiente onde a entrada era positiva e o zera onde era negativa.
+  \item \textbf{\code{Sigmoide}}: $\sigma' = \sigma(1 - \sigma)$, calculada a partir do próprio valor de saída (\code{no.valor}),
+        sem recalcular a exponencial.
+  \item \textbf{\code{acumula} soma}, não substitui: se um nó é usado duas vezes, o gradiente total é a soma das contribuições
+        pelos dois caminhos (o teste \code{reuso\_de\_um\_no\_soma\_os\_gradientes} confere: para $y = x \cdot x$,
+        $dy/dx = 2x$).
+\end{itemize}
+
+\subsection{A ordem: de trás para frente}
+
+Um nó só pode propagar o seu gradiente depois de ter recebido as contribuições de \emph{todos} os nós que o usam. A ordem certa é
+a \termo{ordem topológica} inversa: do resultado para as entradas, de forma que cada nó venha depois de todos os que dependem dele.
+
+\begin{codigo}
+/// Calcula d(self)/d(cada parâmetro) e acumula em `grad`. Self precisa ser 1 × 1 (uma perda).
+pub fn retropropagar(&self) {
+    let ordem = self.ordem_topologica();
+    self.0.borrow_mut().grad = Tensor::cheio(1, 1, 1.0);
+    for no in ordem.iter().rev() {
+        no.propagar_para_entradas();
+    }
+}
+\end{codigo}
+
+A ordem topológica é uma busca em profundidade no grafo, escrita com uma pilha explícita em vez de recursão: uma rede com muitas
+camadas, ou uma sequência longa de operações, estouraria a pilha de chamadas de uma função recursiva. O gradiente do resultado em
+relação a si mesmo é 1, e daí em diante cada nó entrega a sua parte às entradas.
+
+%=====================================================================
+\section{A perda que combina duas operações}
+%=====================================================================
+
+Para classificar entre $K$ classes, a rede produz $K$ números por exemplo (os \termo{logits}), e a \termo{softmax} os transforma
+em probabilidades: $p_j = e^{z_j} / \sum_k e^{z_k}$. A perda é a entropia cruzada, $-\ln p_{\text{certa}}$. As duas são
+implementadas \emph{juntas}, por dois motivos:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{estabilidade}: $e^{z}$ estoura para $z > 88$ em \code{f32}. Subtraindo o maior logit de cada linha antes da
+        exponencial (o truque \emph{log-sum-exp}), nenhuma exponencial passa de 1, e o resultado é o mesmo (capítulo~\capnum{flutuante});
+  \item \textbf{simplicidade do gradiente}: como no neurônio (capítulo~\capnum{neuronio}), a derivada da combinação é
+        simplesmente $p - \text{one\_hot}(\text{rótulo})$, dividida pelo tamanho do lote.
+\end{enumerate}
+
+\begin{codigo}
+Op::EntropiaCruzada(a, rotulos, prob) => {
+    // d(perda média)/d(logits) = (softmax - one_hot) / n
+    let (n, k) = prob.forma();
+    let mut d = prob.clone();
+    for (i, &r) in rotulos.iter().enumerate() { d.dados_mut()[i * k + r] -= 1.0; }
+    let escala = g.dados()[0] / n as f32;
+    a.acumula(&d.map(|v| v * escala));
+}
+\end{codigo}
+
+%=====================================================================
+\section{O teste que importa: verificação de gradiente}
+%=====================================================================
+
+Um \emph{bug} numa regra de derivada não quebra nada visivelmente: a rede treina, só que pior, ou não treina. O teste é o do
+capítulo~\capnum{ml-matematica}: comparar cada gradiente automático com a diferença central, elemento por elemento.
+
+\begin{codigo}
+/// Compara o gradiente automático de `f` em relação a `x` com a diferença central.
+fn conferir(nome: &str, x0: Tensor, f: impl Fn(&Var) -> Var) {
+    let x = Var::parametro(x0.clone());
+    let y = f(&x);
+    y.retropropagar();
+    let auto = x.grad();
+    let h = 1e-2f32;
+    for i in 0..x0.dados().len() {
+        let (mut mais, mut menos) = (x0.clone(), x0.clone());
+        mais.dados_mut()[i] += h;
+        menos.dados_mut()[i] -= h;
+        let num = (f(&Var::constante(mais)).escalar() - f(&Var::constante(menos)).escalar()) / (2.0 * h);
+        let a = auto.dados()[i];
+        assert!((a - num).abs() <= 2e-2 * (1.0 + num.abs()), "{nome}: elemento {i}: automático {a}, numérico {num}");
+    }
+}
+
+#[test]
+fn rede_de_duas_camadas() {
+    let x = Var::constante(t(6, 4).map(|v| v + 0.037));
+    let w2 = Var::constante(t(5, 3));
+    conferir("rede", t(4, 5), |w1| x.matmul(w1).relu().matmul(&w2).entropia_cruzada(&[0, 1, 2, 0, 1, 2]));
+}
+\end{codigo}
+
+Oito testes cobrem cada operação e uma rede de duas camadas com entropia cruzada. O passo $h = 10^{-2}$ é grande para os padrões
+do capítulo~\capnum{integracao}, porque em \code{f32} o erro de arredondamento ($\epsilon/h$ com $\epsilon \approx 10^{-7}$) dominaria
+com passos menores; a tolerância de 2\% é compatível com isso.
+
+\begin{atencao}[A falha que não era \emph{bug}]
+Na primeira versão, o teste da rede falhou: no elemento 10, gradiente automático $-0{,}0203$, numérico $-0{,}0425$. Com $h$ dez
+vezes menor, o numérico continuou em $-0{,}0424$. O diagnóstico: com os dados do teste, uma das entradas da ReLU valia
+$-7{,}45 \times 10^{-9}$, praticamente zero. Mexer no peso em $\pm h$ levava essa entrada para os dois lados de zero, e a diferença
+central media a média das inclinações dos dois lados da ``quina'' da ReLU, enquanto o gradiente automático, corretamente, usava a
+do lado em que a entrada estava ($z < 0$: derivada zero). O \emph{autograd} estava certo; o ponto de teste é que estava em cima da
+única descontinuidade. A correção foi deslocar os dados de teste (\code{+ 0.037}), com um comentário explicando por quê. A lição
+vale para qualquer verificação de gradiente: com ReLU, escolha pontos longe de zero.
+\end{atencao}
+
+\begin{terminal}
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+\end{terminal}
+
+E o exemplo da documentação da biblioteca, que é também um teste (capítulo~\capnum{documentacao}):
+
+\begin{codigo}
+// y = soma((x · w)²); dy/dw calculado automaticamente
+let x = Var::constante(Tensor::de_linhas(&[&[1.0, 2.0]]));
+let w = Var::parametro(Tensor::de_linhas(&[&[3.0], &[4.0]]));
+let y = x.matmul(&w).quadrado().soma();
+y.retropropagar();
+// x·w = 11; d(11²)/dw = 2·11·xᵀ = [22, 44]
+assert_eq!(w.grad().dados(), &[22.0, 44.0]);
+\end{codigo}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Cada operação cria um nó com o valor, o gradiente e a operação (\code{enum Op}) com as entradas:
+        \code{Rc<RefCell<No>>}, como o capítulo~\capnum{ponteiros} anunciou.
+  \item Cada operação tem a sua regra da cadeia; \code{retropropagar} as aplica em ordem topológica inversa, somando as
+        contribuições de cada caminho.
+  \item Softmax e entropia cruzada juntas: estável (log-sum-exp) e com gradiente $p - \text{one\_hot}$.
+  \item Verificação de gradiente contra diferenças finitas em todas as operações; a única falha era um ponto em cima da quina da ReLU.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{autograd} & diferenciação automática \\
+modo reverso & calcular as derivadas do resultado para as entradas (retropropagação) \\
+ordem topológica & ordem em que cada nó aparece depois das suas dependências \\
+logits & as saídas da rede antes da \emph{softmax} \\
+\emph{softmax} & $e^{z_j}/\sum_k e^{z_k}$: transforma números em probabilidades \\
+log-sum-exp & $\ln\sum e^{z} = m + \ln\sum e^{z - m}$, com $m = \max z$: evita o estouro \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Acrescente a operação \code{exp} ao \emph{autograd} (valor, regra da cadeia e verificação de gradiente).
+  \item Escreva a perda de entropia cruzada binária (a do capítulo~\capnum{neuronio}) como operação do \emph{autograd} e treine o
+        neurônio do coração com ela. Os pesos batem com os do capítulo~\capnum{neuronio}?
+  \item O que acontece se você chamar \code{retropropagar} duas vezes sem zerar os gradientes? Escreva um teste que mostre.
+  \item Implemente o modo \emph{direto} (\emph{forward mode}) com números duais ($a + b\varepsilon$, $\varepsilon^2 = 0$) para
+        funções escalares. Para que tipo de função ele é mais eficiente que o reverso?
+  \item \emph{(Para pensar.)} O grafo é construído de novo a cada passo de treino e jogado fora depois. Que custo isso tem, e que
+        vantagem dá (pense em redes com um \code{if} que depende dos dados)?
+\end{exercicios}

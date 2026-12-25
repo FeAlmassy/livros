@@ -9,7 +9,7 @@ importante: é uma única ferramenta oficial, que todo projeto Rust usa do mesmo
 
 Este capítulo explica cada arquivo e cada pasta de um projeto, o que significam os números de versão, como
 funcionam os modos de compilação e quais comandos você vai usar todo dia. É um capítulo de base: quase tudo
-nele volta na Parte II, quando organizarmos bibliotecas de verdade.
+nele volta no fim da \parte{rust}, quando organizarmos bibliotecas de verdade.
 
 %=====================================================================
 \section{Pacote, \emph{crate} e módulo}
@@ -280,7 +280,7 @@ lto = "fat"
         testes como \code{approx} (comparar números de ponto flutuante com tolerância) não deve pesar
         para os usuários.
   \item \code{[features]}: funcionalidades que o usuário liga com \code{--features}. Aparecem na
-        Parte~II.
+        \parte{rust}.
 \end{itemize}
 
 \subsection{Formas de declarar uma dependência}
@@ -582,7 +582,7 @@ opt-level = 3
 O segundo é especialmente útil em computação científica: uma biblioteca de álgebra linear sem otimização
 pode ser 50 vezes mais lenta, a ponto de tornar os testes no modo \code{dev} insuportáveis. Com esse
 ajuste, as dependências rodam rápido e o seu código continua compilando rápido e com verificações de
-estouro. A Parte~IV volta a esses ajustes com medições.
+estouro. A \parte{hpc} volta a esses ajustes com medições.
 
 %=====================================================================
 \section{Os comandos do dia a dia}

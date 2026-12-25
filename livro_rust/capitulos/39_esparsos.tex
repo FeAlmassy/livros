@@ -1,0 +1,273 @@
+\chapter{Sistemas esparsos e métodos iterativos}
+\label{cap:esparsos}
+
+O capítulo~\capnum{algebra} resolveu sistemas lineares com a LU: $O(n^3)$ contas e $n^2$ números de memória. Para uma EDP em 2D com
+uma grade de $1000 \times 1000$ pontos, $n = 10^6$: a matriz densa ocuparia 8 terabytes, e a LU levaria anos. Mas quase todos os
+elementos dessa matriz são zero: cada ponto só se liga aos seus vizinhos. Este capítulo mostra como guardar só o que não é zero, e
+os métodos que resolvem o sistema usando apenas multiplicações pela matriz: os \termo{métodos iterativos}, de Jacobi ao gradiente
+conjugado, com uma descoberta pelo caminho sobre como \emph{não} testar um método. O código está em \code{codigo/esparsos/esparsos}.
+
+%=====================================================================
+\section{O problema: a equação de Poisson em 2D}
+%=====================================================================
+
+A equação de Poisson, $-\Delta u = -(u_{xx} + u_{yy}) = f$, descreve equilíbrios: a temperatura numa placa com fontes de calor, o
+potencial elétrico com cargas, a deformação de uma membrana sob carga. É a EDP elíptica do capítulo~\capnum{edp}, e também o
+sistema que cada passo implícito da equação do calor em 2D precisa resolver. No quadrado $[0, 1]^2$, com $u = 0$ na borda e uma
+grade de $m \times m$ pontos internos (espaçamento $h = 1/(m+1)$), a diferença centrada nas duas direções dá o \termo{estêncil de
+cinco pontos}:
+\[
+  4u_{i,j} - u_{i-1,j} - u_{i+1,j} - u_{i,j-1} - u_{i,j+1} = h^2 f_{i,j}.
+\]
+São $n = m^2$ equações, e cada uma envolve no máximo cinco incógnitas. A matriz $A$ tem no máximo cinco elementos não nulos por
+linha, de $n$.
+
+%=====================================================================
+\section{Guardar só o que não é zero: o formato CSR}
+%=====================================================================
+
+O formato \termo{CSR} (\emph{Compressed Sparse Row}) guarda, linha por linha, só os elementos não nulos e as colunas em que estão:
+
+\begin{codigo}
+/// Matriz esparsa por linhas comprimidas (CSR): para cada linha, só os elementos diferentes de zero.
+/// Os elementos da linha i estão em valores[inicio[i]..inicio[i+1]], nas colunas colunas[...].
+pub struct Csr {
+    pub n: usize,
+    pub inicio: Vec<usize>,
+    pub colunas: Vec<usize>,
+    pub valores: Vec<f64>,
+}
+
+/// y = A x
+pub fn vezes(&self, x: &[f64], y: &mut [f64]) {
+    for i in 0..self.n {
+        let mut s = 0.0;
+        for k in self.inicio[i]..self.inicio[i + 1] {
+            s += self.valores[k] * x[self.colunas[k]];
+        }
+        y[i] = s;
+    }
+}
+\end{codigo}
+
+O produto matriz-vetor (SpMV) custa $O(\text{não nulos})$ em vez de $O(n^2)$. É o \emph{kernel} que o capítulo~\capnum{kernels}
+analisou com o modelo de teto: limitado pela memória, por causa do acesso indireto \code{x[colunas[k]]}. A diferença de memória:
+
+\begin{terminal}
+memória da matriz (m × m pontos internos, n = m² incógnitas):
+  m =   10: n =       100, não nulos       460, CSR      0.01 MB, densa     8.000e-2 MB
+  m =  100: n =     10000, não nulos     49600, CSR      0.87 MB, densa      8.000e2 MB
+  m = 1000: n =   1000000, não nulos   4996000, CSR     87.94 MB, densa      8.000e6 MB
+\end{terminal}
+
+Com um milhão de incógnitas: 88 MB em CSR, contra 8 milhões de MB (8 TB) densa. O CSR é cem mil vezes menor, e cabe na memória de
+qualquer computador.
+
+\begin{porque}[Por que não fatorar a matriz esparsa]
+A LU de uma matriz esparsa em geral \emph{não} é esparsa: a eliminação cria não nulos onde havia zeros (o \termo{preenchimento},
+\emph{fill-in}). Na matriz de Poisson ordenada linha a linha, a LU preenche toda a faixa de largura $m$ em volta da diagonal:
+$n \cdot m = m^3$ números, e $O(m^4)$ contas. Há solucionadores diretos esparsos que reordenam as incógnitas para reduzir o
+preenchimento (os da SuiteSparse, o MUMPS, o PARDISO), e eles são excelentes em 2D. Em 3D, ou para problemas muito grandes, os
+métodos iterativos vencem, porque só precisam do produto $Ax$ e de alguns vetores.
+\end{porque}
+
+%=====================================================================
+\section{Jacobi e Gauss--Seidel}
+%=====================================================================
+
+A ideia mais simples: isolar $x_i$ na equação $i$, e repetir.
+\[
+  x_i^{\text{novo}} = \frac{1}{a_{ii}} \Bigl( b_i - \sum_{j \neq i} a_{ij}\, x_j \Bigr).
+\]
+No \termo{método de Jacobi}, todos os $x_i$ novos são calculados a partir dos velhos (dois vetores); no de
+\termo{Gauss--Seidel}, cada valor novo é usado assim que calculado (um vetor só, sobrescrito no lugar). Para a equação de Poisson,
+o passo de Jacobi é ``cada ponto vira a média dos quatro vizinhos (mais o termo da fonte)'': exatamente o estêncil do
+capítulo~\capnum{kernels}.
+
+\begin{codigo}
+/// Gauss–Seidel: como Jacobi, mas usa cada valor novo assim que ele é calculado (no próprio vetor).
+for i in 0..a.n {
+    let mut s = b[i];
+    for p in a.inicio[i]..a.inicio[i + 1] {
+        let j = a.colunas[p];
+        if j != i { s -= a.valores[p] * x[j]; }
+    }
+    x[i] = s / d[i];
+}
+\end{codigo}
+
+%=====================================================================
+\section{O gradiente conjugado}
+%=====================================================================
+
+Para matrizes \textbf{simétricas e definidas positivas} (a de Poisson é: simétrica, com todos os autovalores positivos), resolver
+$Ax = b$ é o mesmo que minimizar $\phi(x) = \frac12 x^T A x - b^T x$, cujo gradiente é $Ax - b$. O gradiente descendente do
+capítulo~\capnum{otimizacao} anda na direção do resíduo $r = b - Ax$, e é lento pelo mesmo motivo do vale de Rosenbrock: zigue-zague.
+O \termo{gradiente conjugado} (GC, Hestenes e Stiefel, 1952) escolhe cada nova direção $p$ ``conjugada'' às anteriores
+($p_k^T A p_j = 0$), de forma que o progresso feito numa direção nunca é desfeito pelas seguintes. Em aritmética exata, termina em
+no máximo $n$ passos; na prática, é usado como iterativo, e chega perto da resposta muito antes.
+
+\begin{codigo}
+for k in 1..=max_iter {
+    a.vezes(&p, &mut ap);
+    let alfa = rr / produto(&p, &ap);
+    for i in 0..n {
+        x[i] += alfa * p[i];
+        r[i] -= alfa * ap[i];
+    }
+    let rr_novo = produto(&r, &r);
+    if rr_novo.sqrt() / nb < tol {
+        return Solucao { x, iteracoes: k, residuo: rr_novo.sqrt() / nb };
+    }
+    let beta = rr_novo / rr;
+    for i in 0..n {
+        p[i] = r[i] + beta * p[i];
+    }
+    rr = rr_novo;
+}
+\end{codigo}
+
+Por iteração: um SpMV, dois produtos escalares, três atualizações de vetor. Nada de matriz densa, nada de fatoração. Os testes
+conferem que os três métodos chegam à mesma solução, e que, num sistema pequeno, o GC termina em no máximo $n$ iterações.
+
+%=====================================================================
+\section{Um teste fácil demais}
+%=====================================================================
+
+Para medir os métodos, é preciso uma solução exata. A primeira escolha, natural, foi $u = \sin(\pi x)\sin(\pi y)$, que é zero na
+borda e tem $f = 2\pi^2 u$:
+
+\begin{terminal}
+primeira tentativa: u = sin(πx) sin(πy), tolerância 1e-8:
+  m = 31: GC 1 iteração(ões), Jacobi 3850 iterações
+  m = 127: GC 1 iteração(ões), Jacobi 61200 iterações
+\end{terminal}
+
+O gradiente conjugado resolveu em \textbf{uma iteração}, em qualquer tamanho. Não é mágica; é o problema de teste. A função
+$\sin(\pi x)\sin(\pi y)$, amostrada na grade, é \emph{exatamente} um autovetor da matriz do estêncil de cinco pontos (as senoides
+são os modos normais da grade, como os das massas e molas do capítulo~\capnum{autovalores}). Com $b$ proporcional a um autovetor,
+o primeiro passo do GC, que anda na direção de $b$, já cai em cima da solução.
+
+\begin{atencao}[Teste o método com um problema que não seja especial]
+Uma solução de teste muito simétrica, um autovetor, uma matriz diagonal, dados sem ruído: todos podem esconder o comportamento
+real do método. A técnica certa é a da \termo{solução fabricada}: escolha uma função qualquer que satisfaça as condições de
+contorno, sem estrutura especial, calcule $f = -\Delta u$ analiticamente, e resolva. Aqui, $u = e^{x+y}\sin(\pi x)\sin(\pi y)$.
+\end{atencao}
+
+\begin{codigo}
+/// Solução fabricada u = e^(x+y) sin(πx) sin(πy) (zero na borda, e não é um autovetor da matriz),
+/// com f = −Δu calculado à mão: para g(t) = e^t sin(πt), g'' = e^t ((1 − π²) sin(πt) + 2π cos(πt)).
+pub fn fabricada(x: f64, y: f64) -> (f64, f64) {
+    let g = |t: f64| t.exp() * (PI * t).sin();
+    let g2 = |t: f64| t.exp() * ((1.0 - PI * PI) * (PI * t).sin() + 2.0 * PI * (PI * t).cos());
+    (g(x) * g(y), -(g2(x) * g(y) + g(x) * g2(y)))
+}
+\end{codigo}
+
+%=====================================================================
+\section{A comparação de verdade}
+%=====================================================================
+
+Primeiro, contra a LU densa do capítulo~\capnum{algebra}:
+
+\begin{terminal}
+LU densa (capítulo de álgebra linear) contra gradiente conjugado, tolerância 1e-10:
+  m = 20 (n =  400): LU      4.4 ms, erro 4.07e-3   GC   0.11 ms (65 iterações), erro 4.07e-3
+  m = 40 (n = 1600): LU    269.9 ms, erro 1.07e-3   GC   1.01 ms (132 iterações), erro 1.07e-3
+\end{terminal}
+
+Os erros são iguais (são o erro da discretização, que o capítulo~\capnum{edp} mostrou ser de ordem $h^2$: dobrando $m$, cai 4
+vezes), e o GC é 40 vezes mais rápido com $n = 400$ e 267 vezes com $n = 1600$. A LU cresce como $n^3$; o GC, muito mais devagar.
+Agora os três iterativos, até o resíduo relativo ficar abaixo de $10^{-8}$:
+
+\begin{terminal}
+iterações até o resíduo relativo < 1e-8:
+     m          n   Jacobi   Gauss–Seidel      GC    erro (GC) vs exata   tempo GC
+    15        225      950            500      43              6.96e-3     0.05 ms
+    31        961     3800           1900      87              1.75e-3     0.34 ms
+    63       3969    15150           7600     179              4.38e-4     2.94 ms
+   127      16129    60450          30250     360              1.10e-4    26.99 ms
+\end{terminal}
+
+(Jacobi e Gauss--Seidel conferem o resíduo a cada 50 iterações, daí os números redondos.) Três leis aparecem:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Jacobi: as iterações quadruplicam} cada vez que $m$ dobra (950, 3800, 15\,150, 60\,450): crescem como $m^2$. O
+        motivo é a informação: cada iteração passa informação só de um ponto para o vizinho, e para atravessar uma grade de $m$
+        pontos são precisas pelo menos $m$ iterações; para \emph{convergir}, a teoria dá $\sim m^2$ (a razão de convergência é
+        $1 - \pi^2 h^2/2$, cada vez mais perto de 1, o mesmo fenômeno do método da potência do capítulo~\capnum{autovalores}).
+  \item \textbf{Gauss--Seidel: exatamente metade} das iterações de Jacobi, como a teoria prevê para essa matriz (a razão de
+        convergência é o quadrado da de Jacobi). Melhor, mas a mesma lei $m^2$.
+  \item \textbf{Gradiente conjugado: as iterações só dobram} (43, 87, 179, 360): crescem como $m$, a raiz do número de condição
+        da matriz. Com $m = 127$, são 360 iterações contra 60\,450 de Jacobi, 168 vezes menos.
+\end{itemize}
+
+E o custo total: com $n = 16\,129$, o GC leva 27 ms. A LU densa desse tamanho levaria, pela lei $n^3$ a partir dos 270 ms de
+$n = 1600$, mais de 4 minutos, e ocuparia 2 GB.
+
+\subsection{Um milhão de incógnitas}
+
+\begin{terminal}
+montar a matriz (1000000 incógnitas, 4996000 não nulos, 88 MB): 30 ms
+GC, tolerância 1e-4:  2055 iterações,  10.19 s, erro contra a solução exata 3.23e-6
+GC, tolerância 1e-6:  2453 iterações,  12.80 s, erro contra a solução exata 1.80e-6
+GC, tolerância 1e-8:  2927 iterações,  15.52 s, erro contra a solução exata 1.79e-6
+\end{terminal}
+
+Um sistema de um milhão de equações em 13 segundos, num notebook, com 88 MB. E a última linha traz uma lição de economia: de
+$10^{-6}$ para $10^{-8}$, o erro contra a solução exata \textbf{não muda} (1,80 e $1{,}79 \times 10^{-6}$). Ele é o erro da
+discretização, de ordem $h^2 \approx 10^{-6}$, que nenhum solucionador remove. Resolver o sistema com precisão muito maior que a do
+modelo é gastar iterações à toa: a tolerância deve acompanhar o erro de discretização.
+
+\begin{nota}[O que torna os iterativos de produção mais rápidos]
+O GC acima tem duas fraquezas. As iterações crescem com $m$ (com o número de condição); e cada iteração é limitada pela memória
+(o SpMV e as atualizações de vetor fazem uma ou duas contas por número lido, o regime do capítulo~\capnum{hpc-mapa}). A primeira
+se ataca com \termo{pré-condicionadores}: resolver $M^{-1}Ax = M^{-1}b$, com $M$ uma aproximação de $A$ fácil de inverter
+(fatoração incompleta, ou, o estado da arte para Poisson, \termo{multigrid}, que resolve o problema em várias grades e converge em
+um número de iterações que \emph{não} cresce com $m$). A segunda, com paralelismo (o SpMV e os produtos escalares se dividem bem
+entre núcleos, capítulo~\capnum{paralelo}) e com versões que leem a memória menos vezes por iteração. Em Rust, a \emph{crate}
+\code{faer} tem solucionadores esparsos diretos; para os iterativos com pré-condicionadores, os pacotes de referência são o PETSc
+e o Trilinos (em C e C++), chamáveis por FFI (capítulo~\capnum{unsafe}).
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Matrizes de EDPs são esparsas: Poisson 2D tem $\leq 5$ não nulos por linha. CSR: 88 MB contra 8 TB para $n = 10^6$.
+  \item LU de matriz esparsa preenche; os iterativos só precisam de $Ax$.
+  \item Jacobi e Gauss--Seidel: iterações $\sim m^2$ (Gauss--Seidel, metade). Gradiente conjugado: $\sim m$.
+  \item Um autovetor como solução de teste faz o GC convergir em 1 iteração: use soluções fabricadas sem estrutura especial.
+  \item Um milhão de incógnitas em 13 s; resolver abaixo do erro de discretização não melhora a resposta.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+matriz esparsa & matriz em que quase todos os elementos são zero \\
+CSR & \emph{Compressed Sparse Row}: formato que guarda só os não nulos, linha por linha \\
+SpMV & \emph{Sparse Matrix--Vector multiplication}: produto matriz esparsa por vetor \\
+\emph{fill-in} & preenchimento: não nulos criados pela fatoração onde a matriz tinha zeros \\
+GC & gradiente conjugado (\emph{CG}, \emph{Conjugate Gradient}) \\
+definida positiva & $x^TAx > 0$ para todo $x \neq 0$; todos os autovalores positivos \\
+pré-condicionador & aproximação de $A$, fácil de inverter, que acelera um método iterativo \\
+multigrid & método que combina grades de várias resoluções; iterações independentes do tamanho \\
+solução fabricada & \emph{manufactured solution}: solução escolhida, com o lado direito calculado a partir dela \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Paralelize o SpMV e os produtos escalares do GC com \code{rayon} (capítulo~\capnum{paralelo}) e meça o tempo do sistema de
+        um milhão de incógnitas.
+  \item Implemente o método SOR (\emph{Successive Over-Relaxation}): $x_i \leftarrow (1 - \omega)x_i + \omega\, x_i^{\text{GS}}$. Ache
+        por experimento o melhor $\omega$ para $m = 63$, e compare com $2/(1 + \sin(\pi h))$.
+  \item Implemente o GC \emph{sem matriz}: em vez de guardar a CSR, calcule $Ap$ direto pelo estêncil. Quanto de memória e de tempo
+        isso economiza?
+  \item Use o GC como o solucionador do passo implícito da equação do calor em 2D (capítulo~\capnum{edp}). Quantas iterações por
+        passo? Por que são poucas? (Dica: a matriz $I + rA$ e o chute inicial.)
+  \item \emph{(Para pensar.)} O GC exige uma matriz simétrica e definida positiva. Que propriedade física da equação de Poisson
+        garante isso? E por que uma equação com convecção ($u_x$) a perde?
+\end{exercicios}

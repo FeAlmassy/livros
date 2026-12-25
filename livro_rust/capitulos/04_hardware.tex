@@ -4,7 +4,7 @@
 O capítulo anterior mostrou como os dados ficam guardados: bits, bytes, endereços. Este mostra \emph{quem}
 trabalha com eles: o processador, as memórias e a placa de vídeo. Não é um curso de arquitetura de computadores;
 é o mínimo para ler a ficha técnica de uma máquina, entender o que cada número quer dizer e saber por que um
-programa fica rápido ou lento. A Parte~IV volta a cada peça com muito mais detalhe, do ponto de vista de quem quer
+programa fica rápido ou lento. A \parte{hpc} volta a cada peça com muito mais detalhe, do ponto de vista de quem quer
 tirar o máximo delas.
 
 Todos os números medidos neste capítulo são da máquina em que o livro foi escrito, um Apple A18 Pro com 6 núcleos
@@ -105,7 +105,7 @@ As três técnicas dependem de o processador conseguir adiantar trabalho. Um la�
 resultado do anterior (como a soma acumulada de \code{total += x} do capítulo~1, ou o \emph{kernel} da biblioteca
 do algoritmo genético antes da otimização) não deixa o processador adiantar nada, e ele passa a maior parte do
 tempo esperando. Escrever o código de forma que haja trabalho independente para fazer em paralelo é uma das
-técnicas da Parte~IV.
+técnicas da \parte{hpc}.
 \end{porque}
 
 \subsection{Previsão de desvios}
@@ -198,7 +198,7 @@ associativa, capítulo~\capnum{memoria}.)
 
 \begin{atencao}[``Tenho 16 \emph{threads}, então meu programa vai ficar 16 vezes mais rápido'']
 Quase nunca. O ganho de paralelizar é limitado pelo número de núcleos \emph{de verdade} (SMT rende pouco), pelos
-tipos de núcleo, pela parte do programa que não pode ser paralelizada (a lei de Amdahl, Parte~IV) e, muitas vezes,
+tipos de núcleo, pela parte do programa que não pode ser paralelizada (a lei de Amdahl, \parte{hpc}) e, muitas vezes,
 pela velocidade da memória, que é compartilhada por todos os núcleos.
 \end{atencao}
 
@@ -301,7 +301,7 @@ O bloco de 16~KiB foi medido duas vezes de propósito. Na primeira versão do pr
 mais lento que o de 64~KiB, o que não faz sentido. Medindo duas vezes seguidas, a segunda dá 1~ns. O motivo: quando o
 programa começa, o processador ainda está numa frequência baixa (para economizar energia) e leva alguns
 milissegundos para acelerar. A primeira medição pegou essa rampa. Toda medição de desempenho precisa de um
-\termo{aquecimento} (\emph{warm-up}) antes, um cuidado que a Parte~IV automatiza.
+\termo{aquecimento} (\emph{warm-up}) antes, um cuidado que a \parte{hpc} automatiza.
 \end{nota}
 
 \subsection{Latência e largura de banda}
@@ -362,7 +362,7 @@ precisão simples (\code{f32}) ou menor basta & há muitos \code{if} que mandam 
 Os núcleos de uma GPU trabalham em grupos (32 na NVIDIA) que executam a \emph{mesma} instrução ao mesmo tempo, cada um
 num dado diferente: o modelo SIMT (\emph{single instruction, multiple threads}). Se metade do grupo entra num
 \code{if} e a outra metade no \code{else}, o grupo executa os dois caminhos, um depois do outro, e metade dos núcleos
-fica parada em cada um. Por isso código para GPU é escrito de forma diferente, e por isso a Parte~IV dedica um
+fica parada em cada um. Por isso código para GPU é escrito de forma diferente, e por isso a \parte{hpc} dedica um
 capítulo a ela.
 
 Num PC, a GPU tem memória própria (a VRAM, \emph{video RAM}), e os dados precisam ser copiados da RAM para ela pelo
@@ -399,7 +399,7 @@ TFLOPS FP32 / FP64 & trilhões de operações de ponto flutuante por segundo em 
 \end{center}
 
 FLOPS (\emph{floating-point operations per second}) aparece muito em computação científica: é a medida de quantas contas
-com números de ponto flutuante uma máquina faz por segundo. A Parte~IV ensina a calcular o máximo teórico da sua
+com números de ponto flutuante uma máquina faz por segundo. A \parte{hpc} ensina a calcular o máximo teórico da sua
 máquina e a comparar com o que o seu programa realmente atinge.
 
 %=====================================================================

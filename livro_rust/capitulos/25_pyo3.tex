@@ -267,7 +267,7 @@ para elementos alternados da memória original, e não pode virar \code{\&[f64]}
 TypeError: The given array is not contiguous or is misaligned.
 \end{terminal}
 
-Para aceitar esses casos, use \code{x.as\_array()}, que devolve uma visão do \code{ndarray} (Parte~V) que entende passos, ou
+Para aceitar esses casos, use \code{x.as\_array()}, que devolve uma visão do \code{ndarray} (\parte{dados}) que entende passos, ou
 peça ao usuário um \code{np.ascontiguousarray(x)}.
 
 %=====================================================================
@@ -288,7 +288,7 @@ name = "genetic_classifier_rs"   # o nome do módulo no Python: import genetic_c
 crate-type = ["cdylib"]
 
 [dependencies]
-genetic-classifier = { path = "../../cap24/genetic-classifier", features = ["parallel"] }
+genetic-classifier = { path = "../../github/genetic-classifier", features = ["parallel"] }
 numpy = "0.30"
 pyo3 = "0.30"
 \end{codigotoml}

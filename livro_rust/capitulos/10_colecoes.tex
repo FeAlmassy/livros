@@ -96,7 +96,7 @@ rápido, para o mesmo resultado. Com \code{remove(0)}, o primeiro elemento deslo
 Na primeira medição, sem \code{black\_box}, \code{pop} e \code{pop\_front} deram \code{0.0 µs}. Não porque fossem
 instantâneos: o valor tirado nunca era usado, e o compilador, no modo \code{--release}, percebeu que o laço
 não tinha efeito visível e o \emph{apagou}. \code{std::hint::black\_box(x)} diz ao compilador ``finja que
-alguém usa \code{x}'', impedindo essa otimização. Toda medição de desempenho precisa disso, e a Parte~IV
+alguém usa \code{x}'', impedindo essa otimização. Toda medição de desempenho precisa disso, e a \parte{hpc}
 volta ao assunto. A regra: \textbf{um tempo bom demais para ser verdade quase sempre é um teste errado}.
 \end{atencao}
 
@@ -204,7 +204,7 @@ bibliotecas numéricas usam, porque:
         qualquer função, inclusive para bibliotecas em C.
 \end{itemize}
 
-A Parte~III constrói um tipo \code{Matriz} sobre um \code{Vec<f64>} plano, como o \code{Matrix} da biblioteca
+A \parte{modelagem} constrói um tipo \code{Matriz} sobre um \code{Vec<f64>} plano, como o \code{Matrix} da biblioteca
 do algoritmo genético.
 
 %=====================================================================
@@ -272,7 +272,7 @@ podem falhar com um motivo, assunto do capítulo~\capnum{erros}.
 \begin{atencao}[Vírgula decimal]
 Em português, $1{,}5$ se escreve com vírgula; \code{"1,5".parse::<f64>()} falha, porque Rust (como Python e
 C) só aceita o ponto. Planilhas exportadas em português costumam vir assim, e um \code{replace(',', ".")} antes
-do \code{parse} resolve. A Parte~V trata disso ao ler arquivos reais.
+do \code{parse} resolve. A \parte{dados} trata disso ao ler arquivos reais.
 \end{atencao}
 
 \subsection{Não há \code{texto[0]}}
@@ -479,6 +479,8 @@ filas de prioridade além do \code{BinaryHeap} padrão; matrizes esparsas; grafo
 crates.io, como \code{indexmap} e \code{petgraph}, e podem evoluir no ritmo delas.
 \end{nota}
 
+\input{capitulos/colecoes_galeria.tex}
+
 %=====================================================================
 \section{Projeto: o histograma da soma de dois dados}
 %=====================================================================
@@ -530,7 +532,7 @@ soma  simulado  exato    histograma
 \end{terminal}
 
 O triângulo aparece, e as frequências simuladas ficam a menos de 0,002 das exatas. (O erro típico de uma
-frequência estimada com $n$ amostras é da ordem de $\sqrt{p(1-p)/n}$, cerca de $0{,}001$ aqui; a Parte~III
+frequência estimada com $n$ amostras é da ordem de $\sqrt{p(1-p)/n}$, cerca de $0{,}001$ aqui; a \parte{modelagem}
 explica.) Detalhes do código:
 
 \begin{itemize}[leftmargin=1.5em]
@@ -540,7 +542,7 @@ explica.) Detalhes do código:
   \item \code{for (\&soma, \&vezes) in \&contagem}: percorre o \code{BTreeMap} em ordem de chave; os \code{\&} no
         padrão desestruturam as referências, como no capítulo~\capnum{enums}.
   \item \code{"\#".repeat(k)} cria uma \code{String} com $k$ cerquilhas: um gráfico de barras sem biblioteca
-        nenhuma. A Parte~V mostra gráficos de verdade, com \code{plotters}.
+        nenhuma. A \parte{dados} mostra gráficos de verdade, com \code{plotters}.
 \end{itemize}
 
 %=====================================================================

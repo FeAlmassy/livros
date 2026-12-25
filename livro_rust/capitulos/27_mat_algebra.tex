@@ -1,0 +1,283 @@
+\chapter{Álgebra linear: a intuição}
+\label{cap:mat-algebra}
+
+A álgebra linear é a matemática mais usada da computação científica e do aprendizado de máquina: uma imagem é uma matriz, um
+conjunto de dados é uma matriz, uma rede neural é uma sequência de multiplicações de matrizes, uma simulação termina num sistema
+linear. Este capítulo não prova teoremas. Ele constrói a intuição geométrica que torna as contas óbvias: vetores como setas,
+matrizes como \emph{transformações do plano}, o determinante como área, os autovetores como as direções que uma transformação
+preserva. Cada ideia vem com um desenho e com números calculados (\code{codigo/mat-algebra/intuicao}). A Parte~\ref{parte:modelagem}
+usa tudo isso para resolver problemas de verdade.
+
+%=====================================================================
+\section{Vetores: setas e listas de números}
+%=====================================================================
+
+Um \termo{vetor} tem duas leituras, e as duas são úteis. Na geométrica, é uma seta, com comprimento e direção. Na numérica, é uma
+lista de números: $a = (3, 1)$ é ``3 para a direita, 1 para cima''. Num programa, é um \code{[f64; 2]}, ou um \code{Vec<f64>} com
+mil componentes, e a geometria continua valendo, mesmo sem poder desenhar mil dimensões.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9,>=Stealth]
+  \draw[gray!30!fundopagina,step=1] (-0.5,-0.5) grid (4.5,3.5);
+  \draw[->,gray] (-0.5,0) -- (4.6,0) node[right,font=\small] {$x$};
+  \draw[->,gray] (0,-0.5) -- (0,3.6) node[above,font=\small] {$y$};
+  \draw[->,very thick,azul] (0,0) -- (3,1) node[midway,below right,font=\small] {$a = (3, 1)$};
+  \draw[->,very thick,acento] (0,0) -- (1,2) node[midway,above left,font=\small] {$b = (1, 2)$};
+  \draw[->,dashed,acento!70!fundopagina] (3,1) -- (4,3);
+  \draw[->,dashed,azul!70!fundopagina] (1,2) -- (4,3);
+  \draw[->,very thick,verde] (0,0) -- (4,3) node[above right,font=\small] {$a + b = (4, 3)$};
+\end{tikzpicture}
+\end{center}
+
+\textbf{Somar} vetores é somar componente a componente, e geometricamente é pôr uma seta depois da outra (o paralelogramo).
+\textbf{Multiplicar por um número} estica (ou encolhe, ou inverte) a seta. O \textbf{comprimento} é o teorema de Pitágoras:
+$|a| = \sqrt{3^2 + 1^2} = 3{,}1623$.
+
+\begin{terminal}
+vetores: a = [3.0, 1.0], b = [1.0, 2.0]
+  a + b = [4.0, 3.0]   2a = [6.0, 2.0]   |a| = 3.1623
+\end{terminal}
+
+%=====================================================================
+\section{O produto escalar: quanto um vetor aponta na direção do outro}
+%=====================================================================
+
+O \termo{produto escalar} $a \cdot b = a_1 b_1 + a_2 b_2 + \cdots$ é a conta mais importante deste capítulo. Ele tem uma leitura
+geométrica que explica todos os seus usos:
+\[
+  a \cdot b = |a|\,|b| \cos\theta ,
+\]
+com $\theta$ o ângulo entre as setas. Então:
+\begin{itemize}[leftmargin=1.5em]
+  \item se as setas apontam para o mesmo lado, o produto é grande e positivo; se são perpendiculares, é \textbf{zero}; se apontam
+        para lados opostos, é negativo;
+  \item $\cos\theta = \frac{a \cdot b}{|a||b|}$ mede a \termo{semelhança} entre dois vetores, independentemente do tamanho deles
+        (é a ``similaridade de cosseno'' com que se comparam textos e \emph{embeddings} na Parte~\ref{parte:dados});
+  \item $\frac{a \cdot b}{|a|}$ é o tamanho da \termo{projeção} de $b$ sobre a direção de $a$: a ``sombra'' de $b$ em $a$.
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}[scale=1.1,>=Stealth]
+  \draw[->,gray] (-0.3,0) -- (3.6,0);
+  \draw[->,gray] (0,-0.3) -- (0,2.4);
+  \draw[->,very thick,azul] (0,0) -- (3,1) node[right,font=\small] {$a$};
+  \draw[->,very thick,acento] (0,0) -- (1,2) node[above,font=\small] {$b$};
+  \draw[->,very thick,verde] (0,0) -- (1.5,0.5) node[below right,font=\small] {projeção $= (1{,}5;\ 0{,}5)$};
+  \draw[dashed,gray] (1,2) -- (1.5,0.5);
+  \draw[gray] (0.6,0.2) arc[start angle=18.43,end angle=63.43,radius=0.63];
+  \node[font=\small] at (0.75,0.62) {$45^\circ$};
+\end{tikzpicture}
+\end{center}
+
+\begin{terminal}
+  a·b = 5   cos θ = 0.7071   θ = 45.00°
+  projeção de b sobre a = [1.5, 0.5]   resto = [-0.5, 1.5]   resto·a = 0.0e0
+\end{terminal}
+
+$a \cdot b = 3 \cdot 1 + 1 \cdot 2 = 5$, e o ângulo sai exatamente 45°. A projeção divide $b$ em duas partes: a que está na
+direção de $a$, $(1{,}5;\ 0{,}5)$, e o resto, $(-0{,}5;\ 1{,}5)$, que é \textbf{perpendicular} a $a$ (o produto escalar com $a$ dá
+zero). Essa decomposição, ``a parte que um modelo explica e a parte que sobra'', é exatamente o que os mínimos quadrados do
+capítulo~\capnum{mmq} fazem com os dados: o ajuste é a projeção, e o resíduo é perpendicular a ela.
+
+%=====================================================================
+\section{Matrizes: transformações do plano}
+%=====================================================================
+
+A leitura mais útil de uma matriz é: \textbf{uma função que transforma vetores}. Multiplicar a matriz $M$ pelo vetor $v$ dá outro
+vetor, $Mv$. Para uma matriz $2 \times 2$:
+\[
+  \begin{pmatrix} a & b \\ c & d \end{pmatrix} \begin{pmatrix} x \\ y \end{pmatrix}
+  = \begin{pmatrix} a x + b y \\ c x + d y \end{pmatrix}
+  = x \begin{pmatrix} a \\ c \end{pmatrix} + y \begin{pmatrix} b \\ d \end{pmatrix}.
+\]
+A última forma é a que dá a intuição: \textbf{as colunas da matriz dizem para onde vão os vetores $(1, 0)$ e $(0, 1)$}, e qualquer
+outro vetor vai para a mesma combinação das colunas. Para saber o que uma matriz faz, basta olhar para onde ela leva o quadrado de
+lado 1. Abaixo, a grade cinza é o plano original; a colorida, o plano depois de cada transformação (a figura aplica a própria
+matriz à grade):
+
+\begin{center}
+\begin{tikzpicture}[scale=0.62,>=Stealth]
+  % \transformada{deslocamento}{a}{b}{c}{d}{título}: a grade original (cinza) e a transformada pela matriz de colunas (a,b), (c,d)
+  \newcommand{\transformada}[6]{
+    \begin{scope}[xshift=#1 cm]
+      \draw[gray!30!fundopagina,step=1] (-1.5,-1.5) grid (2.5,2.5);
+      \begin{scope}[cm={#2,#3,#4,#5,(0,0)}]
+        \draw[azul!45!fundopagina,step=1] (-1.5,-1.5) grid (2.5,2.5);
+        \fill[acento!30!fundopagina,opacity=0.8] (0,0) rectangle (1,1);
+        \draw[->,very thick,acento] (0,0) -- (1,0);
+        \draw[->,very thick,verde] (0,0) -- (0,1);
+      \end{scope}
+      \node[font=\small] at (0.5,-2.2) {#6};
+    \end{scope}}
+  \transformada{0}{2}{0}{0}{1}{esticar $x$ por 2}
+  \transformada{6.3}{0.866}{0.5}{-0.5}{0.866}{girar 30°}
+  \transformada{12.6}{1}{0}{1}{1}{cisalhar}
+\end{tikzpicture}
+\end{center}
+
+(A seta laranja é para onde vai $(1, 0)$, a verde, para onde vai $(0, 1)$: as duas colunas da matriz. No TikZ, o \code{cm=\{a,b,c,d\}}
+lista a matriz por colunas.) As linhas da grade continuam retas e paralelas, e a origem fica no lugar: é isso que ``linear''
+significa. Esticar, girar, cisalhar, refletir e projetar são transformações lineares; transladar (mover tudo para o lado) não é,
+porque tira a origem do lugar.
+
+\subsection{O determinante é a área}
+
+\begin{terminal}
+o quadrado unitário (área 1) depois de cada transformação:
+  esticar x por 2      det =  2.0000   área com sinal =  2.0000
+                       cantos: (0.00, 0.00) (2.00, 0.00) (2.00, 1.00) (0.00, 1.00)
+  girar 30°            det =  1.0000   área com sinal =  1.0000
+                       cantos: (0.00, 0.00) (0.87, 0.50) (0.37, 1.37) (-0.50, 0.87)
+  cisalhar             det =  1.0000   área com sinal =  1.0000
+                       cantos: (0.00, 0.00) (1.00, 0.00) (2.00, 1.00) (1.00, 1.00)
+  refletir no eixo y   det = -1.0000   área com sinal = -1.0000
+                       cantos: (0.00, 0.00) (-1.00, 0.00) (-1.00, 1.00) (0.00, 1.00)
+  achatar numa reta    det =  0.0000   área com sinal =  0.0000
+                       cantos: (0.00, 0.00) (1.00, 0.50) (3.00, 1.50) (2.00, 1.00)
+\end{terminal}
+
+O programa calcula duas coisas independentes: o \termo{determinante} da matriz, $ad - bc$, e a área do quadrado transformado,
+pela fórmula do cadarço aplicada aos quatro cantos. \textbf{São sempre iguais.} O determinante é o fator pelo qual a transformação
+multiplica as áreas (em 3D, os volumes). Esticar $x$ por 2 dobra a área; girar e cisalhar mantêm a área (o cisalhamento deforma o
+quadrado num paralelogramo de mesma base e mesma altura); refletir mantém o tamanho mas \emph{inverte a orientação}, e por isso o
+determinante é $-1$.
+
+E o último caso é o mais importante: a matriz $\left(\begin{smallmatrix} 1 & 2 \\ 0{,}5 & 1 \end{smallmatrix}\right)$ tem determinante zero, e o quadrado
+vira um segmento de reta, sem área. As duas colunas, $(1;\ 0{,}5)$ e $(2;\ 1)$, apontam na mesma direção: a matriz \textbf{achata o
+plano inteiro numa reta}.
+
+\begin{terminal}
+matriz singular [[1.0, 2.0], [0.5, 1.0]]:
+  (1, 0) -> [1.0, 0.5]   (0, 1) -> [2.0, 1.0]   (2, -1) -> [0.0, 0.0]
+\end{terminal}
+
+O vetor $(2, -1)$ foi parar na origem, como todos os múltiplos dele. Informação foi perdida: depois da transformação, não há como
+saber de onde um ponto veio. Uma matriz com determinante zero se chama \termo{singular}, e não tem inversa. É o que torna um sistema
+linear sem solução, ou com infinitas, e é o caso extremo do mau condicionamento do capítulo~\capnum{algebra}: uma matriz quase
+singular quase achata o plano, e pequenos erros na entrada viram grandes erros na saída.
+
+\subsection{Compor transformações é multiplicar matrizes}
+
+Aplicar $B$ e depois $A$ é aplicar a matriz $AB$ (a da direita age primeiro, como numa composição de funções). E a ordem importa:
+
+\begin{terminal}
+a ordem importa:
+  girar depois cisalhar (C·G) = [[1.366, 0.366], [0.5, 0.866]]
+  cisalhar depois girar (G·C) = [[0.866, 0.366], [0.5, 1.366]]
+\end{terminal}
+
+\textbf{$AB \neq BA$}, em geral: girar e depois cisalhar não é o mesmo que cisalhar e depois girar (tente com um livro em cima da
+mesa). É a primeira regra da álgebra de números que deixa de valer para matrizes. Uma rede neural é uma composição de muitas
+transformações, uma por camada, com funções não lineares entre elas (capítulo~\capnum{camadas}); sem as não lineares, a composição
+inteira seria uma matriz só.
+
+%=====================================================================
+\section{Sistemas lineares: desfazer a transformação}
+%=====================================================================
+
+Resolver $Ax = b$ é responder: \textbf{que vetor $x$ a transformação $A$ leva até $b$?} Pela leitura das colunas, é achar a
+combinação das colunas de $A$ que dá $b$. Se $A$ não é singular, há exatamente uma resposta, $x = A^{-1}b$, em que a
+\termo{inversa} $A^{-1}$ é a transformação que desfaz $A$ ($A^{-1}A = I$, a identidade). Se $A$ é singular, as colunas só
+alcançam uma reta: se $b$ estiver fora dela, não há solução; se estiver nela, há infinitas.
+
+Na prática, quase nunca se calcula a inversa: resolve-se o sistema direto, com a fatoração LU (capítulo~\capnum{algebra}), que é
+mais rápida e mais precisa. E, para sistemas enormes e esparsos, com métodos iterativos (capítulo~\capnum{esparsos}). A intuição,
+porém, é esta: a matriz é uma transformação, e resolver o sistema é desfazê-la.
+
+\begin{nota}[Mais de duas dimensões]
+Tudo isto vale em qualquer dimensão. Uma matriz $m \times n$ leva vetores de $n$ números em vetores de $m$ números; o
+\termo{posto} (\emph{rank}) é a dimensão do espaço que as colunas alcançam (2 para uma matriz $2 \times 2$ não singular, 1 para a
+que achata numa reta). Um conjunto de dados com 918 pacientes e 19 variáveis é uma matriz $918 \times 19$; o posto diz quantas
+variáveis são, de fato, independentes.
+\end{nota}
+
+%=====================================================================
+\section{Autovetores: as direções que a transformação preserva}
+%=====================================================================
+
+A maioria dos vetores muda de direção quando a matriz age sobre eles. Alguns, não: só esticam. São os \termo{autovetores}, e o fator
+de estica é o \termo{autovalor}: $Mv = \lambda v$.
+
+\begin{terminal}
+m = [[2.0, 1.0], [1.0, 2.0]]:
+  m·[1.0, 1.0] = [3.0, 3.0]
+  m·[1.0, -1.0] = [1.0, -1.0]
+  m·[1.0, 0.0] = [2.0, 1.0]
+\end{terminal}
+
+$(1, 1)$ foi para $(3, 3)$: mesma direção, três vezes maior (autovalor 3). $(1, -1)$ foi para ele mesmo (autovalor 1). $(1, 0)$ mudou
+de direção: não é autovetor.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.75,>=Stealth]
+  \draw[gray!30!fundopagina,step=1] (-1.5,-1.5) grid (3.5,3.5);
+  \draw[->,gray] (-1.5,0) -- (3.6,0); \draw[->,gray] (0,-1.5) -- (0,3.6);
+  \draw[dashed,azul!50!fundopagina] (-1.5,-1.5) -- (3.5,3.5);
+  \draw[dashed,verde!50!fundopagina] (-1.5,1.5) -- (1.5,-1.5);
+  \draw[->,thick,azul!60!fundopagina] (0,0) -- (1,1);
+  \draw[->,very thick,azul] (0,0) -- (3,3) node[above right,font=\small] {$M(1,1) = 3\,(1,1)$};
+  \draw[->,very thick,verde] (0,0) -- (1,-1) node[below right,font=\small] {$M(1,-1) = (1,-1)$};
+  \draw[->,thick,acento!60!fundopagina] (0,0) -- (1,0);
+  \draw[->,very thick,acento] (0,0) -- (2,1) node[right,font=\small] {$M(1,0) = (2,1)$: mudou de direção};
+\end{tikzpicture}
+\end{center}
+
+E há um jeito de \emph{ver} o autovetor dominante aparecer: aplicar a matriz de novo e de novo a um vetor qualquer, e normalizar.
+
+\begin{terminal}
+  aplicando m repetidamente a (1, 0), normalizado:
+    1:(0.8944, 0.4472) 2:(0.7809, 0.6247) 3:(0.7328, 0.6805)
+    4:(0.7158, 0.6983) 5:(0.7100, 0.7042) 6:(0.7081, 0.7061)
+  direção de (1, 1) normalizada: (0.7071, 0.7071)
+\end{terminal}
+
+A cada aplicação, a parte do vetor na direção $(1, 1)$ é multiplicada por 3, e a parte na direção
+$(1, -1)$, só por 1: a primeira passa a dominar, e o vetor gira até a direção do autovetor de maior autovalor. Seis aplicações já
+chegam a $(0{,}7081;\ 0{,}7061)$, perto de $(0{,}7071;\ 0{,}7071)$. É o método da potência do capítulo~\capnum{autovalores}, e a ideia
+por trás do PageRank.
+
+\begin{porque}[Por que autovetores aparecem em toda parte]
+Na base dos autovetores, a matriz age em cada direção separadamente, só esticando: um problema acoplado vira vários problemas
+independentes. Os modos de vibração de uma ponte são autovetores (capítulo~\capnum{autovalores}); as direções de maior variação de
+um conjunto de dados, também (a PCA); a estabilidade de uma EDO depende dos autovalores da matriz do sistema; a velocidade de um
+método iterativo depende da razão entre os dois maiores autovalores.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Vetor: seta e lista de números. Produto escalar $= |a||b|\cos\theta$: semelhança, ângulo, projeção.
+  \item Matriz: transformação; as colunas dizem para onde vão $(1,0)$ e $(0,1)$. Determinante: o fator de área (zero: achata).
+  \item Compor é multiplicar, e $AB \neq BA$. Resolver $Ax = b$ é desfazer a transformação; singular não tem inversa.
+  \item Autovetores: as direções que só esticam; aplicar a matriz repetidamente converge para o dominante.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+vetor & seta com comprimento e direção; lista de números \\
+produto escalar & $a \cdot b = \sum a_i b_i = |a||b|\cos\theta$ \\
+projeção & a componente de um vetor na direção de outro \\
+transformação linear & função de vetores que mantém retas paralelas e a origem \\
+determinante & o fator pelo qual uma matriz quadrada multiplica áreas (volumes) \\
+matriz singular & determinante zero: achata o espaço e não tem inversa \\
+inversa & a transformação que desfaz outra: $A^{-1}A = I$ \\
+posto & \emph{rank}: a dimensão do espaço alcançado pelas colunas \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Calcule à mão o ângulo entre $(1, 0)$ e $(1, 1)$, e confira com o programa.
+  \item Escreva a matriz que gira 90° e a que reflete na reta $y = x$. Qual é o determinante de cada uma? Componha as duas nas duas
+        ordens.
+  \item Ache um vetor que a matriz $\left(\begin{smallmatrix} 1 & 1 \\ 0 & 1 \end{smallmatrix}\right)$ (o cisalhamento) não muda de direção. Há outros?
+        (Dica: o cisalhamento tem um autovalor só.)
+  \item Desenhe, num papel, para onde a matriz $\left(\begin{smallmatrix} 0 & -1 \\ 1 & 0 \end{smallmatrix}\right)$ leva o quadrado. Ela tem autovetores
+        reais? Por que não?
+  \item \emph{(Para pensar.)} Uma matriz de dados $918 \times 19$ multiplicada por um vetor de 19 pesos dá 918 números. O que esse
+        produto calcula, se os pesos forem os de um modelo linear (capítulo~\capnum{neuronio})?
+\end{exercicios}

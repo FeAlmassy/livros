@@ -13,7 +13,7 @@ somados com \code{+}. As ferramentas para isso são três, e são o coração do
         deduzir sozinho.
 \end{itemize}
 
-É o capítulo mais denso da Parte~I. Ele termina com o projeto que vai reaparecer na Parte~III: um \emph{trait}
+É o capítulo mais denso da \parte{rust}. Ele termina com o projeto que vai reaparecer na \parte{modelagem}: um \emph{trait}
 para sistemas dinâmicos e um integrador genérico.
 
 %=====================================================================
@@ -280,7 +280,7 @@ Uso típico & laços numéricos, código crítico & listas heterogêneas, \emph{
 \end{center}
 
 A regra prática: \textbf{comece com genéricos}; use \code{dyn} quando precisar misturar tipos. A rede neural
-da Parte~VI usa os dois: genéricos dentro de cada camada, e \code{Vec<Box<dyn Modulo>>} para a lista de
+da \parte{dados} usa os dois: genéricos dentro de cada camada, e \code{Vec<Box<dyn Modulo>>} para a lista de
 camadas.
 
 %=====================================================================
@@ -344,7 +344,7 @@ println!("2a = {}  a*2 = {}", 2.0 * a, a * 2.0);    // (2, 4)  (2, 4)
         automaticamente comutativa.
   \item Os operadores recebem \code{self} por valor. Como \code{Vetor2} é \code{Copy}, isso não consome nada.
         Para tipos grandes como uma matriz, implementa-se também para referências (\code{impl Add<\&Matriz> for
-        \&Matriz}), para somar sem copiar; a Parte~III faz isso.
+        \&Matriz}), para somar sem copiar; a \parte{modelagem} faz isso.
 \end{itemize}
 
 \subsection{\code{Display}: o formato para pessoas}
@@ -567,6 +567,8 @@ a precisar de muitos, geralmente é sinal de que uma \emph{struct} deveria ser d
 emprestá-los.
 \end{nota}
 
+\input{capitulos/traits_galeria.tex}
+
 %=====================================================================
 \section{Projeto: um integrador para qualquer sistema dinâmico}
 %=====================================================================
@@ -664,7 +666,7 @@ Duas observações, uma sobre Rust e uma sobre matemática:
   \item \textbf{Matemática}: o erro cai 10 vezes quando $\Delta t$ cai 10 vezes. O método de Euler é de
         \termo{primeira ordem}. E no oscilador, o resultado é sempre \emph{maior} que 1: a amplitude cresce a
         cada volta, o método inventa energia. Por isso Euler não serve para simular órbitas ou vibrações por
-        muito tempo. A Parte~III troca o \code{euler} por Runge--Kutta e por métodos que conservam energia,
+        muito tempo. A \parte{modelagem} troca o \code{euler} por Runge--Kutta e por métodos que conservam energia,
         usando este mesmo \emph{trait}.
 \end{itemize}
 

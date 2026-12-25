@@ -1,0 +1,337 @@
+%=====================================================================
+\section{Galeria de coleções: errado e certo}
+\label{sec:galeria-colecoes}
+%=====================================================================
+
+Treze erros comuns com vetores, textos e dicionários, cada um ao lado da correção, todos compilados e executados
+(\code{codigo/colecoes/galeria}, com o \code{rodar.sh} que gera as saídas). Como na galeria de laços do
+capítulo~\capnum{fundamentos}, os mais perigosos são os que rodam sem reclamar.
+
+\subsection{Vetores}
+
+\paragraph{1. Indexar com um índice que pode não existir.} \code{v[i]} é a escolha certa quando um índice inválido é um
+\emph{erro de programação}. Quando o índice vem de fora (do usuário, de um arquivo), a ausência é um caso normal, e \code{get}
+devolve um \code{Option} para tratá-lo:
+
+\begin{ladoalado}
+\begin{errado}{Pânico}
+let medidas = vec![2.5, 3.1, 2.8];
+let pedido = 5; // veio do usuário...
+println!("medida {pedido}: {}",
+         medidas[pedido]);
+\end{errado}
+\begin{certo}{\code{get} e \code{match}}
+match medidas.get(pedido) {
+    Some(m) =>
+        println!("medida {pedido}: {m}"),
+    None => println!(
+        "não há medida {pedido}: só {} medidas",
+        medidas.len()),
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 01_indice_errado todo%%
+
+%%SAIDA 01_indice_certo todo%%
+
+\paragraph{2. Capacidade não é tamanho.} \code{Vec::with\_capacity(n)} reserva memória para \code{n} elementos, mas o vetor continua
+\emph{vazio}: não há posição 0 para escrever.
+
+\begin{ladoalado}
+\begin{errado}{Pânico: o tamanho é 0}
+let mut q: Vec<u64> = Vec::with_capacity(n);
+for i in 0..n {
+    q[i] = (i * i) as u64;
+}
+\end{errado}
+\begin{certo}{\code{push}}
+let mut q: Vec<u64> = Vec::with_capacity(n);
+for i in 0..n {
+    q.push((i * i) as u64);
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 02_capacidade_errado todo%%
+
+A mensagem diz tudo: ``\emph{the len is 0}''. A versão certa imprime %%INLINE 02_capacidade_certo%%. A capacidade só evita realocações
+enquanto o vetor cresce; para um vetor com \code{n} posições já preenchidas, \code{vec![0; n]}.
+
+\paragraph{3. Guardar uma referência e depois aumentar o vetor.} Quando o vetor cresce além da capacidade, ele muda de lugar na
+memória, e qualquer referência para um elemento antigo apontaria para memória liberada. Em C++, é o \emph{iterator invalidation} do
+capítulo~\capnum{cpp}; em Rust, o compilador recusa:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0502}
+let mut v = vec![1, 2, 3];
+let primeiro = &v[0];
+v.push(4);
+println!("primeiro = {primeiro}");
+\end{errado}
+\begin{certo}{Copiar o valor}
+let mut v = vec![1, 2, 3];
+let primeiro = v[0]; // uma cópia
+v.push(4);
+println!("primeiro = {primeiro}");
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 03_ref_push_errado 1-10%%
+
+Para números, copiar é de graça. Para elementos grandes, a alternativa é guardar o \emph{índice} (\code{let i = 0;} e depois
+\code{v[i]}) em vez da referência, ou terminar de usar a referência antes de alterar o vetor.
+
+\paragraph{4. \code{dedup} num vetor fora de ordem.} \code{dedup} remove repetições \emph{consecutivas}, e só elas:
+
+\begin{ladoalado}
+\begin{errado}{Não remove nada}
+let mut v = vec![3, 1, 3, 2, 1, 3];
+v.dedup();
+\end{errado}
+\begin{certo}{Ordenar antes}
+let mut v = vec![3, 1, 3, 2, 1, 3];
+v.sort();
+v.dedup();
+\end{certo}
+\end{ladoalado}
+
+\begin{ladoalado}
+%%SAIDAL 12_repetidos_errado todo%%
+%%SAIDAL 12_repetidos_certo todo%%
+\end{ladoalado}
+
+Se a ordem original precisa ser mantida, um \code{HashSet} dos já vistos resolve (\code{v.retain(|x| vistos.insert(*x))}).
+
+\paragraph{5. O maior de um vetor de \code{f64}.} \code{max} exige uma ordem total (\code{Ord}), e \code{f64} não tem uma por causa
+do \code{NaN} (a mesma razão de \code{sort} não aceitar \code{f64}, vista na seção sobre ordenação):
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0277}
+let t = vec![21.5, 25.1, 19.8];
+let maior = t.iter().max();
+\end{errado}
+\begin{certo}{\code{fold} com \code{f64::max}}
+let t = vec![21.5, 25.1, 19.8];
+let maior = t.iter().copied()
+    .fold(f64::NEG_INFINITY, f64::max);
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 13_maximo_errado 1-5%%
+
+A versão certa imprime %%INLINE 13_maximo_certo%%. Duas propriedades dela que convém saber: com o vetor vazio, devolve
+$-\infty$ (o valor inicial), e \code{f64::max} ignora \code{NaN} (\code{f64::max(NaN, 1.0)} é \code{1.0}). Se um \code{NaN} nos dados
+deve ser um erro, confira antes.
+
+\paragraph{6. Procurar um \code{f64} com igualdade exata.}
+
+\begin{ladoalado}
+\begin{errado}{Não acha}
+let valores = vec![0.1 + 0.2, 0.5, 0.7];
+valores.contains(&0.3)
+\end{errado}
+\begin{certo}{Com tolerância}
+valores.iter()
+    .any(|x: &f64| (x - 0.3).abs() <= 1e-12)
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 11_contem_errado todo%%
+
+%%SAIDA 11_contem_certo todo%%
+
+$0{,}1 + 0{,}2$ é guardado como $0{,}30000000000000004$, e \code{contains} compara com \code{==}. A tolerância certa depende do
+problema; o capítulo~\capnum{flutuante} discute como escolhê-la.
+
+\subsection{Textos}
+
+\paragraph{7. Juntar duas \code{String} com \code{+}.} O \code{+} de \code{String} pega a da esquerda (move) e \emph{empresta} a da
+direita, que precisa ser \code{\&str}:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308}
+let nome = String::from("Ada");
+let sobrenome = String::from(" Lovelace");
+let completo = nome + sobrenome;
+\end{errado}
+\begin{certo}{\code{format!}}
+let completo =
+    format!("{nome}{sobrenome}");
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 04_juntar_errado 1-11%%
+
+A sugestão do compilador (\code{nome + \&sobrenome}) também funciona, mas consome \code{nome}. O \code{format!} não consome nada:
+%%INLINE 04_juntar_certo%%.
+
+\paragraph{8. Pedir \code{String} num parâmetro que só lê.} Uma função que só lê um texto deve pedir \code{\&str}: aceita literais,
+\code{String} emprestadas e fatias, sem obrigar ninguém a criar uma \code{String}.
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308}
+fn saudacao(nome: String) -> String {
+    format!("Olá, {nome}!")
+}
+saudacao("Ada")
+\end{errado}
+\begin{certo}{\code{\&str}}
+fn saudacao(nome: &str) -> String {
+    format!("Olá, {nome}!")
+}
+saudacao("Ada");     // literal
+saudacao(&dono);     // String emprestada
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 05_parametro_errado 1-7%%
+
+O compilador sugere \code{"Ada".to\_string()}, que funciona, mas cria uma cópia do texto a cada chamada. A correção boa é mudar a
+assinatura. A regra geral (capítulo~\capnum{api}): peça o tipo mais geral que basta para o que a função faz.
+
+\paragraph{9. \code{len()} não conta letras.} O exemplo da seção sobre \code{String} imprimiu ``Ada tem 3 letras'' com
+\code{nome.len()}, e funcionou por acaso:
+
+\begin{ladoalado}
+\begin{errado}{Conta bytes}
+for p in ["Ada", "ação", "naïve", "€10"] {
+    println!("{p} tem {} letras",
+             p.len());
+}
+\end{errado}
+\begin{certo}{\code{chars().count()}}
+for p in ["Ada", "ação", "naïve", "€10"] {
+    println!("{p}: {} caracteres, {} bytes",
+             p.chars().count(), p.len());
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 06_tamanho_errado todo%%
+
+%%SAIDA 06_tamanho_certo todo%%
+
+\code{len()} é o número de \emph{bytes} da codificação UTF-8 (capítulo~\capnum{memoria}): \code{ç} e \code{ã} ocupam 2 bytes cada, e o
+símbolo do euro, 3. Para ``Ada'', só ASCII, bytes e caracteres coincidem, e o erro passa despercebido até o primeiro acento.
+(E mesmo \code{chars().count()} conta \emph{pontos de código}, não o que um leitor chamaria de letra: um emoji de família tem
+vários. Para isso existe a \emph{crate} \code{unicode-segmentation}.)
+
+\paragraph{10. Fatiar um texto no meio de um caractere.} Pelo mesmo motivo, \code{\&s[0..2]} são os 2 primeiros \emph{bytes}, que
+podem cortar um caractere ao meio:
+
+\begin{ladoalado}
+\begin{errado}{Pânico}
+let palavra = "ação";
+let inicio = &palavra[0..2];
+\end{errado}
+\begin{certo}{Por caracteres}
+let palavra = "ação";
+let inicio: String =
+    palavra.chars().take(2).collect();
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 07_fatia_errado todo%%
+
+A mensagem localiza o problema: o byte 2 fica dentro do \code{ç}, que ocupa os bytes 1 e 2. A versão certa imprime
+%%INLINE 07_fatia_certo%%. Rust prefere parar o programa a produzir um texto UTF-8 inválido.
+
+\subsection{Dicionários}
+
+\paragraph{11. Indexar um \code{HashMap} com uma chave ausente.} Como no vetor, \code{mapa[chave]} supõe que a chave existe:
+
+\begin{ladoalado}
+\begin{errado}{Pânico}
+let densidade = HashMap::from(
+    [("ferro", 7.87), ("ouro", 19.3)]);
+densidade["prata"]
+\end{errado}
+\begin{certo}{\code{get}}
+match densidade.get("prata") {
+    Some(d) => println!("prata: {d}"),
+    None => println!(
+        "prata: densidade desconhecida"),
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 08_chave_errado todo%%
+
+%%SAIDA 08_chave_certo todo%%
+
+\paragraph{12. Contar com \code{get\_mut().unwrap()}.} O primeiro caractere ainda não está no dicionário, e o \code{unwrap} de um
+\code{None} para o programa:
+
+\begin{ladoalado}
+\begin{errado}{Pânico na primeira letra}
+for c in "banana".chars() {
+    *contagem.get_mut(&c).unwrap() += 1;
+}
+\end{errado}
+\begin{certo}{\code{entry}}
+for c in "banana".chars() {
+    *contagem.entry(c).or_insert(0) += 1;
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 09_contar_errado todo%%
+
+A versão certa (com \code{BTreeMap}, pelo motivo do próximo item) imprime %%INLINE 09_contar_certo%%. A API \code{entry}, vista
+acima, faz ``procure; se não houver, crie'' numa operação só.
+
+\paragraph{13. Esperar uma ordem de um \code{HashMap}.} A ordem em que um \code{HashMap} percorre os elementos depende do
+\emph{hash}, que em Rust tem uma semente aleatória por execução (uma defesa contra ataques que forçam colisões). O mesmo programa,
+rodado três vezes:
+
+\begin{ladoalado}
+\begin{errado}{Ordem diferente a cada execução}
+let notas = HashMap::from([("Ana", 8.5),
+    ("Bia", 7.0), ("Caio", 9.1),
+    ("Davi", 6.4)]);
+for (nome, nota) in &notas {
+    print!("{nome}={nota} ");
+}
+\end{errado}
+\begin{certo}{\code{BTreeMap}: ordem das chaves}
+let notas = BTreeMap::from([("Ana", 8.5),
+    ("Bia", 7.0), ("Caio", 9.1),
+    ("Davi", 6.4)]);
+for (nome, nota) in &notas {
+    print!("{nome}={nota} ");
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 10_ordem_tres todo%%
+
+%%SAIDA 10_ordem_certo todo%%
+
+Um relatório, um arquivo de saída ou um teste que dependa dessa ordem muda a cada execução, e um teste que compara a saída com um
+texto esperado passa num dia e falha no outro. Quando a ordem importa, \code{BTreeMap}, ou colete as chaves e ordene.
+
+\subsection{Resumo da galeria}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.38\textwidth} X}
+\toprule
+\textbf{em vez de} & \textbf{prefira} \\
+\midrule
+\code{v[i]} com \code{i} vindo de fora & \code{v.get(i)} e tratar o \code{None} \\
+\code{with\_capacity(n)} e depois \code{v[i] = } & \code{push}; ou \code{vec![0; n]} \\
+referência para um elemento e depois \code{push} & copiar o valor, ou guardar o índice \\
+\code{dedup} num vetor fora de ordem & \code{sort} antes; ou \code{retain} com um \code{HashSet} \\
+\code{max} / \code{min} em \code{f64} & \code{fold} com \code{f64::max} / \code{f64::min} \\
+\code{contains} com \code{f64} & \code{any} com tolerância \\
+\code{String + String} & \code{format!}; ou \code{a + \&b} \\
+parâmetro \code{String} que só lê & \code{\&str} \\
+\code{len()} como número de letras & \code{chars().count()} \\
+\code{\&s[0..k]} com acentos & \code{chars().take(k)} \\
+\code{mapa[chave]} com chave que pode faltar & \code{mapa.get(chave)} \\
+\code{get\_mut(..).unwrap()} para contar & \code{entry(..).or\_insert(0)} \\
+depender da ordem de um \code{HashMap} & \code{BTreeMap}, ou ordenar as chaves \\
+\bottomrule
+\end{tabularx}
+\end{center}

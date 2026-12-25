@@ -1,0 +1,324 @@
+\chapter{Estatística: a intuição}
+\label{cap:mat-estatistica}
+
+A probabilidade vai do modelo para os dados: se a moeda é honesta, o que se espera ver? A estatística faz o caminho de volta: vi
+estes dados, o que posso dizer sobre o mundo que os gerou, e com quanta confiança? É o caminho de todo trabalho com dados reais, e
+tem armadilhas que enganam pessoas inteligentes todos os dias: tirar conclusões de amostras pequenas, achar ``efeitos'' no ruído,
+confundir um modelo que decorou os dados com um que aprendeu.
+
+O capítulo~\capnum{estatistica} trata da estatística \emph{descritiva}: média, desvio, quantis, correlação, o que os dados mostram.
+Este trata da \termo{inferência}: o que os dados permitem concluir além deles mesmos. Os números vêm de dados reais, a frequência
+cardíaca máxima dos 918 pacientes do conjunto de doença cardíaca que a \parte{dados} usa
+(\code{codigo/mat-estatistica/inferencia}), e de simulações em que a resposta certa é conhecida, para que se possa ver os métodos
+acertarem e errarem.
+
+%=====================================================================
+\section{Amostra, população e o erro-padrão}
+%=====================================================================
+
+Quase nunca se mede uma população inteira: mede-se uma \termo{amostra} e usa-se uma estatística dela (a média, por exemplo) para
+\termo{estimar} o valor da população. Para ver o que acontece, trate os 918 pacientes como a população inteira (a média verdadeira é
+então conhecida) e sorteie amostras de 30:
+
+\begin{terminal}
+frequência cardíaca máxima, 918 pacientes (a "população"):
+  média = 136.81, dp = 25.46
+
+cinco amostras de 30 pacientes, sorteadas sem reposição:
+  média = 132.73   dp = 30.44   erro-padrão = dp/√30 = 5.56
+  média = 137.47   dp = 24.90   erro-padrão = dp/√30 = 4.55
+  média = 135.37   dp = 18.54   erro-padrão = dp/√30 = 3.39
+  média = 139.90   dp = 23.16   erro-padrão = dp/√30 = 4.23
+  média = 137.30   dp = 28.80   erro-padrão = dp/√30 = 5.26
+  dp das médias de 20 000 amostras = 4.57   (dp da população)/√30 = 4.65
+\end{terminal}
+
+Cada amostra dá uma média diferente, de $132{,}7$ a $139{,}9$, e um desvio diferente, de $18{,}5$ a $30{,}4$. A estimativa é ela mesma
+uma variável aleatória. Quanto ela varia? O capítulo anterior respondeu: a média de $n$ valores independentes tem desvio-padrão
+$\sigma/\sqrt{n}$. Esse desvio da \emph{estimativa} tem nome próprio, \termo{erro-padrão}, e se estima com o desvio da própria amostra:
+$s/\sqrt{n}$.
+
+A última linha confere sorteando $20\,000$ amostras: as médias variam com desvio $4{,}57$, perto dos $4{,}65$ da fórmula. A pequena
+diferença tem causa conhecida: as amostras são sorteadas \emph{sem reposição} de uma população finita, e cada paciente sorteado não
+pode sair de novo, o que reduz a variação pelo fator $\sqrt{(N - n)/(N - 1)} = \sqrt{888/917} = 0{,}984$. Com ele, a fórmula dá
+$4{,}57$, exatamente. Em populações muito maiores que a amostra (o caso usual), o fator é praticamente 1.
+
+\begin{nota}[Desvio-padrão ou erro-padrão?]
+O desvio-padrão ($25{,}5$) descreve a variação \emph{entre pacientes}, e não diminui com mais dados: é uma propriedade da população.
+O erro-padrão ($4{,}6$ com $n = 30$) descreve a incerteza \emph{da média estimada}, e diminui com $\sqrt{n}$: com 120 pacientes,
+cairia à metade. Confundir os dois é dos erros mais comuns em relatórios e gráficos (as ``barras de erro'' de um gráfico são qual
+dos dois? Pergunte sempre).
+\end{nota}
+
+%=====================================================================
+\section{O intervalo de confiança}
+%=====================================================================
+
+Uma estimativa sem a sua incerteza vale pouco. O \termo{intervalo de confiança} a dá de forma direta: pelo teorema central do limite,
+a média amostral é aproximadamente normal em torno da média verdadeira, com desvio igual ao erro-padrão; como 95\% de uma normal
+fica a menos de $1{,}96$ desvios do centro,
+\[
+  \bar x \pm 1{,}96 \cdot \frac{s}{\sqrt{n}}
+\]
+contém a média verdadeira em cerca de 95\% das amostras. A frase exata importa: \textbf{o procedimento} acerta 95\% das vezes. Um
+intervalo específico, depois de calculado, contém ou não contém a média; não há probabilidade nisso. A figura mostra 40 intervalos,
+de 40 amostras de 10 pacientes:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=7cm,xmin=95,xmax=180,ymin=-1,ymax=43,ytick=\empty,xlabel={frequência cardíaca máxima},
+             grid=none,xmajorgrids]
+  \addplot[only marks,mark=*,mark size=1.2pt,azul,error bars/.cd,x dir=both,x explicit,error bar style={azul,thick}]
+    table[x=m,y=i,col sep=comma,x error expr=\thisrow{hi}-\thisrow{m},restrict expr to domain={\thisrow{cobre}}{1:1}]
+    {figuras/dados/mat-estatistica/intervalos.csv};
+  \addplot[only marks,mark=*,mark size=1.6pt,vermelho,error bars/.cd,x dir=both,x explicit,error bar style={vermelho,very thick}]
+    table[x=m,y=i,col sep=comma,x error expr=\thisrow{hi}-\thisrow{m},restrict expr to domain={\thisrow{cobre}}{0:0}]
+    {figuras/dados/mat-estatistica/intervalos.csv};
+  \draw[acento,very thick,dashed] (axis cs:136.81,-1) -- (axis cs:136.81,40.5);
+  \node[acento,font=\small,anchor=south west] at (axis cs:137.5,40) {média verdadeira, 136,81};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Um dos 40 (em vermelho) não contém a média verdadeira. A tabela a seguir, com $10\,000$ amostras de cada tamanho, diz que, com $n = 10$
+e o $1{,}96$, devia-se esperar cerca de 8\% de erros, uns três em 40: nesta figura, o sorteio foi generoso. E a tabela mostra um problema:
+
+\begin{terminal}
+intervalo média ± z·erro-padrão, em 10 000 amostras de cada tamanho:
+  fração dos intervalos que contêm a média verdadeira
+  n = 5    com 1,96:  87.9%    com t(n-1) = 2.776:  94.7%
+  n = 10   com 1,96:  92.2%    com t(n-1) = 2.262:  95.1%
+  n = 30   com 1,96:  94.8%    com t(n-1) = 2.045:  95.6%
+  n = 100  com 1,96:  95.9%    com t(n-1) = 1.984:  96.2%
+\end{terminal}
+
+Com 5 pacientes, o intervalo de ``95\%'' acerta só 88\% das vezes. A causa: com poucos dados, o desvio $s$ da amostra também é
+incerto, e muitas vezes sai pequeno demais (a terceira amostra da seção anterior tinha $18{,}5$ para um verdadeiro de $25{,}5$), e o
+intervalo encolhe junto. A correção é trocar o $1{,}96$ pelo quantil da \termo{distribuição $t$ de Student} com $n - 1$ graus de
+liberdade, que é mais larga que a normal para compensar essa segunda incerteza. O programa calcula o quantil integrando a densidade
+da $t$ numericamente (e os valores, $2{,}776$, $2{,}262$, $2{,}045$, $1{,}984$, batem com as tabelas de qualquer livro de estatística).
+Com ele, a cobertura volta para perto de 95\% em todos os tamanhos.
+
+\begin{ladoalado}
+\begin{raciocinioerrado}{Amostra pequena com 1,96}
+$n = 5$: $\bar x \pm 1{,}96\, s/\sqrt{5}$.
+
+\smallskip
+Promete 95\%, entrega 88\%: uma em cada oito conclusões ``seguras'' está errada.
+\end{raciocinioerrado}
+\begin{raciociniocerto}{Amostra pequena com $t$}
+$n = 5$: $\bar x \pm 2{,}776\, s/\sqrt{5}$.
+
+\smallskip
+Um intervalo 42\% mais largo, honesto sobre o pouco que cinco pacientes dizem.
+\end{raciociniocerto}
+\end{ladoalado}
+
+Com $n = 100$ as duas versões passam um pouco de 95\%: é o mesmo efeito da população finita da seção anterior ($100$ de $918$ é mais
+de 10\% da população, e o fator $\sqrt{818/917} = 0{,}94$ deixa o erro-padrão real menor do que a fórmula supõe). Quando não se conhece
+nada sobre a distribuição dos dados, ou a estatística não é uma média, o \emph{bootstrap} do capítulo~\capnum{probabilidade} dá
+intervalos sem fórmula nenhuma, reamostrando os próprios dados.
+
+%=====================================================================
+\section{Testes de hipótese: isso poderia ser acaso?}
+%=====================================================================
+
+Pacientes com doença cardíaca têm frequência cardíaca máxima menor? Nos dados, sim:
+
+\begin{terminal}
+frequência máxima: sem doença 148.15, com doença 127.66; diferença = 20.50
+  10 000 embaralhamentos dos rótulos: maior |diferença| = 7.05; >= 20.50: 0
+  com só 40 pacientes sorteados: diferença = 22.15, valor-p = 0.0083
+\end{terminal}
+
+Uma diferença de $20{,}5$ batimentos. A pergunta de um teste de hipótese é: \textbf{uma diferença desse tamanho poderia aparecer só por
+acaso, se a doença não tivesse relação nenhuma com a frequência?} Essa suposição de ``nenhuma relação'' é a \termo{hipótese nula}.
+
+O \termo{teste de permutação} responde do jeito mais direto possível. Se a hipótese nula fosse verdadeira, os rótulos ``doente'' e
+``não doente'' seriam etiquetas sem significado, e embaralhá-los não mudaria nada de essencial. Então embaralhe-os, recalcule a
+diferença, e repita $10\,000$ vezes. Isso mostra o tamanho das diferenças que o acaso, sozinho, produz:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=5.2cm,xmin=-11,xmax=23,ymin=0,xlabel={diferença entre as médias (batimentos)},
+             ylabel={embaralhamentos},grid=none,ymajorgrids]
+  \addplot[const plot,fill=azul!30!fundopagina,draw=azul] table[x=x,y=n,col sep=comma]{figuras/dados/mat-estatistica/permutacao.csv}
+    \closedcycle;
+  \draw[vermelho,very thick] (axis cs:20.5,0) -- (axis cs:20.5,900);
+  \node[vermelho,font=\small,anchor=south east,align=right] at (axis cs:20.3,700) {diferença\\observada\\20,5};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Embaralhando, a diferença nunca passou de $7{,}05$; a observada, $20{,}5$, está muito além. A fração dos embaralhamentos com diferença
+pelo menos tão grande quanto a observada é o \termo{valor-p}: aqui, 0 em $10\,000$, ou seja, menor que $10^{-4}$. Com só 40 pacientes,
+a diferença observada foi parecida ($22{,}15$), mas o valor-p subiu para $0{,}0083$: com menos dados, o acaso produz diferenças
+maiores, e a mesma diferença convence menos. Por convenção, um valor-p abaixo de $0{,}05$ é chamado de \termo{estatisticamente
+significativo}.
+
+O que o valor-p \emph{não} é merece uma caixa própria, porque a interpretação errada é a regra, não a exceção:
+
+\begin{ladoalado}
+\begin{raciocinioerrado}{Leituras erradas de $p = 0{,}01$}
+``Há 1\% de chance de a hipótese nula ser verdadeira.''
+
+``Há 99\% de chance de o efeito ser real.''
+
+``O efeito é grande.''
+\end{raciocinioerrado}
+\begin{raciociniocerto}{A leitura certa}
+``\emph{Se} não houvesse efeito, uma diferença assim apareceria em 1\% das repetições.''
+
+\smallskip
+Não diz nada sobre o tamanho do efeito: com dados suficientes, diferenças minúsculas dão $p$ minúsculo.
+\end{raciociniocerto}
+\end{ladoalado}
+
+A primeira leitura errada é a inversão da condicional do capítulo~\capnum{mat-probabilidade}: o valor-p é
+$P(\text{dados assim} \mid \text{nula})$, e a frase fala de $P(\text{nula} \mid \text{dados})$, que depende da probabilidade a priori,
+como o teste da doença rara. Por isso, \textbf{reporte sempre o tamanho do efeito com o seu intervalo de confiança} (``$20{,}5$
+batimentos a menos, intervalo de 95\% de \ldots\ a \ldots''), e não só o valor-p.
+
+%=====================================================================
+\section{Comparações múltiplas: procurar até achar}
+%=====================================================================
+
+Um valor-p de $0{,}05$ significa que, sem efeito nenhum, uma em cada 20 comparações sai ``significativa'' por acaso. Teste muitas
+coisas e alguma vai sair. O programa cria 100 variáveis de \textbf{puro ruído}, números aleatórios sem relação nenhuma com coisa
+alguma, e testa cada uma contra o rótulo de doença:
+
+\begin{terminal}
+100 variáveis de ruído puro comparadas entre doentes e não doentes:
+  com valor-p < 0,05: 7   menor valor-p: 0.0029
+\end{terminal}
+
+Sete ``descobertas'', uma delas com $p = 0{,}003$, que num artigo pareceria um resultado sólido. Nenhuma é real. É assim que se
+produzem muitos resultados que não se reproduzem: testar dezenas de variáveis, subgrupos ou versões da análise, e relatar a que deu
+certo. Os remédios são: decidir \emph{antes} o que será testado; corrigir o limiar pelo número de testes (a correção de Bonferroni,
+a mais simples, exige $p < 0{,}05/100 = 0{,}0005$ com 100 testes, e nenhuma das sete passaria); e, o melhor de todos, confirmar em
+dados novos.
+
+\begin{porque}[O mesmo problema, com outro nome, no aprendizado de máquina]
+Testar muitos modelos, hiperparâmetros ou variáveis e escolher o melhor pelo resultado no conjunto de teste é uma comparação
+múltipla: o vencedor é, em parte, o mais sortudo. É por isso que se separa um conjunto de validação para escolher e um de teste,
+tocado uma única vez, para medir (capítulo~\capnum{treino}), e que a validação cruzada do capítulo~\capnum{projeto-dados} compara modelos
+nas mesmas dobras.
+\end{porque}
+
+%=====================================================================
+\section{Sobreajuste: o modelo que decorou os dados}
+%=====================================================================
+
+A última ideia do capítulo liga a estatística ao aprendizado de máquina. Gere 15 pontos de $\sin(\pi x)$ com ruído (desvio $0{,}3$),
+e ajuste polinômios de grau crescente por mínimos quadrados (capítulo~\capnum{mmq}). Meça o erro nos 15 pontos de \termo{treino}, e em
+2000 pontos novos, de \termo{teste}, gerados do mesmo jeito:
+
+\begin{terminal}
+sin(πx) + ruído (σ = 0,3); 15 pontos de treino, 2000 de teste;
+erro quadrático médio do polinômio ajustado por mínimos quadrados:
+  grau  0: treino = 0.5389   teste =     0.5764
+  grau  1: treino = 0.2650   teste =     0.2840
+  grau  3: treino = 0.0449   teste =     0.0997
+  grau  5: treino = 0.0206   teste =     0.0996
+  grau  9: treino = 0.0183   teste =     0.1050
+  grau 12: treino = 0.0082   teste =     0.2381
+  grau 14: treino = 0.0000   teste =    67.9580
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.48\textwidth,height=5.4cm,xmin=-1,xmax=1,ymin=-2,ymax=2,xlabel=$x$,legend pos=south east,
+             legend style={font=\scriptsize},restrict y to domain=-5:5,unbounded coords=jump]
+  \addplot[gray,dashed,domain=-1:1,samples=60] {sin(deg(pi*x))};
+  \addlegendentry{verdade}
+  \addplot[azul!60!fundopagina] table[x=x,y=g1,col sep=comma]{figuras/dados/mat-estatistica/curvas.csv};
+  \addlegendentry{grau 1}
+  \addplot[verde] table[x=x,y=g3,col sep=comma]{figuras/dados/mat-estatistica/curvas.csv};
+  \addlegendentry{grau 3}
+  \addplot[vermelho] table[x=x,y=g14,col sep=comma]{figuras/dados/mat-estatistica/curvas.csv};
+  \addlegendentry{grau 14}
+  \addplot[only marks,mark=*,mark size=1.4pt,corpotexto] table[x=x,y=y,col sep=comma]{figuras/dados/mat-estatistica/treino.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.48\textwidth,height=5.4cm,ymode=log,xmin=0,xmax=14,xlabel={grau do polinômio},ylabel={erro quadrático médio},
+             legend pos=north west,legend style={font=\scriptsize}]
+  \addplot[azul,mark=*,mark size=1.2pt] table[x=grau,y=treino,col sep=comma,restrict expr to domain={\thisrow{grau}}{0:13}]
+    {figuras/dados/mat-estatistica/sobreajuste.csv};
+  \addlegendentry{treino}
+  \addplot[vermelho,mark=square*,mark size=1.2pt] table[x=grau,y=teste,col sep=comma]{figuras/dados/mat-estatistica/sobreajuste.csv};
+  \addlegendentry{teste}
+  \addplot[gray,dashed,domain=0:14,samples=2] {0.09};
+  \addlegendentry{ruído, $\sigma^2 = 0{,}09$}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O erro de treino só cai: cada grau a mais dá ao polinômio mais liberdade para passar perto dos pontos, e o de grau 14, com 15
+coeficientes para 15 pontos, passa \emph{exatamente} por todos (erro de treino zero; o gráfico da direita omite esse ponto, que não
+cabe numa escala logarítmica). O erro de teste conta outra história. Cai até o grau 3 ou 5, onde fica em $0{,}0997$, quase no piso de
+$0{,}09$, que é a variância do próprio ruído: nenhum modelo prevê o ruído, então nenhum erro de teste pode ficar abaixo disso. Depois,
+sobe, e no grau 14 explode para 68, mais de 700 vezes o piso. Na figura da esquerda se vê por quê: a curva vermelha passa por todos os
+pontos de treino e oscila loucamente entre eles.
+
+É o \termo{sobreajuste} (\emph{overfitting}): o modelo complexo demais aprende o ruído da amostra em vez do padrão, e por isso
+generaliza mal. O de grau 1, ao contrário, é simples demais para a curva do seno: erra no treino e no teste (\termo{subajuste}). O
+equilíbrio entre os dois, conhecido como o dilema \termo{viés-variância}, é o problema central do aprendizado de máquina, e três
+lições deste gráfico atravessam toda a \parte{dados}:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{O erro de treino não mede nada sobre generalização}: avalie sempre em dados que o modelo não viu.
+  \item \textbf{Mais parâmetros não é melhor} sem mais dados: o grau 14 tinha um parâmetro por ponto.
+  \item \textbf{Há um piso}: quando o erro de teste chega perto da variância do ruído, não há mais o que ganhar com modelos melhores,
+        só com dados melhores.
+\end{itemize}
+
+Uma rede neural tem milhares de parâmetros, e o mesmo risco multiplicado; o capítulo~\capnum{treino} mostra a primeira defesa
+(um conjunto de validação, com parada antecipada).
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Uma estimativa varia de amostra para amostra; o erro-padrão $s/\sqrt{n}$ mede quanto. Não o confunda com o desvio-padrão.
+  \item Intervalo de confiança: $\bar x \pm 1{,}96\, s/\sqrt{n}$ acerta 95\% das vezes com $n$ grande; com $n$ pequeno, use $t$.
+  \item Valor-p: a chance de uma diferença assim só por acaso, se não houvesse efeito. Não é a probabilidade de a hipótese ser
+        verdadeira, e não mede o tamanho do efeito.
+  \item O teste de permutação faz o acaso visível: embaralhe os rótulos e veja o que surge.
+  \item Testar muito garante ``descobertas'' falsas. Decida antes, corrija pelo número de testes, confirme em dados novos.
+  \item Sobreajuste: o erro de treino cai sempre, o de teste cai e depois sobe. Avalie em dados não vistos.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+inferência & concluir algo sobre a população a partir de uma amostra \\
+amostra & a parte da população que foi medida \\
+erro-padrão & o desvio-padrão de uma estimativa: $s/\sqrt{n}$ para a média \\
+intervalo de confiança & intervalo construído por um procedimento que contém o valor verdadeiro numa fração fixa (95\%) das vezes \\
+distribuição $t$ & a de Student: substitui a normal quando o desvio é estimado de poucos dados \\
+hipótese nula & a suposição de que não há efeito \\
+valor-p & a probabilidade, sob a hipótese nula, de um resultado tão extremo quanto o observado \\
+teste de permutação & teste que obtém a distribuição sob a nula embaralhando os rótulos \\
+Bonferroni & correção que divide o limiar do valor-p pelo número de testes \\
+sobreajuste & \emph{overfitting}: o modelo aprende o ruído da amostra e generaliza mal \\
+subajuste & \emph{underfitting}: o modelo é simples demais para o padrão \\
+viés-variância & o dilema entre modelos simples (viés) e complexos (variância) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Calcule o intervalo de confiança de 95\% para a diferença de frequência cardíaca entre doentes e não doentes, com o erro-padrão
+        da diferença $\sqrt{s_1^2/n_1 + s_2^2/n_2}$. Ele contém o zero?
+  \item Repita a tabela de cobertura com amostras \emph{com} reposição (\code{rng.random\_range(0..918)} para cada índice). A cobertura
+        com $n = 100$ fica mais perto de 95\%? Por quê?
+  \item No teste de permutação com 40 pacientes, repita o sorteio dos 40 com 20 sementes diferentes. Quantas vezes o valor-p fica
+        acima de $0{,}05$? O que isso diz sobre experimentos pequenos?
+  \item Aplique a correção de Bonferroni às 100 variáveis de ruído. E se uma das variáveis fosse a frequência cardíaca de verdade:
+        ela ainda passaria?
+  \item No sobreajuste, aumente o número de pontos de treino para 100. Qual grau tem agora o menor erro de teste? O grau 14 ainda
+        explode?
+\end{exercicios}

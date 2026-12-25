@@ -93,6 +93,8 @@
 \fancyhead[LE]{\small\color{corpotexto}\nouppercase{\leftmark}}
 \fancyhead[RO]{\small\color{corpotexto}\nouppercase{\rightmark}}
 \fancyfoot[C]{\color{corpotexto}\thepage}
+% páginas de abertura de capítulo e de parte: só o número, na cor do texto (no modo escuro, o padrão saía preto)
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\color{corpotexto}\thepage}\renewcommand{\headrulewidth}{0pt}}
 \renewcommand{\headrulewidth}{0.4pt}
 \renewcommand{\headrule}{{\color{corpotexto}\hrule height\headrulewidth width\headwidth}}
 
@@ -248,13 +250,16 @@
 \capplanejado{iteradores}{13} \capplanejado{modulos}{14} \capplanejado{testes}{15} \capplanejado{documentacao}{16}
 \capplanejado{ponteiros}{17} \capplanejado{concorrencia}{18} \capplanejado{macros}{19} \capplanejado{unsafe}{20}
 \capplanejado{compilador}{21} \capplanejado{desempenho}{22} \capplanejado{api}{23} \capplanejado{github}{24}
-\capplanejado{pyo3}{25} \capplanejado{flutuante}{26} \capplanejado{algebra}{27} \capplanejado{mmq}{28}
-\capplanejado{integracao}{31} \capplanejado{edo}{32} \capplanejado{otimizacao}{35} \capplanejado{probabilidade}{36}
-\capplanejado{hpc-mapa}{37} \capplanejado{processador}{38} \capplanejado{medir}{39} \capplanejado{hpc-memoria}{40}
-\capplanejado{simd}{41} \capplanejado{paralelo}{42} \capplanejado{gemm}{43} \capplanejado{kernels}{44}
-\capplanejado{bibliotecas-hpc}{45} \capplanejado{compilando}{46} \capplanejado{gpu}{47} \capplanejado{distribuida}{48}
-\capplanejado{checklist}{49} \capplanejado{dados-io}{50} \capplanejado{estatistica}{51} \capplanejado{polars}{52}
-\capplanejado{graficos}{54} \capplanejado{projeto-dados}{55} \capplanejado{ml-intro}{56}
-\capplanejado{ml-matematica}{57} \capplanejado{ml-regressao}{58} \capplanejado{neuronio}{59} \capplanejado{tensor}{60}
-\capplanejado{autograd}{61} \capplanejado{camadas}{62} \capplanejado{otimizadores}{63} \capplanejado{treino}{64}
-\capplanejado{mnist}{65} \capplanejado{ml-rapido}{66} \capplanejado{publicar}{67}
+\capplanejado{pyo3}{25} \capplanejado{cpp}{26} \capplanejado{mat-algebra}{27} \capplanejado{mat-calculo}{28}
+\capplanejado{mat-probabilidade}{29} \capplanejado{mat-estatistica}{30} \capplanejado{flutuante}{31}
+\capplanejado{algebra}{32} \capplanejado{mmq}{33} \capplanejado{autovalores}{34} \capplanejado{interpolacao}{35}
+\capplanejado{integracao}{36} \capplanejado{edo}{37} \capplanejado{edp}{38} \capplanejado{esparsos}{39}
+\capplanejado{otimizacao}{40} \capplanejado{probabilidade}{41} \capplanejado{hpc-mapa}{42}
+\capplanejado{processador}{43} \capplanejado{medir}{44} \capplanejado{hpc-memoria}{45} \capplanejado{simd}{46}
+\capplanejado{paralelo}{47} \capplanejado{gemm}{48} \capplanejado{kernels}{49} \capplanejado{bibliotecas-hpc}{50}
+\capplanejado{compilando}{51} \capplanejado{gpu}{52} \capplanejado{distribuida}{53} \capplanejado{checklist}{54}
+\capplanejado{dados-io}{55} \capplanejado{estatistica}{56} \capplanejado{polars}{57} \capplanejado{sql}{58}
+\capplanejado{graficos}{59} \capplanejado{projeto-dados}{60} \capplanejado{ml-intro}{61}
+\capplanejado{ml-matematica}{62} \capplanejado{ml-regressao}{63} \capplanejado{neuronio}{64} \capplanejado{tensor}{65}
+\capplanejado{autograd}{66} \capplanejado{camadas}{67} \capplanejado{otimizadores}{68} \capplanejado{treino}{69}
+\capplanejado{mnist}{70} \capplanejado{ml-rapido}{71} \capplanejado{publicar}{72}

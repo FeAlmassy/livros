@@ -10,7 +10,7 @@ nos bits.
 
 Este capítulo é essa base. Ele começa no bit e termina com você olhando, com um depurador, os bytes de uma
 variável na memória de um programa em execução. Não é preciso decorar nada: a ideia é ter o modelo mental
-certo, para que o resto do livro (e a Parte~IV, sobre desempenho) se apoie nele.
+certo, para que o resto do livro (e a \parte{hpc}, sobre desempenho) se apoie nele.
 
 %=====================================================================
 \section{Bits}
@@ -236,7 +236,7 @@ println!("{}", 64u32.is_power_of_two());   // true
 
 Em computação científica, operações com bits aparecem em geradores de números aleatórios, em
 \emph{hashes}, em conjuntos de \emph{flags} (vários \code{bool} guardados num único inteiro) e em
-algoritmos como a FFT (\emph{fast Fourier transform}, transformada rápida de Fourier, Parte~IV), que
+algoritmos como a FFT (\emph{fast Fourier transform}, transformada rápida de Fourier, \parte{hpc}), que
 reordena dados invertendo os bits dos índices.
 
 \subsection{A ordem dos bytes: \emph{endianness}}
@@ -514,7 +514,7 @@ operacional, com a ajuda do processador, traduz cada endereço virtual para um f
 blocos chamados \termo{páginas}: nesta máquina, de 16\,KiB (\code{pagesize} diz \code{16384}); em PCs x86,
 normalmente 4\,KiB. Por isso dois programas podem usar o ``mesmo'' endereço sem conflito, e um programa não
 consegue ler a memória de outro. A tradução recente fica guardada numa pequena memória do processador, a
-TLB (\emph{translation lookaside buffer}), assunto da Parte~IV.
+TLB (\emph{translation lookaside buffer}), assunto da \parte{hpc}.
 \end{nota}
 
 \subsection{Os bytes de uma variável}
@@ -612,7 +612,7 @@ endereços: struct 0x16d45ee00, valor 0x16d45ee00, ativo 0x16d45ee09, canal 0x16
 Porque em C a ordem dos campos é parte da linguagem: programas dependem dela para ler arquivos binários e
 conversar com o sistema operacional. Rust não promete nenhuma ordem (salvo com \code{repr(C)}), então o
 compilador é livre para escolher a melhor. \code{repr(C)} existe justamente para quando a ordem importa:
-ao conversar com bibliotecas em C (capítulo~\capnum{unsafe}) ou com a GPU (Parte~IV).
+ao conversar com bibliotecas em C (capítulo~\capnum{unsafe}) ou com a GPU (\parte{hpc}).
 \end{porque}
 
 Dois resultados curiosos do mesmo programa mostram que o compilador aproveita até bits que sobram:
@@ -834,7 +834,7 @@ em que a memória é visitada.
 \begin{nota}[A lição para o resto do livro]
 Em código numérico, o custo de \emph{buscar} os dados costuma ser maior que o de fazer as contas com eles.
 Organizar os dados para que sejam lidos em sequência é, depois de escolher o algoritmo certo, a otimização
-mais importante que existe. A Parte~IV é construída em cima desta seção: o modelo \emph{roofline}, a
+mais importante que existe. A \parte{hpc} é construída em cima desta seção: o modelo \emph{roofline}, a
 multiplicação de matrizes em blocos e o \emph{kernel} da biblioteca do algoritmo genético são todos
 variações da mesma ideia.
 \end{nota}

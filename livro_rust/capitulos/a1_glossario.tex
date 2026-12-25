@@ -28,19 +28,23 @@ $\kappa(A)$ & número de condição: o quanto erros nos dados são ampliados & \
 \code{?} & operador ``ponto de interrogação'': repassa o erro, convertendo-o & \capnum{erros} \\
 \code{\_} & curinga: casa com qualquer valor & \capnum{enums} \\
 $\beta_1$, $\beta_2$ & taxas de esquecimento das médias móveis do Adam & \capnum{otimizadores} \\
+a priori & a probabilidade antes de considerar a evidência & \capnum{mat-probabilidade} \\
 ABI & \emph{application binary interface}: a convenção de chamada no nível do binário & \capnum{unsafe} \\
 ACID & atomicidade, consistência, isolamento, durabilidade & \capnum{sql} \\
 Adam & \emph{Adaptive Moment Estimation} & \capnum{otimizadores} \\
 ALGOL & \emph{ALGOrithmic Language}, linguagem de 1958 que influenciou quase todas as atuais & \capnum{enums} \\
 algoritmo de Thomas & eliminação de Gauss para sistemas tridiagonais, em $O(n)$ & \capnum{interpolacao} \\
 \emph{aliasing} & duas referências ou ponteiros para a mesma memória & \capnum{simd} \\
+amostra & a parte da população que foi medida & \capnum{mat-estatistica} \\
 AMX & \emph{Advanced Matrix Extensions}: a unidade equivalente da Intel & \capnum{bibliotecas-hpc} \\
 AoS / SoA & \emph{array of structs} / \emph{struct of arrays}: vetor de estruturas / estrutura de vetores & \capnum{hpc-memoria} \\
 AOT & \emph{ahead-of-time}: compilação antecipada, antes da execução & \capnum{por-que-rust} \\
 API & \emph{application programming interface}: interface de programação & \capnum{api} \\
+aproximação linear & trocar a função pela tangente perto de um ponto & \capnum{mat-calculo} \\
 \code{Arc} & \emph{atomically reference counted}: contagem atômica, segura entre \emph{threads} & \capnum{ponteiros} \\
 Arrow & formato padrão de tabelas por colunas na memória (Apache Arrow) & \capnum{dados-io} \\
 árvore B & \emph{B-tree}: a estrutura ordenada, rasa e larga, dos índices de banco de dados & \capnum{sql} \\
+ASan, TSan, UBSan & \emph{Address}, \emph{Thread} e \emph{Undefined Behavior Sanitizer} & \capnum{cpp} \\
 ASCII & \emph{American Standard Code for Information Interchange} & \capnum{memoria} \\
 ASLR & \emph{Address Space Layout Randomization}: posição aleatória das regiões da memória & \capnum{memoria} \\
 \code{assert\_eq!} / \code{assert\_ne!} & afirma que são iguais (\emph{equal}) / diferentes (\emph{not equal}) & \capnum{testes} \\
@@ -64,6 +68,7 @@ bit & \emph{binary digit}: dígito binário & \capnum{memoria} \\
 \emph{blanket impl} & implementação de um \emph{trait} para todos os tipos que satisfazem uma condição & \capnum{edo} \\
 BLAS & \emph{Basic Linear Algebra Subprograms}: operações básicas de álgebra linear & \capnum{bibliotecas-hpc} \\
 bloqueio temporal & fundir vários passos de tempo num pedaço da grade que cabe no \emph{cache} & \capnum{kernels} \\
+Bonferroni & correção que divide o limiar do valor-p pelo número de testes & \capnum{mat-estatistica} \\
 \code{bool} & \emph{boolean}: booleano, de George Boole & \capnum{fundamentos} \\
 \emph{bootstrap} & reamostragem com reposição para estimar incerteza (Bradley Efron, 1979) & \capnum{probabilidade} \\
 \emph{borrow} & empréstimo & \capnum{referencias} \\
@@ -73,6 +78,7 @@ BSP & \emph{bulk synchronous parallel}: alternar fases de cálculo e de comunica
 \code{BTreeMap} & mapa baseado numa árvore B (\emph{B-tree}), com chaves em ordem & \capnum{colecoes} \\
 \emph{builder} & construtor por encadeamento de métodos & \capnum{api} \\
 \emph{bytecode} & instruções de uma máquina virtual, executadas por um interpretador & \capnum{compilando} \\
+cabeçalho & \emph{header}, \code{.hpp}: as declarações, copiadas por \code{\#include} & \capnum{cpp} \\
 camada densa & \emph{dense}, \emph{fully connected}: cada entrada ligada a cada neurônio, $Z = XW + b$ & \capnum{camadas} \\
 camada escondida & \emph{hidden layer}: qualquer camada que não seja a de saída & \capnum{camadas} \\
 \code{cap} & \emph{capacity}: capacidade (quantos cabem sem realocar) & \capnum{ownership} \\
@@ -90,11 +96,13 @@ CI & \emph{continuous integration}: integração contínua & \capnum{cargo} \\
 \code{clippy} & o conjunto de \emph{lints} extras (nome do clipe de papel assistente do Microsoft Office) & \capnum{documentacao} \\
 \emph{closure} & ``fechamento'': função que guarda (``fecha sobre'') variáveis do ambiente & \capnum{iteradores} \\
 \emph{cluster} & conjunto de computadores (nós) ligados por rede, usados juntos & \capnum{distribuida} \\
+CMake & o sistema de compilação mais usado em projetos C++ & \capnum{cpp} \\
 CNN & \emph{Convolutional Neural Network}: rede convolucional & \capnum{mnist} \\
 cobertura & fração de vezes em que um intervalo contém o valor verdadeiro & \capnum{probabilidade} \\
 \code{codegen-units} & unidades de geração de código: em quantas partes a \emph{crate} é otimizada & \capnum{desempenho} \\
 coerência de \emph{cache} & protocolo que mantém os \emph{caches} dos núcleos consistentes entre si & \capnum{hpc-memoria} \\
 comparação pareada & comparar duas versões nas mesmas divisões dos dados & \capnum{projeto-dados} \\
+\emph{concept} & restrição sobre os parâmetros de um \emph{template} (C++20) & \capnum{cpp} \\
 condição de Dirichlet & valor fixo da incógnita na borda & \capnum{edp} \\
 condição de Neumann & valor fixo da derivada na borda (por exemplo, fluxo de calor zero: borda isolada) & \capnum{edp} \\
 condição natural & segunda derivada zero nas pontas da spline & \capnum{interpolacao} \\
@@ -109,6 +117,7 @@ CSR & \emph{Compressed Sparse Row}: formato que guarda só os não nulos, linha 
 CSV & \emph{comma-separated values}: valores separados por vírgula & \capnum{dados-io} \\
 CTE & \emph{Common Table Expression}: a subconsulta com nome da cláusula \code{WITH} & \capnum{sql} \\
 CUDA & \emph{Compute Unified Device Architecture}: a plataforma de computação das GPUs NVIDIA & \capnum{hardware} \\
+curva de nível & o conjunto dos pontos em que a função tem o mesmo valor & \capnum{mat-calculo} \\
 \emph{data leakage} & vazamento: informação do teste usada no treino & \capnum{projeto-dados} \\
 \emph{data race} & corrida de dados: duas \emph{threads} acessando o mesmo dado, uma escrevendo, sem sincronização & \capnum{concorrencia} \\
 \emph{DataFrame} & tabela com colunas nomeadas e tipadas & \capnum{polars} \\
@@ -119,10 +128,15 @@ CUDA & \emph{Compute Unified Device Architecture}: a plataforma de computação 
 definida positiva & $x^TAx > 0$ para todo $x \neq 0$; todos os autovalores positivos & \capnum{esparsos} \\
 \code{dep:} & no \code{[features]}, refere-se a uma dependência opcional & \capnum{api} \\
 \code{Deref}, \code{DerefMut} & o que \code{*x} devolve, para leitura / escrita & \capnum{ponteiros} \\
+derivada & a inclinação da tangente; a taxa de variação instantânea & \capnum{mat-calculo} \\
+derivada parcial & a derivada numa só variável, com as outras fixas & \capnum{mat-calculo} \\
 \code{derive} & ``derivar'': pedir ao compilador que gere a implementação de um \emph{trait} & \capnum{structs} \\
 \emph{desugar} & ``tirar o açúcar'': reescrever uma sintaxe conveniente na forma básica equivalente & \capnum{iteradores} \\
+desvio-padrão & a raiz da variância, na unidade da variável & \capnum{mat-probabilidade} \\
+determinante & o fator pelo qual uma matriz quadrada multiplica áreas (volumes) & \capnum{mat-algebra} \\
 \code{dev} & \emph{development}: perfil de desenvolvimento (sem otimizações) & \capnum{por-que-rust} \\
 diferenças finitas & aproximar derivadas por diferenças de valores da função & \capnum{integracao} \\
+distribuição $t$ & a de Student: substitui a normal quando o desvio é estimado de poucos dados & \capnum{mat-estatistica} \\
 \emph{docstring} & o texto de documentação de uma função ou classe Python & \capnum{pyo3} \\
 \emph{double free} & liberação dupla do mesmo bloco de memória & \capnum{ownership} \\
 \code{Drop} & o \emph{trait} do destrutor (``largar'') & \capnum{ownership} \\
@@ -136,11 +150,15 @@ entropia cruzada & \emph{cross-entropy}, \emph{log loss}: $-[y \ln p + (1 - y)\l
 época & \emph{epoch}: uma passada completa pelos dados de treino & \capnum{treino} \\
 \code{Eq} / \code{PartialEq} & igualdade total / parcial & \capnum{colecoes} \\
 EQM & erro quadrático médio (\emph{MSE}, \emph{mean squared error}) & \capnum{ml-intro} \\
+equação diferencial & equação entre uma função e as suas derivadas & \capnum{mat-calculo} \\
+erro-padrão & o desvio-padrão de uma estimativa: $s/\sqrt{n}$ para a média & \capnum{mat-estatistica} \\
 escala logarítmica & eixo em que distâncias iguais representam razões iguais & \capnum{graficos} \\
 especificidade & VN/(VN + FP): fração dos negativos que o modelo reconhece & \capnum{projeto-dados} \\
+esperança & $E[X]$: a média a longo prazo & \capnum{mat-probabilidade} \\
 estabilidade incondicional & estabilidade para qualquer tamanho de passo & \capnum{edp} \\
 estêncil & atualização de um ponto a partir de uma vizinhança fixa numa grade & \capnum{kernels} \\
 estratificada & cada dobra com a mesma proporção de classes do total & \capnum{projeto-dados} \\
+evento & algo que pode acontecer ou não & \capnum{mat-probabilidade} \\
 \code{exp\_m1}, \code{ln\_1p} & $e^x - 1$ e $\ln(1 + x)$, precisos perto de zero & \capnum{flutuante} \\
 \code{expr}, \code{ident}, \code{ty}, \code{tt} & \emph{expression}, \emph{identifier}, \emph{type}, \emph{token tree} & \capnum{macros} \\
 \code{extern "C"} & usar a ABI do C & \capnum{unsafe} \\
@@ -177,13 +195,15 @@ GFLOP/s & bilhões de operações de ponto flutuante por segundo & \capnum{algeb
 GHz & gigahertz: bilhões de ciclos por segundo & \capnum{hardware} \\
 GIL & \emph{global interpreter lock}: trava global do interpretador Python & \capnum{pyo3} \\
 GPU & \emph{Graphics Processing Unit}: unidade de processamento gráfico & \capnum{hardware} \\
+gradiente & o vetor das derivadas parciais; aponta para a subida mais rápida & \capnum{mat-calculo} \\
 gradiente descendente & mudar os parâmetros na direção oposta à inclinação da perda & \capnum{ml-intro} \\
 granularidade & o tamanho de cada tarefa paralela & \capnum{paralelo} \\
 halo, linha fantasma & cópia local da borda do domínio de um vizinho & \capnum{distribuida} \\
 \code{HashMap} & mapa (dicionário) baseado em \emph{hash} & \capnum{colecoes} \\
 He, Xavier/Glorot & inicializações com desvio $\sqrt{2/d}$ (ReLU) e $\sqrt{1/d}$ & \capnum{treino} \\
 \emph{heap} & ``monte'': memória para dados de tamanho variável, gerenciada por um alocador & \capnum{ownership} \\
-hessiana & a matriz das segundas derivadas & \capnum{otimizacao} \\
+hessiana & a matriz das segundas derivadas parciais: a curvatura & \capnum{mat-calculo} \\
+hipótese nula & a suposição de que não há efeito & \capnum{mat-estatistica} \\
 HIR & \emph{High-level Intermediate Representation} & \capnum{por-que-rust} \\
 Householder & reflexão $I - 2vv^T/(v^Tv)$, de Alston Householder (1958) & \capnum{mmq} \\
 HPC & \emph{high performance computing}: computação de alto desempenho & \capnum{hpc-mapa} \\
@@ -194,12 +214,16 @@ IEC & \emph{International Electrotechnical Commission} & \capnum{memoria} \\
 IEEE & \emph{Institute of Electrical and Electronics Engineers} & \capnum{fundamentos} \\
 IEEE 754 & o padrão de ponto flutuante (\emph{Institute of Electrical and Electronics Engineers}, norma 754) & \capnum{flutuante} \\
 \code{impl} & \emph{implementation}: implementação & \capnum{structs} \\
+independentes & eventos em que saber de um não muda a probabilidade do outro & \capnum{mat-probabilidade} \\
+inferência & concluir algo sobre a população a partir de uma amostra & \capnum{mat-estatistica} \\
 injeção de SQL & entrada de fora que, colada no SQL, vira código & \capnum{sql} \\
 \emph{inlining} & expandir o corpo de uma função no lugar da chamada & \capnum{compilador} \\
 intensidade aritmética & FLOPs por byte movido da memória & \capnum{hpc-mapa} \\
 \emph{interior mutability} & mutabilidade interior: alterar através de uma referência imutável & \capnum{ponteiros} \\
 interpolação & achar uma função que passe pelos pontos dados & \capnum{interpolacao} \\
+intervalo de confiança & intervalo construído por um procedimento que contém o valor verdadeiro numa fração fixa (95\%) das vezes & \capnum{mat-estatistica} \\
 \emph{intra-doc link} & \emph{link} entre itens da documentação, verificado pelo \code{rustdoc} & \capnum{documentacao} \\
+inversa & a transformação que desfaz outra: $A^{-1}A = I$ & \capnum{mat-algebra} \\
 \code{io} & \emph{input/output}: entrada e saída & \capnum{erros} \\
 IPC & \emph{instructions per cycle}: instruções por ciclo & \capnum{hardware} \\
 IQR & \emph{interquartile range}: amplitude interquartil, $Q_3 - Q_1$ & \capnum{estatistica} \\
@@ -222,6 +246,7 @@ lei de Little & paralelismo necessário = latência $\times$ vazão & \capnum{hp
 \code{len} & \emph{length}: comprimento (quantos elementos) & \capnum{ownership} \\
 \code{let} & do inglês ``\emph{let}'' (``seja''), como em ``seja $x = 5$'' na matemática & \capnum{fundamentos} \\
 \code{lib} & \emph{library}: biblioteca & \capnum{cargo} \\
+ligador & \emph{linker}: junta os arquivos objeto num executável & \capnum{cpp} \\
 linha de \emph{cache} & a unidade de transferência entre memória e \emph{cache} (128 bytes aqui) & \capnum{hpc-memoria} \\
 \emph{linker} & ligador: junta os arquivos objeto num executável & \capnum{compilador} \\
 \emph{lint} & ``fiapo'': verificação que avisa sobre código suspeito que compila & \capnum{documentacao} \\
@@ -239,6 +264,7 @@ LU & decomposição em \emph{lower} (triangular inferior) e \emph{upper} (triang
 \code{match} & ``casar'': comparar com padrões & \capnum{enums} \\
 matriz de confusão & tabela com a contagem de cada par (classe real, classe prevista) & \capnum{mnist} \\
 matriz esparsa & matriz em que quase todos os elementos são zero & \capnum{esparsos} \\
+matriz singular & determinante zero: achata o espaço e não tem inversa & \capnum{mat-algebra} \\
 maturin & a ferramenta que compila e empacota projetos PyO3 & \capnum{pyo3} \\
 Metal & a API gráfica e de computação da Apple & \capnum{gpu} \\
 método $\theta$ & a família que vai do explícito ($\theta = 0$) ao Euler implícito ($\theta = 1$) & \capnum{edp} \\
@@ -297,6 +323,7 @@ ordem topológica & ordem em que cada nó aparece depois das suas dependências 
 \emph{overflow}/\emph{underflow} & estouro para infinito / para zero & \capnum{flutuante} \\
 \emph{ownership} & posse: a relação entre um valor e a variável que é sua dona & \capnum{ownership} \\
 P / E & núcleos de desempenho (\emph{performance}) / de eficiência (\emph{efficiency}) & \capnum{hardware} \\
+$P(A \mid B)$ & probabilidade condicional: a de $A$, sabendo que $B$ aconteceu & \capnum{mat-probabilidade} \\
 \emph{p-valor} & probabilidade de ver a diferença medida se não houvesse diferença real & \capnum{desempenho} \\
 p99 & percentil 99: o valor abaixo do qual ficam 99\% das medições & \capnum{medir} \\
 \emph{packing} & empacotamento: copiar blocos para uma ordem que o \emph{kernel} lê em sequência & \capnum{algebra} \\
@@ -314,16 +341,20 @@ PGO & \emph{profile-guided optimization}: otimização guiada por um perfil de e
 \emph{pipeline} & linha de montagem: cada etapa trabalha numa operação diferente ao mesmo tempo & \capnum{processador} \\
 \emph{pivot} & pivô: o elemento pelo qual se divide em cada etapa da eliminação & \capnum{algebra} \\
 PNG & \emph{Portable Network Graphics}: imagem em pixels, sem perda & \capnum{graficos} \\
-posto & a posição de um valor na ordem dos dados & \capnum{estatistica} \\
+posto & \emph{rank}: a dimensão do espaço alcançado pelas colunas & \capnum{mat-algebra} \\
 pré-assintótico & a faixa de $h$ em que a ordem de convergência ainda não se firmou & \capnum{interpolacao} \\
 pré-condicionador & aproximação de $A$, fácil de inverter, que acelera um método iterativo & \capnum{esparsos} \\
 \emph{predicate pushdown} & aplicar os filtros o mais cedo possível, de preferência na leitura & \capnum{polars} \\
 \emph{prefetcher} & pré-buscador: hardware que traz dados antes de serem pedidos & \capnum{hpc-memoria} \\
+prevalência & fração da população que tem a condição & \capnum{mat-probabilidade} \\
 previsão de desvios & \emph{branch prediction}: apostar no caminho de um \code{if} antes de saber o resultado & \capnum{processador} \\
+primitiva & função cuja derivada é a função dada & \capnum{mat-calculo} \\
 PRNG & \emph{pseudo-random number generator}: gerador pseudoaleatório & \capnum{probabilidade} \\
 \code{proc-macro} & \emph{procedural macro}: macro escrita como função Rust & \capnum{macros} \\
+produto escalar & $a \cdot b = \sum a_i b_i = |a||b|\cos\theta$ & \capnum{mat-algebra} \\
 \emph{profiler} & ferramenta que mede onde um programa gasta o tempo & \capnum{desempenho} \\
 \code{profraw}, \code{profdata} & perfil bruto gravado pelo programa / perfil processado para o compilador & \capnum{compilando} \\
+projeção & a componente de um vetor na direção de outro & \capnum{mat-algebra} \\
 \emph{projection pushdown} & ler só as colunas que o resultado usa & \capnum{polars} \\
 \emph{property-based testing} & teste de propriedade: verificar uma regra com entradas geradas & \capnum{testes} \\
 \code{ptr} & \emph{pointer}: ponteiro, um endereço de memória & \capnum{ownership} \\
@@ -347,6 +378,7 @@ RAM, SRAM, DRAM & \emph{Random Access Memory}; \emph{static} RAM; \emph{dynamic}
 RDMA & \emph{remote direct memory access}: ler e escrever a memória de outro nó sem passar pelo sistema operacional & \capnum{distribuida} \\
 redução de variância & técnicas que diminuem o erro de Monte Carlo sem mais pontos & \capnum{probabilidade} \\
 \code{RefCell} & célula com empréstimos (\emph{references}) verificados ao rodar & \capnum{ponteiros} \\
+regra da cadeia & a derivada de $f(g(x))$ é $f'(g(x))\,g'(x)$ & \capnum{mat-calculo} \\
 regressão logística & o neurônio com sigmoide e entropia cruzada & \capnum{neuronio} \\
 \emph{regression test} & teste de regressão: impede que um \emph{bug} corrigido volte & \capnum{testes} \\
 ReLU & \emph{rectified linear unit}: $\max(0, x)$, função de ativação de redes neurais & \capnum{processador} \\
@@ -366,13 +398,16 @@ RMSE & \emph{root mean square error}: raiz do erro quadrático médio & \capnum{
 \code{rustc} & \emph{rust compiler}: o compilador & \capnum{por-que-rust} \\
 \code{rustdoc} & o gerador de documentação de Rust & \capnum{documentacao} \\
 \code{rustfmt} & \emph{rust format}: o formatador & \capnum{documentacao} \\
+\emph{sanitizer} & versão instrumentada do programa que detecta erros enquanto roda (ASan, TSan, UBSan) & \capnum{cpp} \\
 \emph{scan} & soma de prefixos (ou qualquer operação acumulada) & \capnum{kernels} \\
+secante & reta que passa por dois pontos da curva & \capnum{mat-calculo} \\
 \code{self} / \code{Self} & o valor sobre o qual o método foi chamado / o tipo do bloco \code{impl} & \capnum{structs} \\
 semente & o estado inicial do gerador & \capnum{probabilidade} \\
 SemVer & \emph{Semantic Versioning}: versionamento semântico & \capnum{por-que-rust} \\
 \code{Send}, \code{Sync} & pode ser enviado / compartilhado entre \emph{threads} & \capnum{concorrencia} \\
-sensibilidade & VP/(VP + FN): fração dos positivos que o modelo detecta & \capnum{projeto-dados} \\
+sensibilidade & fração dos doentes que o teste detecta & \capnum{mat-probabilidade} \\
 \code{serde} & \emph{serialize/deserialize}: converter entre estruturas Rust e formatos de dados & \capnum{dados-io} \\
+série de Taylor & polinômio que aproxima a função a partir das suas derivadas num ponto & \capnum{mat-calculo} \\
 SGD & \emph{Stochastic Gradient Descent}: gradiente descendente (estocástico quando usa minilotes, capítulo~\capnum{treino}) & \capnum{otimizadores} \\
 \emph{shader}, \emph{kernel} & a função que cada invocação da GPU executa & \capnum{gpu} \\
 \code{should\_panic} & ``deveria entrar em pânico'' & \capnum{testes} \\
@@ -391,9 +426,10 @@ Slurm & o escalonador de tarefas mais usado em \emph{clusters} acadêmicos & \ca
 SME & \emph{Scalable Matrix Extension}: unidade de matrizes da arquitetura ARMv9 & \capnum{bibliotecas-hpc} \\
 SMT & \emph{simultaneous multithreading} (o \emph{Hyper-Threading} da Intel) & \capnum{hardware} \\
 Snappy & algoritmo de compressão rápido, do Google & \capnum{dados-io} \\
-sobreajuste & \emph{overfitting}: acertar o treino à custa de errar dados novos & \capnum{treino} \\
-\emph{softmax} & $e^{x_i} / \sum_j e^{x_j}$, usada para transformar números em probabilidades (Parte~VI) & \capnum{simd} \\
+sobreajuste & \emph{overfitting}: o modelo aprende o ruído da amostra e generaliza mal & \capnum{mat-estatistica} \\
+\emph{softmax} & $e^{x_i} / \sum_j e^{x_j}$, usada para transformar números em probabilidades (\parte{dados}) & \capnum{simd} \\
 solução fabricada & \emph{manufactured solution}: solução escolhida, com o lado direito calculado a partir dela & \capnum{esparsos} \\
+soma de Riemann & a soma das áreas de retângulos sob a curva & \capnum{mat-calculo} \\
 \code{Some} / \code{None} & ``algum'' (há valor) / ``nenhum'' & \capnum{enums} \\
 \emph{sound}/\emph{unsound} & sólida/não sólida: se código seguro consegue causar UB pela API & \capnum{unsafe} \\
 SPDX & \emph{Software Package Data Exchange}: padrão de identificadores de licença & \capnum{cargo} \\
@@ -414,6 +450,7 @@ SSD, HD & \emph{solid-state drive}; \emph{hard disk} & \capnum{hardware} \\
 STREAM & \emph{benchmark} padrão de largura de banda de memória & \capnum{hpc-mapa} \\
 \code{stringify!} & transforma código em texto (\emph{string}) & \capnum{macros} \\
 \code{struct} & \emph{structure}: estrutura & \capnum{structs} \\
+subajuste & \emph{underfitting}: o modelo é simples demais para o padrão & \capnum{mat-estatistica} \\
 subnormal & número abaixo do menor normal, com menos precisão & \capnum{flutuante} \\
 SVD & \emph{Singular Value Decomposition}: $A = U\Sigma V^T$ & \capnum{autovalores} \\
 SVG & \emph{Scalable Vector Graphics}: imagem vetorial, ampliável sem perder qualidade & \capnum{graficos} \\
@@ -421,6 +458,7 @@ SVG & \emph{Scalable Vector Graphics}: imagem vetorial, ampliável sem perder qu
 \code{taskpolicy} & utilitário do macOS que roda um programa com outra política de prioridade & \capnum{medir} \\
 TCP & \emph{Transmission Control Protocol}: o protocolo de transporte confiável da Internet & \capnum{distribuida} \\
 TDP & \emph{thermal design power}: o calor que a refrigeração precisa dissipar & \capnum{hardware} \\
+teste de permutação & teste que obtém a distribuição sob a nula embaralhando os rótulos & \capnum{mat-estatistica} \\
 TFLOP/s & trilhões de operações de ponto flutuante por segundo & \capnum{gpu} \\
 \emph{thin} LTO & versão paralela e mais barata da LTO & \capnum{compilando} \\
 THIR & \emph{typed HIR}: HIR com tipos & \capnum{compilador} \\
@@ -432,10 +470,12 @@ TLS & \emph{Transport Layer Security}: criptografia das conexões HTTPS & \capnu
 TOML & \emph{Tom's Obvious Minimal Language}: formato do \code{Cargo.toml} & \capnum{por-que-rust} \\
 \code{total\_cmp} & comparação total: uma ordem que inclui \code{NaN} & \capnum{flutuante} \\
 \emph{trait bound} & restrição: o que se exige de um tipo genérico & \capnum{traits} \\
+transformação linear & função de vetores que mantém retas paralelas e a origem & \capnum{mat-algebra} \\
 \code{tx}, \code{rx} & \emph{transmitter} / \emph{receiver}: transmissor / receptor & \capnum{concorrencia} \\
 \code{u64}, \code{u8} & \emph{unsigned}: inteiros sem sinal de 64 e de 8 bits & \capnum{cargo} \\
 UB & \emph{undefined behavior}: comportamento indefinido & \capnum{unsafe} \\
 ULP & \emph{unit in the last place}: a distância entre um número e o seguinte & \capnum{flutuante} \\
+unidade de tradução & um \code{.cpp} com os cabeçalhos que ele inclui, compilado sozinho & \capnum{cpp} \\
 \emph{unwind} & desenrolar a pilha: sair de cada função em andamento, liberando suas variáveis & \capnum{erros} \\
 \code{unwrap} & ``desembrulhar'': tirar o valor de dentro (ou parar o programa) & \capnum{enums} \\
 \code{uom} & \emph{units of measurement}: unidades de medida & \capnum{structs} \\
@@ -443,11 +483,17 @@ ULP & \emph{unit in the last place}: a distância entre um número e o seguinte 
 \code{usize}, \code{isize} & \emph{unsigned size} / \emph{signed size}: inteiros do tamanho de um endereço & \capnum{fundamentos} \\
 UTF-8 & \emph{Unicode Transformation Format}, 8 bits & \capnum{memoria} \\
 validação cruzada & avaliar em várias divisões treino/teste e combinar & \capnum{projeto-dados} \\
+valor-p & a probabilidade, sob a hipótese nula, de um resultado tão extremo quanto o observado & \capnum{mat-estatistica} \\
 Vandermonde & matriz com $a_{ij} = x_i^j$ & \capnum{mmq} \\
+variância & $\mathrm{Var}[X]$: o desvio quadrático médio em torno da esperança & \capnum{mat-probabilidade} \\
+variável aleatória & número que depende do acaso & \capnum{mat-probabilidade} \\
 vazão & \emph{throughput}: quantas operações terminam por unidade de tempo & \capnum{hpc-mapa} \\
 \code{Vec} & \emph{vector}: vetor & \capnum{colecoes} \\
 \code{VecDeque} & \emph{vector double-ended queue}: fila de duas pontas & \capnum{colecoes} \\
+verossimilhança & \emph{likelihood}: a probabilidade dos dados vista como função do parâmetro & \capnum{mat-probabilidade} \\
+vetor & seta com comprimento e direção; lista de números & \capnum{mat-algebra} \\
 viés & \emph{bias}: o termo constante $b$ de um modelo linear & \capnum{ml-matematica} \\
+viés-variância & o dilema entre modelos simples (viés) e complexos (variância) & \capnum{mat-estatistica} \\
 \code{vld1q\_f64}, \code{vfmaq\_f64} & \emph{vector load}, \emph{vector fused multiply-add}; \code{q} = registrador de 128 bits & \capnum{unsafe} \\
 VP, VN, FP, FN & verdadeiros positivos/negativos, falsos positivos/negativos & \capnum{projeto-dados} \\
 VRAM & \emph{video RAM}: a memória da GPU & \capnum{hardware} \\

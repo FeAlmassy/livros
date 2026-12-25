@@ -1,0 +1,321 @@
+% GERADO por ferramentas/preencher_saidas.py a partir de enums_galeria.molde.tex: não edite este arquivo.
+%=====================================================================
+\section{Galeria: modelar com tipos, errado e certo}
+\label{sec:galeria-enums}
+%=====================================================================
+
+Os capítulos anteriores mostraram muitos erros que o compilador recusa. Esta galeria trata dos que ele \emph{aceita}: código que
+compila, roda, e modela mal o problema, deixando a porta aberta para estados impossíveis, erros de digitação e mudanças que
+quebram o programa em silêncio. A correção, em todos, é a mesma ideia: \textbf{fazer o tipo dizer o que o valor pode ser}, para que
+o compilador trabalhe a seu favor (\code{codigo/enums/galeria}, saídas do \code{rodar.sh}).
+
+\paragraph{1. Vários \code{bool} para um estado.} Três \code{bool} têm oito combinações, e a simulação só tem quatro estados de
+verdade. As outras quatro são estados impossíveis que o tipo permite:
+
+\begin{ladoalado}
+\begin{errado}{Combinações sem sentido}
+struct Simulacao {
+    rodando: bool,
+    terminou: bool,
+    falhou: bool,
+    mensagem_erro: String,
+}
+let s = Simulacao { rodando: true,
+    terminou: true, falhou: false,
+    mensagem_erro: "estouro".into() };
+\end{errado}
+\begin{certo}{Um \emph{enum}: cada estado com os seus dados}
+enum Simulacao {
+    Parada,
+    Rodando { passo: u64 },
+    Terminou { passos: u64 },
+    Falhou { passo: u64, erro: String },
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+rodando=true terminou=true falhou=false erro="estouro"
+\end{terminal}
+
+\begin{terminal}
+parada
+rodando, no passo 120
+terminou em 5000 passos
+falhou no passo 37: estouro
+\end{terminal}
+
+A versão errada aceitou uma simulação rodando e terminada ao mesmo tempo, sem falha mas com mensagem de erro, e todo código que lê a
+\emph{struct} precisa adivinhar o que isso quer dizer. Com o \emph{enum}, a mensagem de erro só existe no estado \code{Falhou}, o
+número de passos só existe onde faz sentido, e não há como construir um estado contraditório. A frase que resume a técnica, comum na
+comunidade de Rust e de linguagens funcionais: \emph{torne os estados inválidos impossíveis de representar}.
+
+\paragraph{2. Um texto para escolher entre opções fixas.} Um \code{\&str} aceita qualquer texto, inclusive o que tem um erro de
+digitação ou de maiúsculas:
+
+\begin{ladoalado}
+\begin{errado}{O ``RK4'' não é o ``rk4''}
+fn custo(metodo: &str, n: u64) -> u64 {
+    if metodo == "euler" { n }
+    else if metodo == "rk4" { 4 * n }
+    else { 0 } // método desconhecido
+}
+custo("RK4", 1000)
+\end{errado}
+\begin{certo}{Um \emph{enum}}
+enum Metodo { Euler, Rk4 }
+
+fn custo(metodo: Metodo, n: u64) -> u64 {
+    match metodo {
+        Metodo::Euler => n,
+        Metodo::Rk4 => 4 * n,
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+euler: 1000 avaliações
+RK4:   0 avaliações
+\end{terminal}
+
+\begin{terminal}
+Euler: 1000 avaliações
+Rk4: 4000 avaliações
+\end{terminal}
+
+O ``RK4'' caiu no ``método desconhecido'' e custou zero, sem aviso. Com o \emph{enum}, \code{Metodo::RK4} (com a grafia errada) não
+compila, e não existe ``método desconhecido'' para tratar. Se o método vem de um texto (um arquivo de configuração, a linha de
+comando), converta-o para o \emph{enum} \textbf{uma vez}, na entrada, com um erro claro para o texto inválido, e use o \emph{enum} no
+resto do programa.
+
+\paragraph{3. O \code{\_ =>} que engole variantes novas.} O \code{match} exaustivo é a melhor defesa de Rust contra mudanças, e o
+curinga a desliga. Na versão 2 do programa, alguém acrescentou \code{RungeKutta45} ao \emph{enum}:
+
+\begin{ladoalado}
+\begin{errado}{Curinga: compila, e erra}
+fn ordem(m: Metodo) -> u32 {
+    match m {
+        Metodo::Rk4 => 4,
+        _ => 1, // "o resto é Euler"
+    }
+}
+\end{errado}
+\begin{certo}{Cada variante pelo nome}
+fn ordem(m: Metodo) -> u32 {
+    match m {
+        Metodo::Euler => 1,
+        Metodo::Rk4 => 4,
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+Euler: ordem 1
+Rk4: ordem 4
+RungeKutta45: ordem 1
+\end{terminal}
+
+\begin{terminal}
+error[E0004]: non-exhaustive patterns: `Metodo::RungeKutta45` not covered
+  --> 03_curinga_certo.rs:10:11
+   |
+10 |     match m {
+   |           ^ pattern `Metodo::RungeKutta45` not covered
+   |
+note: `Metodo` defined here
+  --> 03_curinga_certo.rs:3:6
+   |
+\end{terminal}
+
+Com o curinga, o método novo, de quinta ordem, foi tratado como Euler, e quem escolhesse o passo de integração pela ordem
+erraria sem saber. Sem o curinga, o compilador para e aponta \emph{cada} \code{match} que precisa decidir o que fazer com a variante
+nova: num programa grande, é a lista exata dos lugares a revisar. Depois de acrescentar o braço \code{Metodo::RungeKutta45 => 5}:
+
+\begin{terminal}
+Euler: ordem 1
+Rk4: ordem 4
+RungeKutta45: ordem 5
+\end{terminal}
+
+O curinga tem o seu lugar: quando ``todos os outros casos'' é de fato a resposta certa e continuará sendo para qualquer variante
+futura (por exemplo, \code{\_ => false} numa pergunta como ``é o método de Euler?'').
+
+\paragraph{4. Uma variável num padrão casa com tudo.} Um nome sozinho num padrão não compara com a variável de mesmo nome: ele cria
+uma variável \emph{nova}, que recebe qualquer valor.
+
+\begin{ladoalado}
+\begin{errado}{Sempre ``acertou''}
+let alvo = 7;
+match chute {
+    alvo => "acertou!",
+    _ => "errou",
+}
+\end{errado}
+\begin{certo}{Uma guarda \code{if}}
+let alvo = 7;
+match chute {
+    c if c == alvo => "acertou!",
+    _ => "errou",
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+warning: unreachable pattern
+ --> 04_variavel_errado.rs:6:13
+  |
+5 |             alvo => "acertou!",
+  |             ---- matches any value
+6 |             _ => "errou",
+  |             ^ no value can reach this
+  |
+note: there is a binding of the same name; if you meant to pattern match against the value of that binding, that is a feature of constants that is not available for `let` bindings
+ --> 04_variavel_errado.rs:2:9
+  |
+2 |     let alvo = 7;
+\end{terminal}
+
+\begin{ladoalado}
+\begin{terminallado}
+3: acertou!
+7: acertou!
+9: acertou!
+\end{terminallado}
+\begin{terminallado}
+3: errou
+7: acertou!
+9: errou
+\end{terminallado}
+\end{ladoalado}
+
+O compilador avisou, e com uma precisão notável: o braço \code{alvo} casa com qualquer valor, o \code{\_} nunca é alcançado, e ``há
+uma variável com o mesmo nome; se a intenção era comparar com ela, isso só funciona com constantes''. De fato, com
+\code{const ALVO: i32 = 7;} o padrão \code{ALVO} compara. Para uma variável, a guarda \code{if}.
+
+\paragraph{5. Campos públicos que quebram uma invariante.} Uma \termo{invariante} é uma condição que todo valor do tipo deve
+satisfazer (aqui, \code{fim >= inicio}). Com os campos públicos, qualquer linha do programa pode quebrá-la:
+
+\begin{ladoalado}
+\begin{errado}{Qualquer um altera}
+pub struct Intervalo {
+    pub inicio: f64,
+    pub fim: f64, // deve ser >= inicio
+}
+let mut i = Intervalo {
+    inicio: 0.0, fim: 2.0 };
+i.fim = -1.0;
+\end{errado}
+\begin{certo}{Campos privados e um construtor}
+pub struct Intervalo {
+    inicio: f64,
+    fim: f64,
+}
+impl Intervalo {
+    pub fn novo(inicio: f64, fim: f64)
+        -> Result<Intervalo, String> {
+        if !(fim >= inicio) {
+            return Err(format!(
+                "intervalo inválido: \
+                 [{inicio}, {fim}]"));
+        }
+        Ok(Intervalo { inicio, fim })
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+largura = -1
+passos = 0
+\end{terminal}
+
+\begin{terminal}
+Ok(2.0)
+Err("intervalo inválido: [0, -1]")
+Err("intervalo inválido: [0, NaN]")
+\end{terminal}
+
+A largura negativa já é ruim; o número de passos é pior. $-1/0{,}1 = -10$, e \code{-10.0 as usize} dá \code{0}: a conversão com
+\code{as} de um \code{f64} negativo para um inteiro sem sinal \emph{satura} no zero, sem erro (capítulo~\capnum{fundamentos}). O
+integrador rodaria zero passos e devolveria zero. Com os campos privados, o único jeito de criar um \code{Intervalo} é pelo
+construtor, que confere a invariante, e tentar alterar um campo de fora do módulo não compila:
+
+\begin{terminal}
+error[E0616]: field `fim` of struct `Intervalo` is private
+  --> 05_invariante_tenta.rs:15:7
+   |
+15 |     i.fim = -1.0;
+   |       ^^^ private field
+
+\end{terminal}
+
+Repare na condição \code{!(fim >= inicio)}, e não \code{fim < inicio}: com \code{NaN}, as duas comparações são falsas, e só a
+primeira forma recusa o \code{NaN}, como mostra a terceira linha da saída. Os módulos e a visibilidade são o assunto do
+capítulo~\capnum{modulos}; a técnica de proteger invariantes com campos privados volta no projeto de bibliotecas
+(capítulo~\capnum{api}).
+
+\paragraph{6. Uma variante grande encarece todas.} Um valor de um \emph{enum} ocupa o espaço da \emph{maior} variante (mais a
+etiqueta que diz qual é), qualquer que seja a variante guardada:
+
+\begin{ladoalado}
+\begin{errado}{A variante rara define o tamanho}
+enum Evento {
+    Tick(u32),
+    Colisao { a: u32, b: u32 },
+    Instantaneo([f64; 64]),
+}
+\end{errado}
+\begin{certo}{A variante grande no \emph{heap}}
+enum EventoBox {
+    Tick(u32),
+    Colisao { a: u32, b: u32 },
+    Instantaneo(Box<[f64; 64]>),
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+Evento:     520 bytes   (1 milhão de eventos:  520 MB)
+EventoBox:   16 bytes   (1 milhão de eventos:   16 MB)
+\end{terminal}
+
+Se a maioria dos eventos é \code{Tick} e um retrato completo do estado é raro, um \code{Vec<Evento>} com um milhão de eventos gasta
+520 MB, quase todos com zeros; com o \code{Box}, a variante grande guarda só um ponteiro, e o vetor cai para 16 MB (mais o
+\emph{heap} dos poucos retratos). O \code{clippy} (capítulo~\capnum{cargo}) avisa disso, com a regra
+\code{large\_enum\_variant}:
+
+\begin{terminal}
+warning: large size difference between variants
+ --> 06_tamanho.rs:5:1
+  |
+5 | / enum Evento {
+6 | |     Tick(u32),
+7 | |     Colisao { a: u32, b: u32 },
+  | |     -------------------------- the second-largest variant contains at least 8 bytes
+8 | |     Instantaneo([f64; 64]), // um retrato completo do estado: raro, mas grande
+  | |     ---------------------- the largest variant contains at least 512 bytes
+9 | | }
+\end{terminal}
+
+ O contrário também vale: \code{Box} custa uma alocação e um salto na memória a cada acesso, e só compensa
+quando a variante grande é rara.
+
+\subsection{Resumo da galeria}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.38\textwidth} X}
+\toprule
+\textbf{em vez de} & \textbf{prefira} \\
+\midrule
+vários \code{bool} descrevendo um estado & um \emph{enum} com uma variante por estado, cada uma com os seus dados \\
+\code{\&str} para escolher entre opções fixas & um \emph{enum}; converter o texto na entrada, uma vez \\
+\code{\_ =>} num \code{match} sobre um \emph{enum} seu & listar as variantes, para o compilador avisar das novas \\
+uma variável como padrão & uma guarda \code{if}, ou uma \code{const} \\
+campos \code{pub} com uma invariante & campos privados e um construtor que confere \\
+uma variante muito maior que as outras & \code{Box} na variante grande \\
+\bottomrule
+\end{tabularx}
+\end{center}

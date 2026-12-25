@@ -1,7 +1,7 @@
 \chapter{Desempenho: medir antes de otimizar}
 \label{cap:desempenho}
 
-Este capítulo fecha a Parte~I com um método, não com truques. A frase mais citada sobre o assunto é de Donald Knuth:
+Este capítulo fecha a linguagem com um método, não com truques. A frase mais citada sobre o assunto é de Donald Knuth:
 ``a otimização prematura é a raiz de todo mal''. A frase completa diz que se deve ignorar as pequenas eficiências em
 97\% do tempo, \emph{mas não perder as oportunidades nos 3\% críticos}. A dificuldade está em saber quais são os 3\%. A
 intuição erra com frequência, inclusive a de programadores experientes, e este capítulo tem um exemplo disso, medido.
@@ -15,14 +15,14 @@ O método tem quatro passos, que se repetem:
   \item parar quando estiver rápido o suficiente.
 \end{enumerate}
 
-A Parte~IV (HPC) aprofunda cada técnica. Aqui, o objetivo é o hábito.
+A \parte{hpc} (HPC) aprofunda cada técnica. Aqui, o objetivo é o hábito.
 
 %=====================================================================
 \section{O problema: o vizinho mais próximo}
 %=====================================================================
 
 Dados $N$ pontos em $D$ dimensões, encontrar, para cada um, o ponto mais próximo. É a base do classificador
-$k$-NN (\emph{k nearest neighbors}, $k$ vizinhos mais próximos, Parte~V), de agrupamentos e de muita análise de dados. A
+$k$-NN (\emph{k nearest neighbors}, $k$ vizinhos mais próximos, \parte{dados}), de agrupamentos e de muita análise de dados. A
 versão direta compara todos os pares: $N^2$ distâncias. Com $N = 4000$ e $D = 8$, são 16 milhões de distâncias.
 
 \subsection{A versão ingênua}

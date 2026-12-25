@@ -1,0 +1,364 @@
+\chapter{Memória primeiro}
+\label{cap:hpc-memoria}
+
+O \emph{roofline} do capítulo~\capnum{hpc-mapa} mostrou que a maior parte dos códigos científicos fica à esquerda do ponto
+crítico: limitada pela memória, e não pelas contas. Para esses códigos, vetorizar ou paralelizar rende pouco (um núcleo já
+satura a RAM desta máquina). O que rende é \textbf{mover menos bytes}, ou movê-los de um jeito que o hardware goste. Este
+capítulo mede as cinco técnicas que fazem isso, e uma armadilha que só aparece com várias \emph{threads}.
+
+%=====================================================================
+\section{O tamanho dos dados decide a banda}
+%=====================================================================
+
+A mesma leitura sequencial (uma soma com 8 acumuladores NEON, 16 \code{f64} por volta, para que a conta nunca seja o
+gargalo), em vetores de 16~KiB a 512~MiB:
+
+\begin{terminal}
+   tamanho   banda de leitura
+    16 KiB     47.4 GB/s
+    64 KiB     93.6 GB/s
+   128 KiB    101.3 GB/s
+   512 KiB     82.7 GB/s
+     2 MiB     95.8 GB/s
+     8 MiB    114.1 GB/s
+    16 MiB    112.3 GB/s
+    32 MiB     77.2 GB/s
+    64 MiB     65.2 GB/s
+   128 MiB     57.8 GB/s
+   512 MiB     51.3 GB/s
+\end{terminal}
+
+O degrau que importa está entre 16 e 32~MiB: \textbf{enquanto os dados cabem no L2 (16~MiB), a leitura roda a 90--114~GB/s;
+acima dele, cai para a banda da RAM, cerca de 52~GB/s}, metade. (Os valores oscilam uns 15\% de uma execução para outra; os
+vetores pequenos são lentos porque o tempo de cada chamada é tão curto que o custo fixo de medir pesa.) Já entre o L1 e o L2,
+a leitura \emph{sequencial} quase não muda: o pré-buscador (\emph{prefetcher}) do L2 reconhece o padrão e traz os dados antes
+de serem pedidos. A diferença entre L1 e L2 aparece em acessos que o pré-buscador não prevê, como a perseguição de ponteiros
+do capítulo~\capnum{hardware} (1~ns contra 5--10~ns).
+
+A consequência prática: \textbf{um problema que cabe no L2 roda duas vezes mais rápido que um que não cabe}, com o mesmo
+código. Dividir o trabalho em pedaços que caibam no \emph{cache} (a técnica de blocos, adiante) aproveita isso.
+
+%=====================================================================
+\section{A unidade é a linha de \emph{cache}}
+%=====================================================================
+
+A memória não entrega um \code{f64}: entrega uma \termo{linha de cache} inteira, de 128 bytes nesta máquina (16 \code{f64}).
+Ler um a cada $p$ elementos de um vetor de 512~MiB, com 8 acumuladores (para não medir a latência da soma, como aconteceu na
+primeira versão deste experimento):
+
+\begin{codigo}
+/// Soma v[0], v[p], v[2p], ... com 8 acumuladores independentes (sem cadeia de dependência).
+fn soma_passo(v: &[f64], p: usize) -> f64 {
+    let mut a = [0.0; 8];
+    let mut i = 0;
+    while i + 7 * p < v.len() {
+        for k in 0..8 { a[k] += v[i + k * p]; }
+        i += 8 * p;
+    }
+    a.iter().sum()
+}
+\end{codigo}
+
+\begin{terminal}
+  passo   ns por elemento lido   bytes trazidos por elemento útil
+      1                  0.156            8
+      2                  0.289           16
+      4                  0.561           32
+      8                  1.114           64
+     16                  2.535          128
+     32                  2.878          128
+     64                  3.303          128
+\end{terminal}
+
+\textbf{Até o passo 16, o custo por elemento útil dobra a cada vez que o passo dobra}: com passo 2, cada linha de 128 bytes
+traz 8 elementos úteis em vez de 16, e o tempo por elemento útil é o dobro. A partir do passo 16 (128 bytes), cada elemento já
+está numa linha própria, e o custo para de dobrar. Ler 1 em cada 16 \code{f64} custa quase o mesmo que ler todos: a linha
+inteira vem de qualquer jeito.
+
+\begin{nota}[O primeiro experimento mediu outra coisa]
+A primeira versão somava num acumulador só. Os passos 1, 2 e 4 deram o mesmo tempo, 0,61~ns por elemento: exatamente a
+latência da soma medida no capítulo~\capnum{processador} (0,53~ns), mais o laço. O código esperava a cadeia de somas, não a
+memória, e a memória ``parecia'' grátis. Com 8 acumuladores, o gargalo voltou a ser o que se queria medir. É a armadilha do
+capítulo~\capnum{medir}, mais uma vez: o experimento precisa ser limitado pela coisa que se quer medir.
+\end{nota}
+
+%=====================================================================
+\section{\emph{Layout}: vetor de \emph{structs} ou \emph{struct} de vetores}
+%=====================================================================
+
+Um sistema de partículas, com posição, velocidade, massa e carga: 8 \code{f64}, 64 bytes por partícula. Duas formas de
+guardar 4 milhões delas:
+
+\begin{ladoalado}
+\begin{errado}{AoS: vetor de \emph{structs}}
+#[derive(Clone, Copy)]
+struct Particula {
+    x: f64, y: f64, z: f64,
+    vx: f64, vy: f64, vz: f64,
+    massa: f64, carga: f64,
+}
+
+let aos: Vec<Particula>;
+\end{errado}
+\begin{certo}{SoA: \emph{struct} de vetores}
+struct Particulas {
+    x: Vec<f64>, y: Vec<f64>, z: Vec<f64>,
+    vx: Vec<f64>, vy: Vec<f64>, vz: Vec<f64>,
+    massa: Vec<f64>, carga: Vec<f64>,
+}
+
+let soa: Particulas;
+\end{certo}
+\end{ladoalado}
+
+(Os nomes vêm do inglês: \emph{array of structs} e \emph{struct of arrays}.) Atualizar só a posição $x$, $x \leftarrow x + v_x \Delta t$:
+
+\begin{codigo}
+for p in aos.iter_mut() { p.x += p.vx * dt; }                          // AoS
+for (x, vx) in soa.x.iter_mut().zip(&soa.vx) { *x += vx * dt; }        // SoA
+\end{codigo}
+
+\begin{terminal}
+AoS: x += vx·dt (lê 64 B por partícula)        10.60 ms
+SoA: x += vx·dt (lê 16 B por partícula)         1.35 ms
+AoS: atualizar x, y e z                        11.13 ms
+SoA: atualizar x, y e z                         7.17 ms
+\end{terminal}
+
+\textbf{SoA foi 6 a 8 vezes mais rápida} (nas três execuções, de 6,2 a 7,9). Com AoS, a conta usa 2 dos 8 campos, mas cada
+partícula ocupa meia linha de \emph{cache}: os 64 bytes vêm inteiros, e são escritos de volta inteiros (a linha foi modificada).
+Com SoA, os $x$ estão juntos num vetor e os $v_x$ em outro: só os bytes usados atravessam a memória, e o laço vetoriza
+perfeitamente. Quando a conta usa mais campos (atualizar $x$, $y$ e $z$), a vantagem cai para 1,6 vez: a AoS passa a
+aproveitar mais da linha que traz.
+
+\begin{porque}[Qual escolher?]
+AoS é o natural em Rust (\code{Vec<Particula>}) e é bom quando cada operação usa quase todos os campos de um elemento, ou quando
+os elementos são acessados um a um em ordem aleatória (um campo puxa os outros para o \emph{cache} junto). SoA é melhor quando as
+operações percorrem muitos elementos usando poucos campos, que é o caso da maior parte da computação científica e de
+\emph{DataFrames} (o Polars, da \parte{dados}, guarda cada coluna num vetor, pelo mesmo motivo). Há um meio-termo, AoSoA: blocos de,
+por exemplo, 8 partículas em SoA dentro de um vetor de blocos.
+\end{porque}
+
+%=====================================================================
+\section{Fundir laços}
+%=====================================================================
+
+\begin{ladoalado}
+\begin{errado}{Dois laços, um temporário}
+for (t, bi) in t1.iter_mut().zip(&b) {
+    *t = 2.0 * bi;
+}
+for (ci, t) in c.iter_mut().zip(&t1) {
+    *ci = t + 1.0;
+}
+\end{errado}
+\begin{certo}{Um laço só}
+for (ci, bi) in c.iter_mut().zip(&b) {
+    *ci = 2.0 * bi + 1.0;
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+dois laços: t = 2b; c = t + 1                  12.68 ms
+um laço: c = 2b + 1                             6.02 ms
+\end{terminal}
+
+\textbf{2,1 vezes.} Com 16 milhões de elementos (128~MB por vetor), cada laço é limitado pela memória. A versão em dois laços lê
+$b$, escreve $t$, lê $t$ de novo e escreve $c$: 32 bytes por elemento. A fundida lê $b$ e escreve $c$: 16 bytes. As contas são
+as mesmas; os bytes, metade. É o que bibliotecas como o Polars e os compiladores de redes neurais fazem automaticamente
+(\termo{fusão de operadores}), e é por que uma expressão do NumPy como \code{c = 2*b + 1} cria um temporário e é mais lenta que
+o laço equivalente em Rust.
+
+%=====================================================================
+\section{Menos bytes por número: \code{f32}}
+%=====================================================================
+
+A mesma conta, $c = 2b + 1$, em \code{f64} e em \code{f32}:
+
+\begin{terminal}
+f64: c = 2b + 1 (16 M elementos)                5.38 ms
+f32: c = 2b + 1 (16 M elementos)                2.62 ms
+\end{terminal}
+
+Num código limitado pela memória, metade dos bytes dá até o dobro da velocidade (nas três execuções, de 1,3 a 2,1 vezes). O
+preço é a precisão (capítulo~\capnum{flutuante}). A estratégia usual em ciência é \textbf{guardar em \code{f32} e calcular em
+\code{f64}} onde importa: os dados de entrada, que vêm de sensores com 3 ou 4 dígitos, não precisam de 16; os acumuladores, sim.
+E em aprendizado de máquina vai-se além: \code{f16} e \code{bf16} (16 bits) para os pesos das redes.
+
+%=====================================================================
+\section{Blocos: reaproveitar o que já está no \emph{cache}}
+%=====================================================================
+
+Transpor uma matriz, $b_{ji} = a_{ij}$, parece trivial, e é um dos piores padrões de acesso: se $a$ é lida por linhas, $b$ é
+escrita por colunas, com saltos de $n$ elementos.
+
+\begin{codigo}
+fn ingenua(a: &[f64], b: &mut [f64], n: usize) {
+    for i in 0..n {
+        for j in 0..n {
+            b[j * n + i] = a[i * n + j]; // escreve uma coluna de b: saltos de n
+        }
+    }
+}
+
+fn blocos(a: &[f64], b: &mut [f64], n: usize, t: usize) {
+    for ii in (0..n).step_by(t) {
+        for jj in (0..n).step_by(t) {
+            for i in ii..(ii + t).min(n) {
+                for j in jj..(jj + t).min(n) {
+                    b[j * n + i] = a[i * n + j];
+                }
+            }
+        }
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+n = 1024: ingênua                9.20 ms   (1.8 GB/s)
+n = 1024: blocos de 8            1.63 ms   (10.3 GB/s)
+n = 1024: blocos de 16           1.19 ms   (14.1 GB/s)
+n = 1024: blocos de 32           4.57 ms   (3.7 GB/s)
+n = 1024: blocos de 64           4.46 ms   (3.8 GB/s)
+n = 4096: ingênua               86.03 ms   (3.1 GB/s)
+n = 4096: blocos de 8           38.67 ms   (6.9 GB/s)
+n = 4096: blocos de 16          49.26 ms   (5.4 GB/s)
+n = 4096: blocos de 32          75.93 ms   (3.5 GB/s)
+n = 4096: blocos de 64          79.45 ms   (3.4 GB/s)
+\end{terminal}
+
+Na ingênua, cada escrita em $b$ cai numa linha de \emph{cache} diferente, e cada linha é usada para um só elemento antes de
+ser expulsa: de 128 bytes trazidos, 8 são aproveitados. Em blocos de $16 \times 16$, as 16 linhas de $b$ tocadas por um bloco
+ficam no \emph{cache} enquanto o bloco é processado, e cada uma recebe 16 elementos, a linha inteira. Com $n = 1024$: \textbf{7,7
+vezes mais rápido}. (O teste no fim do programa confere que as duas transpostas são iguais.)
+
+Mas os números têm duas coisas estranhas: blocos de 32 e 64 perdem quase todo o ganho, e com $n = 4096$ o ganho cai para 2,2
+vezes. A explicação não é o tamanho do bloco em si.
+
+\subsection{A armadilha das potências de 2}
+
+1024 e 4096 são potências de 2, e isso tem uma consequência no \emph{cache}. Um \emph{cache} não é um depósito em que qualquer
+linha vai em qualquer lugar: o endereço de cada linha decide em qual \termo{conjunto} (\emph{set}) ela pode ficar, e cada conjunto
+tem poucas vagas (as \termo{vias}, \emph{ways}). Numa coluna de uma matriz $1024 \times 1024$ de \code{f64}, elementos
+consecutivos estão a $1024 \times 8 = 8192$ bytes um do outro, uma potência de 2; os endereços diferem só nos bits altos, e todas
+essas linhas caem nos mesmos poucos conjuntos. Elas se expulsam umas às outras mesmo com o \emph{cache} quase vazio
+(\termo{falhas por conflito}). O teste é mudar $n$ um pouco:
+
+\begin{terminal}
+n = 1000: ingênua                2.42 ms   (6.6 GB/s)
+n = 1000: blocos de 16           0.86 ms   (18.6 GB/s)
+n = 1000: blocos de 32           0.77 ms   (20.7 GB/s)
+n = 1024: ingênua                5.94 ms   (2.8 GB/s)
+n = 1024: blocos de 16           0.72 ms   (23.2 GB/s)
+n = 1024: blocos de 32           3.60 ms   (4.7 GB/s)
+n = 1040: ingênua                0.69 ms   (25.2 GB/s)
+n = 1040: blocos de 16           0.45 ms   (38.7 GB/s)
+n = 1040: blocos de 32           0.43 ms   (40.5 GB/s)
+n = 4096: ingênua               87.18 ms   (3.1 GB/s)
+n = 4100: ingênua               32.06 ms   (8.4 GB/s)
+\end{terminal}
+
+\textbf{Transpor uma matriz de $1040 \times 1040$ levou 0,69~ms; uma de $1024 \times 1024$, menor, 5,94~ms: 8,6 vezes mais.}
+Com $n = 1040$, nem os blocos são mais necessários (a versão ingênua já faz 25~GB/s), e todos os tamanhos de bloco empatam. Com
+$n = 1024$, o bloco de 16 funciona porque suas 16 linhas cabem nas vias dos poucos conjuntos disponíveis, e o de 32 não, porque
+32 linhas não cabem. Com $n = 4096$ contra 4100, a mesma coisa: 87~ms contra 32. (Os tempos variam entre execuções, como em
+todo o capítulo; a diferença entre potências de 2 e seus vizinhos se repetiu em todas.)
+
+\begin{atencao}[Potências de 2 são o tamanho mais natural, e o pior]
+Matrizes de 1024, 2048, 4096, imagens de $512 \times 512$, lotes de 256 numa rede neural: as potências de 2 aparecem em toda
+parte porque são ``redondas''. Quando o acesso é por colunas, ou com passo igual ao tamanho da linha, elas são o pior caso
+possível. A correção clássica é o \termo{preenchimento} (\emph{padding}): guardar a matriz com linhas de $n + 8$ (ou $n + 16$)
+elementos, ignorando os últimos, para que o passo entre linhas deixe de ser potência de 2. As bibliotecas de álgebra linear
+fazem isso internamente (o \emph{leading dimension} da BLAS existe para isso), e o empacotamento do capítulo~\capnum{gemm} também
+resolve.
+\end{atencao}
+
+É a mesma técnica que não ajudou na multiplicação de matrizes do capítulo~\capnum{algebra}: lá, a versão \code{ikj} já percorria
+tudo em sequência e a matriz cabia no L2. Os blocos ajudam quando o padrão de acesso desperdiça linhas de \emph{cache}; quando
+não desperdiça, só acrescentam custo.
+
+%=====================================================================
+\section{Falso compartilhamento}
+%=====================================================================
+
+A última armadilha só existe com várias \emph{threads}. Seis \emph{threads}, cada uma incrementando o \emph{seu próprio}
+contador 20 milhões de vezes. Nenhuma toca o contador da outra:
+
+\begin{codigo}
+/// Contadores colados: 8 bytes cada, os 6 cabem numa linha de 128 bytes.
+struct Colados([AtomicU64; 6]);
+
+/// Cada contador na sua linha de cache.
+#[repr(align(128))]
+struct Separado(AtomicU64);
+\end{codigo}
+
+\begin{terminal}
+contadores na mesma linha:    1492.3 ms
+cada um na sua linha:           61.6 ms
+tamanho de Separado: 128 bytes
+\end{terminal}
+
+\textbf{24 vezes mais lento} quando os contadores estão colados. Os seis contadores, de 8 bytes cada, cabem numa linha de
+\emph{cache}. Para escrever, um núcleo precisa ter a linha só para si (é o protocolo de \termo{coerência de cache}, que garante
+que todos os núcleos vejam a mesma memória). Cada incremento de uma \emph{thread} tira a linha das outras cinco, e a linha fica
+pulando entre os núcleos, milhões de vezes por segundo. Nenhum dado é de fato compartilhado; só a linha. Por isso o nome,
+\termo{falso compartilhamento} (\emph{false sharing}).
+
+\code{\#[repr(align(128))]} manda alinhar cada \code{Separado} em 128 bytes, e o tipo passa a ocupar uma linha inteira (o
+programa confere: 128 bytes). Cada contador fica sozinho na sua linha, e as \emph{threads} param de disputar.
+
+\begin{atencao}[Onde isso aparece sem você perceber]
+Num vetor de resultados parciais, um por \emph{thread} (\code{vec![0.0; n\_threads]}), que cada \emph{thread} atualiza dentro do
+laço. É o padrão mais natural de escrever, e o mais lento. As soluções: cada \emph{thread} acumula numa variável local e
+escreve no vetor só no fim (o que o \code{rayon} faz com \code{map(\ldots).sum()}); ou usar um tipo alinhado como o
+\code{Separado} (a \emph{crate} \code{crossbeam} oferece um pronto, \code{CachePadded}).
+\end{atencao}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Dados no L2 (até 16~MiB): 90--114~GB/s; na RAM: cerca de 52. Caber no \emph{cache} dobra a velocidade.
+  \item A unidade é a linha de 128 bytes: ler 1 em 16 \code{f64} custa o mesmo que ler todos.
+  \item SoA 6 a 8 vezes mais rápida que AoS quando se usa um campo; 1,6 quando se usam três.
+  \item Fundir laços: 2,1 vezes (metade dos bytes). \code{f32}: até 2 vezes. Guarde em \code{f32}, acumule em \code{f64}.
+  \item Blocos na transposta: 7,7 vezes com blocos de 16. Mas o maior efeito foi o tamanho: $n = 1040$ transpôs 8,6 vezes mais
+        rápido que $n = 1024$ (falhas por conflito em potências de 2). Preencha as linhas.
+  \item Falso compartilhamento: 24 vezes mais lento; \code{\#[repr(align(128))]} ou acumuladores locais.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+AoS / SoA & \emph{array of structs} / \emph{struct of arrays}: vetor de estruturas / estrutura de vetores \\
+\emph{prefetcher} & pré-buscador: hardware que traz dados antes de serem pedidos \\
+linha de \emph{cache} & a unidade de transferência entre memória e \emph{cache} (128 bytes aqui) \\
+fusão de operadores & juntar várias operações elemento a elemento num laço só \\
+coerência de \emph{cache} & protocolo que mantém os \emph{caches} dos núcleos consistentes entre si \\
+\emph{false sharing} & falso compartilhamento: \emph{threads} disputando uma linha sem compartilhar dados \\
+\code{repr(align(N))} & atributo que alinha um tipo em múltiplos de $N$ bytes \\
+conjunto, vias & \emph{set}, \emph{ways}: onde uma linha pode ficar no \emph{cache}, e quantas cabem em cada lugar \\
+\emph{padding} & preenchimento: elementos extras no fim das linhas para mudar o passo \\
+\code{bf16} & \emph{brain float 16}: formato de 16 bits com o expoente de um \code{f32}, usado em redes neurais \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Reescreva o passo do pêndulo ou do SIR (capítulo~\capnum{edo}) para simular um milhão de sistemas ao mesmo tempo, em AoS
+        (\code{Vec<[f64; 2]>}) e em SoA. Qual é mais rápido? E se cada sistema tivesse 20 variáveis?
+  \item Implemente AoSoA para as partículas: \code{Vec<Bloco>}, com \code{struct Bloco \{ x: [f64; 8], vx: [f64; 8], \ldots \}}.
+        Compare com AoS e SoA nas duas operações do capítulo.
+  \item Implemente a transposta com preenchimento: guarde $b$ com linhas de $n + 8$ elementos e meça com $n = 1024$ e 4096.
+        Quanto do ganho de $n = 1040$ você recupera sem mudar o tamanho do problema?
+  \item Escreva a transposta ``\emph{cache-oblivious}'': divida a matriz recursivamente em quatro até os pedaços ficarem
+        pequenos. Ela precisa de um tamanho de bloco? Como se compara com a de blocos de 16?
+  \item Reproduza o falso compartilhamento com \code{rayon}: um \code{Vec<u64>} de contadores, um por \emph{thread}, atualizado
+        dentro de \code{par\_iter}. Depois corrija com \code{fold} e \code{reduce}.
+  \item \emph{(Para pensar.)} Por que a AoS ainda é a escolha certa num jogo, em que cada entidade é processada inteira a cada
+        quadro, mas não numa simulação de dinâmica molecular?
+\end{exercicios}

@@ -492,7 +492,7 @@ println!("{v:?}");   // [10.0, 2.0, 30.0, 4.0]
 
 \code{split\_at\_mut} divide a fatia em duas metades que \emph{garantidamente} não se sobrepõem. É assim que
 algoritmos numéricos trabalham em duas partes de um vetor ao mesmo tempo, e é a base do paralelismo da
-Parte~IV: cada \emph{thread} recebe a sua metade.
+\parte{hpc}: cada \emph{thread} recebe a sua metade.
 
 %=====================================================================
 \section{\code{String} e \code{\&str}}
@@ -553,7 +553,7 @@ não apontam para a mesma memória (se apontassem, haveria um leitor e um escrit
 proíbe). Em C, duas variáveis \code{double *x, double *y} podem apontar para o mesmo lugar, e o compilador
 precisa supor que escrever em \code{x[i]} pode mudar \code{y[j]}, o que impede várias otimizações
 (guardar valores em registradores, vetorizar laços com SIMD). Em C, o programador pode prometer que não há
-sobreposição com a palavra \code{restrict}; em Rust, a promessa é automática e verificada. A Parte~IV volta ao
+sobreposição com a palavra \code{restrict}; em Rust, a promessa é automática e verificada. A \parte{hpc} volta ao
 assunto.
 
 %=====================================================================

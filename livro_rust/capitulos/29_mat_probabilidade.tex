@@ -1,0 +1,395 @@
+\chapter{Probabilidade: a intuição}
+\label{cap:mat-probabilidade}
+
+A probabilidade é a matemática da incerteza. Ela aparece em três lugares deste livro: nos modelos que têm acaso por natureza
+(filas, epidemias, a mutação de um algoritmo genético), nos dados, que são sempre uma amostra com ruído, e no aprendizado de
+máquina, em que um classificador não diz ``doente'' mas ``doente com probabilidade 0,83'', e em que as funções de perda saem, como
+se verá no fim do capítulo, de um único princípio probabilístico.
+
+Este capítulo constrói as ideias com simulações e contas exatas lado a lado. O programa fica em
+\code{codigo/mat-probabilidade/intuicao} e usa as \emph{crates} \code{rand} e \code{rand\_distr} com semente fixa, para que os
+números sejam reproduzíveis. Como os geradores
+funcionam, e como usá-los para simular e para integrar, fica para o capítulo~\capnum{probabilidade}; aqui interessa o que os números
+significam.
+
+%=====================================================================
+\section{Probabilidade como frequência a longo prazo}
+%=====================================================================
+
+Dizer que um dado honesto tira 6 com probabilidade $\frac16$ quer dizer, na leitura mais concreta, que \textbf{em muitos lançamentos
+a fração de seis se aproxima de $\frac16$}. O programa lança um milhão de dados:
+
+\begin{terminal}
+frequência do 6 em n lançamentos de um dado (probabilidade 1/6 = 0.16667):
+  n = 10        seis = 3       frequência = 0.30000   desvio = +0.13333
+  n = 100       seis = 19      frequência = 0.19000   desvio = +0.02333
+  n = 1000      seis = 164     frequência = 0.16400   desvio = -0.00267
+  n = 10000     seis = 1606    frequência = 0.16060   desvio = -0.00607
+  n = 100000    seis = 16537   frequência = 0.16537   desvio = -0.00130
+  n = 1000000   seis = 165835  frequência = 0.16584   desvio = -0.00083
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=5.5cm,xmode=log,xmin=1,xmax=1e6,ymin=0,ymax=0.4,xlabel={número de lançamentos $n$},
+             ylabel={fração de seis},legend pos=north east]
+  \addplot[azul,thick] table[x=n,y=freq,col sep=comma]{figuras/dados/mat-probabilidade/frequencia.csv};
+  \addlegendentry{frequência observada}
+  \addplot[acento,very thick,dashed,domain=1:1e6,samples=2] {1/6};
+  \addlegendentry{$1/6$}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+É a \termo{lei dos grandes números}: a frequência converge para a probabilidade. Mas repare em dois detalhes da tabela. Com 10
+lançamentos, saíram 3 seis, quase o dobro do esperado: amostras pequenas enganam muito. E a convergência não é monótona: com
+$10\,000$ lançamentos o desvio foi \emph{maior} que com $1000$. A lei não promete que cada passo melhora; promete que o desvio
+\emph{típico} encolhe, e ele encolhe como $1/\sqrt{n}$ (para esta frequência, o desvio típico é $\sqrt{p(1-p)/n}$: $0{,}0037$ com
+$n = 10\,000$, $0{,}00037$ com um milhão). Para ganhar um dígito de precisão, são necessários \textbf{100 vezes} mais dados. Essa
+raiz quadrada volta na seção sobre o teorema central do limite, e é a razão de o método de Monte Carlo (capítulo~\capnum{probabilidade})
+ser tão lento para dar muitos dígitos.
+
+\begin{nota}[A outra leitura: grau de confiança]
+Nem toda probabilidade é uma frequência. ``A probabilidade de este paciente ter doença cardíaca é 0,83'' não fala de repetir o
+paciente mil vezes: fala de quanto se acredita numa afirmação, dada a informação disponível. As regras de cálculo são as mesmas nas
+duas leituras, e a segunda é a que os classificadores da \parte{dados} usam.
+\end{nota}
+
+%=====================================================================
+\section{As regras de cálculo}
+%=====================================================================
+
+Um \termo{evento} é algo que pode acontecer ou não (``o dado deu 6'', ``a soma dos dois dados é 7''). A probabilidade é um número
+entre 0 (impossível) e 1 (certo), com poucas regras:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Complemento}: $P(\text{não } A) = 1 - P(A)$. A probabilidade de não tirar 6 é $\frac56$.
+  \item \textbf{Ou, para eventos que não acontecem juntos}: $P(A \text{ ou } B) = P(A) + P(B)$. Tirar 1 ou 2: $\frac16 + \frac16$.
+  \item \textbf{E, para eventos independentes}: $P(A \text{ e } B) = P(A)\,P(B)$. Dois dados darem 6: $\frac16 \cdot \frac16 = \frac1{36}$.
+        \termo{Independentes} significa que saber de um não muda a chance do outro.
+  \item \textbf{Condicional}: a probabilidade de $A$ \emph{sabendo que} $B$ aconteceu é
+        $P(A \mid B) = \dfrac{P(A \text{ e } B)}{P(B)}$: restringe-se o universo aos casos em que $B$ vale, e conta-se a fração em que
+        $A$ também vale.
+\end{itemize}
+
+A última regra tem uma armadilha que derruba médicos, juízes e cientistas. $P(A \mid B)$ e $P(B \mid A)$ \textbf{são coisas
+diferentes}:
+
+\begin{ladoalado}
+\begin{raciocinioerrado}{Inverter a condicional}
+``O teste acerta 90\% dos doentes. Meu teste deu positivo. Então tenho 90\% de chance de estar doente.''
+
+\smallskip
+Confunde $P(\text{positivo} \mid \text{doente}) = 0{,}9$ com $P(\text{doente} \mid \text{positivo})$.
+\end{raciocinioerrado}
+\begin{raciociniocerto}{Contar os positivos}
+``Entre todos os que testam positivo, quantos estão doentes?''
+
+\smallskip
+Depende de quantos doentes há na população, e de quantos saudáveis o teste acusa por engano. A conta está na próxima seção.
+\end{raciociniocerto}
+\end{ladoalado}
+
+%=====================================================================
+\section{Bayes: atualizar a crença com a evidência}
+%=====================================================================
+
+Um teste detecta uma doença em 90\% dos doentes (a \termo{sensibilidade}), mas também dá positivo em 9\% dos saudáveis (os
+\termo{falsos positivos}). A doença atinge 1\% da população (a \termo{prevalência}). Alguém testa positivo. Qual a chance de estar
+doente?
+
+A maneira mais segura de responder é contar pessoas. Em $10\,000$:
+
+\begin{center}
+\begin{tikzpicture}[
+    no/.style={draw=gray!60!fundopagina,rounded corners=\raio,inner sep=4pt,font=\small,align=center,fill=fundopagina},
+    >=Stealth,level distance=1.6cm]
+  \node[no] (t) at (0,0) {10\,000 pessoas};
+  \node[no] (d) at (-3.6,-1.5) {100 doentes (1\%)};
+  \node[no] (s) at (3.6,-1.5) {9\,900 saudáveis};
+  \node[no,draw=vermelho,thick] (dp) at (-5.2,-3.1) {\textbf{90 positivos}};
+  \node[no] (dn) at (-2.2,-3.1) {10 negativos};
+  \node[no,draw=vermelho,thick] (sp) at (2.2,-3.1) {\textbf{891 positivos}};
+  \node[no] (sn) at (5.2,-3.1) {9\,009 negativos};
+  \draw[->] (t) -- (d); \draw[->] (t) -- (s);
+  \draw[->] (d) -- node[left,font=\footnotesize] {90\%} (dp); \draw[->] (d) -- node[right,font=\footnotesize] {10\%} (dn);
+  \draw[->] (s) -- node[left,font=\footnotesize] {9\%} (sp); \draw[->] (s) -- node[right,font=\footnotesize] {91\%} (sn);
+\end{tikzpicture}
+\end{center}
+
+Dos $90 + 891 = 981$ positivos, só 90 estão doentes: $90/981 = 9{,}2\%$. \textbf{O teste positivo eleva a chance de 1\% para 9\%,
+não para 90\%}, porque os saudáveis são tantos que os 9\% deles que o teste acusa por engano superam, de longe, os doentes. A conta,
+com letras, é o \termo{teorema de Bayes}:
+\[
+  P(D \mid +) = \frac{P(+ \mid D)\,P(D)}{P(+ \mid D)\,P(D) + P(+ \mid \text{não } D)\,P(\text{não } D)}
+             = \frac{0{,}9 \cdot 0{,}01}{0{,}9 \cdot 0{,}01 + 0{,}09 \cdot 0{,}99} = 0{,}0917.
+\]
+O programa confere sorteando um milhão de pessoas, e repete a conta para outras prevalências:
+
+\begin{terminal}
+teste: sensibilidade 90%, falsos positivos 9%, prevalência 1%; 1 000 000 pessoas:
+  positivos = 98563, dos quais doentes = 9037
+  P(doente | positivo): simulada = 0.0917   Bayes = 0.0917
+  com prevalência 0.001: P(doente | positivo) = 0.0099
+  com prevalência 0.1  : P(doente | positivo) = 0.5263
+  com prevalência 0.5  : P(doente | positivo) = 0.9091
+\end{terminal}
+
+O mesmo teste, com o mesmo resultado, vale 1\% numa população em que a doença é raríssima e 91\% numa em que metade está doente
+(por exemplo, entre pacientes já encaminhados ao cardiologista com sintomas). A probabilidade \emph{antes} da evidência, a
+\termo{probabilidade a priori}, importa tanto quanto a evidência. Bayes é a regra para combinar as duas: a priori vezes a força da
+evidência, normalizado.
+
+\begin{porque}[Por que isso importa para dados e modelos]
+Um classificador treinado no conjunto de dados de coração do capítulo~\capnum{projeto-dados}, em que pouco mais da metade dos
+pacientes tem a doença (508 de 918, 55\%), aprendeu essa prevalência. Aplicado a uma população geral, em que a doença é muito mais rara, ele vai
+exagerar a probabilidade de doença, exatamente como na tabela acima. Saber de que população vieram os dados de treino é parte de
+saber o que o modelo diz. E um dos classificadores clássicos, o Bayes ingênuo (\emph{naive Bayes}), é este teorema aplicado a cada
+variável, supondo-as independentes.
+\end{porque}
+
+%=====================================================================
+\section{Variáveis aleatórias: esperança e variância}
+%=====================================================================
+
+Uma \termo{variável aleatória} é um número que depende do acaso: o valor de um dado, a soma de dois dados, o tempo até o próximo
+cliente chegar. Ela se descreve pela sua \termo{distribuição}, a lista das probabilidades de cada valor. Dois números resumem uma
+distribuição:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item a \termo{esperança} (ou valor esperado) $E[X] = \sum_x x\,P(X = x)$: a média a longo prazo. Para um dado,
+        $\frac{1 + 2 + \cdots + 6}{6} = 3{,}5$, um valor que o dado nunca dá;
+  \item a \termo{variância} $\mathrm{Var}[X] = E\big[(X - E[X])^2\big]$: o desvio quadrático médio em torno da esperança. A raiz da
+        variância, o \termo{desvio-padrão}, volta à unidade de $X$ e mede o tamanho típico das flutuações.
+\end{itemize}
+
+\begin{terminal}
+um dado: E = 3.5, Var = 35/12 = 2.9167
+  em 1000000 lançamentos: média = 3.5009, variância = 2.9134
+  soma de dois dados: frequência simulada e probabilidade exata (k/36)
+    2:0.028/0.028 3:0.056/0.056 4:0.083/0.083 5:0.111/0.111 6:0.139/0.139
+    7:0.167/0.167 8:0.139/0.139 9:0.111/0.111
+    10:0.084/0.083 11:0.055/0.056 12:0.028/0.028
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.62\textwidth,height=4.8cm,ybar,bar width=9pt,xtick={2,...,12},ymin=0,ymax=0.19,
+             xlabel={soma de dois dados},ylabel={probabilidade},grid=none,ymajorgrids]
+  \addplot[fill=azul!35!fundopagina,draw=azul] coordinates
+    {(2,1/36) (3,2/36) (4,3/36) (5,4/36) (6,5/36) (7,6/36) (8,5/36) (9,4/36) (10,3/36) (11,2/36) (12,1/36)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Um dado tem distribuição plana: cada face com $\frac16$. A soma de dois já não: o 7 sai de seis maneiras ($1+6$, $2+5$, \ldots), o 2 de
+uma só, e a distribuição vira um triângulo. Guarde esta observação: \textbf{somar variáveis aleatórias concentra o resultado no
+meio}. Duas propriedades fazem disso uma lei:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item a esperança de uma soma é a soma das esperanças, sempre: $E[X + Y] = E[X] + E[Y]$ (a soma de dois dados tem esperança 7);
+  \item a variância de uma soma de variáveis \textbf{independentes} é a soma das variâncias: $\mathrm{Var}[X + Y] = \mathrm{Var}[X] +
+        \mathrm{Var}[Y]$.
+\end{itemize}
+
+Consequência: a média de $n$ variáveis independentes, cada uma com desvio-padrão $\sigma$, tem variância $n\sigma^2/n^2 = \sigma^2/n$,
+e desvio-padrão $\sigma/\sqrt{n}$. É de onde vem o $1/\sqrt{n}$ da lei dos grandes números.
+
+%=====================================================================
+\section{As distribuições que aparecem sempre}
+%=====================================================================
+
+Meia dúzia de distribuições cobre a maior parte dos modelos. O que interessa é reconhecer \emph{quando} cada uma aparece:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{distribuição} & \textbf{parâmetros} & \textbf{quando aparece} \\
+\midrule
+Bernoulli & $p$ & um sim ou não: o paciente tem a doença, a moeda deu cara \\
+binomial & $n$, $p$ & quantos sins em $n$ tentativas independentes: acertos de um classificador em $n$ casos \\
+Poisson & $\lambda$ & quantos eventos raros num intervalo: chegadas por minuto, decaimentos por segundo, erros por página \\
+uniforme & $a$, $b$ & todos os valores do intervalo igualmente prováveis; a saída crua de um gerador \\
+normal & $\mu$, $\sigma$ & a soma de muitos efeitos pequenos e independentes: erros de medida, alturas, médias de amostras \\
+exponencial & $\lambda$ & o tempo de espera até o próximo evento de um processo de Poisson \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+As distribuições se relacionam. Uma binomial com muitas tentativas e $p$ pequeno, como $1000$ tentativas com chance $0{,}003$,
+é praticamente uma Poisson com $\lambda = np = 3$: é por isso que ``eventos raros'' são Poisson.
+
+\begin{terminal}
+binomial(1000, 0.003) e Poisson(3): P(k ocorrências)
+    k    binomial     Poisson    simulada
+    0     0.04956     0.04979     0.04951
+    1     0.14914     0.14936     0.14840
+    2     0.22415     0.22404     0.22410
+    3     0.22438     0.22404     0.22437
+    4     0.16828     0.16803     0.16887
+    5     0.10087     0.10082     0.10105
+    6     0.05033     0.05041     0.05033
+    7     0.02151     0.02160     0.02161
+    8     0.00803     0.00810     0.00807
+  média das amostras de Poisson(3) = 3.0010
+\end{terminal}
+
+As colunas binomial e Poisson são fórmulas exatas, $\binom{n}{k}p^k(1-p)^{n-k}$ e $e^{-\lambda}\lambda^k/k!$, e só diferem a
+partir da quarta casa decimal; a coluna simulada é a frequência num milhão de sorteios da binomial pela \code{rand\_distr}. E a mais famosa das relações
+merece seção própria.
+
+%=====================================================================
+\section{O teorema central do limite}
+%=====================================================================
+
+A soma de dois dados virou um triângulo. E a soma de muitos? O programa tira a média de $n$ números uniformes em $[0, 1]$, repete
+isso $100\,000$ vezes, e olha a distribuição das médias:
+
+\begin{terminal}
+média de n números uniformes em [0, 1], repetida 100 000 vezes:
+  desvio-padrão (dp) de um uniforme = 1/√12 = 0.2887
+  dp previsto para a média de n: 1/√(12n)
+  n = 1    média = 0.5006   dp = 0.2881   previsto = 0.2887   ±2 dp: 100.0%
+  n = 2    média = 0.5008   dp = 0.2038   previsto = 0.2041   ±2 dp:  96.6%
+  n = 4    média = 0.4996   dp = 0.1443   previsto = 0.1443   ±2 dp:  95.6%
+  n = 16   média = 0.4998   dp = 0.0723   previsto = 0.0722   ±2 dp:  95.5%
+  n = 64   média = 0.4999   dp = 0.0361   previsto = 0.0361   ±2 dp:  95.5%
+  n = 256  média = 0.4999   dp = 0.0181   previsto = 0.0180   ±2 dp:  95.5%
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=6cm,xmin=0,xmax=1,ymin=0,ymax=6.2,xlabel={média},ylabel={densidade},
+             legend pos=north west]
+  \addplot[const plot,azul!60!fundopagina,thick] table[x=x,y=densidade,col sep=comma]{figuras/dados/mat-probabilidade/tcl_1.csv};
+  \addlegendentry{$n = 1$ (uniforme)}
+  \addplot[const plot,azul,thick] table[x=x,y=densidade,col sep=comma]{figuras/dados/mat-probabilidade/tcl_2.csv};
+  \addlegendentry{$n = 2$ (triângulo)}
+  \addplot[const plot,acento,thick] table[x=x,y=densidade,col sep=comma]{figuras/dados/mat-probabilidade/tcl_16.csv};
+  \addlegendentry{$n = 16$}
+  \addplot[corpotexto,dashed,domain=0:1,samples=120] {exp(-(x-0.5)^2/(2*0.0722^2))/(0.0722*sqrt(2*pi))};
+  \addlegendentry{normal, $\sigma = 0{,}0722$}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O histograma de $n = 16$ (os degraus laranja) já cai em cima da curva normal tracejada, calculada pela fórmula com o desvio previsto.
+É o \termo{teorema central do limite}: \textbf{a média (ou a soma) de muitas variáveis independentes tem distribuição
+aproximadamente normal}, seja qual for a distribuição de cada uma, com desvio-padrão $\sigma/\sqrt{n}$. A coluna ``±2 dp'' mostra a
+assinatura da normal: com $n \geq 4$, $95{,}5\%$ das médias caem a menos de dois desvios do centro, que é a proporção da curva normal
+($95{,}45\%$). Com $n = 1$ não: num uniforme, dois desvios ($0{,}577$) passam da borda, e 100\% dos valores ficam dentro.
+
+\begin{porque}[Por que a curva normal está em toda parte]
+Um erro de medida é a soma de muitas pequenas perturbações independentes (vibração, temperatura, arredondamento); a altura de uma
+pessoa, a soma de muitos efeitos genéticos e ambientais; a média de uma amostra, por definição, uma soma. O teorema central do limite
+explica por que todas acabam normais, e é o que justifica, no próximo capítulo, a receita ``média $\pm$ 2 erros-padrão'' para o
+intervalo de confiança.
+\end{porque}
+
+%=====================================================================
+\section{Verossimilhança: de onde vêm as funções de perda}
+%=====================================================================
+
+Até aqui, a pergunta foi: dada a probabilidade, o que se espera ver? A estatística e o aprendizado de máquina fazem a pergunta ao
+contrário: \textbf{dado o que se viu, qual parâmetro o explica melhor?}
+
+Uma moeda deu 7 caras em 10 lançamentos. Para cada valor possível de $p$ (a probabilidade de cara), a chance de ver exatamente essa
+sequência é $L(p) = p^7 (1 - p)^3$. Vista como função de $p$, com os dados fixos, ela se chama \termo{verossimilhança}
+(\emph{likelihood}). O \termo{estimador de máxima verossimilhança} é o $p$ que a maximiza: o valor que torna os dados observados
+o menos surpreendentes possível.
+
+\begin{terminal}
+7 caras em 10 lançamentos; verossimilhança L(p) = p^7 (1-p)^3:
+  p = 0.3: L = 0.000075   -ln L = 9.4978
+  p = 0.5: L = 0.000977   -ln L = 6.9315
+  p = 0.6: L = 0.001792   -ln L = 6.3247
+  p = 0.7: L = 0.002224   -ln L = 6.1086
+  p = 0.8: L = 0.001678   -ln L = 6.3903
+  p = 0.9: L = 0.000478   -ln L = 7.6453
+  máximo na grade de 0.001: p = 0.7
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.62\textwidth,height=4.8cm,xmin=0,xmax=1,ymin=0,xlabel=$p$,ylabel={$L(p)$},
+             scaled y ticks=false,yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=4}]
+  \addplot[azul,thick] table[x=p,y=L,col sep=comma]{figuras/dados/mat-probabilidade/verossimilhanca.csv};
+  \draw[acento,dashed] (axis cs:0.7,0) -- (axis cs:0.7,0.002224);
+  \node[acento,font=\small,anchor=south west] at (axis cs:0.7,0.0021) {$p = 0{,}7$};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O máximo fica em $p = 0{,}7$, a fração observada, como a intuição pede. Duas observações transformam isso na base do aprendizado de
+máquina:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Na prática, maximiza-se $\ln L$, ou, o que é o mesmo, \textbf{minimiza-se $-\ln L$}. O logaritmo transforma o produto de
+        milhares de probabilidades pequenas (que daria zero em ponto flutuante, capítulo~\capnum{flutuante}) numa soma, e não muda
+        onde fica o máximo. Na tabela, $-\ln L$ é mínimo exatamente onde $L$ é máximo.
+  \item Para respostas sim ou não, $-\ln L$ somado sobre os exemplos é a \textbf{entropia cruzada}, a perda com que o
+        capítulo~\capnum{neuronio} treina o neurônio: $-\sum \big[y \ln \hat p + (1 - y)\ln(1 - \hat p)\big]$, com $\hat p$ a
+        probabilidade prevista e $y \in \{0, 1\}$ a resposta.
+\end{itemize}
+
+E para respostas numéricas com ruído normal? O $-\ln L$ de uma normal com $\sigma = 1$ é
+$\frac12 \sum (x_i - \mu)^2 + \text{constante}$: a soma dos quadrados dos desvios, mais um número que não depende de $\mu$. O programa
+confere com cinco dados:
+
+\begin{terminal}
+dados [2.1, 2.9, 3.4, 2.6, 3.0], normal com σ = 1:
+  μ = 2.5: -ln L = 5.2897   ½·Σ(x-μ)² + 5·½ln(2π) = 5.2897
+  μ = 2.8: -ln L = 5.0647   ½·Σ(x-μ)² + 5·½ln(2π) = 5.0647
+  μ = 3.0: -ln L = 5.1647   ½·Σ(x-μ)² + 5·½ln(2π) = 5.1647
+  média dos dados = 2.80
+\end{terminal}
+
+O melhor $\mu$ dos três é $2{,}8$, a média. Isso fecha um círculo: \textbf{minimizar o erro quadrático (os mínimos quadrados do
+capítulo~\capnum{mmq}, a perda EQM da regressão do capítulo~\capnum{ml-regressao}) é achar a máxima verossimilhança supondo ruído
+normal}, e minimizar a entropia cruzada é o mesmo supondo respostas sim ou não. As duas perdas mais usadas do aprendizado de máquina
+não são escolhas arbitrárias: são a mesma ideia aplicada a dois tipos de dado.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Probabilidade: frequência a longo prazo, ou grau de confiança; as regras são as mesmas.
+  \item A frequência converge para a probabilidade (lei dos grandes números), com desvio típico $\propto 1/\sqrt{n}$.
+  \item $P(A \mid B) \neq P(B \mid A)$. Bayes combina a probabilidade a priori com a evidência; a prevalência importa.
+  \item Esperança e variância; somar variáveis independentes soma as variâncias, e a média tem desvio $\sigma/\sqrt{n}$.
+  \item Teorema central do limite: médias de muitas variáveis independentes são aproximadamente normais.
+  \item Máxima verossimilhança: o parâmetro que melhor explica os dados. Com ruído normal, é o erro quadrático; com sim ou não, a
+        entropia cruzada.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+evento & algo que pode acontecer ou não \\
+independentes & eventos em que saber de um não muda a probabilidade do outro \\
+$P(A \mid B)$ & probabilidade condicional: a de $A$, sabendo que $B$ aconteceu \\
+sensibilidade & fração dos doentes que o teste detecta \\
+prevalência & fração da população que tem a condição \\
+a priori & a probabilidade antes de considerar a evidência \\
+variável aleatória & número que depende do acaso \\
+esperança & $E[X]$: a média a longo prazo \\
+variância & $\mathrm{Var}[X]$: o desvio quadrático médio em torno da esperança \\
+desvio-padrão & a raiz da variância, na unidade da variável \\
+verossimilhança & \emph{likelihood}: a probabilidade dos dados vista como função do parâmetro \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Qual a probabilidade de tirar pelo menos um 6 em quatro lançamentos de um dado? (Dica: pelo complemento.) Confira simulando.
+  \item Refaça a árvore de Bayes para um teste com sensibilidade 99\% e 1\% de falsos positivos, numa doença com prevalência
+        0,1\%. O teste ``99\% preciso'' acerta quantas vezes quando dá positivo?
+  \item Simule a soma de três dados e desenhe a distribuição. Ela se parece mais com o triângulo ou com a curva normal?
+  \item Troque, no teorema central do limite, a uniforme por uma exponencial (\code{rand\_distr::Exp}), que é bem assimétrica. A
+        partir de que $n$ a coluna ``±2 dp'' chega a 95\%?
+  \item Escreva a verossimilhança de uma Poisson para as contagens $2, 4, 3, 5, 1$ e ache, por uma grade, o $\lambda$ que a
+        maximiza. Compare com a média das contagens.
+\end{exercicios}

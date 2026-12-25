@@ -1,0 +1,256 @@
+%=====================================================================
+\section{Galeria de iteradores e \emph{closures}: errado e certo}
+\label{sec:galeria-iteradores}
+%=====================================================================
+
+Nove erros comuns com iteradores e \emph{closures} (\code{codigo/iteradores/galeria}, saídas geradas pelo \code{rodar.sh}). Seis o
+compilador recusa, e as mensagens, depois que se aprende a lê-las, dizem exatamente o que mudar. Os outros três rodam: um dá
+índices errados, outro é centenas de vezes mais lento do que devia, e o último para o programa por causa de um único \code{NaN}.
+
+\subsection{Tipos}
+
+\paragraph{1. \code{collect} sem dizer o que coletar.} \code{collect} pode produzir um \code{Vec}, um \code{HashSet}, uma
+\code{String}, um \code{HashMap}\ldots: o compilador precisa saber qual.
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0283}
+let raizes = v.iter()
+    .map(|x| x.sqrt())
+    .collect();
+\end{errado}
+\begin{certo}{Anotar o tipo}
+let raizes: Vec<f64> = v.iter()
+    .map(|x| x.sqrt())
+    .collect();
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 01_collect_errado 1-7%%
+
+A sugestão do compilador, \code{Vec<\_>}, basta: o \code{\_} pede que ele deduza o tipo dos elementos. A outra forma é o
+\emph{turbofish}, \code{.collect::<Vec<f64>>()}, útil no meio de uma expressão, onde não há variável para anotar. A versão certa
+imprime %%INLINE 01_collect_certo%%.
+
+\paragraph{2. Dividir a soma pelo \code{len()}.} \code{len()} é \code{usize}, a soma é \code{i32}, e Rust não divide tipos diferentes
+(capítulo~\capnum{fundamentos}):
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308 e E0277}
+let notas = vec![7, 8, 10];
+let media = notas.iter().sum::<i32>()
+    / notas.len();
+\end{errado}
+\begin{certo}{Converter os dois para \code{f64}}
+let media = notas.iter().sum::<i32>() as f64
+    / notas.len() as f64;
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 02_media_errado 1-6%%
+
+(Seguem-se mais de 30 linhas do segundo erro, sobre quais tipos implementam a divisão; o primeiro já diz tudo.) Converter só um dos
+lados não basta, e converter para inteiro daria $25/3 = 8$: a média de $7$, $8$ e $10$ é %%INLINE 02_media_certo%%.
+
+\paragraph{3. O \code{\&\&} do \code{filter}.} \code{iter()} entrega referências (\code{\&i32}), e \code{filter} passa à
+\emph{closure} uma referência para cada uma: \code{\&\&i32}.
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308}
+let grandes: Vec<i32> = v.iter()
+    .filter(|x| x > 2)
+    .cloned().collect();
+\end{errado}
+\begin{certo}{Desestruturar o \code{\&\&}}
+let grandes: Vec<i32> = v.iter()
+    .filter(|&&x| x > 2)
+    .cloned().collect();
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 03_filtro_errado 1-8%%
+
+O padrão \code{|\&\&x|} tira as duas referências e entrega o número; \code{|x| **x > 2} faz o mesmo. A versão certa imprime
+%%INLINE 03_filtro_certo%%. Não decore: leia o tipo na mensagem (\code{\&\&\_}) e tire tantos \code{\&} quantos ela mostrar.
+
+\subsection{Um iterador se gasta}
+
+\paragraph{4. Usar o mesmo iterador duas vezes.} Um iterador é consumido por \code{sum}, \code{count}, \code{collect}: depois deles,
+não há mais o que percorrer.
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0382}
+let quadrados = v.iter().map(|x| x * x);
+let soma: f64 = quadrados.sum();
+let n = quadrados.count();
+\end{errado}
+\begin{certo}{Uma passada só, com \code{fold}}
+let (soma, n) = v.iter()
+    .map(|x| x * x)
+    .fold((0.0, 0), |(s, n), q| (s + q, n + 1));
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 04_reusar_errado 1-10%%
+
+O compilador sugere clonar o iterador, o que percorreria os dados duas vezes. O \code{fold} calcula a soma e a contagem numa passada,
+o que importa quando o iterador lê um arquivo enorme. A versão certa imprime %%INLINE 04_reusar_certo%%. (Se os valores forem
+usados várias vezes, outra saída é \code{collect} num \code{Vec} uma vez e percorrê-lo quantas vezes quiser.)
+
+\paragraph{5. \code{enumerate} depois do \code{filter}.} A ordem dos adaptadores importa, e esta troca não dá erro nenhum:
+
+\begin{ladoalado}
+\begin{errado}{Índices da lista filtrada}
+for (i, m) in medidas.iter()
+    .filter(|m| **m < 0.0)
+    .enumerate() {
+    println!("medida {i} é negativa: {m}");
+}
+\end{errado}
+\begin{certo}{\code{enumerate} primeiro}
+for (i, m) in medidas.iter()
+    .enumerate()
+    .filter(|(_, m)| **m < 0.0) {
+    println!("medida {i} é negativa: {m}");
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 05_enumerate_errado todo%%
+
+%%SAIDA 05_enumerate_certo todo%%
+
+As medidas negativas estão nas posições 1 e 4 de \code{[3.2, -1.0, 4.1, 2.7, -0.5, 5.0]}. Na versão errada, \code{enumerate} numera
+os elementos que \emph{sobraram} do filtro, e quem for corrigir o sensor vai olhar as medidas 0 e 1, que estão certas. Cada adaptador
+age sobre o que sai do anterior: para numerar pela posição original, numere antes de filtrar.
+
+\paragraph{6. \code{nth(i)} dentro de um laço.} \code{chars()} decodifica o UTF-8 do começo, e \code{chars().nth(i)} percorre $i$
+caracteres para achar o $i$-ésimo. Dentro de um laço sobre \code{i}, o trabalho total cresce com o quadrado do tamanho:
+
+\begin{ladoalado}
+\begin{errado}{Quadrático}
+for i in 0..texto.chars().count() {
+    let c = texto.chars().nth(i).unwrap();
+    // ...
+}
+\end{errado}
+\begin{certo}{Um iterador só}
+for c in texto.chars() {
+    // ...
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 06_nth todo%%
+
+Com 160\,000 caracteres, a versão com \code{nth} leva 269 ms; a direta, 1 ms: mais de 200 vezes. E a diferença cresce: dobrar o
+texto de 80\,000 para 160\,000 caracteres multiplicou o tempo do \code{nth} por 3,6 (perto do 4 que o crescimento quadrático prevê;
+nos textos menores, o custo fixo de cada chamada ainda pesa, e a razão é menor). O mesmo vale para \code{lines().nth(i)}, e para
+qualquer iterador que não seja um vetor: só \code{Vec} e fatias têm acesso direto pela posição.
+
+\subsection{\emph{Closures}}
+
+\paragraph{7. \code{break} dentro de uma \emph{closure}.} O corpo do \code{for\_each} é uma função à parte, e \code{break} só sai de
+laços:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0267}
+v.iter().for_each(|x| {
+    if *x < 0 {
+        break;
+    }
+    println!("{x}");
+});
+\end{errado}
+\begin{certo}{\code{for}, ou \code{take\_while}}
+for x in &v {
+    if *x < 0 {
+        break;
+    }
+    println!("{x}");
+}
+let ate: Vec<_> = v.iter()
+    .take_while(|x| **x >= 0).collect();
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 07_break_errado 1-9%%
+
+%%SAIDA 07_break_certo todo%%
+
+Pelo mesmo motivo, \code{return} dentro da \emph{closure} só sai da \emph{closure}, e \code{?} devolve o erro da \emph{closure}, não da
+função em volta. Quando o laço precisa parar no meio, ou repassar um erro, o \code{for} é a ferramenta certa; \code{for\_each} é para
+quando se percorre tudo.
+
+\paragraph{8. A \emph{closure} que segura um empréstimo.} Uma \emph{closure} que altera uma variável a pega emprestada com
+\code{\&mut}, e o empréstimo dura enquanto a \emph{closure} for usada:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0502}
+let mut chamadas = 0;
+let mut contar = || chamadas += 1;
+contar();
+println!("até aqui: {chamadas}");
+contar();
+\end{errado}
+\begin{certo}{Ler depois do último uso}
+let mut chamadas = 0;
+let mut contar = || chamadas += 1;
+contar();
+contar();
+println!("chamadas: {chamadas}");
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 08_emprestimo_errado 1-12%%
+
+As regras de empréstimo do capítulo~\capnum{referencias} valem para \emph{closures} como para qualquer referência: ou um empréstimo
+\code{\&mut}, ou vários \code{\&}, nunca os dois ao mesmo tempo. A versão certa imprime %%INLINE 08_emprestimo_certo%%. Quando o
+valor precisa ser lido no meio do caminho, a \emph{closure} pode receber a variável como parâmetro em vez de capturá-la.
+
+\subsection{Comparar números de ponto flutuante}
+
+\paragraph{9. \code{partial\_cmp().unwrap()} com um \code{NaN} nos dados.} É a receita mais copiada para achar o máximo de um
+\code{Vec<f64>}, e ela para o programa no primeiro \code{NaN}:
+
+\begin{ladoalado}
+\begin{errado}{Pânico}
+let maior = leituras.iter()
+    .max_by(|a, b|
+        a.partial_cmp(b).unwrap());
+\end{errado}
+\begin{certo}{Filtrar o \code{NaN}; \code{total\_cmp}}
+let maior = leituras.iter()
+    .filter(|x| !x.is_nan())
+    .max_by(|a, b| a.total_cmp(b));
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 09_nan_errado todo%%
+
+%%SAIDA 09_nan_certo todo%%
+
+\code{partial\_cmp} devolve \code{None} quando um dos lados é \code{NaN}, porque \code{NaN} não é maior, menor nem igual a nada.
+\code{total\_cmp} define uma ordem total (o \code{NaN} positivo fica acima do infinito), e nunca falha; mas um \code{NaN} seria então
+``o maior'', e por isso a versão certa o filtra antes e conta quantos havia. Um \code{NaN} nos dados é uma informação (um sensor
+falhou, uma divisão por zero aconteceu), e o programa deve dizer que o encontrou.
+
+\subsection{Resumo da galeria}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.38\textwidth} X}
+\toprule
+\textbf{em vez de} & \textbf{prefira} \\
+\midrule
+\code{collect()} sem tipo & \code{let v: Vec<\_> = ...} ou \code{collect::<Vec<\_>>()} \\
+\code{soma / v.len()} & \code{soma as f64 / v.len() as f64} \\
+\code{filter(|x| x > 2)} sobre \code{iter()} & \code{filter(|\&\&x| x > 2)} \\
+\code{sum()} e depois \code{count()} no mesmo iterador & \code{fold} numa passada, ou \code{collect} uma vez \\
+\code{filter(..).enumerate()} para achar posições & \code{enumerate().filter(..)} \\
+\code{chars().nth(i)} num laço & um único \code{for c in texto.chars()} \\
+\code{break} ou \code{?} dentro de \code{for\_each} & \code{for}; ou \code{take\_while}, \code{try\_for\_each} \\
+ler uma variável capturada com \code{\&mut} & ler depois do último uso da \emph{closure} \\
+\code{partial\_cmp(b).unwrap()} & filtrar \code{NaN} e usar \code{total\_cmp} \\
+\bottomrule
+\end{tabularx}
+\end{center}

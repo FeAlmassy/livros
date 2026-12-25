@@ -1,0 +1,649 @@
+% GERADO por ferramentas/preencher_saidas.py a partir de fundamentos_lacos.molde.tex: não edite este arquivo.
+%=====================================================================
+\section{Galeria de laços: errado e certo}
+\label{sec:galeria-lacos}
+%=====================================================================
+
+Laços são onde mais nascem erros, em qualquer linguagem: o índice que passa um do fim, a contagem regressiva que nunca para, o
+acumulador que não acumula. Esta seção reúne dezesseis desses erros, cada um ao lado da versão certa, todos compilados e
+executados (\code{codigo/fundamentos/lacos}, com o \code{rodar.sh} que gera as saídas mostradas). Alguns o compilador recusa; outros
+compilam e falham ao rodar; os piores compilam, rodam e dão a resposta errada em silêncio. Três deles tocam em regras de posse e
+empréstimo que os capítulos~\capnum{ownership} e~\capnum{referencias} explicam com calma; aqui basta reconhecer o erro e a correção.
+
+\subsection{Índices e limites}
+
+\paragraph{1. Um a mais no fim.} O erro mais antigo da programação: \code{0..=n} inclui o \code{n}, e o último índice válido é
+\code{n - 1}.
+
+\begin{ladoalado}
+\begin{errado}{Compila; falha ao rodar}
+let v = vec![10, 20, 30];
+for i in 0..=v.len() {
+    println!("{}", v[i]);
+}
+\end{errado}
+\begin{certo}{Percorrer os elementos}
+let v = vec![10, 20, 30];
+for x in &v {
+    println!("{x}");
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+10
+20
+30
+
+thread 'main' (11940614) panicked at 01_fora_errado.rs:4:25:
+index out of bounds: the len is 3 but the index is 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[código de saída: 101]
+\end{terminal}
+
+Rust verifica cada acesso por índice e para o programa (o \termo{pânico}) no primeiro índice inválido, em vez de ler a memória
+vizinha como C faria. Melhor ainda é não ter índice: \code{for x in \&v} percorre exatamente os elementos que existem, e não há
+como errar o limite.
+
+\paragraph{2. A contagem regressiva com \code{usize}.} Índices são \code{usize}, que não tem negativos. A condição \code{i >= 0} é
+sempre verdadeira, e o compilador avisa:
+
+\begin{ladoalado}
+\begin{errado}{Aviso, e pânico ao rodar}
+let mut i: usize = v.len() - 1;
+while i >= 0 {
+    println!("{}", v[i]);
+    i -= 1;
+}
+\end{errado}
+\begin{certo}{Intervalo ao contrário}
+for i in (0..v.len()).rev() {
+    println!("{}", v[i]);
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+warning: comparison is useless due to type limits
+ --> 05_desce_errado.rs:4:11
+  |
+4 |     while i >= 0 {
+  |           ^^^^^^
+  |
+  = note: `#[warn(unused_comparisons)]` on by default
+
+warning: 1 warning emitted
+
+30
+20
+10
+
+thread 'main' (11940936) panicked at 05_desce_errado.rs:6:9:
+attempt to subtract with overflow
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[código de saída: 101]
+\end{terminal}
+
+Depois de imprimir o 10, \code{i} vale 0 e \code{i -= 1} tentaria dar $-1$. No modo de depuração, Rust detecta o estouro e para. No
+modo otimizado (\code{--release}), a verificação de estouro sai, \code{i} dá a volta para $2^{64} - 1$, e quem para o programa é a
+verificação de índice:
+
+\begin{terminal}
+30
+20
+10
+
+thread 'main' (11942224) panicked at 05_desce_errado.rs:5:25:
+index out of bounds: the len is 3 but the index is 18446744073709551615
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[código de saída: 101]
+\end{terminal}
+ Em C,
+o mesmo código lê memória fora do vetor. \code{(0..n).rev()} desce de \code{n - 1} até 0 sem nunca passar por $-1$ (e funciona
+também com o vetor vazio, em que \code{v.len() - 1} já estouraria antes do laço).
+
+\paragraph{3. O intervalo invertido.} Este não dá erro nenhum, e por isso é pior:
+
+\begin{ladoalado}
+\begin{errado}{Roda zero vezes, em silêncio}
+println!("contagem regressiva:");
+for i in 3..0 {
+    println!("{i}");
+}
+println!("fim");
+\end{errado}
+\begin{certo}{\code{rev()}}
+println!("contagem regressiva:");
+for i in (1..=3).rev() {
+    println!("{i}");
+}
+println!("fim");
+\end{certo}
+\end{ladoalado}
+
+\begin{ladoalado}
+\begin{terminallado}
+contagem regressiva:
+fim
+\end{terminallado}
+\begin{terminallado}
+contagem regressiva:
+3
+2
+1
+fim
+\end{terminallado}
+\end{ladoalado}
+
+Um intervalo \code{a..b} com \code{a >= b} é vazio: não existe ``passo negativo'' implícito, como no \code{range(3, 0, -1)} do Python.
+Para descer, \code{rev()}.
+
+\paragraph{4. Dois vetores, um índice.} O produto escalar com índices supõe que os vetores têm o mesmo tamanho; quando não têm, o
+erro aparece longe da causa:
+
+\begin{ladoalado}
+\begin{errado}{Pânico no meio da conta}
+let x = vec![1.0, 2.0, 3.0, 4.0];
+let y = vec![2.0, 4.0, 6.0];
+let mut produto = 0.0;
+for i in 0..x.len() {
+    produto += x[i] * y[i];
+}
+\end{errado}
+\begin{certo}{Conferir, e depois \code{zip}}
+assert_eq!(x.len(), y.len(),
+    "vetores de tamanhos diferentes");
+let produto: f64 = x.iter().zip(&y)
+    .map(|(a, b)| a * b)
+    .sum();
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+
+thread 'main' (11941572) panicked at 11_zip_errado.rs:6:28:
+index out of bounds: the len is 3 but the index is 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[código de saída: 101]
+\end{terminal}
+
+\begin{terminal}
+
+thread 'main' (11941521) panicked at 11_zip_certo.rs:4:5:
+assertion `left == right` failed: vetores de tamanhos diferentes
+  left: 4
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[código de saída: 101]
+\end{terminal}
+
+O \code{zip} percorre os dois vetores juntos, sem índice. Mas atenção: sozinho, ele \emph{para no menor}, sem avisar. Sem o
+\code{assert\_eq!}, a versão com \code{zip} imprime isto, e ninguém percebe que o quarto elemento foi ignorado:
+
+\begin{terminal}
+28
+\end{terminal}
+
+Por isso a versão certa confere os tamanhos antes, e falha com uma mensagem que diz qual é o problema. Erros devem aparecer o mais
+perto possível da causa, e uma conta silenciosamente errada é o pior resultado possível.
+
+\subsection{O laço e a posse dos dados}
+
+\paragraph{5. O laço que consome o vetor.} \code{for x in v} \emph{entrega} os elementos ao laço, um a um, e o vetor deixa de
+existir depois:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0382}
+let v = vec![1.0, 2.0, 3.0];
+for x in v {
+    println!("{x}");
+}
+println!("{} elementos", v.len());
+\end{errado}
+\begin{certo}{Emprestar com \code{\&v}}
+let v = vec![1.0, 2.0, 3.0];
+for x in &v {
+    println!("{x}");
+}
+println!("{} elementos", v.len());
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `v`
+   --> 02_move_errado.rs:6:30
+    |
+  2 |     let v = vec![1.0, 2.0, 3.0];
+    |         - move occurs because `v` has type `Vec<f64>`, which does not implement the `Copy` trait
+  3 |     for x in v {
+    |              - `v` moved due to this implicit call to `.into_iter()`
+...
+  6 |     println!("{} elementos", v.len());
+    |                              ^ value borrowed here after move
+\end{terminal}
+
+A mensagem explica e sugere a correção (as linhas seguintes dela trazem a sugestão \code{for x in \&v}). As três formas, que o
+capítulo~\capnum{iteradores} detalha, são: \code{for x in v} (consome, \code{x} é o elemento), \code{for x in \&v} (empresta,
+\code{x} é uma referência para ler) e \code{for x in \&mut v} (empresta para alterar).
+
+\paragraph{6. Alterar elementos através de uma referência de leitura.}
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0594}
+let mut v = vec![1.0, 2.0, 3.0];
+for x in &v {
+    *x *= 2.0;
+}
+\end{errado}
+\begin{certo}{\code{\&mut v}}
+let mut v = vec![1.0, 2.0, 3.0];
+for x in &mut v {
+    *x *= 2.0;
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0594]: cannot assign to `*x`, which is behind a `&` reference
+ --> 03_mudar_errado.rs:4:9
+  |
+3 |     for x in &v {
+  |              -- this iterator yields `&` references
+4 |         *x *= 2.0;
+  |         ^^^^^^^^^ `x` is a `&` reference, so it cannot be written to
+  |
+help: use a mutable iterator instead
+\end{terminal}
+
+O \code{*x} quer dizer ``o valor para onde \code{x} aponta''. Com \code{\&v}, \code{x} só permite ler. Antes do erro, o compilador
+emite ainda um aviso (que o trecho acima omite) de que o \code{mut} da declaração está sobrando: como o laço não pode alterar
+\code{v}, nada mais o altera. A versão certa imprime
+\code{[2.0, 4.0, 6.0]}.
+
+\paragraph{7. Acrescentar ao vetor enquanto o percorre.} Em Python, isso pode entrar em laço infinito (a lista cresce enquanto é percorrida); em C++,
+\code{push\_back} dentro de um laço sobre o próprio vetor pode realocar a memória e deixar o iterador apontando para memória
+liberada. Rust recusa na compilação:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0502}
+let mut v = vec![1, 2, 3];
+for x in &v {
+    if x % 2 == 1 {
+        v.push(x * 10);
+    }
+}
+\end{errado}
+\begin{certo}{Coletar antes, acrescentar depois}
+let mut v = vec![1, 2, 3];
+let novos: Vec<i32> = v.iter()
+    .filter(|&&x| x % 2 == 1)
+    .map(|x| x * 10)
+    .collect();
+v.extend(novos);
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immutable
+ --> 04_push_errado.rs:5:13
+  |
+3 |       for x in &v {
+  |       -        --
+  |       |        |
+  |       |        immutable borrow occurs here
+  |  _____|        immutable borrow later used here
+  | |
+4 | |         if x % 2 == 1 {
+5 | |             v.push(x * 10);
+  | |             ^^^^^^^^^^^^^^ mutable borrow occurs here
+6 | |         }
+7 | |     }
+  | |_____- this for loop borrows `v` immutably, preventing mutation within its body
+\end{terminal}
+
+A versão certa separa as duas fases, e imprime \code{[1, 2, 3, 10, 30]}. O próprio compilador sugere as duas saídas: coletar as
+mudanças numa coleção à parte (o que a versão certa faz) ou usar índices.
+
+\paragraph{8. Remover enquanto percorre por índice.} Usar índices resolve o problema do empréstimo, mas cria outro, e este compila
+e roda sem reclamar:
+
+\begin{ladoalado}
+\begin{errado}{Pula elementos, em silêncio}
+// remover os pares
+let mut v = vec![1, 2, 4, 6, 7, 8];
+let mut i = 0;
+while i < v.len() {
+    if v[i] % 2 == 0 {
+        v.remove(i);
+    }
+    i += 1;
+}
+\end{errado}
+\begin{certo}{\code{retain}}
+let mut v = vec![1, 2, 4, 6, 7, 8];
+v.retain(|x| x % 2 != 0);
+\end{certo}
+\end{ladoalado}
+
+\begin{ladoalado}
+\begin{terminallado}
+[1, 4, 7]
+\end{terminallado}
+\begin{terminallado}
+[1, 7]
+\end{terminallado}
+\end{ladoalado}
+
+O 4 sobreviveu. Quando o 2 (índice 1) é removido, todos os seguintes andam uma posição para trás, e o 4 passa a ocupar o índice 1;
+mas \code{i} já avança para 2, e o 4 nunca é examinado. \code{retain} mantém só os elementos que satisfazem a condição, num único
+passo, e de quebra é muito mais rápido: cada \code{remove} desloca o resto do vetor, e remover $k$ elementos de um vetor de $n$
+custa $k \cdot n$ movimentos, contra $n$ do \code{retain}.
+
+\subsection{Controlar o laço}
+
+\paragraph{9. \code{break} com valor num \code{while}.} Só o \code{loop} pode devolver um valor: um \code{while} pode terminar porque
+a condição ficou falsa, e aí não haveria valor para devolver.
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0571}
+let raiz = while (x*x - 2.0).abs() > 1e-12 {
+    x = 0.5 * (x + 2.0 / x);
+    break x;
+};
+\end{errado}
+\begin{certo}{\code{loop} com \code{break} valor}
+let raiz = loop {
+    if (x * x - 2.0).abs() <= 1e-12 {
+        break x;
+    }
+    x = 0.5 * (x + 2.0 / x);
+};
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+error[E0571]: `break` with value from a `while` loop
+ --> 07_break_errado.rs:5:9
+  |
+3 |     let raiz = while (x * x - 2.0).abs() > 1e-12 {
+  |                --------------------------------- you can't `break` with a value in a `while` loop
+4 |         x = 0.5 * (x + 2.0 / x);
+5 |         break x;
+  |         ^^^^^^^ can only break with a value inside `loop` or breakable block
+\end{terminal}
+
+(A mensagem vem seguida de um segundo erro, consequência do primeiro: sem valor, \code{raiz} seria \code{()}, que não se imprime.
+Diante de vários erros, corrija sempre o primeiro.) A versão certa imprime \code{1.414213562373095}.
+
+\paragraph{10. Mexer na variável do \code{for} para pular.} Em C, \code{for (i = 0; i < 6; i++) \{ \ldots; i++; \}} anda de dois em
+dois. Em Rust, o \code{for} entrega um valor novo do intervalo a cada volta, e alterar a cópia não muda nada:
+
+\begin{ladoalado}
+\begin{errado}{Imprime tudo}
+// a intenção: só os pares
+for mut i in 0..6 {
+    print!("{i} ");
+    i += 1;
+}
+\end{errado}
+\begin{certo}{\code{step\_by}}
+for i in (0..6).step_by(2) {
+    print!("{i} ");
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+warning: value assigned to `i` is never read
+ --> 08_pular_errado.rs:5:9
+  |
+5 |         i += 1;
+  |         ^^^^^^
+  |
+  = help: maybe it is overwritten before being read?
+  = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: 1 warning emitted
+
+0 1 2 3 4 5 
+\end{terminal}
+
+O aviso diz exatamente o que aconteceu: o valor atribuído a \code{i} nunca é lido. A versão certa imprime \code{0 2 4}.
+Sem o \code{mut}, o erro seria de compilação (E0384), o que é ainda melhor.
+
+\paragraph{11. O \code{continue} que pula o incremento.} Num \code{while} com contador manual, o \code{continue} volta para a
+condição sem passar pelo \code{i += 1}:
+
+\begin{ladoalado}
+\begin{errado}{Nunca termina}
+// somar de 1 a 10, exceto os múltiplos de 3
+let mut i = 1;
+let mut soma = 0;
+while i <= 10 {
+    if i % 3 == 0 {
+        continue;
+    }
+    soma += i;
+    i += 1;
+}
+\end{errado}
+\begin{certo}{\code{for} sobre o intervalo}
+let mut soma = 0;
+for i in 1..=10 {
+    if i % 3 == 0 {
+        continue;
+    }
+    soma += i;
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+[código de saída: 142]
+\end{terminal}
+
+Quando \code{i} chega a 3, o programa fica preso: \code{continue}, condição verdadeira, \code{continue}\ldots\ O \code{rodar.sh}
+interrompe o programa depois de 2 segundos (o código 142 é o do sinal de alarme). A versão certa imprime \code{37}:
+no \code{for}, o avanço para o próximo valor é do próprio laço, e não há incremento para esquecer.
+
+\paragraph{12. O laço de convergência sem limite.} Todo método iterativo precisa de um número máximo de iterações, porque nem todo
+problema converge. O método de Newton para $x^2 + 1 = 0$, que não tem raiz real, salta para sempre:
+
+\begin{ladoalado}
+\begin{errado}{Trava se não convergir}
+let mut x: f64 = 0.5;
+loop {
+    let novo = x - (x*x + 1.0) / (2.0*x);
+    if (novo - x).abs() < 1e-12 {
+        break;
+    }
+    x = novo;
+}
+\end{errado}
+\begin{certo}{\code{for} com limite e \code{Result}}
+for _ in 0..max_iter {
+    let novo = x - (x*x + 1.0) / (2.0*x);
+    if (novo - x).abs() < 1e-12 {
+        return Ok(novo);
+    }
+    x = novo;
+}
+Err(format!("não convergiu ..."))
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+[código de saída: 142]
+\end{terminal}
+
+\begin{terminal}
+erro: não convergiu em 100 iterações (último x = -1.8938)
+\end{terminal}
+
+A versão certa é uma função que devolve \code{Result} (capítulo~\capnum{erros}): quem chama decide o que fazer com a falha, em vez
+de o programa travar sem dizer nada. Toda a \parte{modelagem} segue esse padrão.
+
+\subsection{Acumular}
+
+\paragraph{13. O acumulador redeclarado.} Um \code{let} dentro do laço cria uma variável \emph{nova}, que esconde a de fora
+(o \emph{shadowing} do começo deste capítulo) e desaparece no fim de cada volta:
+
+\begin{ladoalado}
+\begin{errado}{Soma sempre zero}
+let v = [1.5, 2.5, 3.0];
+let soma = 0.0;
+for x in v {
+    let soma = soma + x;
+}
+println!("soma = {soma}");
+\end{errado}
+\begin{certo}{\code{mut} e \code{+=}}
+let v = [1.5, 2.5, 3.0];
+let mut soma = 0.0;
+for x in v {
+    soma += x;
+}
+println!("soma = {soma}");
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+warning: unused variable: `soma`
+ --> 09_sombra_errado.rs:5:13
+  |
+5 |         let soma = soma + x;
+  |             ^^^^ help: if this is intentional, prefix it with an underscore: `_soma`
+  |
+  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: 1 warning emitted
+
+soma = 0
+\end{terminal}
+
+O compilador avisou: a \code{soma} de dentro nunca é usada. A versão certa imprime \code{soma = 7}. Leia os avisos: em
+Rust, quase todos apontam um erro de verdade.
+
+\paragraph{14. O contador de posição feito à mão.} Este funciona, mas é um convite ao erro: é fácil esquecer o \code{i += 1}, ou
+colocá-lo depois de um \code{continue}, como no item~11.
+
+\begin{ladoalado}
+\begin{errado}{Desajeitado: contador manual}
+let mut i = 0;
+for nome in nomes {
+    println!("{i}: {nome}");
+    i += 1;
+}
+\end{errado}
+\begin{certo}{\code{enumerate}}
+for (i, nome) in nomes.iter().enumerate() {
+    println!("{i}: {nome}");
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+0: Ana
+1: Bia
+2: Caio
+\end{terminal}
+
+(As duas versões imprimem o mesmo.) \code{enumerate} entrega pares (posição, elemento), e a posição é sempre a certa.
+
+\paragraph{15. Somar milhões de parcelas em \code{f32}.} Cada soma em ponto flutuante arredonda. Com parcelas pequenas e um total
+grande, o arredondamento deixa de ser desprezível:
+
+\begin{ladoalado}
+\begin{errado}{\code{f32}: 9\% de erro}
+let mut soma: f32 = 0.0;
+for _ in 0..10_000_000 {
+    soma += 0.1;
+}
+\end{errado}
+\begin{certo}{\code{f64}}
+let mut soma: f64 = 0.0;
+for _ in 0..10_000_000 {
+    soma += 0.1;
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+soma = 1087937   (esperado: 1000000)
+\end{terminal}
+
+\begin{terminal}
+soma = 999999.9998389754   (esperado: 1000000)
+\end{terminal}
+
+O \code{f32} tem 24 bits de mantissa, uns 7 dígitos, e o espaçamento entre dois \code{f32} vizinhos cresce com o tamanho do
+número. Somar $0{,}1$ a uma soma grande arredonda o resultado para o vizinho mais próximo, e o que se acrescenta de fato depende de
+onde a soma está: entre $2^{18} = 262\,144$ e $2^{19}$, cada $0{,}1$ vira $0{,}09375$ (pouco demais); acima de $2^{19} = 524\,288$,
+vira $0{,}125$ (25\% a mais). O programa \code{15\_f32\_vizinhos.rs} mostra o que cada soma de $0{,}1$
+acrescenta de fato:
+
+\begin{terminal}
+  262144 + 0.1 acrescenta 0.09375
+  524288 + 0.1 acrescenta 0.125
+ 1048576 + 0.1 acrescenta 0.125
+\end{terminal}
+
+ São erros sistemáticos, que não se cancelam, e dez milhões de somas depois o resultado está 9\% acima. O \code{f64} reduz o erro relativo a $1{,}6 \times 10^{-10}$, mas repare que nem ele dá o valor exato. O
+capítulo~\capnum{flutuante} mostra a soma compensada de Kahan, que resolve isso sem precisar de mais bits.
+
+\subsection{A ordem dos laços}
+
+\paragraph{16. Percorrer uma matriz pela ordem errada.} Uma matriz guardada linha por linha (o padrão em Rust, C e NumPy) tem os
+elementos de uma mesma linha em endereços consecutivos. Os dois laços abaixo somam os mesmos números:
+
+\begin{ladoalado}
+\begin{errado}{Coluna por coluna}
+for j in 0..n {
+    for i in 0..n {
+        s += a[i * n + j];
+    }
+}
+\end{errado}
+\begin{certo}{Linha por linha}
+for i in 0..n {
+    for j in 0..n {
+        s += a[i * n + j];
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+rodada 1: por colunas   79.2 ms   por linhas   9.4 ms   (8.4×)   somas iguais: true
+rodada 2: por colunas   56.6 ms   por linhas   9.4 ms   (6.0×)   somas iguais: true
+\end{terminal}
+
+Mesmo resultado, de seis a oito vezes mais lento (a primeira rodada costuma ser a mais lenta). Na ordem errada, cada acesso salta $4096 \times 8$ bytes, e cada um traz da memória
+uma linha de \emph{cache} inteira (64 bytes, 8 números) da qual só um número é usado. Na ordem certa, os 8 são usados, e o
+processador consegue prever e buscar os próximos antes de serem pedidos. O capítulo~\capnum{hardware} explica a hierarquia de
+memória que causa isso, e a \parte{hpc} transforma essa ideia em técnica.
+
+\subsection{Resumo da galeria}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.36\textwidth} X}
+\toprule
+\textbf{em vez de} & \textbf{prefira} \\
+\midrule
+\code{for i in 0..v.len()} com \code{v[i]} & \code{for x in \&v}; com a posição, \code{enumerate()} \\
+contagem regressiva com \code{usize} e \code{while} & \code{(0..n).rev()} \\
+\code{a..b} com \code{a > b} esperando descer & \code{(b..a).rev()} \\
+dois vetores com o mesmo índice & conferir os tamanhos e usar \code{zip} \\
+\code{for x in v} quando ainda vai usar \code{v} & \code{for x in \&v} (ler) ou \code{\&mut v} (alterar) \\
+alterar o vetor dentro do laço sobre ele & coletar as mudanças e aplicar depois; \code{retain} para remover \\
+\code{break} com valor em \code{while} & \code{loop} \\
+alterar a variável do \code{for} para pular & \code{step\_by} \\
+\code{while} com contador e \code{continue} & \code{for} sobre o intervalo \\
+\code{loop} de convergência sem limite & \code{for} até \code{max\_iter}, devolvendo \code{Result} \\
+\code{let} do acumulador dentro do laço & \code{let mut} fora, \code{+=} dentro \\
+somar milhões de parcelas em \code{f32} & \code{f64} (ou soma de Kahan) \\
+percorrer a matriz pela coluna & o laço interno no índice de endereços consecutivos \\
+\bottomrule
+\end{tabularx}
+\end{center}

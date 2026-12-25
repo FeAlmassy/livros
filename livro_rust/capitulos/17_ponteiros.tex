@@ -14,7 +14,7 @@ Para esses casos, a biblioteca padrão tem os \termo{ponteiros inteligentes} (\e
 \code{Rc}, \code{Arc}, \code{RefCell} e \code{Cell}. São \emph{structs} comuns, escritas em Rust, que guardam um ponteiro e
 acrescentam uma regra (posse no \emph{heap}, contagem de donos, verificação de empréstimos em tempo de execução). Este
 capítulo mostra cada um com o problema que resolve. Ele é a base técnica do projeto final do livro: o grafo de
-diferenciação automática da Parte~VI é feito de \code{Rc<RefCell<...>>}.
+diferenciação automática da \parte{dados} é feito de \code{Rc<RefCell<...>>}.
 
 %=====================================================================
 \section{\code{Box<T>}: um valor no \emph{heap}}
@@ -169,7 +169,7 @@ Alguns detalhes de Rust:
 \end{itemize}
 
 \begin{nota}[Derivada simbólica e derivada automática]
-Este é o primeiro passo em direção ao projeto final. A Parte~VI constrói \termo{diferenciação automática}: em vez de
+Este é o primeiro passo em direção ao projeto final. A \parte{dados} constrói \termo{diferenciação automática}: em vez de
 montar a fórmula da derivada (que cresce rápido: derivar de novo a expressão acima duplica o tamanho), ela calcula o
 \emph{valor} da derivada num ponto, junto com o da função, passando pela mesma árvore de operações. É a técnica que
 treina redes neurais, e usa \code{Rc<RefCell<...>>} para os nós.
@@ -413,6 +413,8 @@ acrescenta o contador de empréstimos ao lado do valor (por isso \code{RefCell<f
 \end{tabularx}
 \end{center}
 
+\input{capitulos/ponteiros_galeria.tex}
+
 %=====================================================================
 \section*{Fechamento}
 %=====================================================================
@@ -452,7 +454,7 @@ acrescenta o contador de empréstimos ao lado do valor (por isso \code{RefCell<f
   \item Escreva \code{fn imprimir(e: \&Expr) -> String} que mostra a expressão em notação matemática, com parênteses só
         quando necessários.
   \item Derive $x \cdot \sin x$ cinco vezes seguidas e conte os nós da árvore a cada vez (uma função recursiva). Como o
-        tamanho cresce? Isso motiva a diferenciação automática da Parte~VI.
+        tamanho cresce? Isso motiva a diferenciação automática da \parte{dados}.
   \item Reescreva a árvore com \code{Rc<Expr>} no lugar de \code{Box<Expr>}, para que a regra do produto compartilhe as
         subárvores em vez de cloná-las. Compare o número de alocações.
   \item Use \code{Cell} para contar quantas vezes o método de Newton do capítulo~\capnum{enums} avalia $f$ e $f'$.

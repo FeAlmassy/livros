@@ -176,7 +176,7 @@ Porque Rust restringe o que se pode fazer com referências: uma referência nunc
 valor para o qual aponta, e não pode haver, ao mesmo tempo, uma referência que altera um valor e outra que o
 lê. Com essas regras, a pergunta ``esse acesso é válido?'' passa a ter resposta na compilação. O preço é
 que alguns programas corretos também são recusados, e o programador precisa reorganizá-los. Boa parte da
-Parte I deste livro ensina a trabalhar com essas regras em vez de brigar com elas.
+\parte{rust} deste livro ensina a trabalhar com essas regras em vez de brigar com elas.
 \end{porque}
 
 \subsection{As três respostas lado a lado}
@@ -389,7 +389,7 @@ Esses números ensinam quatro coisas, e é importante não tirar conclusões al�
         (\code{cargo run --release}). O modo padrão compila rápido e facilita a depuração, mas \textbf{nunca}
         deve ser usado para medir desempenho. O capítulo~\capnum{cargo} explica os dois modos.
   \item Medições de um único programa pequeno não dizem quanto um projeto inteiro vai ganhar. O livro volta
-        ao assunto com muito mais cuidado nos capítulos de desempenho (Parte~IV).
+        ao assunto com muito mais cuidado nos capítulos de desempenho (\parte{hpc}).
 \end{enumerate}
 
 \subsection{O que Rust custa}
@@ -429,7 +429,7 @@ Três ideias organizam a evolução da linguagem, e você vai esbarrar nelas log
   \item[Três canais.] \emph{Stable} (estável, o que você deve usar), \emph{beta} (a próxima estável, em
         teste) e \emph{nightly} (``noturna'', gerada todo dia, com funcionalidades experimentais que podem
         mudar ou sumir). Algumas funcionalidades de alto desempenho, como o SIMD portátil
-        (\code{std::simd}, Parte~IV), ainda só existem no \emph{nightly}.
+        (\code{std::simd}, \parte{hpc}), ainda só existem no \emph{nightly}.
   \item[Edições.] A cada três anos, uma \termo{edição} (2015, 2018, 2021, 2024) agrupa mudanças que
         quebrariam código antigo, como novas palavras reservadas. Cada projeto declara sua edição, e
         projetos de edições diferentes funcionam juntos. Por isso Rust consegue evoluir sem obrigar

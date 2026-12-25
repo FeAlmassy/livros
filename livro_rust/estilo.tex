@@ -18,6 +18,13 @@
 \tcbuselibrary{skins,breakable,listings,raster}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,decorations.pathreplacing}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+% estilo dos gráficos do livro: eixos na cor do texto, grade discreta, sem fundo (funciona no claro e no escuro)
+\pgfplotsset{/pgf/number format/.cd,use comma,1000 sep={\,}}  % eixos no formato brasileiro: 0,5 e 1\,000
+\pgfplotsset{livro/.style={width=0.85\textwidth,height=6cm,grid=major,grid style={gray!25!fundopagina},
+  axis line style={corpotexto},tick style={corpotexto},label style={font=\small},tick label style={font=\footnotesize},
+  legend cell align=left,legend style={font=\footnotesize,fill=fundopagina,draw=gray!40!fundopagina,text=corpotexto},every axis plot/.append style={thick}}}
 \tikzset{every node/.append style={rounded corners=2pt}}  % cantos arredondados nos diagramas
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -93,6 +100,8 @@
 \fancyhead[LE]{\small\color{corpotexto}\nouppercase{\leftmark}}
 \fancyhead[RO]{\small\color{corpotexto}\nouppercase{\rightmark}}
 \fancyfoot[C]{\color{corpotexto}\thepage}
+% páginas de abertura de capítulo e de parte: só o número, na cor do texto (no modo escuro, o padrão saía preto)
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\color{corpotexto}\thepage}\renewcommand{\headrulewidth}{0pt}}
 \renewcommand{\headrulewidth}{0.4pt}
 \renewcommand{\headrule}{{\color{corpotexto}\hrule height\headrulewidth width\headwidth}}
 
@@ -110,7 +119,7 @@
   \lstset{literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
            {ã}{{\~a}}1 {õ}{{\~o}}1 {ç}{{\c{c}}}1 {â}{{\^a}}1 {ê}{{\^e}}1 {ô}{{\^o}}1
            {à}{{\`a}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ç}{{\c{C}}}1 {Ó}{{\'O}}1
-           {·}{{$\cdot$}}1 {×}{{$\times$}}1}}
+           {·}{{$\cdot$}}1 {×}{{$\times$}}1 {€}{{\char"20AC}}1}}
 
 \lstdefinestyle{base}{
   basicstyle=\ttfamily\small\color{corpotexto},
@@ -127,7 +136,7 @@
   literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
            {ã}{{\~a}}1 {õ}{{\~o}}1 {ç}{{\c{c}}}1 {â}{{\^a}}1 {ê}{{\^e}}1 {ô}{{\^o}}1
            {à}{{\`a}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ç}{{\c{C}}}1 {Ó}{{\'O}}1
-           {·}{{$\cdot$}}1 {×}{{$\times$}}1
+           {·}{{$\cdot$}}1 {×}{{$\times$}}1 {€}{{\char"20AC}}1
            {°}{{$^\circ$}}1 {²}{{$^2$}}1 {ê}{{\^e}}1
            {³}{{\char"00B3}}1 {Ã}{{\char"00C3}}1 {¹}{{\char"00B9}}1 {Ê}{{\char"00CA}}1 {ª}{{\char"00AA}}1 {Ú}{{\char"00DA}}1 ,
 }
@@ -145,6 +154,8 @@
 
 \lstdefinestyle{rust}{style=base,language=Rust}
 \lstdefinestyle{c}{style=base,language=C}
+\lstdefinestyle{cpp}{style=base,language=C++,morekeywords={constexpr,concept,requires,co_await,nullptr,noexcept,override,final,
+  decltype,auto,template,typename,consteval,static_assert},morekeywords=[2]{size_t,string,vector,span,expected,unique_ptr,shared_ptr}}
 \lstdefinestyle{python}{style=base,language=Python,morekeywords={self,None,True,False}}
 \lstdefinestyle{toml}{style=base,morecomment=[l]{\#},morestring=[b]"}
 \lstdefinestyle{saida}{style=base,keywordstyle=\color{textoterminal},commentstyle=\color{textoterminal},
@@ -163,6 +174,9 @@
 \newtcblisting{codigoc}{enhanced,breakable,listing only,colback=fundocodigo,colframe=bordacodigo,
   boxrule=0.5pt,arc=\raio,left=4pt,right=4pt,top=2pt,bottom=2pt,listing options={style=c},
   title={C},fonttitle=\small\bfseries,coltitle=black,colbacktitle=bordacodigo}
+\newtcblisting{codigocpp}{enhanced,breakable,listing only,colback=fundocodigo,colframe=bordacodigo,
+  boxrule=0.5pt,arc=\raio,left=4pt,right=4pt,top=2pt,bottom=2pt,listing options={style=cpp},
+  title={C++},fonttitle=\small\bfseries,coltitle=black,colbacktitle=bordacodigo}
 \newtcblisting{codigotoml}{enhanced,breakable,listing only,colback=fundocodigo,colframe=bordacodigo,
   boxrule=0.5pt,arc=\raio,left=4pt,right=4pt,top=2pt,bottom=2pt,listing options={style=toml}}
 
@@ -185,6 +199,16 @@
 \newtcblisting{certo}[1]{enhanced,listing only,colback=verde!4!fundopagina,colframe=verde!75!fundopagina,
   boxrule=0.6pt,arc=\raio,left=3pt,right=3pt,listing options={style=rust,basicstyle=\ttfamily\footnotesize},
   title={\ding{51}\ #1},fonttitle=\small\bfseries}
+% as mesmas caixas, para raciocínios em texto (fórmulas e frases, não código)
+\newtcolorbox{raciocinioerrado}[1]{enhanced,colback=vermelho!4!fundopagina,colframe=vermelho!75!fundopagina,coltext=corpotexto,
+  boxrule=0.6pt,arc=\raio,left=4pt,right=4pt,title={\ding{55}\ #1},fonttitle=\small\bfseries,fontupper=\small\raggedright}
+\newtcolorbox{raciociniocerto}[1]{enhanced,colback=verde!4!fundopagina,colframe=verde!75!fundopagina,coltext=corpotexto,
+  boxrule=0.6pt,arc=\raio,left=4pt,right=4pt,title={\ding{51}\ #1},fonttitle=\small\bfseries,fontupper=\small\raggedright}
+% saída de terminal estreita, para pôr lado a lado com outra dentro de ladoalado
+\newtcblisting{terminallado}{enhanced,listing only,colback=fundoterminal,colframe=fundoterminal,boxrule=0pt,arc=\raio,
+  left=5pt,right=5pt,top=3pt,bottom=3pt,title={Terminal},fonttitle=\scriptsize\bfseries\sffamily,coltitle=tituloterminal,
+  colbacktitle=fundotituloterminal,listing options={basicstyle=\ttfamily\small\color{textoterminal},columns=fullflexible,
+  keepspaces=true,showstringspaces=false,inputencoding=utf8,extendedchars=true}}
 \newenvironment{ladoalado}{\begin{tcbraster}[raster columns=2,raster equal height,raster column skip=8pt]}{\end{tcbraster}}
 \usepackage{pifont}
 
@@ -204,6 +228,8 @@
 
 %---------------------------------------------------------------- comandos
 \newcommand{\code}[1]{\texttt{#1}}
+% \parte{hpc}: "Parte~IV", com o número da parte que tem esse rótulo
+\newcommand{\parte}[1]{Parte~\ref{parte:#1}}
 % figura com cantos arredondados (largura do texto)
 % no modo escuro, usa a versão de figuras/escuro/ (gerada por ferramentas/figura_escura.swift)
 \ifdefined\modoescuro

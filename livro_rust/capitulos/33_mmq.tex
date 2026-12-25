@@ -1,0 +1,374 @@
+\chapter{Mínimos quadrados}
+\label{cap:mmq}
+
+Ajustar uma curva a dados medidos é provavelmente a tarefa mais comum da modelagem: encontrar a reta que melhor descreve
+pontos de um experimento, o polinômio que aproxima uma curva de calibração, os parâmetros de uma lei física a partir de
+observações. O método por trás de quase todas essas tarefas é o dos \termo{mínimos quadrados} (MMQ), proposto por Legendre
+(1805) e Gauss (1809). E é também o primeiro passo em direção ao aprendizado de máquina: a regressão linear é o modelo mais
+simples que ``aprende com dados'', e o aprendizado de máquina (capítulo~\capnum{ml-intro}) começa exatamente dela.
+
+Uma nota sobre o nome do capítulo. O sumário previa refazer ``o seu projeto \code{mmq}''. Ao abrir a pasta
+\code{modelagens/mmq}, ela tem os seus primeiros exercícios de Rust (\code{ex1.rs} a \code{ex7.rs}: conversão de temperatura,
+paridade, fatorial, notas acima da média, retângulos), e não um ajuste de mínimos quadrados. O exercício do
+capítulo~\capnum{modulos} propõe organizá-los como pacote. Este capítulo constrói, com o mesmo nome, a biblioteca de mínimos
+quadrados que o nome sugeria, em cima da \code{Matriz} do capítulo anterior.
+
+%=====================================================================
+\section{O problema}
+%=====================================================================
+
+Temos $m$ pontos $(x_i, y_i)$ e um modelo com $n$ parâmetros $\beta_0, \ldots, \beta_{n-1}$ que entram de forma
+\emph{linear}. Uma reta, $y \approx \beta_0 + \beta_1 x$; um polinômio, $y \approx \beta_0 + \beta_1 x + \cdots + \beta_d x^d$;
+ou qualquer combinação de funções conhecidas, como $\beta_0 + \beta_1 \sin x + \beta_2 e^{-x}$. Em todos os casos, o modelo
+nos $m$ pontos se escreve como
+\[
+  A\beta \approx y, \qquad
+  A = \begin{pmatrix} 1 & x_1 & x_1^2 & \cdots & x_1^d \\ 1 & x_2 & x_2^2 & \cdots & x_2^d \\ \vdots & & & & \vdots \\
+                      1 & x_m & x_m^2 & \cdots & x_m^d \end{pmatrix},
+\]
+em que cada coluna de $A$ é uma função avaliada nos pontos (para o polinômio, $A$ é a \termo{matriz de Vandermonde}). Com mais
+pontos que parâmetros ($m > n$), o sistema não tem solução exata. Os mínimos quadrados escolhem o $\beta$ que minimiza a soma
+dos quadrados dos resíduos:
+\[
+  \min_\beta \; \|A\beta - y\|^2 = \sum_{i=1}^{m} \bigl(y_i - (A\beta)_i\bigr)^2 .
+\]
+
+\begin{porque}[Por que \emph{quadrados}, e não valores absolutos?]
+Três razões. Matemática: a soma de quadrados é diferenciável, e o mínimo sai de um sistema linear (a seção seguinte); com
+valores absolutos, é preciso otimização iterativa. Estatística: se os erros de medida forem normais (gaussianos) e
+independentes, o $\beta$ de mínimos quadrados é o de máxima verossimilhança, o ``mais provável''. Geométrica: $A\beta$ é a
+projeção ortogonal de $y$ sobre o espaço gerado pelas colunas de $A$, e projeções são o que a álgebra linear faz melhor. O
+preço: um ponto muito errado (\emph{outlier}) pesa ao quadrado, e puxa o ajuste.
+\end{porque}
+
+%=====================================================================
+\section{Dois métodos}
+%=====================================================================
+
+\subsection{Equações normais}
+
+No mínimo, o gradiente de $\|A\beta - y\|^2$ é zero: $2A^T(A\beta - y) = 0$. Isso dá as \termo{equações normais}
+\[
+  A^T A \, \beta = A^T y,
+\]
+um sistema $n \times n$ (pequeno, mesmo com milhões de pontos), resolvido com a LU do capítulo anterior:
+
+\begin{codigo}
+Metodo::EquacoesNormais => {
+    let at = a.transposta();
+    let ata = &at * a;
+    let aty = at.vezes_vetor(y);
+    let lu = Lu::new(&ata).map_err(|_| Erro::PostoIncompleto)?;
+    Ok(lu.resolver(&aty))
+}
+\end{codigo}
+
+É o método dos livros, e o que muita gente programa. O problema está no condicionamento: $\kappa(A^T A) = \kappa(A)^2$. Se
+$A$ já perde 6 dígitos, $A^T A$ perde 12.
+
+\subsection{Decomposição QR}
+
+A alternativa estável escreve $A = QR$, com $Q$ ortogonal ($Q^T Q = I$: preserva comprimentos) e $R$ triangular superior.
+Como multiplicar por $Q^T$ não muda a norma,
+\[
+  \|A\beta - y\| = \|Q^T(A\beta - y)\| = \|R\beta - Q^T y\|,
+\]
+e o mínimo sai de resolver $R\beta = (Q^T y)_{0..n}$ por substituição para trás, sem nunca formar $A^T A$. O
+condicionamento é o de $A$, não o quadrado.
+
+Para construir $R$, usam-se \termo{reflexões de Householder}: para cada coluna $k$, uma reflexão
+$H = I - 2vv^T/(v^Tv)$ que leva a parte da coluna abaixo da diagonal para um múltiplo de $e_1$ (zerando o resto). $Q$ nunca
+precisa ser montada: cada reflexão é aplicada diretamente a $R$ e a $y$.
+
+\begin{codigo}
+/// Resolve min ‖A β - y‖ triangularizando A com reflexões de Householder.
+pub fn resolver_qr(a: &Matriz, y: &[f64]) -> Result<Vec<f64>, Erro> {
+    let (m, n) = a.forma();
+    let mut r = a.clone();
+    let mut qty = y.to_vec();
+    let escala = (0..n).map(|j| (0..m).map(|i| r[(i, j)].abs()).fold(0.0, f64::max)).fold(0.0, f64::max);
+
+    for k in 0..n {
+        // v = x - α e₁, com x = coluna k abaixo da diagonal e α = -sinal(x₀) ‖x‖ (evita cancelamento)
+        let norma = (k..m).map(|i| r[(i, k)].powi(2)).sum::<f64>().sqrt();
+        if norma <= 1e-14 * escala {
+            return Err(Erro::PostoIncompleto);
+        }
+        let alfa = -r[(k, k)].signum() * norma;
+        let mut v: Vec<f64> = (k..m).map(|i| r[(i, k)]).collect();
+        v[0] -= alfa;
+        let vtv: f64 = v.iter().map(|t| t * t).sum();
+
+        // aplica H às colunas k.. de R e a Qᵀy
+        for j in k..n {
+            let s: f64 = (k..m).map(|i| v[i - k] * r[(i, j)]).sum::<f64>() * 2.0 / vtv;
+            for i in k..m {
+                r[(i, j)] -= s * v[i - k];
+            }
+        }
+        let s: f64 = (k..m).map(|i| v[i - k] * qty[i]).sum::<f64>() * 2.0 / vtv;
+        for i in k..m {
+            qty[i] -= s * v[i - k];
+        }
+    }
+
+    // R β = (Qᵀ y)[..n], de baixo para cima
+    let mut beta = qty[..n].to_vec();
+    for i in (0..n).rev() {
+        for j in i + 1..n {
+            beta[i] -= r[(i, j)] * beta[j];
+        }
+        beta[i] /= r[(i, i)];
+    }
+    Ok(beta)
+}
+\end{codigo}
+
+Dois detalhes numéricos, ambos do capítulo~\capnum{flutuante}:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{O sinal de $\alpha$.} A reflexão pode levar a coluna para $+\|x\| e_1$ ou $-\|x\| e_1$. Escolher o sinal oposto
+        ao de $x_0$ faz $v_0 = x_0 - \alpha$ ser uma \emph{soma} de números de mesmo sinal, nunca uma subtração de
+        quase-iguais. É a mesma ideia da fórmula de Bhaskara estável.
+  \item \textbf{A tolerância relativa} \code{norma <= 1e-14 * escala}: comparar com zero exato não detectaria colunas que são
+        dependentes só por arredondamento. A escala torna o teste independente das unidades dos dados.
+\end{itemize}
+
+O custo é cerca de $2mn^2$ operações, o dobro das equações normais. Para ajustes de curvas, com $n$ de 2 a 20, é desprezível.
+
+%=====================================================================
+\section{A diferença, medida}
+%=====================================================================
+
+Um teste em que a resposta é conhecida: pontos de um polinômio com \emph{todos os coeficientes iguais a 1},
+$y = 1 + x + x^2 + \cdots + x^d$, em 100 pontos de $[0, 1]$, sem ruído. Os dois métodos deveriam devolver só uns. O maior
+erro nos coeficientes:
+
+\begin{codigo}
+let m = 100;
+let x: Vec<f64> = (0..m).map(|i| i as f64 / (m - 1) as f64).collect(); // 100 pontos em [0, 1]
+for grau in [2, 4, 6, 8, 10, 12, 14] {
+    let y: Vec<f64> = x.iter().map(|&v| (0..=grau).map(|k| v.powi(k as i32)).sum()).collect();
+    let a = vandermonde(&x, grau);
+    let ata = &a.transposta() * &a;
+    let kappa = condicao(&ata).unwrap();
+    // ... ajusta pelos dois métodos e imprime o maior |c - 1|
+}
+\end{codigo}
+
+\begin{terminal}
+grau   κ(AᵀA)      erro eq. normais   erro QR
+   2      7.20e2       4.57e-14           4.88e-15
+   4      8.75e5       1.88e-11           8.93e-14
+   6      8.82e8        9.61e-9           3.01e-13
+   8     9.58e11        3.28e-5           2.53e-11
+  10     1.05e15        3.53e-4            1.14e-9
+  12     7.15e18         3.98e1            5.03e-8
+  14     1.01e19         3.80e1            3.00e-6
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item As \textbf{equações normais} seguem a regra do capítulo anterior para $\kappa(A^TA)$: com $\kappa \approx 10^{12}$ (grau
+        8), erro de $10^{-5}$. No grau 12, $\kappa(A^TA) \approx 7 \times 10^{18}$, maior que $1/\epsilon$: coeficientes que
+        deveriam ser 1 saem com erro de 40. Nenhum aviso; a LU funcionou.
+  \item O \textbf{QR} perde dígitos na proporção de $\kappa(A) \approx \sqrt{\kappa(A^TA)}$: no grau 12, erro de $5 \times
+        10^{-8}$, ainda 8 dígitos certos.
+  \item Mesmo o QR acaba perdendo: a base $1, x, x^2, \ldots$ é ruim em $[0, 1]$, porque as potências altas ficam parecidas
+        entre si (todas perto de zero até perto de 1). A solução para graus altos é mudar a base: polinômios de Legendre ou
+        Chebyshev, que são ortogonais no intervalo (exercício).
+\end{itemize}
+
+\begin{nota}[Qual usar?]
+\code{Metodo::Qr} é o padrão da biblioteca (\code{\#[default]}), e deve ser o seu. As equações normais existem por dois
+motivos legítimos: quando $m$ é enorme e $n$ pequeno, $A^TA$ pode ser acumulada linha a linha sem guardar $A$ inteira (dados
+que não cabem na memória); e quando o problema é bem condicionado (uma reta com $x$ centrado e escalado). Mesmo assim, centre e
+escale os dados antes.
+\end{nota}
+
+%=====================================================================
+\section{Organizando a biblioteca \code{mmq}}
+%=====================================================================
+
+A estrutura segue o capítulo~\capnum{github}:
+
+\begin{terminal}
+mmq/
+├── Cargo.toml               matriz (path), thiserror; rand como dev-dependency
+├── src/
+│   ├── lib.rs               API pública: minimos_quadrados, ajustar_polinomio, Polinomio, r2, Erro, Metodo
+│   └── qr.rs                Householder (módulo privado; resolver_qr reexportado)
+├── tests/
+│   └── ajustes.rs           testes de integração
+└── examples/
+    ├── estabilidade.rs      equações normais × QR
+    └── sobreajuste.rs       grau do polinômio × erro em dados novos
+\end{terminal}
+
+\begin{codigotoml}
+[dependencies]
+matriz = { version = "0.1.0", path = "../../flutuante/matriz" }
+thiserror = "2.0.24"
+
+[dev-dependencies]
+rand = "0.10.5"
+\end{codigotoml}
+
+A dependência \code{matriz} é a biblioteca do capítulo anterior, pelo caminho (capítulo~\capnum{cargo}); o \code{cargo add
+--path} acrescenta também a versão, que passa a valer se as duas forem publicadas. Num repositório com
+as duas, um \emph{workspace} seria o natural.
+
+\subsection{A API}
+
+\begin{codigo}
+/// Método de solução.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Metodo {
+    /// Resolve AᵀA β = Aᵀy. Rápido, mas o condicionamento é κ(A)².
+    EquacoesNormais,
+    /// Decomposição A = QR por reflexões de Householder. Condicionamento κ(A).
+    #[default]
+    Qr,
+}
+
+/// Um polinômio ajustado: p(x) = c₀ + c₁ x + … + c_d x^d.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Polinomio {
+    /// Coeficientes, do grau 0 ao grau d.
+    pub coeficientes: Vec<f64>,
+}
+
+impl Polinomio {
+    /// Avalia por Horner, com FMA.
+    pub fn avaliar(&self, x: f64) -> f64 {
+        self.coeficientes.iter().rev().fold(0.0, |acc, &c| acc.mul_add(x, c))
+    }
+}
+
+pub fn minimos_quadrados(a: &Matriz, y: &[f64], metodo: Metodo) -> Result<Vec<f64>, Erro> { /* ... */ }
+pub fn ajustar_polinomio(x: &[f64], y: &[f64], grau: usize, metodo: Metodo) -> Result<Polinomio, Erro> { /* ... */ }
+pub fn r2(y: &[f64], previsto: &[f64]) -> f64 { /* ... */ }
+\end{codigo}
+
+As decisões vêm do capítulo~\capnum{api}: o método é um \emph{enum} (não um \code{bool}); \code{Polinomio} tem campo público
+porque qualquer vetor de coeficientes é um polinômio válido; os erros são variantes com dados e \code{\#[non\_exhaustive]}.
+\code{minimos\_quadrados} recebe qualquer matriz de modelo, então serve para modelos que não são polinômios
+($\beta_0 + \beta_1 \sin x + \beta_2 e^{-x}$: basta montar $A$ com \code{Matriz::de\_funcao}). E a documentação do
+\code{lib.rs} tem um exemplo que é teste.
+
+\subsection{Testes que definem a solução}
+
+Além de casos com resposta exata (uma reta, pelos dois métodos), o teste mais forte verifica a propriedade que
+\emph{define} a solução de mínimos quadrados: o resíduo é ortogonal às colunas de $A$, ou seja, $A^T(y - A\beta) = 0$:
+
+\begin{codigo}
+#[test]
+fn residuo_ortogonal_as_colunas() {
+    // propriedade que define a solução: Aᵀ (y - A β) = 0
+    let x: Vec<f64> = (0..20).map(|i| i as f64 * 0.1).collect();
+    let y: Vec<f64> = x.iter().map(|v| (3.0 * v).sin()).collect();
+    let a = vandermonde(&x, 3);
+    let beta = minimos_quadrados(&a, &y, Metodo::Qr).unwrap();
+    let ajuste = a.vezes_vetor(&beta);
+    let residuo: Vec<f64> = y.iter().zip(&ajuste).map(|(a, b)| a - b).collect();
+    let at_r = a.transposta().vezes_vetor(&residuo);
+    assert!(at_r.iter().all(|v| v.abs() < 1e-12), "{at_r:?}");
+}
+\end{codigo}
+
+Este teste não precisa saber a resposta: funciona para qualquer $y$, como as propriedades do capítulo~\capnum{testes}. Os
+outros testes conferem os erros: menos pontos que parâmetros, e $x$ todos iguais (colunas $1, x, x^2$ proporcionais), que o
+QR detecta como \code{PostoIncompleto}.
+
+\begin{terminal}
+test result: ok. 5 passed; 0 failed; ...      (tests/ajustes.rs)
+test result: ok. 1 passed; 0 failed; ...      (doc-test)
+\end{terminal}
+
+%=====================================================================
+\section{Sobreajuste: mais parâmetros não é melhor}
+%=====================================================================
+
+Um último experimento, que é a ponte com o aprendizado de máquina. Doze pontos de $\sin(2\pi x)$ com ruído (desvio padrão
+cerca de 0,1), e polinômios de grau crescente. Além do erro nos próprios pontos usados no ajuste, medimos o erro em 200
+pontos \emph{novos}, da mesma curva e com o mesmo tipo de ruído:
+
+\begin{codigo}
+let x_treino: Vec<f64> = (0..12).map(|i| i as f64 / 11.0).collect();
+let y_treino: Vec<f64> = x_treino.iter().map(|&x| verdade(x) + ruido()).collect();
+let x_teste: Vec<f64> = (0..200).map(|i| (i as f64 + 0.5) / 200.0).collect();
+let y_teste: Vec<f64> = x_teste.iter().map(|&x| verdade(x) + ruido()).collect();
+
+for grau in [1, 3, 5, 7, 9, 11] {
+    let p = ajustar_polinomio(&x_treino, &y_treino, grau, Metodo::Qr).unwrap();
+    println!("{grau:>4}   {:>14.4}   {:>19.4}", rmse(&p, &x_treino, &y_treino), rmse(&p, &x_teste, &y_teste));
+}
+\end{codigo}
+
+\begin{terminal}
+grau   erro no treino   erro em dados novos
+   1           0.5106                0.4831
+   3           0.1185                0.1330
+   5           0.0583                0.1091
+   7           0.0350                0.1286
+   9           0.0340                0.1360
+  11           0.0000                0.6446
+\end{terminal}
+
+O erro nos pontos de treino \emph{sempre} cai com o grau: com grau 11 e 12 pontos, o polinômio passa exatamente por todos
+(erro zero). Mas o erro em dados novos cai até o grau 5 (0,109, perto do próprio nível do ruído, 0,1) e depois sobe: com grau
+11, é 6 vezes pior. O polinômio de grau 11 não aprendeu a curva; decorou os pontos, ruído incluído, e oscila loucamente entre
+eles. Isso se chama \termo{sobreajuste} (\emph{overfitting}).
+
+\begin{porque}[Por que isso importa para o resto do livro]
+Este é o problema central do aprendizado de máquina, em miniatura: um modelo com parâmetros demais para os dados se ajusta ao
+ruído. As duas defesas aparecem aqui: \textbf{separar dados de treino e de teste} (o \code{train\_test\_split} da biblioteca
+do algoritmo genético existe exatamente para isso) e \textbf{escolher a complexidade pelo erro no teste}, nunca pelo do treino.
+Na \parte{dados}, uma rede neural tem milhares de parâmetros, e as mesmas duas ideias decidem se ela funciona.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Mínimos quadrados: $\min \|A\beta - y\|^2$, para qualquer modelo linear nos parâmetros (as colunas de $A$ são funções
+        avaliadas nos pontos).
+  \item Equações normais $A^TA\beta = A^Ty$: simples, mas $\kappa(A^TA) = \kappa(A)^2$. No grau 12, erro de 40 nos
+        coeficientes.
+  \item QR de Householder: condicionamento $\kappa(A)$; 8 dígitos no mesmo caso. É o padrão. Sinal de $\alpha$ contra o
+        cancelamento; tolerância relativa para o posto.
+  \item A biblioteca \code{mmq}: \code{Metodo} como \emph{enum} com \code{Default}, erros com dados, teste da ortogonalidade
+        do resíduo.
+  \item Sobreajuste: o erro no treino sempre cai; o erro em dados novos mostra o grau certo (5, aqui).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+MMQ & método dos mínimos quadrados \\
+QR & decomposição em $Q$ (ortogonal) e $R$ (\emph{right}: triangular superior) \\
+Householder & reflexão $I - 2vv^T/(v^Tv)$, de Alston Householder (1958) \\
+Vandermonde & matriz com $a_{ij} = x_i^j$ \\
+$R^2$ & coeficiente de determinação: fração da variância de $y$ explicada pelo modelo \\
+RMSE & \emph{root mean square error}: raiz do erro quadrático médio \\
+\emph{overfitting} & sobreajuste: o modelo se ajusta ao ruído dos dados de treino \\
+\emph{outlier} & ponto atípico, muito afastado dos outros \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Acrescente \code{ajustar\_modelo(x, y, funcoes: \&[fn(f64) -> f64])}, que monta $A$ com as funções dadas. Ajuste
+        $\beta_0 + \beta_1 \sin x + \beta_2 \cos x$ a dados gerados com coeficientes conhecidos.
+  \item Refaça o experimento de estabilidade centrando e escalando $x$ para $[-1, 1]$ antes do ajuste. Quanto cai $\kappa$?
+  \item Implemente o ajuste na base de Chebyshev ($T_0 = 1$, $T_1 = x$, $T_{k+1} = 2xT_k - T_{k-1}$) em $[-1, 1]$ e repita a
+        tabela de estabilidade até o grau 30.
+  \item Implemente mínimos quadrados ponderados, $\min \sum w_i (y_i - (A\beta)_i)^2$. (Dica: multiplique cada linha de $A$ e
+        de $y$ por $\sqrt{w_i}$.) Use pesos pequenos para pontos com medida menos confiável.
+  \item Escreva o \emph{trait} \code{Modelo} com \code{fn prever(\&self, x: f64) -> f64} e implemente-o para \code{Polinomio}.
+        Que outros modelos do livro poderiam implementá-lo?
+  \item No experimento de sobreajuste, repita com 100 pontos de treino em vez de 12. O grau ideal muda? E o erro do grau 11?
+  \item \emph{(Para pensar.)} A regularização de Tikhonov (\emph{ridge}) minimiza $\|A\beta - y\|^2 + \lambda\|\beta\|^2$. Por
+        que ela combate o sobreajuste e, ao mesmo tempo, melhora o condicionamento? (Dica: escreva as equações normais dela.)
+\end{exercicios}

@@ -1,0 +1,272 @@
+% GERADO por ferramentas/preencher_saidas.py a partir de testes_galeria.molde.tex: não edite este arquivo.
+%=====================================================================
+\section{Galeria de testes: os que passam e não deviam}
+\label{sec:galeria-testes}
+%=====================================================================
+
+Um teste que falha mostra um problema. O teste perigoso é o que passa: dá a confiança de que o código está certo sem ter verificado
+nada, ou passa num dia e falha no outro, até que todos se acostumem a rodá-lo de novo. A galeria usa um pequeno crate
+(\code{codigo/testes/galeria}) com funções simples, duas delas com defeitos de propósito, e dois módulos de testes sobre as mesmas
+funções: \code{errado} e \code{certo}. O \code{rodar.sh} executa cada módulo, e repete as execuções para mostrar o que muda de uma
+para a outra.
+
+As duas funções com defeito:
+
+\begin{codigo}
+/// Soma dos valores. DEFEITO proposital: o laço começa em 1 e pula o primeiro elemento.
+pub fn soma(v: &[f64]) -> f64 {
+    let mut s = 0.0;
+    for i in 1..v.len() {
+        s += v[i];
+    }
+    s
+}
+
+/// Primeiro elemento dividido pela média (normalização).
+pub fn normalizar_primeiro(v: &[f64]) -> f64 {
+    v[0] / media(v) // com v vazio, quem entra em pânico é o v[0], antes da média
+}
+\end{codigo}
+
+E o resultado dos testes errados, que deixam passar os dois defeitos:
+
+\begin{terminal}
+running 6 tests
+test errado::soma_contra_ela_mesma ... ok
+test errado::soma_sem_assert ... ok
+test errado::contagem ... FAILED
+test errado::normalizar_vazio_entra_em_panico - should panic ... ok
+test errado::arquivo_a ... FAILED
+test errado::arquivo_b ... ok
+\end{terminal}
+
+\paragraph{1. O teste sem \code{assert}.} Imprimir o resultado não é testar: o teste passa enquanto não houver pânico, qualquer que
+seja o valor.
+
+\begin{ladoalado}
+\begin{errado}{Passa com a soma errada}
+#[test]
+fn soma_sem_assert() {
+    let s = soma(&[1.0, 2.0, 3.0]);
+    println!("soma = {s}");
+}
+\end{errado}
+\begin{certo}{Um valor conhecido}
+#[test]
+fn soma_de_valores_conhecidos() {
+    assert_eq!(soma(&[1.0, 2.0, 3.0]), 6.0);
+}
+\end{certo}
+\end{ladoalado}
+
+\code{soma\_sem\_assert} passou (a saída acima) com a soma valendo 5. O \code{cargo test} nem mostra o \code{println!} de um teste que
+passa: quem ``olharia a saída'' não veria nada.
+
+\paragraph{2. O valor esperado calculado pela função testada.} Comparar a função com ela mesma sempre dá igual, com ou sem defeito:
+
+\begin{ladoalado}
+\begin{errado}{Verdadeiro por construção}
+let v = [1.0, 2.0, 3.0];
+let esperado = soma(&v);
+assert_eq!(soma(&v), esperado);
+\end{errado}
+\begin{certo}{Calculado à mão, ou por outro caminho}
+assert_eq!(soma(&[1.0, 2.0, 3.0]), 6.0);
+\end{certo}
+\end{ladoalado}
+
+Parece absurdo, mas aparece disfarçado: ``o valor esperado é a saída da versão atual, gravada num arquivo'' (um teste de regressão
+sem nenhuma verificação independente da primeira versão), ou o mesmo cálculo copiado para dentro do teste, com o mesmo erro. O valor
+esperado precisa vir de fora: uma conta à mão, uma fórmula fechada, outra implementação (o NumPy, na seção sobre valores de referência), uma propriedade (os testes de propriedade).
+
+\paragraph{3. O \code{\#[test]} esquecido.} Sem o atributo, a função é só uma função, que ninguém chama:
+
+\begin{ladoalado}
+\begin{errado}{Nunca roda}
+fn soma_de_um_elemento() {
+    assert_eq!(soma(&[5.0]), 5.0);
+}
+\end{errado}
+\begin{certo}{Com o atributo}
+#[test]
+fn soma_de_um_elemento() {
+    assert_eq!(soma(&[5.0]), 5.0);
+}
+\end{certo}
+\end{ladoalado}
+
+\begin{terminal}
+warning: function `soma_de_um_elemento` is never used
+  --> src/lib.rs:80:8
+   |
+80 |     fn soma_de_um_elemento() {
+   |        ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+\end{terminal}
+
+O único sinal é um aviso de ``função nunca usada'', e o teste não aparece na lista (repare: \code{soma\_de\_um\_elemento} não está
+entre os seis testes do módulo \code{errado}). Com o atributo, ele roda, e falha: o defeito da \code{soma} faz o vetor de um elemento
+somar zero. Outro motivo para tratar avisos como erros.
+
+\paragraph{4. \code{should\_panic} sem dizer qual pânico.} \code{\#[should\_panic]} passa com \emph{qualquer} pânico, inclusive o de um
+defeito:
+
+\begin{ladoalado}
+\begin{errado}{Qualquer pânico serve}
+#[test]
+#[should_panic]
+fn normalizar_vazio_entra_em_panico() {
+    normalizar_primeiro(&[]);
+}
+\end{errado}
+\begin{certo}{O pânico esperado}
+#[test]
+#[should_panic(expected = "vetor vazio")]
+fn normalizar_vazio_entra_em_panico() {
+    normalizar_primeiro(&[]);
+}
+\end{certo}
+\end{ladoalado}
+
+A intenção era verificar que a função recusa o vetor vazio com a mensagem certa. Mas \code{normalizar\_primeiro} acessa \code{v[0]}
+antes de calcular a média, e o pânico que acontece é o do índice. A versão errada passou assim mesmo; a certa, com
+\code{expected}, falha e diz exatamente o que houve (no resultado dos testes certos, adiante).
+
+\paragraph{5. Dois testes que usam o mesmo arquivo.} \code{cargo test} roda os testes \textbf{em paralelo}, um por núcleo. Dois testes
+que gravam e leem o mesmo arquivo temporário disputam o arquivo:
+
+\begin{ladoalado}
+\begin{errado}{O mesmo caminho nos dois}
+let caminho = std::env::temp_dir()
+    .join("galeria_teste.txt");
+\end{errado}
+\begin{certo}{Um caminho por teste}
+let caminho = std::env::temp_dir()
+    .join(format!("galeria_{}_a.txt",
+                  std::process::id()));
+\end{certo}
+\end{ladoalado}
+
+\paragraph{6. Um teste que depende da ordem de um \code{HashMap}.} A contagem de palavras devolve um texto montado a partir de um
+\code{HashMap}, cuja ordem muda a cada execução (galeria de coleções, item 13):
+
+\begin{ladoalado}
+\begin{errado}{\code{HashMap}}
+assert_eq!(contar_hash("a b a c b a"),
+           "a=3,b=2,c=1");
+\end{errado}
+\begin{certo}{\code{BTreeMap}: ordem das chaves}
+assert_eq!(contar_btree("a b a c b a"),
+           "a=3,b=2,c=1");
+\end{certo}
+\end{ladoalado}
+
+Os itens 5 e 6 são \termo{testes intermitentes} (\emph{flaky}): passam e falham sem que nada mude. Dez execuções seguidas dos testes
+errados, e o que falhou em cada uma:
+
+\begin{terminal}
+execução 1: falharam: contagem 
+execução 2: falharam: nenhum
+execução 3: falharam: contagem 
+execução 4: falharam: contagem 
+execução 5: falharam: arquivo_a 
+execução 6: falharam: nenhum
+execução 7: falharam: nenhum
+execução 8: falharam: contagem 
+execução 9: falharam: contagem 
+execução 10: falharam: contagem 
+\end{terminal}
+
+A contagem falhou em 6 das 10. O par de arquivos, em uma: junto com os outros testes, os dois raramente começam ao mesmo tempo.
+Sozinhos, começam juntos, e a disputa aparece quase sempre:
+
+\begin{terminal}
+errado::arquivo_a e errado::arquivo_b, 30 execuções: falharam em 23
+certo::arquivo_a e certo::arquivo_b, 30 execuções: falharam em 0
+\end{terminal}
+
+É o pior tipo de teste: a equipe aprende que ``esse às vezes falha'' e passa a ignorá-lo, e o dia em que ele falha por um motivo
+real passa despercebido. As correções tiram a dependência do acaso: cada teste com o seu arquivo (o identificador do processo e um
+sufixo diferente por teste; a \emph{crate} \code{tempfile} faz isso com limpeza automática), e uma estrutura com ordem definida.
+
+\subsection{Os testes certos encontram os defeitos}
+
+Os seis testes certos, sobre as \emph{mesmas} funções:
+
+\begin{terminal}
+running 6 tests
+test certo::contagem ... ok
+test certo::soma_de_um_elemento ... FAILED
+test certo::normalizar_vazio_entra_em_panico - should panic ... FAILED
+test certo::soma_de_valores_conhecidos ... FAILED
+test certo::arquivo_b ... ok
+test certo::arquivo_a ... ok
+\end{terminal}
+
+\begin{terminal}
+---- certo::soma_de_um_elemento stdout ----
+
+thread 'certo::soma_de_um_elemento' (12016617) panicked at src/lib.rs:119:9:
+assertion `left == right` failed
+  left: 0.0
+ right: 5.0
+
+---- certo::normalizar_vazio_entra_em_panico stdout ----
+
+thread 'certo::normalizar_vazio_entra_em_panico' (12016616) panicked at src/lib.rs:33:5:
+index out of bounds: the len is 0 but the index is 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+note: panic did not contain expected string
+      panic message: "index out of bounds: the len is 0 but the index is 0"
+ expected substring: "vetor vazio"
+---- certo::soma_de_valores_conhecidos stdout ----
+
+thread 'certo::soma_de_valores_conhecidos' (12016618) panicked at src/lib.rs:114:9:
+assertion `left == right` failed
+  left: 5.0
+ right: 6.0
+
+
+failures:
+\end{terminal}
+
+Três falharam, e as três falhas são os defeitos que os testes errados deixaram passar: a soma de $[1, 2, 3]$ deu 5, a de $[5]$ deu
+0, e o pânico do vetor vazio veio do índice, não da verificação (``\emph{panic did not contain expected string}''). Corrigidas as
+duas funções (a soma percorre todos os elementos; a normalização calcula a média, que confere o vetor vazio, antes de acessar
+\code{v[0]}; as duas versões estão no arquivo, escolhidas pela \emph{feature} \code{corrigido}), os mesmos testes passam:
+
+\begin{terminal}
+running 6 tests
+test certo::soma_de_um_elemento ... ok
+test certo::contagem ... ok
+test certo::soma_de_valores_conhecidos ... ok
+test certo::normalizar_vazio_entra_em_panico - should panic ... ok
+test certo::arquivo_a ... ok
+test certo::arquivo_b ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s
+\end{terminal}
+
+E, sem a parte intermitente, passam sempre: em dez execuções dos testes certos (antes da correção), as falhas foram as mesmas três,
+nas dez, e os testes de arquivo, rodando sozinhos 30 vezes, não falharam nenhuma. Um teste deve falhar pelo código, nunca pelo
+acaso.
+
+\subsection{Resumo da galeria}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.38\textwidth} X}
+\toprule
+\textbf{em vez de} & \textbf{prefira} \\
+\midrule
+imprimir o resultado & \code{assert\_eq!} contra um valor conhecido \\
+esperado calculado pela função testada & conta à mão, fórmula, outra implementação, propriedade \\
+função de teste sem \code{\#[test]} & o atributo; e tratar avisos como erros \\
+\code{\#[should\_panic]} sozinho & \code{\#[should\_panic(expected = "...")]} \\
+o mesmo arquivo em vários testes & um caminho por teste (\code{tempfile}) \\
+comparar com a ordem de um \code{HashMap} & \code{BTreeMap}, ou ordenar antes de comparar \\
+\bottomrule
+\end{tabularx}
+\end{center}

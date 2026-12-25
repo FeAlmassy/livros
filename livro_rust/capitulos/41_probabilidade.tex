@@ -1,0 +1,313 @@
+\chapter{Probabilidade e simulação}
+\label{cap:probabilidade}
+
+Muitos modelos têm aleatoriedade por natureza: filas, mercados, epidemias com contágios individuais, a mutação de um algoritmo
+genético. E muitos problemas determinísticos são mais fáceis de resolver sorteando: integrais em muitas dimensões, a incerteza
+de uma estimativa a partir de uma única amostra. Este capítulo fecha a \parte{modelagem} com a ferramenta comum a tudo isso, o gerador
+de números aleatórios, e com dois métodos que o usam: Monte Carlo e \emph{bootstrap}.
+
+A exigência que atravessa o capítulo é a mesma da ciência: \textbf{reprodutibilidade}. Um resultado obtido com números
+aleatórios precisa poder ser refeito, bit a bit, por quem quiser conferir.
+
+%=====================================================================
+\section{Geradores e sementes}
+%=====================================================================
+
+Um computador não sorteia: calcula. Um \termo{gerador pseudoaleatório} (PRNG, \emph{pseudo-random number generator}) é uma
+função que transforma um estado interno no próximo, produzindo números que passam em testes estatísticos de aleatoriedade.
+O estado inicial é a \termo{semente}: a mesma semente produz sempre a mesma sequência.
+
+\begin{codigo}
+use rand::rngs::{SmallRng, StdRng};
+use rand::{RngExt, SeedableRng};
+
+let tres = |rng: &mut StdRng| -> Vec<f64> { (0..3).map(|_| rng.random::<f64>()).collect() };
+println!("StdRng, semente 42:   {:.6?}", tres(&mut StdRng::seed_from_u64(42)));
+println!("StdRng, semente 42:   {:.6?}", tres(&mut StdRng::seed_from_u64(42)));
+println!("StdRng, semente 43:   {:.6?}", tres(&mut StdRng::seed_from_u64(43)));
+let mut r = rand::rng();
+println!("rand::rng() (sem semente): {:.6?}", (0..3).map(|_| r.random::<f64>()).collect::<Vec<_>>());
+\end{codigo}
+
+\begin{terminal}
+StdRng, semente 42:   [0.526557, 0.542725, 0.636465]
+StdRng, semente 42:   [0.526557, 0.542725, 0.636465]
+StdRng, semente 43:   [0.752906, 0.420043, 0.394747]
+rand::rng() (sem semente): [0.147461, 0.234514, 0.817197]
+SmallRng, semente 42: [0.814305, 0.318821, 0.983894]
+\end{terminal}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Gerador} & \textbf{O que é} & \textbf{Use para} \\
+\midrule
+\code{StdRng} & o gerador padrão da \emph{crate}, criptograficamente forte (hoje, ChaCha12) & simulações com semente, quando a
+reprodutibilidade importa \\
+\code{SmallRng} & um gerador pequeno e muito rápido, não criptográfico & laços com bilhões de sorteios \\
+\code{rand::rng()} & um gerador por \emph{thread}, semeado pelo sistema operacional & quando \emph{não} se quer
+reprodutibilidade (jogos, amostragem casual) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{atencao}[A sequência de um gerador pode mudar entre versões]
+A documentação de \code{StdRng} diz que ele é \emph{non-portable}: ``qualquer versão futura da biblioteca pode trocar o
+algoritmo, e os resultados podem depender da plataforma''. Hoje ele é o ChaCha12, mas é ``o melhor gerador disponível'', não um
+gerador específico. Para reprodutibilidade de longo prazo, como num artigo, use um gerador com o nome do algoritmo
+(\code{ChaCha12Rng}, da \emph{crate} \code{chacha20}, que a própria \code{rand} usa por baixo; ou \code{Pcg64}, da
+\code{rand\_pcg}) e registre as versões no \code{Cargo.lock}, que o capítulo~\capnum{github} recomenda versionar.
+\end{atencao}
+
+\subsection{As operações básicas}
+
+\begin{codigo}
+let mut rng = StdRng::seed_from_u64(7);
+println!("dado: {:?}", (0..10).map(|_| rng.random_range(1..=6)).collect::<Vec<u32>>());
+println!("moeda (p = 0.3): {:?}", (0..10).map(|_| rng.random_bool(0.3) as u8).collect::<Vec<_>>());
+let mut cartas: Vec<u32> = (1..=10).collect();
+use rand::seq::SliceRandom;
+cartas.shuffle(&mut rng);
+\end{codigo}
+
+\begin{terminal}
+dado: [3, 1, 1, 2, 1, 1, 4, 4, 4, 2]
+moeda (p = 0.3): [0, 1, 1, 1, 0, 0, 1, 1, 0, 0]
+embaralhado: [3, 9, 6, 2, 1, 5, 4, 7, 8, 10]
+\end{terminal}
+
+\code{random::<f64>()} sorteia em $[0, 1)$; \code{random\_range(1..=6)}, inteiros de 1 a 6, sem o viés de \code{x \% 6}
+(que favorece os números menores quando o intervalo do gerador não é múltiplo de 6); \code{random\_bool(p)}, verdadeiro com
+probabilidade $p$; \code{shuffle}, uma permutação uniforme (o algoritmo de Fisher--Yates). Repare que o dado deu cinco ``1''
+em dez jogadas: sequências aleatórias têm mais repetições do que a intuição espera.
+
+\begin{porque}[Por que passar \code{\&mut rng} para as funções]
+Um gerador tem estado: cada sorteio o altera. Por isso toda função que sorteia recebe \code{rng: \&mut impl Rng} (ou um tipo
+concreto), em vez de criar um gerador próprio ou usar um global. Assim, \emph{quem chama} decide a semente, e uma simulação
+inteira, com dezenas de funções, fica reprodutível a partir de um único número. É o oposto do \code{np.random.seed(seed)} global
+que o exercício do capítulo~\capnum{pyo3} propôs remover do \code{core.py}: lá, treinar um classificador muda os sorteios de todo
+o resto do programa. Com paralelismo, a regra é a do capítulo~\capnum{concorrencia}: um gerador por bloco de trabalho, com
+semente derivada da principal.
+\end{porque}
+
+%=====================================================================
+\section{Distribuições}
+%=====================================================================
+
+\subsection{Da uniforme para a normal, à mão}
+
+Toda distribuição se constrói a partir de uniformes. O método de Box--Muller (1958) transforma dois uniformes independentes
+em dois normais padrão independentes:
+\[
+  z_1 = \sqrt{-2 \ln u_1} \cos(2\pi u_2), \qquad z_2 = \sqrt{-2 \ln u_1} \sin(2\pi u_2).
+\]
+
+\begin{codigo}
+/// Dois números normais padrão a partir de dois uniformes (Box–Muller, 1958).
+fn box_muller(rng: &mut StdRng) -> (f64, f64) {
+    let u1: f64 = 1.0 - rng.random::<f64>(); // em (0, 1]: evita ln(0)
+    let u2: f64 = rng.random();
+    let r = (-2.0 * u1.ln()).sqrt();
+    let theta = 2.0 * std::f64::consts::PI * u2;
+    (r * theta.cos(), r * theta.sin())
+}
+\end{codigo}
+
+O \code{1.0 - rng.random()} é o tipo de detalhe que o capítulo~\capnum{flutuante} ensinou a procurar: \code{random()} pode
+devolver exatamente 0, e $\ln 0 = -\infty$ geraria um $z$ infinito. $1 - u$ está em $(0, 1]$.
+
+\subsection{As distribuições prontas}
+
+A \emph{crate} \code{rand\_distr} tem as distribuições usuais, todas com a mesma interface: construir com os parâmetros
+(\code{new} devolve \code{Result}) e sortear com \code{sample}.
+
+\begin{codigo}
+use rand_distr::{Distribution, Exp, Normal, Poisson};
+
+let normal = Normal::new(0.0, 1.0).unwrap();
+let nd: Vec<f64> = (0..n).map(|_| normal.sample(&mut rng)).collect();
+let exp = Exp::new(2.0).unwrap(); // taxa 2: média 0.5
+let poi = Poisson::new(4.0).unwrap();
+\end{codigo}
+
+Conferindo um milhão de sorteios de cada uma contra a teoria:
+
+\begin{terminal}
+Box–Muller           média   0.00028  variância 1.00019  fração em ±1σ 0.6828  (teoria 0, 1, 0.6827)
+rand_distr::Normal   média   0.00177  variância 1.00086  fração em ±1σ 0.6823  (teoria 0, 1, 0.6827)
+Exp(λ = 2)           média 0.49944  variância 0.25018  (teoria 0.5, 0.25)
+Poisson(4)           média 4.00239  variância 4.00233  (teoria 4, 4)
+\end{terminal}
+
+Todos os momentos batem dentro do esperado: com $10^6$ amostras, o erro padrão da média de uma normal é $10^{-3}$, e os desvios
+observados ($0{,}0003$ e $0{,}0018$) estão dentro de 2 erros padrão. Esse tipo de conferência vira teste (exercício).
+
+Uma curiosidade da API: \code{Normal::new(0.0, -1.0)} devolve \code{Ok}. A documentação diz que o desvio padrão ``precisa ser
+finito'', e só isso (com \code{NaN} ou infinito, devolve \code{Err(BadVariance)}). Como a normal é simétrica,
+$\mu + (-\sigma) z$ tem a mesma distribuição que $\mu + \sigma z$, e o resultado é correto. Mas é o tipo de coisa que só se
+descobre testando, ou lendo a documentação da versão que se usa.
+
+%=====================================================================
+\section{Monte Carlo}
+%=====================================================================
+
+A integral de $f$ em $[0, 1]$ é a \emph{média} de $f$ sobre o intervalo. Sortear $n$ pontos uniformes e tirar a média de $f$
+neles estima a integral:
+\[
+  \int_0^1 f(x)\,dx \approx \frac{1}{n}\sum_{i=1}^{n} f(u_i), \qquad \text{erro padrão} = \frac{\sigma_f}{\sqrt{n}}.
+\]
+O erro cai com $1/\sqrt{n}$, independentemente da dimensão, e a própria amostra estima o erro (pelo desvio padrão
+$\sigma_f$ dos valores de $f$). Foi o método do $\pi$ do capítulo~\capnum{concorrencia}.
+
+\begin{codigo}
+/// Estimativa e erro padrão de ∫₀¹ f por Monte Carlo com n pontos.
+fn mc(f: impl Fn(f64) -> f64, n: usize, rng: &mut StdRng) -> (f64, f64) {
+    let (mut s, mut s2) = (0.0, 0.0);
+    for _ in 0..n {
+        let v = f(rng.random());
+        s += v;
+        s2 += v * v;
+    }
+    let m = s / n as f64;
+    let var = (s2 / n as f64 - m * m) * n as f64 / (n - 1) as f64;
+    (m, (var / n as f64).sqrt())
+}
+
+/// Variáveis antitéticas: usa u e 1-u juntos, cujos erros tendem a se cancelar.
+fn mc_antitetico(f: impl Fn(f64) -> f64, n: usize, rng: &mut StdRng) -> f64 {
+    (0..n / 2).map(|_| { let u: f64 = rng.random(); 0.5 * (f(u) + f(1.0 - u)) }).sum::<f64>() / (n / 2) as f64
+}
+\end{codigo}
+
+(A variância aqui usa a fórmula de uma passada que o capítulo~\capnum{flutuante} condenou. Para $f = e^x$ em $[0, 1]$, com
+média 1,7 e desvio 0,5, não há cancelamento perigoso; com valores de média grande e variação pequena, use Welford.)
+
+\begin{terminal}
+∫₀¹ eˣ dx = e - 1 = 1.7182818285
+       n    estimativa      erro real   erro padrão estimado   erro antitético
+      100   1.86296189        1.45e-1                5.00e-2           6.39e-3
+    10000   1.72191727        3.64e-3                4.97e-3           3.43e-4
+  1000000   1.71843031        1.48e-4                4.92e-4           7.18e-5
+100000000   1.71834248        6.07e-5                4.92e-5           4.88e-6
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{O erro padrão cai 10 vezes a cada 100 vezes mais pontos}: $1/\sqrt{n}$. Para um dígito a mais, 100 vezes mais
+        trabalho. Em uma dimensão, isso é péssimo: o Simpson do capítulo~\capnum{integracao} acerta 10 dígitos com 20 pontos.
+  \item \textbf{O erro real oscila em torno do erro padrão}: às vezes acima (com $n = 100$, 2,9 erros padrão: um azar com
+        probabilidade de 0,4\%), às vezes abaixo. É uma estimativa estatística, e vem com a sua própria barra de erro.
+  \item \textbf{Variáveis antitéticas} reduzem o erro cerca de 10 vezes (comparando com o erro padrão da coluna anterior)
+        sem custo extra. $e^x$ é monótona: se $u$ dá um valor
+        acima da média, $1 - u$ tende a dar um abaixo, e os dois juntos se compensam. Técnicas assim (\termo{redução de
+        variância}) são o que torna Monte Carlo viável na prática.
+\end{itemize}
+
+\subsection{A maldição da dimensão}
+
+Onde Monte Carlo ganha é em muitas dimensões. Uma regra com grade usa $k$ pontos por eixo, e em $d$ dimensões precisa de $k^d$
+pontos: com um milhão de pontos, são 1000 por eixo em 2D, 15 em 5D, 3 em 10D. Monte Carlo usa o mesmo milhão em qualquer $d$,
+com o mesmo erro $\sigma/\sqrt{n}$. Integrando $(x_1 + \cdots + x_d)^2$ no hipercubo $[0, 1]^d$ (valor exato
+$d/3 + d(d-1)/4$):
+
+\begin{terminal}
+dimensão   exato       Monte Carlo (10⁶ pontos)   grade com o mesmo nº de pontos
+       1     0.3333       0.3336 (erro 2.3e-4)        0.3333 (erro 8.4e-14, 1000000 por eixo)
+       2     1.1667       1.1668 (erro 1.2e-4)        1.1667 (erro 1.7e-7, 1000 por eixo)
+       5     6.6667       6.6697 (erro 3.1e-3)        6.6648 (erro 1.9e-3, 15 por eixo)
+      10    25.8333      25.8407 (erro 7.4e-3)       25.7407 (erro 9.3e-2, 3 por eixo)
+\end{terminal}
+
+Em 1 e 2 dimensões, a grade (de pontos médios) ganha por muitas ordens de grandeza. Em 5, empatam. Em 10, Monte Carlo erra
+12 vezes menos (e a grade só usou $3^{10} = 59\,049$ pontos, porque $4^{10}$ já passa de um milhão). Problemas reais de
+física estatística, finanças e aprendizado de máquina têm centenas ou milhões de dimensões, e aí só métodos aleatórios
+funcionam.
+
+%=====================================================================
+\section{\emph{Bootstrap}: a incerteza a partir dos próprios dados}
+%=====================================================================
+
+Uma última técnica, que liga a simulação à estatística da \parte{dados}. Você tem uma amostra de 40 rendas e calcula a mediana.
+Quão confiável é esse número? Para a média, há fórmula ($\sigma/\sqrt{n}$); para a mediana, não há uma simples. O
+\termo{bootstrap} (Efron, 1979) responde simulando: sorteia, \emph{com reposição}, 40 valores dos próprios dados, calcula a
+mediana dessa reamostra, e repete milhares de vezes. A distribuição dessas medianas aproxima a incerteza da mediana original.
+
+\begin{codigo}
+// 40 rendas simuladas, assimétricas (log-normal): a mediana teórica é e^μ = e^8 ≈ 2981
+let dist = LogNormal::new(8.0, 0.8).unwrap();
+let dados: Vec<f64> = (0..40).map(|_| dist.sample(&mut rng)).collect();
+
+let b = 10_000;
+let mut medianas: Vec<f64> = (0..b)
+    .map(|_| {
+        let mut reamostra: Vec<f64> = (0..dados.len()).map(|_| dados[rng.random_range(0..dados.len())]).collect();
+        mediana(&mut reamostra)
+    })
+    .collect();
+medianas.sort_by(|a, b| a.total_cmp(b));
+let (lo, hi) = (medianas[(0.025 * b as f64) as usize], medianas[(0.975 * b as f64) as usize]);
+\end{codigo}
+
+\begin{terminal}
+média da amostra 5419, mediana 4809 (mediana real da população: 2981)
+intervalo de 95% para a mediana, por bootstrap (10000 reamostras): [2803, 6474]
+cobertura em 1000 experimentos: 93.8% (o nominal é 95%)
+\end{terminal}
+
+Esta amostra em particular teve azar: a mediana dela (4809) está bem acima da real (2981). Mas o intervalo do \emph{bootstrap},
+de 2803 a 6474, é largo o bastante para conter o valor real, e avisa que 40 rendas não determinam a mediana com precisão.
+(E a média, 5419, é ainda mais afetada pelas rendas altas: em distribuições assimétricas, a mediana descreve melhor o ``típico''.)
+
+A última linha é a conferência que separa um método de um palpite: repetindo o experimento inteiro 1000 vezes (nova amostra,
+novo \emph{bootstrap}), o intervalo de ``95\%'' conteve a mediana real em 93,8\% das vezes. Um pouco abaixo do nominal, como
+se espera do \emph{bootstrap} de percentis com amostras pequenas, mas perto. Simulação para validar um método estatístico é
+uma prática padrão, e Rust a torna barata: o milhão de medianas desse teste roda em segundos.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item PRNG + semente = sequência reproduzível. \code{StdRng::seed\_from\_u64} para simulações, \code{SmallRng} para
+        velocidade, \code{rand::rng()} quando não se quer reprodutibilidade. Para artigos, gerador com nome fixo e
+        \code{Cargo.lock}.
+  \item Passe \code{\&mut rng} a toda função que sorteia; nunca um gerador global.
+  \item \code{random\_range} sem viés, \code{random\_bool}, \code{shuffle}; Box--Muller à mão (com $1 - u$ contra $\ln 0$);
+        \code{rand\_distr} para as distribuições usuais. Confira os momentos.
+  \item Monte Carlo: erro $\sigma/\sqrt{n}$ em qualquer dimensão; perde para grades em 1D e 2D, empata em 5D, ganha em 10D.
+        Antitéticas reduziram o erro cerca de 10 vezes.
+  \item \emph{Bootstrap}: reamostrar com reposição dá a incerteza de qualquer estatística; cobertura medida de 93,8\%.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+PRNG & \emph{pseudo-random number generator}: gerador pseudoaleatório \\
+semente & o estado inicial do gerador \\
+ChaCha, PCG & famílias de geradores (\emph{ChaCha}: cifra de Daniel Bernstein; \emph{PCG}: \emph{permuted congruential generator}) \\
+Box--Muller & transformação de uniformes em normais (George Box e Mervin Muller, 1958) \\
+Monte Carlo & métodos baseados em sorteios (nome do cassino, dado por Ulam e von Neumann nos anos 1940) \\
+redução de variância & técnicas que diminuem o erro de Monte Carlo sem mais pontos \\
+\emph{bootstrap} & reamostragem com reposição para estimar incerteza (Bradley Efron, 1979) \\
+cobertura & fração de vezes em que um intervalo contém o valor verdadeiro \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva um teste que sorteia $10^5$ valores de \code{Normal::new(3.0, 2.0)} e confere média e variância com uma
+        tolerância de 5 erros padrão. Por que 5 e não 1? Com que frequência um teste com 2 erros padrão falharia sem
+        \emph{bug} nenhum?
+  \item Implemente a amostragem por inversão para a exponencial ($x = -\ln(1 - u)/\lambda$) e compare com \code{Exp}.
+  \item Simule uma fila de banco: chegadas com intervalos exponenciais (média 2 minutos), atendimentos exponenciais (média 1,8
+        minuto). Estime o tempo médio de espera e compare com a fórmula da fila M/M/1, $\rho/(\mu - \lambda)$.
+  \item Refaça a tabela da maldição da dimensão com Simpson em vez de pontos médios na grade. Em que dimensão Monte Carlo
+        passa a ganhar?
+  \item Use \emph{bootstrap} para dar um intervalo de confiança à acurácia do classificador genético no conjunto \code{heart}
+        (capítulo~\capnum{pyo3}), reamostrando o conjunto de teste.
+  \item Paralelize o \emph{bootstrap} com \code{rayon}, com um gerador por reamostra, semeado com \code{semente + k} para a
+        reamostra \code{k}. O resultado é idêntico ao sequencial? Deveria ser?
+  \item \emph{(Para pensar.)} Os números de \code{StdRng} passam em testes estatísticos, mas são determinísticos. Em que sentido,
+        então, uma simulação com eles é ``aleatória''? Que propriedade realmente importa para Monte Carlo?
+\end{exercicios}

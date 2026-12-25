@@ -1,0 +1,175 @@
+%=====================================================================
+\section{Galeria de \emph{traits} e genéricos: errado e certo}
+\label{sec:galeria-traits}
+%=====================================================================
+
+Cinco situações comuns ao projetar com \emph{traits} (\code{codigo/traits/galeria}, saídas do \code{rodar.sh}). Quatro o compilador
+recusa, com mensagens que já trazem a correção; a primeira é uma questão de custo, e a medida mostra uma resposta mais sutil do que
+a regra que costuma circular.
+
+\paragraph{1. \code{dyn} no laço mais interno.} Uma função que recebe \code{\&dyn Fn} chama a função passada por um ponteiro, sem
+saber em tempo de compilação qual é; uma função genérica (\code{F: Fn}) é compilada de novo para cada tipo de função, e pode
+\emph{incorporar} (\emph{inline}) a chamada (a monomorfização da seção sobre genéricos). Para integrar $x^2$ em 20 milhões de pontos:
+
+\begin{ladoalado}
+\begin{errado}{Chamada indireta}
+fn integrar_dyn(f: &dyn Fn(f64) -> f64,
+                a: f64, b: f64, n: usize)
+                -> f64 { ... }
+\end{errado}
+\begin{certo}{Genérico}
+fn integrar_gen<F: Fn(f64) -> f64>(f: F,
+                a: f64, b: f64, n: usize)
+                -> f64 { ... }
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 01_dyn todo%%
+
+O corpo das duas funções é idêntico (o \code{...} é a regra do ponto médio, no arquivo). Há três casos. Quando a função é escolhida
+em tempo de execução, de uma lista de \code{Box<dyn Fn>}, o compilador não tem como saber qual é: a versão \code{dyn} levou
+$17{,}0$ ms contra $11{,}7$ do genérico, $1{,}4$ vez mais. Mas quando a \emph{closure} é conhecida no ponto da chamada, o compilador
+percebe qual é a função por trás do \code{dyn} e elimina a chamada indireta (\emph{devirtualização}): $12{,}2$ ms, quase o mesmo
+que o genérico. (A primeira rodada de cada execução é mais lenta em todos os casos: as páginas de memória e o \emph{cache} ainda
+estão frios.) E a diferença de $1{,}4$ é para uma função de uma multiplicação; para uma função que faz mais trabalho, a chamada
+indireta pesa cada vez menos.
+
+A regra, então, não é ``\code{dyn} é lento'': é \textbf{genérico no laço mais interno, \code{dyn} onde a flexibilidade compensa}
+(uma coleção de modelos diferentes, a escolha de um método pela configuração). Na dúvida, meça, como o capítulo~\capnum{desempenho}
+ensina.
+
+\paragraph{2. Um método genérico numa \emph{trait} usada com \code{dyn}.} Um \code{Box<dyn Modelo>} guarda um ponteiro para os dados e
+outro para uma tabela com um endereço por método (a \emph{vtable}). Um método genérico não tem um endereço: tem uma versão por tipo
+\code{T}, potencialmente infinitas, e não cabe na tabela.
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0038}
+trait Modelo {
+    fn nome(&self) -> String;
+    fn prever<T: Into<f64>>(&self, x: T)
+        -> f64;
+}
+let modelos: Vec<Box<dyn Modelo>> = ...;
+\end{errado}
+\begin{certo}{Um tipo concreto no método}
+trait Modelo {
+    fn nome(&self) -> String;
+    fn prever(&self, x: f64) -> f64;
+}
+let modelos: Vec<Box<dyn Modelo>> = vec![
+    Box::new(Reta { a: 2.0, b: 1.0 }),
+    Box::new(Constante(3.0))];
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 02_dyncompat_errado 1-15%%
+
+%%SAIDA 02_dyncompat_certo todo%%
+
+A mensagem dá a razão exata (``\emph{method `prever` has generic type parameters}'') e duas saídas. A mais simples é a da versão
+certa: o método recebe \code{f64}, e quem chama converte. (Uma terceira, para quando o método genérico é indispensável, é marcá-lo
+com \code{where Self: Sized}: ele deixa de existir para o \code{dyn Modelo}, mas continua disponível para os tipos concretos.)
+
+\paragraph{3. \code{impl Trait} que devolve tipos diferentes.} \code{-> impl Iterator} promete \emph{um} tipo concreto, que o
+compilador conhece e quem chama não precisa conhecer. Dois ramos que devolvem tipos diferentes quebram a promessa:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0308}
+fn passos(crescente: bool)
+    -> impl Iterator<Item = u32> {
+    if crescente { 1..=5 }
+    else { (1..=5).rev() }
+}
+\end{errado}
+\begin{certo}{\code{Box<dyn Iterator>}}
+fn passos(crescente: bool)
+    -> Box<dyn Iterator<Item = u32>> {
+    if crescente { Box::new(1..=5) }
+    else { Box::new((1..=5).rev()) }
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 03_impl_errado 1-15%%
+
+%%SAIDA 03_impl_certo todo%%
+
+\code{1..=5} é um \code{RangeInclusive}, e \code{(1..=5).rev()} é um \code{Rev<RangeInclusive>}: tipos diferentes, ainda que os dois
+sejam iteradores. A sugestão do compilador (a versão certa) é o \code{Box<dyn ...>}, que aceita qualquer iterador ao custo de uma
+alocação. Quando os ramos são poucos e conhecidos, um \emph{enum} com uma variante por ramo evita a alocação; a \emph{crate}
+\code{either} traz um pronto para dois.
+
+\paragraph{4. Um operador que consome os operandos.} \code{impl Add for Vetor3} recebe \code{self} \emph{por valor}: \code{a + b}
+\emph{move} os dois, como qualquer função que recebe por valor.
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0382}
+#[derive(Debug)]
+struct Vetor3 { x: f64, y: f64, z: f64 }
+// impl Add for Vetor3 { ... }
+let nova = posicao + passo;
+println!("de {posicao:?} para {nova:?}");
+\end{errado}
+\begin{certo}{\code{Copy} para tipos pequenos}
+#[derive(Debug, Clone, Copy)]
+struct Vetor3 { x: f64, y: f64, z: f64 }
+// impl Add for Vetor3 { ... }
+let nova = posicao + passo;
+println!("de {posicao:?} para {nova:?}");
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 04_add_errado 1-12%%
+
+%%SAIDA 04_add_certo todo%%
+
+Para um tipo pequeno feito só de números, como um vetor de três \code{f64} (24 bytes), \code{Copy} é a resposta: copiar custa o mesmo
+que mover, e os operadores passam a se comportar como os de \code{f64}. Para um tipo grande ou com memória no \emph{heap} (uma
+matriz com \code{Vec<f64>}), \code{Copy} não é possível nem desejável; implementa-se então o operador para referências,
+\code{impl Add<\&Matriz> for \&Matriz}, e escreve-se \code{\&a + \&b}, sem consumir nem copiar nada. É o que as bibliotecas de
+álgebra linear fazem.
+
+\paragraph{5. Um nome errado no \code{impl}.} Em linguagens com herança, um método com o nome errado na classe filha às vezes vira
+simplesmente um método novo, e a versão da classe mãe continua sendo chamada sem que ninguém perceba. Em Rust, o \code{impl} de uma
+\emph{trait} só pode conter os métodos dela:
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0407 e E0046}
+impl Sistema for Decaimento {
+    fn derivadas(&self, _t: f64, y: f64)
+        -> f64 {
+        -self.k * y
+    }
+}
+\end{errado}
+\begin{certo}{O nome da \emph{trait}}
+impl Sistema for Decaimento {
+    fn derivada(&self, _t: f64, y: f64)
+        -> f64 {
+        -self.k * y
+    }
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 05_nome_errado 1-10%%
+
+Dois erros, que se completam: \code{derivadas} não pertence à \emph{trait} (com a sugestão do nome parecido), e \code{derivada} ficou
+sem implementação. A versão certa imprime %%INLINE 05_nome_certo%%. É um erro que nunca chega a rodar.
+
+\subsection{Resumo da galeria}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.38\textwidth} X}
+\toprule
+\textbf{em vez de} & \textbf{prefira} \\
+\midrule
+\code{\&dyn Fn} no laço mais interno & um parâmetro genérico \code{F: Fn}; \code{dyn} onde a flexibilidade compensa \\
+método genérico numa \emph{trait} usada com \code{dyn} & um tipo concreto no método, ou \code{where Self: Sized} \\
+\code{impl Trait} com ramos de tipos diferentes & \code{Box<dyn Trait>}, ou um \emph{enum} \\
+\code{Add} por valor num tipo pequeno sem \code{Copy} & \code{\#[derive(Clone, Copy)]} \\
+\code{Add} por valor num tipo grande & \code{impl Add<\&T> for \&T} e \code{\&a + \&b} \\
+\bottomrule
+\end{tabularx}
+\end{center}

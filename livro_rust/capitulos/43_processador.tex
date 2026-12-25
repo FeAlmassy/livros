@@ -1,0 +1,285 @@
+\chapter{O processador visto pelo programador}
+\label{cap:processador}
+
+O capítulo~\capnum{hardware} apresentou o processador por fora: núcleos, \emph{caches}, frequência. O anterior mediu os dois
+tetos. Este entra no núcleo, o suficiente para entender três fenômenos que decidem o desempenho de laços numéricos e que não
+aparecem no código-fonte: a diferença entre \textbf{latência e vazão} de cada operação, o \textbf{custo de um desvio mal
+previsto}, e as \textbf{dependências escondidas na memória}. Os três foram medidos aqui, e o terceiro apareceu sem ter sido
+procurado.
+
+%=====================================================================
+\section{Um núcleo moderno, em uma página}
+%=====================================================================
+
+Um núcleo não executa uma instrução de cada vez, do começo ao fim. Ele funciona como uma linha de montagem:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Busca e decodificação}: lê várias instruções por ciclo (8 ou mais, num núcleo de desempenho atual) e as
+        traduz em operações internas.
+  \item \textbf{Execução fora de ordem} (\emph{out-of-order}): as operações entram numa fila de centenas de posições, e
+        cada uma é executada assim que seus operandos estão prontos, não na ordem do programa. Se a instrução 5 espera um
+        dado da memória, as instruções 6 a 40, se independentes dela, executam enquanto isso.
+  \item \textbf{Unidades de execução}: várias de cada tipo (4 de FMA, medidas no capítulo anterior; outras para inteiros,
+        para acessos à memória, para desvios). Cada uma é um \termo{pipeline}: aceita uma operação nova por ciclo, mesmo que
+        cada operação leve vários ciclos para terminar.
+  \item \textbf{Previsão de desvios}: num \code{if} ou no fim de um laço, o núcleo não espera saber para onde ir. Ele
+        \emph{aposta}, com base no histórico daquele desvio, e continua executando o caminho apostado. Se errou, descarta
+        todo o trabalho feito depois do desvio e recomeça.
+  \item \textbf{Aposentadoria} (\emph{retirement}): os resultados são confirmados na ordem original do programa, para que,
+        de fora, tudo pareça sequencial.
+\end{itemize}
+
+A consequência para quem programa: \textbf{o que limita um laço raramente é o número de instruções}. É a cadeia de
+dependências mais longa (que nenhum paralelismo encurta), os desvios mal previstos (que jogam trabalho fora) e os acessos à
+memória (que fazem tudo esperar).
+
+%=====================================================================
+\section{Latência e vazão de cada operação}
+%=====================================================================
+
+Para cada operação, dois números:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item a \textbf{latência}: o tempo entre a operação começar e o resultado estar disponível. Medida com uma cadeia, em que
+        cada passo usa o resultado do anterior;
+  \item a \textbf{vazão}: de quanto em quanto tempo uma operação nova pode começar, se houver trabalho independente. Medida
+        com 8 cadeias independentes avançando juntas.
+\end{itemize}
+
+Uma macro gera as duas medições para cada operação (o corpo \code{\$corpo} é a operação, aplicada a \code{x}):
+
+\begin{codigo}
+macro_rules! operacao {
+    ($nome:expr, |$x:ident| $corpo:expr) => {{
+        // latência: cada passo usa o resultado do anterior
+        let lat = medir(|| {
+            let mut $x = black_box(1.000_000_1_f64);
+            for _ in 0..N {
+                $x = $corpo;
+            }
+            $x
+        });
+        // vazão: 8 valores independentes, cada um com a sua cadeia
+        let vaz = medir(|| {
+            let mut v = black_box([1.000_000_1_f64, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7]);
+            for _ in 0..N / 8 {
+                v = v.map(|$x| $corpo);
+            }
+            v.iter().sum()
+        });
+        println!("{:<22} latência {lat:>6.2} ns   uma a cada {vaz:>5.2} ns em paralelo   ({:.1}x)", $nome, lat / vaz);
+    }};
+}
+
+let c = black_box(0.999_999_9_f64);
+operacao!("soma  x + c", |x| x + c);
+operacao!("divisão  c / x", |x| c / x + 0.5);
+operacao!("exp  x.exp()", |x| (x * 1e-3).exp());
+// ...
+\end{codigo}
+
+(Algumas operações levam um termo a mais, como o \code{+ 0.5} da divisão, para que o valor não vá para zero nem para
+infinito em 50 milhões de passos. Esse termo entra na medida, e é pequeno comparado à operação principal.)
+
+\begin{terminal}
+soma  x + c            latência   0.53 ns   uma a cada  0.08 ns em paralelo   (6.7x)
+produto  x * c         latência   0.90 ns   uma a cada  0.13 ns em paralelo   (6.9x)
+FMA  x.mul_add(c, c)   latência   1.39 ns   uma a cada  0.23 ns em paralelo   (6.2x)
+divisão  c / x         latência   3.37 ns   uma a cada  0.42 ns em paralelo   (8.0x)
+raiz  x.sqrt()         latência   4.15 ns   uma a cada  0.52 ns em paralelo   (8.0x)
+exp  x.exp()           latência  11.50 ns   uma a cada  1.80 ns em paralelo   (6.4x)
+sin  x.sin()           latência  14.69 ns   uma a cada  2.46 ns em paralelo   (6.0x)
+\end{terminal}
+
+Com o relógio em torno de 4~GHz, 1~ns são 4 ciclos. Três leituras:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{A mesma operação é 6 a 8 vezes mais rápida quando há trabalho independente.} É a lei de Little do capítulo
+        anterior, operação por operação. (Na coluna da vazão, o compilador também pode usar instruções vetoriais nas 8 cadeias:
+        ela mede ``o quanto rende com trabalho independente'', o que é exatamente a pergunta prática.) O código que se escreve
+        decide qual das duas colunas vale: uma soma acumulada em fila paga a latência; vários acumuladores pagam a vazão.
+  \item \textbf{As operações não custam o mesmo.} Tomando a soma como unidade: produto 1,7, divisão 6, raiz 8, exponencial
+        22, seno 28. Um laço com uma divisão por iteração é limitado por ela.
+  \item \textbf{Funções como \code{exp} e \code{sin} não são instruções}: são pequenos programas da biblioteca matemática (de
+        polinômios e tabelas), com dezenas de operações. É por isso que as redes neurais preferem a ativação ReLU, $\max(0, x)$,
+        à sigmoide, que precisa de uma exponencial (\parte{dados}).
+\end{enumerate}
+
+\subsection{Consequências práticas}
+
+\begin{ladoalado}
+\begin{errado}{Divisão dentro do laço}
+for xi in x.iter_mut() {
+    *xi = *xi / norma;
+}
+\end{errado}
+\begin{certo}{Multiplicação pelo inverso}
+let inv = 1.0 / norma;
+for xi in x.iter_mut() {
+    *xi *= inv;
+}
+\end{certo}
+\end{ladoalado}
+
+O compilador não faz essa troca sozinho com \code{f64}, porque $x \cdot (1/n)$ pode diferir de $x/n$ na última casa
+(arredondamento duplo, capítulo~\capnum{flutuante}). A diferença é de no máximo 1 ULP; se ela for aceitável, a troca é sua.
+O mesmo raciocínio vale para tirar do laço qualquer cálculo que não muda dentro dele (um \code{sqrt}, um \code{exp} de uma
+constante): o compilador costuma fazer isso sozinho quando é exatamente equivalente, mas não quando muda o resultado.
+
+%=====================================================================
+\section{Previsão de desvios}
+%=====================================================================
+
+O experimento clássico: o mesmo laço, sobre os mesmos dados, uma vez embaralhados e outra ordenados. 32 milhões de
+\code{u8} aleatórios, somando os maiores ou iguais a 128, agrupados em 8 caixas pelo resto da divisão por 8:
+
+\begin{codigo}
+/// Conta, por resto de 8, os valores acima de 128. A escrita condicional na memória obriga o
+/// compilador a gerar um desvio de verdade (ele não pode escrever quando o teste é falso).
+#[inline(never)]
+fn conta_com_desvio(v: &[u8], caixas: &mut [u64; 8]) {
+    for &x in v {
+        if x >= 128 {
+            caixas[(x & 7) as usize] += x as u64;
+        }
+    }
+}
+
+/// A mesma conta sem desvio: soma sempre, multiplicando pelo resultado da comparação (0 ou 1).
+#[inline(never)]
+fn conta_sem_desvio(v: &[u8], caixas: &mut [u64; 8]) {
+    for &x in v {
+        caixas[(x & 7) as usize] += x as u64 * (x >= 128) as u64;
+    }
+}
+\end{codigo}
+
+\begin{nota}[Por que as caixas]
+A primeira versão deste experimento somava num acumulador só, com o teste dentro de um \code{black\_box} para ``forçar'' o
+desvio. Os dados ordenados e os aleatórios levaram o mesmo tempo: o compilador continuou trocando o \code{if} por uma
+seleção sem desvio (como o \code{fcsel} do capítulo~\capnum{desempenho}), e não havia nada para prever. Uma escrita na memória
+só quando o teste é verdadeiro não pode virar seleção: escrever quando o teste é falso seria um efeito que o programa não
+tem. O \emph{assembly} confirma o desvio: \code{tbz w10, \#31, LBB8\_3} (``se o bit 31 for zero, pule'').
+\end{nota}
+
+\begin{terminal}
+com desvio, dados aleatórios           89.87 ms
+com desvio, dados ordenados            29.73 ms
+sem desvio, dados aleatórios           20.67 ms
+sem desvio, dados ordenados            40.64 ms
+\end{terminal}
+
+\textbf{Com desvio, os dados embaralhados custam 3 vezes mais.} Os dados são os mesmos, as contas são as mesmas, o resultado é
+o mesmo (o programa confere). Com dados ordenados, o desvio é ``não, não, não\ldots{} (16 milhões de vezes) sim, sim,
+sim\ldots'': o previsor acerta quase sempre. Com dados aleatórios, cada valor tem 50\% de chance de passar, e nenhum
+histórico ajuda: o previsor erra metade das vezes, cerca de 16 milhões de erros. A diferença de 60~ms dividida por 16 milhões
+dá \textbf{cerca de 4~ns por erro de previsão}, uns 15 ciclos jogados fora a cada um. É o tempo de esvaziar a linha de
+montagem e recomeçar do lugar certo.
+
+A versão sem desvio não tem o que prever: faz a conta e a escrita sempre, multiplicando por 0 quando o teste falha. Nos dados
+aleatórios, ela é 4 vezes mais rápida que a com desvio. Mas a última linha não faz sentido à primeira vista: \textbf{nos dados
+ordenados, a versão sem desvio ficou 2 vezes mais lenta que nos aleatórios.} Não há desvio, então não é previsão.
+
+%=====================================================================
+\section{Dependências através da memória}
+%=====================================================================
+
+O que muda entre os dois casos, para a versão sem desvio, é a \emph{caixa}. Com dados aleatórios, valores consecutivos caem
+em caixas diferentes: a soma na caixa 3 não depende da soma na caixa 5, e o núcleo faz várias em paralelo. Com dados
+ordenados, os valores iguais vêm juntos (cada um dos 256 valores aparece cerca de 125 mil vezes seguidas), e caem sempre na
+mesma caixa. Cada iteração lê a caixa, soma e escreve; a seguinte lê \emph{a mesma} caixa, e precisa esperar a escrita
+anterior. Virou uma cadeia de dependência, como a soma em fila, só que passando pela memória.
+
+Uma hipótese se testa. Dados aleatórios, mas com todos os valores forçados para a mesma caixa (\code{x \& !7} zera os três
+bits de baixo):
+
+\begin{codigo}
+// aleatórios, mas todos na mesma caixa (x & 7 == 0): cada soma depende da anterior pela memória
+let mesma_caixa: Vec<u8> = aleatorio.iter().map(|x| x & !7).collect();
+\end{codigo}
+
+\begin{terminal}
+sem desvio, dados aleatórios           15.34 ms
+sem desvio, dados ordenados            40.30 ms
+sem desvio, aleatórios, mesma caixa    37.68 ms
+\end{terminal}
+
+(Os tempos absolutos variam entre execuções, conforme o núcleo e a temperatura; as proporções se mantêm.) Aleatórios na mesma
+caixa ficaram tão lentos quanto os ordenados: a causa é a dependência, não a ordem. O núcleo encaminha o valor escrito
+direto para a leitura seguinte (\termo{store-to-load forwarding}), sem esperar a memória, mas mesmo assim cada passo leva
+vários ciclos, e eles não se sobrepõem.
+
+\begin{porque}[Onde isso aparece de verdade]
+Em todo \termo{histograma}: contar quantos valores caem em cada faixa é exatamente este laço, e dados com muitos valores
+repetidos (ou concentrados em poucas faixas) criam a cadeia. A solução clássica é a mesma dos acumuladores do
+capítulo~\capnum{unsafe}: \textbf{vários histogramas parciais}, cada um atualizado por um elemento de cada grupo de 4
+(o elemento $i$ vai para o histograma $i \bmod 4$), somados no fim. Quatro caixas ``iguais'' em memórias diferentes quebram a
+cadeia em quatro. O mesmo vale para o \code{update} de pesos numa rede neural esparsa, para contagens em ciência de dados e
+para qualquer \code{v[indice] += \ldots} em que o índice se repete.
+\end{porque}
+
+%=====================================================================
+\section{O que levar deste capítulo}
+%=====================================================================
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{X X}
+\toprule
+\textbf{Sintoma} & \textbf{O que fazer} \\
+\midrule
+Uma soma ou produto acumulado em fila & vários acumuladores (pagar a vazão, não a latência) \\
+Divisão, \code{sqrt}, \code{exp} dentro do laço quente & tirar do laço o que não muda; multiplicar pelo inverso se 1 ULP
+for aceitável; preferir funções baratas \\
+\code{if} que depende de dados imprevisíveis & ordenar ou agrupar os dados antes, ou reescrever sem desvio (multiplicar pela
+condição, \code{select}); medir as duas \\
+\code{v[i] += \ldots} com \code{i} repetido & histogramas ou acumuladores parciais \\
+Nada disso aparece no \emph{profiler} como ``a linha lenta'' & ler o \emph{assembly} e contar ciclos: o capítulo seguinte \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O núcleo executa fora de ordem, com várias unidades em \emph{pipeline} e previsão de desvios. O limite é a cadeia
+        de dependências, os desvios mal previstos e a memória.
+  \item Latência $\times$ vazão medidas: soma 0,53 / 0,08~ns; divisão 3,4 / 0,42; \code{exp} 11,5 / 1,8; \code{sin} 14,7 /
+        2,5. Trabalho independente rende 6 a 8 vezes mais.
+  \item Desvio com dados aleatórios: 3 vezes mais lento que com os mesmos dados ordenados; cerca de 4~ns (15 ciclos) por erro.
+        O compilador já elimina muitos desvios sozinho.
+  \item Escritas repetidas na mesma posição formam uma cadeia de dependência através da memória (37,7~ms contra 15,3~ms);
+        acumuladores parciais resolvem.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{pipeline} & linha de montagem: cada etapa trabalha numa operação diferente ao mesmo tempo \\
+\emph{out-of-order} & execução fora de ordem: cada operação roda quando seus operandos ficam prontos \\
+previsão de desvios & \emph{branch prediction}: apostar no caminho de um \code{if} antes de saber o resultado \\
+\emph{misprediction} & erro de previsão: o trabalho especulado é descartado \\
+\emph{store-to-load forwarding} & entregar um valor recém-escrito direto a uma leitura seguinte do mesmo endereço \\
+\emph{retirement} & aposentadoria: confirmar os resultados na ordem do programa \\
+ReLU & \emph{rectified linear unit}: $\max(0, x)$, função de ativação de redes neurais \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Acrescente à tabela de operações: \code{powi(3)}, \code{powf(3.0)}, \code{ln}, \code{atan2} e a divisão de inteiros
+        \code{u64}. Qual é a mais cara?
+  \item Meça o laço ``divisão dentro'' contra ``multiplicação pelo inverso'' num vetor de $10^7$ \code{f64}. A diferença é a
+        que a tabela prevê? E quantos resultados diferem na última casa?
+  \item Escreva \code{conta\_sem\_desvio} com 4 conjuntos de caixas (\code{[[u64; 8]; 4]}), usando o conjunto \code{i \% 4}
+        para o elemento \code{i}, e meça nos dados ordenados. A dependência some?
+  \item Varie a fração de valores que passam no teste (de 0\% a 100\%, com dados aleatórios) e meça a versão com desvio. Onde
+        está o pior caso? Por quê?
+  \item Use \code{std::hint::select\_unpredictable(condicao, a, b)} para pedir ao compilador uma seleção sem desvio, e compare
+        com as duas versões do capítulo.
+  \item \emph{(Para pensar.)} O laço \code{for i in 0..n} também tem um desvio (``continuar ou sair?''). Por que ele quase
+        nunca custa nada?
+\end{exercicios}

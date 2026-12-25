@@ -1,0 +1,173 @@
+\chapter{Estudo de caso: multiplicação de matrizes perto do pico}
+\label{cap:gemm}
+
+A multiplicação de matrizes (GEMM, \emph{general matrix multiply}) é o \emph{kernel} mais importante da computação científica:
+mínimos quadrados, decomposições, simulações e, principalmente, redes neurais (cada camada densa é uma). No
+capítulo~\capnum{algebra}, a melhor versão escrita à mão, a ordem \code{ikj}, ficou em 13~GFLOP/s, enquanto \code{faer} passava
+de 40 num núcleo. Este capítulo fecha essa diferença em três passos, todos conferidos contra a versão simples por um teste
+(\code{todas\_as\_versoes\_dao\_o\_mesmo\_resultado}, erro máximo $10^{-10}$), e mostra que o que as bibliotecas fazem não é
+mágica: é o que os capítulos~\capnum{hpc-mapa} a~\capnum{paralelo} ensinaram, junto.
+
+%=====================================================================
+\section{Por que a \code{ikj} não chega ao pico}
+%=====================================================================
+
+No laço de dentro da \code{ikj}, cada FMA precisa ler um elemento de $B$ e ler e escrever um de $C$: três acessos à memória
+para duas operações. O processador faz 4 FMAs vetoriais por ciclo (capítulo~\capnum{hpc-mapa}), mas não 12 acessos à memória.
+O gargalo são os acessos, não as contas.
+
+A solução é inverter a proporção: calcular um pequeno bloco de $C$ \emph{inteiro em registradores}, sem tocar na memória de $C$
+até o fim, e reaproveitar cada número carregado de $A$ e de $B$ em várias contas.
+
+%=====================================================================
+\section{Passo 1: o micro-\emph{kernel} $4 \times 8$}
+%=====================================================================
+
+Um bloco de $4 \times 8$ elementos de $C$ são 32 \code{f64}: 16 registradores NEON. Para cada $k$, carregam-se os 8 valores da
+linha $k$ de $B$ (4 registradores) e os 4 valores da coluna $k$ de $A$ (2 registradores), e fazem-se 16 FMAs:
+
+\begin{codigo}
+#[inline(always)]
+unsafe fn kernel_4x8(kc: usize, ap: *const f64, bp: *const f64, c: *mut f64, ldc: usize) {
+    unsafe {
+        let mut acc = [[vdupq_n_f64(0.0); 4]; 4]; // acc[linha][par de colunas]
+        for k in 0..kc {
+            let b0 = vld1q_f64(bp.add(k * NR));
+            let b1 = vld1q_f64(bp.add(k * NR + 2));
+            let b2 = vld1q_f64(bp.add(k * NR + 4));
+            let b3 = vld1q_f64(bp.add(k * NR + 6));
+            let a01 = vld1q_f64(ap.add(k * MR));
+            let a23 = vld1q_f64(ap.add(k * MR + 2));
+            // cada FMA: acc += b · (um elemento de A), sem precisar repetir o elemento num registrador
+            acc[0][0] = vfmaq_laneq_f64::<0>(acc[0][0], b0, a01);
+            acc[0][1] = vfmaq_laneq_f64::<0>(acc[0][1], b1, a01);
+            // ... as 16 combinações de linha e par de colunas
+            acc[3][3] = vfmaq_laneq_f64::<1>(acc[3][3], b3, a23);
+        }
+        // no fim, soma o bloco em C (16 leituras e 16 escritas para kc·16 FMAs)
+    }
+}
+\end{codigo}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{16 FMAs para 6 carregamentos}: a proporção inverteu. E são 16 acumuladores independentes, exatamente o número
+        que a lei de Little pediu no capítulo~\capnum{hpc-mapa} para encher as 4 unidades de FMA.
+  \item \code{vfmaq\_laneq\_f64::<L>(acc, b, a)} multiplica o vetor \code{b} pelo elemento \code{L} do registrador \code{a}: um
+        elemento de $A$ é usado contra 8 de $B$ sem ser copiado. O \code{::<0>} é um genérico constante (capítulo~\capnum{edo}):
+        a instrução precisa saber o índice na compilação.
+  \item Registradores: 16 acumuladores, 4 de $B$, 2 de $A$: 22 dos 32, sem \emph{spilling}.
+\end{itemize}
+
+Usar o \emph{kernel} direto, sem mais nada, rende pouco:
+
+\begin{terminal}
+1. ikj                                  222.2 ms     9.7 GFLOP/s
+2. micro-kernel 4×8, sem empacotar      147.6 ms    14.6 GFLOP/s
+\end{terminal}
+
+1,5 vez. O \emph{kernel} é rápido, mas passa o tempo esperando os dados: nesta versão, as 4 linhas de $A$ e o painel de 8 colunas
+de $B$ percorrem todo o $k$ (1024 valores), e cada painel de $A$ é recopiado do zero para cada painel de $B$. Os dados não ficam no
+\emph{cache} entre um uso e o seguinte.
+
+%=====================================================================
+\section{Passo 2: empacotar e dividir em blocos de \emph{cache}}
+%=====================================================================
+
+Duas técnicas do capítulo~\capnum{hpc-memoria}, juntas:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Blocos}: em vez de percorrer $k$ inteiro, trabalha-se com $K_C = 256$ valores de $k$ de cada vez, e com
+        $M_C = 128$ linhas de $A$. Um bloco de $A$ ocupa $128 \times 256 \times 8 = 256$~KiB, e um painel de $B$ (256 linhas
+        $\times$ 8 colunas) 16~KiB: o painel de $B$ fica no L1 enquanto é usado contra as 32 tiras de $A$ do bloco, e o bloco de
+        $A$ fica no L2 enquanto é usado contra todos os painéis de $B$.
+  \item \textbf{Empacotamento} (\emph{packing}): antes de usar, cada bloco é copiado para um \code{Vec} na ordem exata em que o
+        \emph{kernel} lê: para $A$, os 4 valores de cada coluna juntos; para $B$, os 8 de cada linha juntos. O \emph{kernel} lê
+        tudo em sequência, sem saltos de $n$, o que também elimina o problema das potências de 2 (o $n = 1024$ daqui, que no
+        capítulo~\capnum{hpc-memoria} custou 8,6 vezes na transposta).
+\end{itemize}
+
+\begin{codigo}
+/// Versão 3: empacotamento + blocos de cache (KC × MC), numa thread.
+pub fn empacotado(a: &[f64], b: &[f64], c: &mut [f64], n: usize) {
+    c.fill(0.0);
+    let (mut ap, mut bp) = (Vec::with_capacity(MC * KC), Vec::with_capacity(KC * n));
+    for k0 in (0..n).step_by(KC) {
+        empacotar_b(b, n, k0, KC, &mut bp);
+        for i0 in (0..n).step_by(MC) {
+            empacotar_a(a, n, i0, MC, k0, KC, &mut ap);
+            bloco(&ap, &bp, &mut c[i0 * n..(i0 + MC) * n], n);
+        }
+    }
+}
+\end{codigo}
+
+\begin{terminal}
+3. + empacotamento e blocos              62.8 ms    34.2 GFLOP/s
+faer, 1 thread                           65.8 ms    32.6 GFLOP/s
+\end{terminal}
+
+\textbf{3,5 vezes a \code{ikj}, e empatado com \code{faer} num núcleo.} (Nesta execução, o \code{faer} ficou abaixo dos
+43--50~GFLOP/s medidos no capítulo~\capnum{algebra}: a máquina estava mais quente depois de horas de medições, e os dois foram
+medidos na mesma sessão, um logo depois do outro, que é o que permite compará-los.) A cópia custa $O(n^2)$, e cada número
+copiado é usado $O(n)$ vezes: para matrizes grandes, é desprezível.
+
+%=====================================================================
+\section{Passo 3: todos os núcleos}
+%=====================================================================
+
+Os blocos de $M_C$ linhas de $C$ são independentes: cada \emph{thread} empacota o seu bloco de $A$ e calcula as suas linhas de
+$C$, todas lendo o mesmo $B$ empacotado. Com \code{par\_chunks\_mut} (capítulo~\capnum{paralelo}), e
+\code{for\_each\_init}, que dá a cada \emph{thread} o seu próprio \code{Vec} de empacotamento (sem alocar a cada bloco):
+
+\begin{codigo}
+c.par_chunks_mut(MC * n).enumerate().for_each_init(
+    || Vec::with_capacity(MC * KC),
+    |ap, (bi, c_linhas)| {
+        empacotar_a(a, n, bi * MC, MC, k0, KC, ap);
+        bloco(ap, bp, c_linhas, n);
+    },
+);
+\end{codigo}
+
+\begin{terminal}
+4. + rayon (6 threads)                   24.1 ms    89.1 GFLOP/s
+faer, todas as threads                   21.6 ms    99.3 GFLOP/s
+\end{terminal}
+
+\textbf{89~GFLOP/s, 9 vezes a \code{ikj} e 90\% do \code{faer}.} O \code{par\_chunks\_mut} divide $C$ em pedaços disjuntos, e o
+\emph{borrow checker} garante que nenhuma \emph{thread} escreve nas linhas da outra (capítulo~\capnum{concorrencia}). A
+diferença que sobra para o \code{faer} vem do que esta versão não faz: escolher os tamanhos de bloco para cada processador,
+tratar $n$ que não seja múltiplo dos blocos, empacotar $B$ em paralelo, usar \emph{kernels} diferentes nas bordas.
+
+\begin{porque}[A lição deste capítulo]
+Não é ``escreva a sua própria BLAS'': para uso real, \code{faer} é mais rápido, mais geral e testado (capítulo~\capnum{bibliotecas-hpc}).
+A lição é que o desempenho de pico é a soma de técnicas que você já conhece: \textbf{acumuladores independentes} na medida da lei
+de Little, \textbf{dados em registradores} para inverter a proporção entre contas e acessos, \textbf{blocos} do tamanho dos
+\emph{caches}, \textbf{empacotamento} para ler em sequência e escapar das potências de 2, e \textbf{paralelismo} com tarefas
+grandes. Sozinha, nenhuma delas passou de 1,5 vez; juntas, deram 9. Na \parte{dados}, a sua rede neural vai multiplicar matrizes o
+tempo todo, e o capítulo ``Deixando rápido'' vai aplicar exatamente isso.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item A \code{ikj} faz 3 acessos à memória por FMA; o micro-\emph{kernel} $4 \times 8$ faz 16 FMAs para 6 carregamentos, com
+        16 acumuladores (lei de Little) em 22 registradores.
+  \item Só o \emph{kernel}: 1,5 vez. Com blocos ($K_C = 256$, $M_C = 128$) e empacotamento: 3,5 vezes, empatado com \code{faer}
+        num núcleo (34 contra 33~GFLOP/s).
+  \item Com \code{rayon} sobre blocos de linhas: 89~GFLOP/s, 9 vezes a \code{ikj} e 90\% do \code{faer} com todas as
+        \emph{threads}.
+  \item Pico é a soma de técnicas; para uso real, use a biblioteca.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Varie $K_C$ (64, 128, 256, 512) e $M_C$ (64, 128, 256) e encontre os melhores para esta máquina.
+  \item Escreva um micro-\emph{kernel} $8 \times 4$ e um $6 \times 8$ (24 acumuladores). Algum ganha do $4 \times 8$? Lembre-se do
+        limite de 32 registradores.
+  \item Faça a versão empacotada aceitar $n$ qualquer, tratando as bordas com um \emph{kernel} escalar.
+  \item Faça a versão \code{f32} (registradores com 4 \code{f32}: um micro-\emph{kernel} $8 \times 8$). O pico em GFLOP/s dobra?
+\end{exercicios}

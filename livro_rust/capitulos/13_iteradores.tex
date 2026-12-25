@@ -204,7 +204,7 @@ p(2) = 3
   \item \code{trapezio(\&p, ...)}: uma referência a uma \emph{closure} \code{Fn} também é \code{Fn}, então dá para
         emprestar \code{p} sem consumi-la.
   \item Os erros ($1{,}6 \times 10^{-6}$ para $\int \sin$ com 1000 intervalos) são os da regra do trapézio,
-        proporcionais a $1/n^2$. A Parte~III compara com Simpson e com quadratura de Gauss.
+        proporcionais a $1/n^2$. A \parte{modelagem} compara com Simpson e com quadratura de Gauss.
 \end{itemize}
 
 %=====================================================================
@@ -493,6 +493,8 @@ há índice e nada a verificar. Neste caso o compilador conseguiu nos dois; em l
 iteradores costuma ser a que vetoriza melhor. O capítulo~\capnum{simd} compara o \emph{assembly} das duas, contando as
 verificações de limite que sobram em cada uma.
 \end{nota}
+
+\input{capitulos/iteradores_galeria.tex}
 
 %=====================================================================
 \section*{Fechamento}

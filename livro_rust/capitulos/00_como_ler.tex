@@ -7,23 +7,24 @@ de \emph{machine learning} feita à mão, rápida e bem organizada''. No caminho
 o que mais interessa a quem trabalha com ciência: modelagem matemática, ciência de dados e computação de
 alto desempenho.
 
-\section*{As seis partes}
+\section*{As partes}
 
 \begin{description}[leftmargin=1.5em]
-  \item[Parte I: A linguagem Rust.] Um tutorial completo, do primeiro programa até \code{unsafe} e SIMD.
-        Segue a progressão dos livros de referência da linguagem, explicando cada regra pelo problema que
-        ela resolve.
-  \item[Parte II: Bibliotecas e projetos profissionais.] Como projetar a interface de uma biblioteca,
-        organizar o repositório no GitHub (com integração contínua) e usar o código Rust a partir do Python.
-        Testes e documentação já aparecem na Parte~I.
-  \item[Parte III: Modelagem matemática.] Ponto flutuante, álgebra linear, mínimos quadrados, autovalores e SVD,
-        interpolação, integração, equações diferenciais ordinárias e parciais, sistemas esparsos, otimização e simulação.
-  \item[Parte IV: Computação de alto desempenho.] Como tirar o máximo da máquina: memória, SIMD,
-        paralelismo, GPU, com estudos de caso medidos.
-  \item[Parte V: Ciência de dados.] Ler, explorar, consultar (com SQL), visualizar e modelar dados, primeiro do
-        zero e depois com as bibliotecas do ecossistema.
-  \item[Parte VI: Projeto final.] O que é \emph{machine learning}, explicado do zero, e a construção
-        passo a passo de uma biblioteca de redes neurais com diferenciação automática própria.
+  \item[\parte{fundamentos}: Fundamentos da computação.] Instalar o Rust e o Cargo, e o que todo o resto pressupõe: bits, bytes, texto
+        (ASCII e UTF-8), a memória de um programa e como o processador executa as instruções.
+  \item[\parte{rust}: Rust, nível engenheiro de software.] A linguagem inteira, do primeiro programa ao \code{unsafe}, ao compilador e
+        ao desempenho; depois, a engenharia: projetar a interface de uma biblioteca, organizar o repositório, ligar Rust ao Python e
+        ler e escrever C++.
+  \item[\parte{matematica}:] A matemática que todo o resto usa, pela intuição e com exemplos calculados: álgebra linear,
+        cálculo, probabilidade e estatística.
+  \item[\parte{modelagem}: Modelagem matemática.] Ponto flutuante, álgebra linear, mínimos quadrados, autovalores e SVD, interpolação,
+        integração, equações diferenciais ordinárias e parciais, sistemas esparsos, otimização e simulação.
+  \item[\parte{hpc}: Computação de alto desempenho.] Como tirar o máximo da máquina: memória, SIMD, paralelismo, GPU, com estudos de
+        caso medidos.
+  \item[\parte{dados}: Dados, aprendizado de máquina e IA.] Ler, explorar, consultar (com SQL), visualizar e modelar dados; depois, o
+        que é \emph{machine learning}, explicado do zero, e uma biblioteca de redes neurais com diferenciação automática própria.
+  \item[\parte{bibliotecas}: Construindo bibliotecas científicas.] Publicar a biblioteca, e o que se aprende abrindo as bibliotecas que deram
+        certo.
 \end{description}
 
 \section*{As convenções}
@@ -95,7 +96,7 @@ explicado quando for preciso.
 
 \section*{Os livros em que este se apoia}
 
-A Parte I segue a ordem e o espírito destes livros, que são as referências da comunidade:
+A \parte{rust} segue a ordem e o espírito destes livros, que são as referências da comunidade:
 
 \begin{itemize}[leftmargin=1.5em]
   \item \emph{The Rust Programming Language} (Steve Klabnik, Carol Nichols e Chris Krycho), o livro
@@ -104,7 +105,7 @@ A Parte I segue a ordem e o espírito destes livros, que são as referências da
   \item \emph{Programming Rust}, 2ª edição (Jim Blandy, Jason Orendorff e Leonora Tindall), O'Reilly;
   \item \emph{Rust for Rustaceans} (Jon Gjengset), No Starch Press;
   \item \emph{The Rust Performance Book} (Nicholas Nethercote) e \emph{Rust Atomics and Locks} (Mara Bos),
-        gratuitos, para as Partes I e IV.
+        gratuitos, para as Partes~\ref{parte:rust} e~\ref{parte:hpc}.
 \end{itemize}
 
 O Apêndice~D comenta cada um e diz o que vale ler em cada livro depois deste.

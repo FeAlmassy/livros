@@ -1,0 +1,244 @@
+%=====================================================================
+\section{Galeria de erros no tratamento de erros}
+\label{sec:galeria-erros}
+%=====================================================================
+
+Tratar erros também tem os seus erros. Os oito abaixo (\code{codigo/erros/galeria}, saídas geradas pelo \code{rodar.sh}, que roda
+cada programa numa pasta vazia) aparecem em quase todo código que lê dados do mundo real. Os quatro primeiros fazem o programa parar
+sem explicar o problema; os quatro últimos são piores: o programa continua, com números errados.
+
+\subsection{Parar sem explicar}
+
+\paragraph{1. \code{unwrap} em dados que vêm de fora.} \code{unwrap} diz ao compilador ``tenho certeza de que isto deu certo''. Com
+uma entrada do usuário, ninguém tem essa certeza:
+
+\begin{ladoalado}
+\begin{errado}{Pânico com mensagem técnica}
+let entrada = "12.5 kg";
+let massa: f64 =
+    entrada.parse().unwrap();
+\end{errado}
+\begin{certo}{Tratar e explicar}
+match entrada.parse::<f64>() {
+    Ok(massa) => println!("massa = {massa}"),
+    Err(e) => println!("\"{entrada}\" não é \
+        um número ({e}); digite só o valor, em kg"),
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 01_unwrap_errado todo%%
+
+%%SAIDA 01_unwrap_certo todo%%
+
+A primeira saída é para o programador; a segunda, para quem usa o programa. \code{unwrap} tem lugar em testes, em protótipos, e
+quando o erro realmente seria um defeito do programa (o capítulo explicou quando \code{panic!} é a resposta certa).
+
+\paragraph{2. Um erro sem contexto.} Num arquivo de mil linhas, ``erro ao ler'' não ajuda ninguém a achar o problema:
+
+\begin{ladoalado}
+\begin{errado}{\code{expect} genérico}
+arquivo.lines().skip(1)
+    .map(|l| l.parse()
+        .expect("erro ao ler"))
+    .collect()
+\end{errado}
+\begin{certo}{Linha e valor na mensagem}
+arquivo.lines().enumerate().skip(1)
+    .map(|(i, l)| l.parse().map_err(|e|
+        format!("linha {}: \"{l}\" não \
+            é um número ({e})", i + 1)))
+    .collect()
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 02_contexto_errado todo%%
+
+%%SAIDA 02_contexto_certo todo%%
+
+Com o número da linha e o valor, o \code{2l.9} (a letra \code{l} no lugar do \code{1}, um erro de digitação clássico) se acha em
+segundos. A versão certa usa outro truque útil: \code{collect} de um iterador de \code{Result} para \code{Result<Vec<\_>, \_>} para no
+primeiro erro e o devolve.
+
+\paragraph{3. \code{?} dentro de um \code{main} que não devolve \code{Result}.}
+
+\begin{ladoalado}
+\begin{errado}{Não compila: E0277}
+fn main() {
+    let texto =
+        fs::read_to_string("dados.csv")?;
+    println!("{} bytes", texto.len());
+}
+\end{errado}
+\begin{certo}{\code{main} devolve \code{Result}}
+fn main() -> Result<(), Box<dyn Error>> {
+    let texto =
+        fs::read_to_string("dados.csv")?;
+    println!("{} bytes", texto.len());
+    Ok(())
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 03_main_errado 1-8%%
+
+%%SAIDA 03_main_certo todo%%
+
+O \code{?} devolve o erro para quem chamou a função, e quem chama o \code{main} é o sistema: ele precisa poder receber um erro. Com
+\code{main} devolvendo \code{Result}, o erro sai impresso (no formato de depuração, \code{\{:?\}}) e o programa termina com código 1,
+que \emph{scripts} e o terminal reconhecem como falha (livreto do terminal). Para mensagens mais amigáveis, a \emph{crate}
+\code{anyhow} da seção anterior.
+
+\paragraph{4. Comparar o texto da mensagem de erro.} A mensagem é para pessoas, e muda com o sistema, a versão e o idioma. O
+\emph{tipo} do erro é para o programa:
+
+\begin{ladoalado}
+\begin{errado}{Comparar o texto}
+Err(e) => {
+    if e.to_string() == "file not found" {
+        println!("usando a configuração padrão");
+    } else {
+        println!("erro inesperado: {e}");
+    }
+}
+\end{errado}
+\begin{certo}{Comparar o tipo: \code{ErrorKind}}
+Err(e) if e.kind() == ErrorKind::NotFound =>
+    println!("usando a configuração padrão"),
+Err(e) => println!("erro inesperado: {e}"),
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 08_tipo_errado todo%%
+
+%%SAIDA 08_tipo_certo todo%%
+
+O arquivo não existia nos dois casos, mas a versão errada não o reconheceu: no macOS, a mensagem é ``No such file or directory (os
+error 2)'', não ``file not found''. Num programa assim, o caso previsto vira ``erro inesperado'' numa máquina e funciona noutra.
+
+\subsection{Continuar com números errados}
+
+\paragraph{5. Um valor especial no lugar do erro.} Devolver $-1$ (ou $0$, ou \code{NaN}) para dizer ``não deu'' é o costume de C e
+de muitas bibliotecas antigas. O valor especial é um número como outro qualquer, e entra nas contas seguintes:
+
+\begin{ladoalado}
+\begin{errado}{$-1$ quer dizer ``sem dados''}
+fn media(v: &[f64]) -> f64 {
+    if v.is_empty() {
+        return -1.0;
+    }
+    v.iter().sum::<f64>() / v.len() as f64
+}
+\end{errado}
+\begin{certo}{\code{Option}: a ausência no tipo}
+fn media(v: &[f64]) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    Some(v.iter().sum::<f64>()
+         / v.len() as f64)
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 04_sentinela_errado todo%%
+
+%%SAIDA 04_sentinela_certo todo%%
+
+A estação quebrada entrou na média geral como uma estação que mediu $-1$ °C, e a média caiu de $20{,}75$ para $13{,}50$ °C. Com
+\code{Option}, não há como esquecer: o compilador não deixa somar um \code{Option<f64>} sem decidir o que fazer com o \code{None}
+(aqui, \code{flatten} fica só com os valores presentes, e a saída diz quantas estações entraram).
+
+\paragraph{6. \code{unwrap\_or(0.0)} numa coluna de dados.} É o mesmo erro com outra roupa, e o mais comum em ciência de dados: os
+valores que faltam viram zeros, e zeros são medidas.
+
+\begin{ladoalado}
+\begin{errado}{Faltantes viram zero}
+let valores: Vec<f64> = coluna.iter()
+    .map(|s| s.parse().unwrap_or(0.0))
+    .collect();
+\end{errado}
+\begin{certo}{Separar os válidos e contar os outros}
+let (ok, ruins): (Vec<_>, Vec<_>) = coluna
+    .iter()
+    .map(|s| (s, s.parse::<f64>()))
+    .partition(|(_, r)| r.is_ok());
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 05_padrao_errado todo%%
+
+%%SAIDA 05_padrao_certo todo%%
+
+Dois valores faltando em seis puxaram a média de $12{,}95$ para $8{,}63$. É exatamente o problema dos colesteróis iguais a zero no
+conjunto de dados de coração (capítulo~\capnum{estatistica}): alguém, em algum momento, trocou ``não medido'' por zero. A regra:
+\textbf{um valor que falta é \code{None}, nunca um número}; e quantos faltaram é parte do resultado.
+
+\paragraph{7. A quebra de linha no fim da entrada.} \code{stdin().read\_line} entrega a linha \emph{com} o \code{\textbackslash n}
+do Enter, e \code{parse} não aceita espaços nem quebras:
+
+\begin{ladoalado}
+\begin{errado}{Falha com ``42\textbackslash n''}
+let linha = "42\n";
+linha.parse::<i32>()
+\end{errado}
+\begin{certo}{\code{trim} antes}
+let linha = "42\n";
+linha.trim().parse::<i32>()
+\end{certo}
+\end{ladoalado}
+
+\begin{ladoalado}
+%%SAIDAL 06_trim_errado todo%%
+%%SAIDAL 06_trim_certo todo%%
+\end{ladoalado}
+
+``\emph{invalid digit found in string}'': o dígito inválido é o \code{\textbackslash n}, que não aparece na tela. É talvez a dúvida
+mais repetida de quem começa em Rust.
+
+\paragraph{8. A vírgula decimal.} Planilhas e arquivos em português escrevem $3{,}75$; \code{parse} só aceita o ponto:
+
+\begin{ladoalado}
+\begin{errado}{Falha com ``3,75''}
+let celula = "3,75";
+celula.parse::<f64>()
+\end{errado}
+\begin{certo}{Trocar a vírgula antes}
+let celula = "3,75";
+celula.replace(',', ".").parse::<f64>()
+\end{certo}
+\end{ladoalado}
+
+\begin{ladoalado}
+%%SAIDAL 07_virgula_errado todo%%
+%%SAIDAL 07_virgula_certo todo%%
+\end{ladoalado}
+
+Este pelo menos falha em voz alta. O perigo é o caso vizinho, o \emph{separador de milhar}:
+
+%%SAIDA 07_virgula_milhar todo%%
+
+``1.250,00'' vira ``1.250.00'', que \code{parse} recusa, e o erro aparece. Mas ``1.250'', escrito por alguém que queria dizer mil
+duzentos e cinquenta, vira $1{,}25$, sem erro nenhum, mil vezes menor. O projeto deste capítulo faz a mesma troca e tem a mesma
+limitação. Ao ler números formatados, \textbf{conheça o formato do arquivo}: se ele usa ponto como separador de milhar, remova os
+pontos antes de trocar a vírgula; se não se sabe, um valor como ``1.250'' é ambíguo e deve ser recusado, não adivinhado.
+
+\subsection{Resumo da galeria}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.38\textwidth} X}
+\toprule
+\textbf{em vez de} & \textbf{prefira} \\
+\midrule
+\code{unwrap} em entrada do usuário ou de arquivo & \code{match}, ou \code{?} com uma mensagem para quem usa \\
+\code{expect("erro")} & \code{map\_err} com a linha e o valor \\
+\code{?} num \code{main} que devolve \code{()} & \code{fn main() -> Result<(), Box<dyn Error>>} \\
+comparar \code{e.to\_string()} & comparar o tipo: \code{e.kind() == ErrorKind::NotFound} \\
+devolver $-1$, $0$ ou \code{NaN} para ``não deu'' & \code{Option} ou \code{Result} \\
+\code{unwrap\_or(0.0)} em dados & separar os válidos e relatar quantos faltaram \\
+\code{parse} direto do \code{read\_line} & \code{trim()} antes \\
+\code{parse} de ``3,75'' & conhecer o formato; \code{replace(',', ".")} só se não houver separador de milhar \\
+\bottomrule
+\end{tabularx}
+\end{center}

@@ -1,0 +1,128 @@
+%=====================================================================
+\section{Galeria de ponteiros inteligentes: errado e certo}
+\label{sec:galeria-ponteiros}
+%=====================================================================
+
+Quatro erros com \code{RefCell}, \code{Rc} e \code{Weak}, e uma medida do custo de pôr números atrás de ponteiros
+(\code{codigo/ponteiros/galeria}, saídas do \code{rodar.sh}). Nenhum deles o compilador recusa: os ponteiros inteligentes trocam
+verificações de compilação por verificações de execução, e os erros aparecem ao rodar, ou nem aparecem.
+
+\paragraph{1. Dois empréstimos de um \code{RefCell} ao mesmo tempo.} As regras de empréstimo continuam valendo dentro de um
+\code{RefCell}; a diferença é que são conferidas ao rodar, e a violação para o programa:
+
+\begin{ladoalado}
+\begin{errado}{Pânico ao rodar}
+for x in historico.borrow().iter() {
+    historico.borrow_mut().push(x * 2.0);
+}
+\end{errado}
+\begin{certo}{Terminar a leitura antes de escrever}
+let novos: Vec<f64> = historico.borrow()
+    .iter().map(|x| x * 2.0).collect();
+historico.borrow_mut().extend(novos);
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 01_refcell_errado todo%%
+
+É o mesmo erro do item 7 da galeria de laços (acrescentar ao vetor enquanto o percorre), que lá o compilador recusou. Aqui, o
+\code{RefCell} adiou a recusa para a execução: o \code{borrow()} do laço ainda está vivo quando o \code{borrow\_mut()} é pedido. A
+versão certa imprime %%INLINE 01_refcell_certo%%. Um \code{RefCell} não muda as regras; só muda o momento em que a violação aparece,
+e por isso convém usá-lo apenas quando a estrutura do programa não permite que o compilador confira (o grafo da diferenciação
+automática do capítulo~\capnum{autograd} é um desses casos).
+
+\paragraph{2. Números atrás de ponteiros.} \code{Vec<Box<f64>>} guarda ponteiros para números espalhados pelo \emph{heap};
+\code{LinkedList<f64>} guarda cada número num nó com dois ponteiros. Para somar 10 milhões de números:
+
+\begin{ladoalado}
+\begin{errado}{Um ponteiro por número}
+let caixas: Vec<Box<f64>> = ...;
+let lista: LinkedList<f64> = ...;
+\end{errado}
+\begin{certo}{Os números juntos}
+let planos: Vec<f64> = ...;
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 02_indirecao todo%%
+
+(As construções completas, com o embaralhamento e as alocações intercaladas, estão no arquivo.) A medida tem uma surpresa. Alocadas em sequência, num programa que acabou de começar, as caixas ficam lado a lado na memória, e
+seguir os ponteiros custa pouco ($1{,}4$ vez o \code{Vec<f64>}): o processador percebe o padrão e busca as próximas antes de serem
+pedidas. Mas num programa que já alocou e liberou muita coisa, as caixas ficam espalhadas; o programa imita isso de dois modos
+(embaralhando a ordem das caixas e intercalando outras alocações entre os nós da lista), e aí cada número custa uma ida à memória
+que o processador não consegue prever: $6{,}2$ vezes mais lento com as caixas, $3{,}8$ com a lista. Além disso, as caixas gastam o
+dobro de memória (80 MB de ponteiros mais 80 MB de números, no mínimo), e a lista, o triplo.
+
+A regra para dados numéricos: \textbf{guarde os números juntos}, num \code{Vec<f64>} ou numa fatia. \code{Box} é para o que precisa
+dele (tipos recursivos, \emph{trait objects}, valores muito grandes que não devem ir para a pilha), e \code{LinkedList} quase nunca é
+a resposta certa em Rust: para filas, \code{VecDeque}. O capítulo~\capnum{hardware} explica por que a memória contígua é tão mais
+rápida, e a \parte{hpc} volta ao assunto com medidas de \emph{cache}.
+
+\paragraph{3. \code{clone} de um \code{Rc} não copia os dados.} \code{Rc::clone} cria mais um dono do \emph{mesmo} valor e aumenta
+um contador; não copia nada. Com um \code{RefCell} dentro, alterar pela ``cópia'' altera o original:
+
+\begin{ladoalado}
+\begin{errado}{A ``cópia'' é o mesmo vetor}
+let original =
+    Rc::new(RefCell::new(vec![1.0, 2.0, 3.0]));
+let copia = original.clone();
+copia.borrow_mut()[0] = 100.0;
+\end{errado}
+\begin{certo}{Copiar os dados de dentro}
+let compartilhado = Rc::clone(&original);
+let mut copia: Vec<f64> =
+    original.borrow().clone();
+copia[0] = 100.0;
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 04_rc_clone_errado todo%%
+
+%%SAIDA 04_rc_clone_certo todo%%
+
+Na versão errada, o original também mudou. A versão certa faz as duas coisas explicitamente: \code{Rc::clone(\&original)}, a forma
+que a comunidade recomenda justamente porque deixa claro que é só mais um dono (o contador diz 2), e
+\code{original.borrow().clone()}, que copia o vetor de dentro. Ao ler código com \code{Rc}, \code{x.clone()} quer dizer ``mais um
+ponteiro'', não ``mais um vetor''.
+
+\paragraph{4. \code{upgrade().unwrap()} num \code{Weak}.} Um \code{Weak} não mantém o valor vivo (é o que evita os ciclos da seção
+anterior). Por isso, quando o último \code{Rc} é liberado, \code{upgrade} devolve \code{None}:
+
+\begin{ladoalado}
+\begin{errado}{Pânico}
+let m = elemento.malha.upgrade().unwrap();
+println!("elemento da malha {}", m.nome);
+\end{errado}
+\begin{certo}{Tratar a ausência}
+match elemento.malha.upgrade() {
+    Some(m) => println!(
+        "elemento da malha {}", m.nome),
+    None => println!("a malha deste \
+        elemento já foi liberada"),
+}
+\end{certo}
+\end{ladoalado}
+
+%%SAIDA 05_weak_errado todo%%
+
+%%SAIDA 05_weak_certo todo%%
+
+Um \code{Weak} é a promessa de que o valor \emph{talvez} ainda exista. Todo \code{upgrade} precisa decidir o que fazer quando não
+existe; um \code{unwrap} ali só é aceitável quando a estrutura do programa garante que o dono vive mais que quem guarda o
+\code{Weak}, e nesse caso vale um \code{expect} com a explicação.
+
+\subsection{Resumo da galeria}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.38\textwidth} X}
+\toprule
+\textbf{em vez de} & \textbf{prefira} \\
+\midrule
+\code{borrow\_mut()} enquanto um \code{borrow()} está vivo & terminar a leitura (coletar) antes de escrever \\
+\code{Vec<Box<f64>>}, \code{LinkedList<f64>} & \code{Vec<f64>}; \code{VecDeque} para filas \\
+\code{rc.clone()} esperando uma cópia & \code{Rc::clone(\&rc)} para compartilhar; \code{rc.borrow().clone()} para copiar \\
+\code{weak.upgrade().unwrap()} & \code{match} no \code{upgrade}, ou \code{expect} com o motivo \\
+\bottomrule
+\end{tabularx}
+\end{center}

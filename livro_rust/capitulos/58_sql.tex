@@ -1,0 +1,401 @@
+\chapter{SQL e bancos de dados}
+\label{cap:sql}
+
+Até aqui, os dados moravam em arquivos: CSV, Parquet, planilhas (capítulo~\capnum{dados-io}). Na vida real, a maior parte dos dados
+de uma organização mora num \termo{banco de dados}, e a linguagem para conversar com ele é o SQL. Ela tem cinquenta anos, está em
+toda parte (do celular ao servidor de banco), e é das poucas que todo cientista de dados, engenheiro e analista precisa ler. Este
+capítulo ensina SQL com o \code{heart.csv}, os mesmos números dos capítulos anteriores, e mostra o que um banco de dados faz que um
+arquivo não faz: restrições, transações, índices. Termina comparando, na mesma pergunta, um banco por linhas (SQLite), um por
+colunas (DuckDB) e o Polars. O código está em \code{codigo/sql}.
+
+%=====================================================================
+\section{O modelo relacional}
+%=====================================================================
+
+Em 1970, Edgar F.\ Codd, na IBM, propôs organizar dados em \termo{relações}: tabelas, em que cada linha é um registro e cada coluna
+tem um nome e um tipo. A ideia que mudou tudo foi separar \emph{o que} se quer do \emph{como} buscar: o programador descreve o
+resultado (``os pacientes com mais de 60 anos, agrupados por sexo''), e o banco decide a ordem das operações, os índices a usar e
+os algoritmos. SQL (\emph{Structured Query Language}, de 1974, padronizada em 1986) é a linguagem dessa descrição. É
+\termo{declarativa}, como o plano preguiçoso do Polars (capítulo~\capnum{polars}), que copiou a ideia.
+
+O que um banco de dados acrescenta a um arquivo CSV:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{tipos e restrições}: uma idade não pode ser 200, um tipo de dor tem de existir na tabela de tipos;
+  \item \textbf{transações}: um conjunto de mudanças acontece inteiro ou não acontece (se a luz cair no meio, nada fica pela
+        metade);
+  \item \textbf{acesso concorrente}: vários programas lendo e escrevendo ao mesmo tempo, sem corromper nada;
+  \item \textbf{índices}: achar um registro entre milhões sem ler todos;
+  \item \textbf{consultas}: perguntas novas sem escrever um programa novo.
+\end{itemize}
+
+\subsection{SQLite}
+
+O \termo{SQLite} é um banco de dados inteiro numa biblioteca: sem servidor, sem instalação, o banco é um arquivo. É o software de
+banco de dados mais usado do mundo (está em todo celular, em todo navegador, no macOS, que traz o \code{sqlite3} de linha de
+comando). Os bancos com servidor (PostgreSQL, MySQL) falam o mesmo SQL, com extensões; tudo neste capítulo vale para eles. Em Rust,
+a \emph{crate} \code{rusqlite}, com a \emph{feature} \code{bundled}, compila o próprio SQLite junto com o programa.
+
+%=====================================================================
+\section{Criando as tabelas}
+%=====================================================================
+
+\begin{codigotoml}
+CREATE TABLE tipos_dor (
+    codigo    TEXT PRIMARY KEY,
+    descricao TEXT NOT NULL
+);
+CREATE TABLE pacientes (
+    id         INTEGER PRIMARY KEY,
+    idade      INTEGER NOT NULL CHECK (idade BETWEEN 0 AND 120),
+    sexo       TEXT    NOT NULL CHECK (sexo IN ('M', 'F')),
+    dor        TEXT    NOT NULL REFERENCES tipos_dor(codigo),
+    pressao    INTEGER CHECK (pressao > 0),       -- NULL quando não foi medida
+    colesterol INTEGER CHECK (colesterol > 0),    -- NULL quando não foi medido
+    freq_max   INTEGER NOT NULL,
+    oldpeak    REAL    NOT NULL,
+    st         TEXT    NOT NULL,
+    doenca     INTEGER NOT NULL CHECK (doenca IN (0, 1))
+);
+\end{codigotoml}
+
+(É SQL, na caixa de configuração; os comentários do SQL começam com \code{--}.) Cada coluna tem um tipo, e as restrições dizem o
+que o banco deve recusar:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{PRIMARY KEY}: a \termo{chave primária}, que identifica cada linha e não se repete. \code{INTEGER PRIMARY KEY} no
+        SQLite é numerada sozinha.
+  \item \code{NOT NULL}: o valor é obrigatório. \code{pressao} e \code{colesterol} \emph{podem} ser \code{NULL}: é assim que o banco
+        representa ``não foi medido''. Os zeros impossíveis do capítulo~\capnum{dados-io} viram \code{NULL} na carga, com
+        \code{NULLIF(?, 0)} (``nulo se for 0'').
+  \item \code{CHECK}: uma condição que toda linha tem de satisfazer.
+  \item \code{REFERENCES}: uma \termo{chave estrangeira}: o valor de \code{dor} tem de existir em \code{tipos\_dor.codigo}.
+\end{itemize}
+
+A carga, em Rust, com uma transação e um comando preparado:
+
+\begin{codigo}
+let tx = banco.transaction()?;
+{
+    let mut ins = tx.prepare(
+        "INSERT INTO pacientes (idade, sexo, dor, pressao, colesterol, freq_max, oldpeak, st, doenca)
+         VALUES (?1, ?2, ?3, NULLIF(?4, 0), NULLIF(?5, 0), ?6, ?7, ?8, ?9)",
+    )?;
+    for l in texto.lines().skip(1) {
+        let c: Vec<&str> = l.split(',').collect();
+        ins.execute(params![
+            c[0].parse::<i64>().unwrap(), c[1], c[2], c[3].parse::<i64>().unwrap(), c[4].parse::<i64>().unwrap(),
+            c[7].parse::<i64>().unwrap(), c[9].parse::<f64>().unwrap(), c[10], c[11].parse::<i64>().unwrap()
+        ])?;
+    }
+}
+tx.commit()?;
+\end{codigo}
+
+\begin{terminal}
+918 pacientes em /Users/almassy/modelagens/livro_rust/codigo/sql/sql/dados/coracao.db
+inserir um paciente de 200 anos: Err(SqliteFailure(Error { code: ConstraintViolation, extended_code: 275 }, Some("CHECK constraint failed: idade BETWEEN 0 AND 120")))
+inserir uma dor 'XYZ', que não existe em tipos_dor: Err(SqliteFailure(Error { code: ConstraintViolation, extended_code: 787 }, Some("FOREIGN KEY constraint failed")))
+\end{terminal}
+
+O próprio banco recusou os dois dados errados. Com um CSV, essa validação teria de estar
+em todo programa que escreve no arquivo; aqui, está num lugar só, e vale para todos. (No SQLite, as chaves estrangeiras precisam
+ser ligadas com \code{PRAGMA foreign\_keys = ON}, por compatibilidade com versões antigas; nos bancos com servidor, valem sempre.)
+
+%=====================================================================
+\section{Consultas}
+%=====================================================================
+
+As consultas a seguir rodam no \code{sqlite3} de linha de comando (\code{sqlite3 -header -column dados/coracao.db}), que é o melhor
+jeito de explorar um banco. As consultas longas aparecem quebradas em várias linhas, para caber na página; foram digitadas numa
+linha só, e as saídas são as reais.
+
+\subsection{\code{SELECT}, \code{WHERE}, \code{ORDER BY}, \code{LIMIT}}
+
+\begin{terminal}
+sqlite> SELECT id, idade, sexo, dor, pressao, colesterol, doenca FROM pacientes LIMIT 5;
+id  idade  sexo  dor  pressao  colesterol  doenca
+--  -----  ----  ---  -------  ----------  ------
+1   40     M     ATA  140      289         0
+2   49     F     NAP  160      180         1
+3   37     M     ATA  130      283         0
+4   48     F     ASY  138      214         1
+5   54     M     NAP  150      195         0
+\end{terminal}
+
+A forma geral de uma consulta é \code{SELECT colunas FROM tabela WHERE condição ORDER BY colunas LIMIT n}, e a ordem em que o banco
+a \emph{executa} não é a ordem em que se escreve: primeiro \code{FROM} (de onde), depois \code{WHERE} (filtrar linhas), depois
+\code{GROUP BY} (agrupar), \code{HAVING} (filtrar grupos), \code{SELECT} (calcular as colunas), \code{ORDER BY} e \code{LIMIT}. Por
+isso um apelido criado no \code{SELECT} não pode ser usado no \code{WHERE}: quando o \code{WHERE} roda, ele ainda não existe.
+
+\subsection{\code{NULL}: a lógica de três valores}
+
+\begin{terminal}
+sqlite> SELECT COUNT(*), COUNT(colesterol), ROUND(AVG(colesterol), 1) AS media_colesterol FROM pacientes;
+COUNT(*)  COUNT(colesterol)  media_colesterol
+--------  -----------------  ----------------
+918       746                244.6
+\end{terminal}
+
+\code{COUNT(*)} conta linhas; \code{COUNT(colesterol)} conta os valores que não são \code{NULL}: 746, os medidos. E \code{AVG}
+ignora os \code{NULL}: 244,6 é a média dos colesteróis medidos. É a média ``certa'' que o capítulo~\capnum{estatistica} teve de
+calcular à mão, tirando os zeros (com os zeros, dava 198,8). Representar o faltante como \code{NULL}, e não como zero, faz as
+agregações acertarem sozinhas.
+
+Mas o \code{NULL} tem uma armadilha:
+
+\begin{terminal}
+sqlite> SELECT COUNT(*) FROM pacientes WHERE colesterol <> 200;
+COUNT(*)
+--------
+742
+\end{terminal}
+
+Dos 918 pacientes, só 4 têm colesterol exatamente 200, e mesmo assim a contagem deu 742, e não 914. O motivo: \code{NULL} significa
+``desconhecido'', e qualquer comparação com um desconhecido dá \emph{desconhecido} (\code{NULL <> 200} não é verdadeiro nem falso).
+O SQL usa uma \termo{lógica de três valores} (verdadeiro, falso, desconhecido), e o \code{WHERE} só deixa passar o verdadeiro. Os
+172 pacientes sem colesterol sumiram em silêncio.
+
+\begin{ladoalado}
+\begin{errado}{Os NULL somem}
+SELECT COUNT(*) FROM pacientes
+WHERE colesterol <> 200;
+-- 742: os 172 sem medida não entram
+\end{errado}
+\begin{certo}{Decidir o que fazer com eles}
+SELECT COUNT(*) FROM pacientes
+WHERE colesterol <> 200
+   OR colesterol IS NULL;
+-- 914
+\end{certo}
+\end{ladoalado}
+
+E \code{colesterol = NULL} \emph{nunca} é verdadeiro, nem quando o colesterol é \code{NULL}: o teste certo é \code{IS NULL}.
+
+\subsection{\code{GROUP BY}}
+
+\begin{terminal}
+sqlite> SELECT sexo, doenca, COUNT(*) AS n, COUNT(*) - COUNT(colesterol) AS sem_colesterol,
+               ROUND(AVG(colesterol), 1) AS colesterol, ROUND(AVG(freq_max), 1) AS freq_max
+        FROM pacientes GROUP BY sexo, doenca ORDER BY sexo, doenca;
+sexo  doenca  n    sem_colesterol  colesterol  freq_max
+----  ------  ---  --------------  ----------  --------
+F     0       143  1               249.2       149.0
+F     1       50   10              279.2       137.8
+M     0       267  19              232.8       147.7
+M     1       458  142             247.5       126.5
+\end{terminal}
+
+É o \code{group\_by} do
+capítulo~\capnum{polars}, em SQL, com os mesmos números: \textbf{142 dos 172 colesteróis faltantes são de homens doentes}, e,
+olhando só os medidos, os doentes têm colesterol médio mais alto nos dois sexos. A frequência cardíaca máxima cai com a doença:
+126,5 contra 147,7 nos homens.
+
+\subsection{\code{JOIN}: juntar tabelas}
+
+O código da dor (\code{ASY}, \code{ATA}\ldots) é críptico; a descrição está na outra tabela. Um \termo{\code{JOIN}} combina as
+linhas das duas que satisfazem uma condição:
+
+\begin{terminal}
+sqlite> SELECT t.descricao, COUNT(*) AS n, ROUND(100.0 * AVG(p.doenca), 1) AS pct_doenca
+        FROM pacientes p JOIN tipos_dor t ON t.codigo = p.dor
+        GROUP BY t.descricao ORDER BY pct_doenca DESC;
+descricao         n    pct_doenca
+----------------  ---  ----------
+assintomático     496  79.0
+angina típica     46   43.5
+dor não anginosa  203  35.5
+angina atípica    173  13.9
+\end{terminal}
+
+\code{AVG(doenca)}, com \code{doenca} valendo 0 ou 1, é a fração de doentes. E o resultado é o paradoxo que o neurônio do
+capítulo~\capnum{neuronio} já tinha mostrado nos pesos: \textbf{79\% dos pacientes ``assintomáticos'' têm doença cardíaca},
+contra 13,9\% dos que têm angina atípica. ``Assintomático'', aqui, quer dizer sem dor no peito, e a doença coronariana silenciosa é
+justamente a mais perigosa.
+
+Há vários tipos de \code{JOIN}: o \code{INNER JOIN} (o \code{JOIN} simples) só guarda as linhas que têm par nas duas tabelas; o
+\code{LEFT JOIN} guarda todas as da esquerda, com \code{NULL} onde não houver par (para perguntas como ``quais pacientes não têm
+exame?''). Escolher o errado é a forma mais comum de perder ou duplicar linhas em silêncio.
+
+\subsection{\code{HAVING}, funções de janela e subconsultas}
+
+\begin{terminal}
+sqlite> SELECT st, COUNT(*) AS n FROM pacientes GROUP BY st HAVING COUNT(*) > 100 ORDER BY n DESC;
+st    n
+----  ---
+Flat  460
+Up    395
+\end{terminal}
+
+\code{HAVING} filtra \emph{grupos} (o tipo \code{Down}, com 63 pacientes, ficou de fora), como o \code{WHERE} filtra linhas.
+
+As \termo{funções de janela} calculam algo sobre um grupo de linhas sem juntá-las numa só: aqui, a posição de cada paciente no
+\emph{ranking} da frequência máxima, dentro do seu sexo:
+
+\begin{terminal}
+sqlite> SELECT sexo, idade, freq_max, posicao FROM (
+          SELECT sexo, idade, freq_max, RANK() OVER (PARTITION BY sexo ORDER BY freq_max DESC) AS posicao
+          FROM pacientes)
+        WHERE posicao <= 3 ORDER BY sexo, posicao;
+sexo  idade  freq_max  posicao
+----  -----  --------  -------
+F     34     192       1
+F     34     190       2
+F     35     185       3
+M     29     202       1
+M     54     195       2
+M     42     194       3
+\end{terminal}
+
+(O homem de 29 anos com 202 batimentos é o mesmo que o \code{sort} do livreto do terminal achou.) E uma \termo{CTE}
+(\emph{Common Table Expression}, a cláusula \code{WITH}) dá nome a uma subconsulta, para usá-la como uma tabela:
+
+\begin{terminal}
+sqlite> WITH media AS (SELECT sexo, AVG(colesterol) AS m FROM pacientes GROUP BY sexo)
+        SELECT p.sexo, COUNT(*) AS acima_da_media_do_sexo, ROUND(100.0 * AVG(p.doenca), 1) AS pct_doenca
+        FROM pacientes p JOIN media USING (sexo) WHERE p.colesterol > media.m GROUP BY p.sexo;
+sexo  acima_da_media_do_sexo  pct_doenca
+----  ----------------------  ----------
+F     81                      30.9
+M     253                     63.2
+\end{terminal}
+
+%=====================================================================
+\section{Transações}
+%=====================================================================
+
+Uma \termo{transação} agrupa mudanças: \code{BEGIN}, as mudanças, \code{COMMIT} (gravar tudo) ou \code{ROLLBACK} (desfazer tudo).
+As garantias têm uma sigla, ACID: \emph{atomicidade} (tudo ou nada), \emph{consistência} (as restrições valem no fim),
+\emph{isolamento} (transações simultâneas não veem as mudanças pela metade umas das outras) e \emph{durabilidade} (depois do
+\code{COMMIT}, sobrevive a uma queda de energia). A durabilidade tem um custo: o banco precisa ter certeza de que os dados chegaram
+ao disco, e não estão só no \emph{cache} do sistema (a chamada \code{fsync}). E, sem um \code{BEGIN} explícito, \textbf{cada comando
+é uma transação}:
+
+\begin{terminal}
+uma transação por linha    20000 linhas em   6741.6 ms (     2967 linhas/s)
+uma transação para todas   20000 linhas em      6.4 ms (  3126527 linhas/s)
+\end{terminal}
+
+\textbf{Mil e cinquenta vezes mais rápido}, com as mesmas 20\,000 inserções, o mesmo banco em disco. Na primeira forma, cada linha
+espera o disco confirmar a gravação; na segunda, uma confirmação só, no fim. É o erro de desempenho mais comum com bancos de dados,
+e a correção é uma linha (\code{banco.transaction()} em Rust, \code{BEGIN}/\code{COMMIT} em SQL).
+
+%=====================================================================
+\section{Índices}
+%=====================================================================
+
+Uma tabela de 2 milhões de medidas de 50\,000 pacientes, gerada pelo próprio SQL (uma CTE recursiva que conta de 0 a 1\,999\,999), e
+a busca das medidas de um paciente, com o cronômetro do \code{sqlite3} (\code{.timer on}):
+
+\begin{terminal}
+sqlite> SELECT COUNT(*), ROUND(AVG(valor), 2) FROM medidas WHERE paciente = 12345;
+40|5.5
+Run Time: real 0.071 user 0.059315 sys 0.009085
+sqlite> EXPLAIN QUERY PLAN SELECT COUNT(*), ROUND(AVG(valor), 2) FROM medidas WHERE paciente = 12345;
+QUERY PLAN
+`--SCAN medidas
+sqlite> CREATE INDEX idx_paciente ON medidas(paciente);
+Run Time: real 0.669 user 0.424942 sys 0.072550
+sqlite> SELECT COUNT(*), ROUND(AVG(valor), 2) FROM medidas WHERE paciente = 12345;
+40|5.5
+Run Time: real 0.000 user 0.000111 sys 0.000101
+sqlite> EXPLAIN QUERY PLAN SELECT COUNT(*), ROUND(AVG(valor), 2) FROM medidas WHERE paciente = 12345;
+QUERY PLAN
+`--SEARCH medidas USING INDEX idx_paciente (paciente=?)
+\end{terminal}
+
+(A sessão rodou com os comandos num arquivo, \code{sqlite3 banco.db < comandos.sql}; os \code{sqlite>} indicam o que foi
+executado, e as duas linhas de tempo dos \code{EXPLAIN}, de 0,000 s, foram omitidas.) Sem índice, o plano é \code{SCAN}: ler as 2 milhões de linhas para achar as 40 do paciente, 71 ms. O \code{CREATE INDEX} constrói
+uma \termo{árvore B} (\emph{B-tree}) ordenada por \code{paciente}, com ponteiros para as linhas; o plano vira \code{SEARCH ... USING
+INDEX}, e a mesma consulta leva menos de um milissegundo (o cronômetro mostra 0,000 s; o tempo de processador foi de 0,11 ms).
+\textbf{Mais de 600 vezes}, e o resultado é o mesmo.
+
+\begin{porque}[Por que não indexar tudo]
+O índice custou 0,67 s para criar, ocupa espaço (é uma cópia ordenada da coluna), e cada \code{INSERT}, \code{UPDATE} e
+\code{DELETE} precisa atualizá-lo. Indexa-se o que é procurado com frequência (as colunas de \code{WHERE} e de \code{JOIN}), e
+confere-se com \code{EXPLAIN QUERY PLAN} se o banco está mesmo usando o índice: uma função na coluna
+(\code{WHERE abs(paciente) = 12345}) ou um tipo diferente podem impedi-lo, e a consulta volta a ser um \code{SCAN} sem aviso.
+\end{porque}
+
+%=====================================================================
+\section{Injeção de SQL}
+%=====================================================================
+
+\begin{codigo}
+fn contar_errado(banco: &Connection, sexo: &str) -> rusqlite::Result<i64> {
+    let sql = format!("SELECT COUNT(*) FROM pacientes WHERE sexo = '{sexo}'");
+    banco.query_row(&sql, [], |r| r.get(0))
+}
+
+fn contar_certo(banco: &Connection, sexo: &str) -> rusqlite::Result<i64> {
+    banco.query_row("SELECT COUNT(*) FROM pacientes WHERE sexo = ?1", params![sexo], |r| r.get(0))
+}
+\end{codigo}
+
+\begin{terminal}
+entrada do usuário: "F"
+    SQL montado: SELECT COUNT(*) FROM pacientes WHERE sexo = 'F'
+  colando o texto:  Ok(193)
+  com parâmetro:    Ok(193)
+entrada do usuário: "F' OR '1'='1"
+    SQL montado: SELECT COUNT(*) FROM pacientes WHERE sexo = 'F' OR '1'='1'
+  colando o texto:  Ok(918)
+  com parâmetro:    Ok(0)
+\end{terminal}
+
+Com uma entrada comum, as duas funções concordam. Com \code{F' OR '1'='1}, o apóstrofo da entrada fechou o texto do SQL, e o resto
+virou \emph{código}: a condição passou a ser ``sexo é F, ou um é igual a um'', sempre verdadeira, e a função errada devolveu
+\textbf{todos os 918 pacientes}. Numa tela de login, a mesma técnica entra sem senha; com um \code{; DROP TABLE}, apaga dados. É a
+\termo{injeção de SQL}, há décadas entre as falhas de segurança mais exploradas. Com \textbf{parâmetros} (\code{?1}), o valor nunca é
+misturado ao texto do SQL: o banco recebe o comando e o valor separados, e a entrada é tratada como um texto qualquer (não há
+paciente de sexo \code{F' OR '1'='1}, então 0). A regra não tem exceção: \textbf{nunca} monte SQL com \code{format!} a partir de
+dados que vieram de fora.
+
+%=====================================================================
+\section{Por linhas ou por colunas: SQLite, DuckDB e Polars}
+\label{sec:sql-olap}
+%=====================================================================
+
+\input{capitulos/sql_olap.tex}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Modelo relacional: tabelas, chaves, restrições; SQL é declarativo. SQLite: um banco num arquivo.
+  \item \code{NULL} é ``desconhecido'': \code{COUNT(col)} e \code{AVG} o ignoram; \code{<> 200} descarta 172 pacientes;
+        use \code{IS NULL}.
+  \item \code{GROUP BY}, \code{JOIN}, \code{HAVING}, funções de janela e CTEs reproduzem as análises dos capítulos anteriores.
+  \item Transações: 1050 vezes mais rápido com uma só. Índices: \code{SCAN} vira \code{SEARCH}, mais de 600 vezes.
+  \item Injeção de SQL: \code{F' OR '1'='1} devolveu todos os pacientes; parâmetros resolvem.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+SQL & \emph{Structured Query Language} \\
+chave primária & coluna (ou colunas) que identifica cada linha, sem repetição \\
+chave estrangeira & coluna cujo valor tem de existir como chave em outra tabela \\
+\code{NULL} & valor desconhecido ou ausente \\
+ACID & atomicidade, consistência, isolamento, durabilidade \\
+CTE & \emph{Common Table Expression}: a subconsulta com nome da cláusula \code{WITH} \\
+árvore B & \emph{B-tree}: a estrutura ordenada, rasa e larga, dos índices de banco de dados \\
+OLTP, OLAP & \emph{Online Transaction / Analytical Processing}: muitas operações pequenas; poucas consultas grandes \\
+injeção de SQL & entrada de fora que, colada no SQL, vira código \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva a consulta que dá, para cada tipo de ST (\code{st}), a fração de doentes e a idade média. Compare com o
+        capítulo~\capnum{polars}.
+  \item Crie uma tabela \code{exames (paciente\_id, data, colesterol)} com alguns pacientes com dois exames e outros com nenhum.
+        Use \code{JOIN} e \code{LEFT JOIN} para listar os pacientes com o último exame. Qual dos dois perde pacientes?
+  \item Meça a busca por \code{WHERE paciente = 12345} com o índice e com \code{WHERE paciente + 0 = 12345}. O que diz o
+        \code{EXPLAIN QUERY PLAN}?
+  \item Ligue o modo WAL do SQLite (\code{PRAGMA journal\_mode = WAL}) e repita a medição das transações. O que muda?
+  \item \emph{(Para pensar.)} Por que bancos ``por linhas'' (SQLite, PostgreSQL) são ótimos para um sistema de prontuários, e
+        bancos ``por colunas'' (DuckDB) para a análise desses prontuários?
+\end{exercicios}

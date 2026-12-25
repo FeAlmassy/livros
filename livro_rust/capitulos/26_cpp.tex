@@ -1,0 +1,386 @@
+\chapter{C++ essencial para quem sabe Rust}
+\label{cap:cpp}
+
+Rust é a linguagem deste livro, mas não é a linguagem da maior parte do código científico que existe. O miolo do NumPy é C; o do
+PyTorch, do Eigen, do OpenFOAM e do LAMMPS, C++; os \emph{kernels} de GPU, CUDA, que é C++. Mais cedo ou mais tarde, você vai
+precisar ler esse código, consertar um \emph{bug} numa dependência ou integrar uma biblioteca. Este capítulo não ensina C++ do
+zero: ensina o que alguém que já sabe Rust precisa para trabalhar com C++. Os conceitos são quase os mesmos; a diferença está em
+quem confere as regras. O código está em \code{codigo/cpp/cpp}.
+
+%=====================================================================
+\section{O mesmo mapa, outro guarda}
+%=====================================================================
+
+C++ nasceu em 1979, com Bjarne Stroustrup, como ``C com classes'', e cresceu por camadas: C++98, C++11 (a grande modernização:
+\code{auto}, \emph{lambdas}, semântica de movimento, ponteiros inteligentes), C++14, 17, 20 (\emph{concepts}, \emph{ranges},
+módulos) e 23. Rust (capítulo~\capnum{por-que-rust}) foi desenhado, em boa parte, como uma resposta a ele, e por isso os
+conceitos se traduzem quase um para um:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Rust} & \textbf{C++ moderno} & \textbf{O que muda} \\
+\midrule
+ownership, \code{Drop} & RAII, destrutor & igual na ideia; o C++ não impede usar depois do fim \\
+mover (padrão) & \code{std::move} (explícito) & no C++, copiar é o padrão; o valor movido continua acessível \\
+\code{\&T}, \code{\&mut T} & \code{const T\&}, \code{T\&} & nenhuma regra de ``um escritor ou vários leitores'' \\
+\code{Box<T>} & \code{std::unique\_ptr<T>} & equivalentes \\
+\code{Rc<T>}, \code{Arc<T>} & \code{std::shared\_ptr<T>} & o \code{shared\_ptr} é sempre atômico (o \code{Arc}) \\
+\code{Vec<T>}, \code{\&[T]} & \code{std::vector<T>}, \code{std::span<T>} & equivalentes; o \code{span} não confere limites \\
+\code{String}, \code{\&str} & \code{std::string}, \code{std::string\_view} & a \code{string} não garante UTF-8 \\
+\code{Option<T>} & \code{std::optional<T>} & equivalentes \\
+\code{Result<T, E>} & \code{std::expected<T, E>} (C++23) & ou exceções, o mais comum em código existente \\
+\emph{traits}, genéricos & \emph{templates}, \emph{concepts} (C++20) & \emph{templates} são verificados só quando usados \\
+\code{trait} com \code{dyn} & classe com funções \code{virtual} & herança, que Rust não tem \\
+\code{match} & \code{switch}, \code{std::visit} & sem verificação de casos esquecidos \\
+\code{cargo} & CMake, Meson, Make (e várias outras) & não há uma ferramenta padrão \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A coluna da direita resume o capítulo: \textbf{em C++, as regras que o compilador do Rust confere viram disciplina sua}.
+
+%=====================================================================
+\section{Compilar: cabeçalhos, unidades de tradução, ligação}
+%=====================================================================
+
+Em Rust, uma \emph{crate} é compilada inteira, e o \code{cargo} cuida do resto. Em C++, cada arquivo \code{.cpp} é compilado
+\emph{separadamente} (uma \termo{unidade de tradução}), e o compilador não sabe nada dos outros arquivos. Para usar uma classe
+definida em outro arquivo, inclui-se a sua \emph{declaração}, num \termo{cabeçalho} (\code{.hpp}):
+
+\begin{codigocpp}
+// matriz.hpp: a declaração (a "interface"), incluída por quem usa a classe.
+#pragma once
+#include <cstddef>
+#include <expected>
+#include <span>
+#include <string>
+#include <vector>
+
+class Matriz {
+public:
+    Matriz(std::size_t linhas, std::size_t colunas);           // construtor
+    double& operator()(std::size_t i, std::size_t j);           // m(i, j) = ...
+    double operator()(std::size_t i, std::size_t j) const;
+    std::size_t linhas() const { return linhas_; }
+    std::size_t colunas() const { return colunas_; }
+    std::span<const double> linha(std::size_t i) const;
+    std::expected<Matriz, std::string> vezes(const Matriz& b) const;   // erro como valor, não como exceção
+
+private:
+    std::size_t linhas_, colunas_;
+    std::vector<double> dados_;   // o vector é o dono da memória: libera sozinho (RAII)
+};
+\end{codigocpp}
+
+\code{\#include} é literal: o pré-processador copia o texto do cabeçalho para dentro do arquivo (por isso o \code{\#pragma once},
+que impede copiar duas vezes). A \emph{implementação} fica num \code{.cpp}, compilado uma vez; cada \code{.cpp} vira um arquivo
+objeto (\code{.o}), e o \termo{ligador} junta os objetos num executável:
+
+\begin{terminal}
+$ clang++ -std=c++23 -O2 -Wall -Wextra -c matriz.cpp -o matriz.o
+$ clang++ -std=c++23 -O2 -Wall -Wextra -c principal.cpp -o principal.o
+$ clang++ matriz.o principal.o -o principal
+\end{terminal}
+
+\begin{porque}[Por que esse modelo pesa]
+Cabeçalhos são texto copiado: incluir \code{<vector>} traz milhares de linhas para cada arquivo que o usa, e projetos grandes
+recompilam os mesmos cabeçalhos centenas de vezes (os tempos de compilação de C++ são famosos). Uma mudança num cabeçalho obriga
+a recompilar todos que o incluem. E \emph{templates} precisam estar inteiros no cabeçalho, porque cada uso gera código novo. Os
+\termo{módulos} do C++20 resolvem isso, como as \emph{crates} do Rust, mas a adoção ainda é lenta. Na prática, quase todo código que
+você vai ler usa cabeçalhos, e CMake para organizar a compilação.
+\end{porque}
+
+%=====================================================================
+\section{Um tour pela linguagem}
+%=====================================================================
+
+\begin{codigocpp}
+// RAII: o destrutor roda quando o objeto sai de escopo, como o Drop do Rust
+struct Recurso {
+    std::string nome;
+    explicit Recurso(std::string n) : nome(std::move(n)) { std::print("  abre {}\n", nome); }
+    ~Recurso() { std::print("  fecha {}\n", nome); }
+};
+
+// template com concept: só aceita tipos numéricos de ponto flutuante (como um trait bound)
+template <std::floating_point T>
+T media(std::span<const T> v) {
+    return std::accumulate(v.begin(), v.end(), T{0}) / static_cast<T>(v.size());
+}
+
+int main() {
+    std::print("RAII:\n");
+    {
+        Recurso a("arquivo A");
+        auto b = std::make_unique<Recurso>("arquivo B");   // Box<Recurso>
+        auto c = std::move(b);                              // a posse passa para c; b fica nulo
+        std::print("  b é nulo? {}\n", b == nullptr);
+    }   // c e a são destruídos aqui, na ordem inversa da criação
+
+    std::vector<double> v{1.5, 2.5, 4.0};
+    std::print("média: {}\n", media<double>(v));
+
+    // ranges: o pipeline de iteradores (filter, map) do capítulo de iteradores
+    auto quadrados_pares = std::views::iota(1, 11) | std::views::filter([](int x) { return x % 2 == 0; })
+                         | std::views::transform([](int x) { return x * x; });
+    for (int q : quadrados_pares) std::print(" {}", q);
+
+    Matriz a(2, 3), b(3, 2), errada(2, 2);
+    // ... preencher a e b
+    if (auto c = a.vezes(b)) std::print("a·b: [{} {}; {} {}]\n", (*c)(0, 0), (*c)(0, 1), (*c)(1, 0), (*c)(1, 1));
+    if (auto c = a.vezes(errada); !c) std::print("a·errada: erro: {}\n", c.error());
+}
+\end{codigocpp}
+
+\begin{terminal}
+RAII:
+  abre arquivo A
+  abre arquivo B
+  b é nulo? true
+  fecha arquivo B
+  fecha arquivo A
+média: 2.6666666666666665
+quadrados dos pares de 1 a 10: 4 16 36 64 100
+a·b: [3 3; 6 6]
+a·errada: erro: formas incompatíveis: 2×3 vezes 2×2
+\end{terminal}
+
+Quem leu os capítulos anteriores reconhece tudo: o destrutor é o \code{Drop}, e os recursos fecham na ordem inversa da abertura
+(capítulo~\capnum{ownership}); \code{unique\_ptr} é o \code{Box}, e \code{std::move} transfere a posse; o \emph{concept}
+\code{std::floating\_point} é um limite de \emph{trait} (capítulo~\capnum{traits}); as \emph{views} são os adaptadores de iterador
+(capítulo~\capnum{iteradores}); e \code{std::expected} é o \code{Result}, com \code{if (auto c = \ldots)} fazendo o papel do
+\code{if let Ok(c) = \ldots}. A sintaxe muda; os conceitos, não.
+
+Algumas leituras de sintaxe que confundem quem vem do Rust:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{const} no fim de um método (\code{double operator()(\ldots) const}) diz que ele não altera o objeto: é o
+        \code{\&self} contra o \code{\&mut self}.
+  \item \code{T\&} é uma referência que pode alterar; \code{const T\&}, só de leitura. Passar \code{std::vector<double> v}
+        (sem \code{\&}) \textbf{copia} o vetor inteiro: em C++, o padrão é copiar, não mover.
+  \item \code{::} separa espaços de nomes (\code{std::vector}), como em Rust; \code{->} acessa um membro por ponteiro; \code{*c}
+        desreferencia (e, no \code{expected}, pega o valor).
+  \item \code{auto} deduz o tipo, como o \code{let} sem anotação.
+\end{itemize}
+
+%=====================================================================
+\section{O que o C++ deixa passar}
+%=====================================================================
+
+O compilador de C++ aceita programas que o de Rust recusa. Quatro exemplos, os mesmos erros nas duas linguagens, compilados com
+os avisos ligados (\code{-Wall -Wextra}) e rodados com e sem os \termo{sanitizers}: versões instrumentadas do programa que detectam
+erros de memória (AddressSanitizer) e corridas (ThreadSanitizer) enquanto ele roda (\code{codigo/cpp/cpp/erros/rodar.sh}).
+
+\subsection{1. Usar um valor depois de movê-lo}
+
+\begin{codigocpp}
+double soma(std::vector<double> v) { /* soma os elementos */ }
+
+int main() {
+    std::vector<double> dados{1.0, 2.0, 3.0};
+    double total = soma(std::move(dados));   // a posse foi para a função
+    std::print("soma = {}\n", total);
+    std::print("média = {}\n", total / dados.size());   // dados foi movido: size() é 0
+}
+\end{codigocpp}
+
+\begin{terminal}
+$ clang++ -std=c++23 -Wall -Wextra 1_mover.cpp
+$ ./1_mover
+soma = 6
+média = inf
+$ clang++ ... -fsanitize=address 1_mover.cpp && ./1_mover
+soma = 6
+média = inf
+\end{terminal}
+
+Nenhum aviso, e \textbf{nem o AddressSanitizer reclama}: um vetor movido fica num estado válido (vazio, na prática), então não há
+erro de memória; há um erro de \emph{lógica}, e a média sai infinita. Em Rust:
+
+\begin{terminal}
+error[E0382]: borrow of moved value: `dados`
+ --> examples/1_mover.rs:9:36
+  |
+6 |     let dados = vec![1.0, 2.0, 3.0];
+  |         ----- move occurs because `dados` has type `Vec<f64>`, which does not implement the `Copy` trait
+7 |     let total = soma(dados); // a posse foi para a função
+  |                      ----- value moved here
+8 |     println!("soma = {total}");
+9 |     println!("média = {}", total / dados.len() as f64);
+  |                                    ^^^^^ value borrowed here after move
+\end{terminal}
+
+\subsection{2. Uma visão de um texto que já morreu}
+
+\begin{codigocpp}
+std::string nome_completo(const std::string& nome) { return nome + " da Silva"; }
+
+int main() {
+    std::string_view v = nome_completo("Maria");   // a string devolvida é destruída aqui
+    std::print("nome: {}\n", v);                   // lê memória já liberada
+}
+\end{codigocpp}
+
+\begin{terminal}
+$ clang++ -std=c++23 -Wall -Wextra 2_pendurada.cpp
+2_pendurada.cpp:9:26: warning: object backing the pointer will be destroyed at the end of the full-expression [-Wdangling-gsl]
+$ ./2_pendurada
+nome: Maria da Silva
+$ clang++ ... -fsanitize=address 2_pendurada.cpp && ./2_pendurada
+==PID==ERROR: AddressSanitizer: stack-use-after-scope on address 0x... at pc 0x... bp 0x... sp 0x...
+\end{terminal}
+
+(Saídas do \emph{sanitizer} resumidas às linhas principais, aqui e adiante; os endereços foram trocados por \code{0x...}.) Aqui o
+\code{clang} \emph{avisa}, mas compila. E o programa sem \emph{sanitizer} imprime \textbf{``Maria da Silva'', a resposta certa}: a
+memória liberada ainda não tinha sido reaproveitada. Funciona por sorte, e vai deixar de funcionar com outro compilador, outra
+otimização, outra entrada. Só o AddressSanitizer mostra o erro. Em Rust, \code{error[E0716]: temporary value dropped while
+borrowed}.
+
+\subsection{3. Uma referência que o vetor invalidou}
+
+\begin{codigocpp}
+std::vector<int> v{1, 2, 3};
+int& primeiro = v[0];
+for (int i = 0; i < 100; i++) v.push_back(i);   // o vetor cresce e muda de lugar na memória
+std::print("primeiro = {}\n", primeiro);        // a referência aponta para o bloco antigo, já liberado
+\end{codigocpp}
+
+\begin{terminal}
+$ clang++ -std=c++23 -Wall -Wextra 3_invalidado.cpp
+$ ./3_invalidado
+primeiro = 4
+$ clang++ ... -fsanitize=address 3_invalidado.cpp && ./3_invalidado
+==PID==ERROR: AddressSanitizer: heap-use-after-free on address 0x... at pc 0x... bp 0x... sp 0x...
+\end{terminal}
+
+Nenhum aviso, e o programa imprime \textbf{``primeiro = 4''}: um número errado (era 1), sem nenhum sinal de problema. É o pior tipo
+de \emph{bug}: o que dá uma resposta plausível. É exatamente o erro que o capítulo~\capnum{referencias} usou para explicar as regras
+de empréstimo, e em Rust ele é \code{error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immutable}.
+
+\subsection{4. Uma corrida que passa nos testes}
+
+\begin{codigocpp}
+long contador = 0;
+auto trabalho = [&] { for (int i = 0; i < 1'000'000; i++) contador++; };
+std::thread a(trabalho), b(trabalho);
+a.join();
+b.join();
+std::print("contador = {} (esperado 2000000)\n", contador);
+\end{codigocpp}
+
+\begin{terminal}
+$ clang++ -std=c++23 -O2 -Wall -Wextra 4_corrida.cpp && ./4_corrida (três vezes)
+contador = 2000000 (esperado 2000000)
+contador = 2000000 (esperado 2000000)
+contador = 2000000 (esperado 2000000)
+$ clang++ ... -fsanitize=thread 4_corrida.cpp && ./4_corrida
+WARNING: ThreadSanitizer: data race
+  Write of size 8 at 0x... by thread T2:
+    #0 main::$_0::operator()() const 4_corrida.cpp:7 (4_tsan:arm64+0x...)
+  Previous write of size 8 at 0x... by thread T1:
+    #0 main::$_0::operator()() const 4_corrida.cpp:7 (4_tsan:arm64+0x...)
+\end{terminal}
+
+Duas \emph{threads} somando um milhão cada, sem sincronização, e \textbf{o resultado está certo, três vezes seguidas}. O
+ThreadSanitizer, mesmo assim, acusa a corrida. Por que o resultado está certo? O \emph{assembly} do laço responde:
+
+\begin{codigo}
+	ldp	x0, x8, [x19]
+	ldr	x9, [x8]
+	add	x9, x9, #244, lsl #12           ; =999424
+	add	x9, x9, #576
+	str	x9, [x8]
+\end{codigo}
+
+O compilador, sabendo que nenhuma outra \emph{thread} \emph{deveria} mexer no contador (uma corrida é comportamento indefinido, e ele
+pode supor que não existe), trocou o milhão de incrementos por \textbf{uma leitura, uma soma de 1\,000\,000 ($999\,424 + 576$) e
+uma escrita}. A janela em que as duas \emph{threads} podem se atrapalhar ficou minúscula, e o erro quase nunca aparece. Mude o
+laço, desligue a otimização, rode numa máquina mais carregada, e o resultado errado volta. Uma corrida que passa nos testes é
+pior que uma que falha. Em Rust, \code{error[E0499]: cannot borrow `contador` as mutable more than once at a time}.
+
+\begin{porque}[A diferença, resumida]
+Dos quatro erros, o C++ avisou de um, e só os \emph{sanitizers} pegaram três (o primeiro nem eles). E os \emph{sanitizers} só
+encontram o erro se ele \emph{acontecer} na execução observada. O Rust recusou os quatro antes de o programa existir. Por isso, ao
+trabalhar com C++: compile sempre com \code{-Wall -Wextra}, rode os testes com \code{-fsanitize=address,undefined} e, separadamente,
+\code{-fsanitize=thread}, e use um analisador estático como o \code{clang-tidy} (que tem uma verificação para uso depois de mover,
+\code{bugprone-use-after-move}).
+\end{porque}
+
+%=====================================================================
+\section{O mesmo \emph{kernel} nas duas linguagens}
+%=====================================================================
+
+Se Rust e C++ compilam para o mesmo LLVM (o \code{clang} e o \code{rustc} usam o mesmo \emph{back end}), o desempenho deveria ser o
+mesmo. Para conferir: o estêncil do calor em 2D ($2048 \times 2048$, 20 passos) e a GEMM na ordem $ikj$ ($1024 \times 1024$), escritos
+linha por linha iguais (\code{codigo/cpp/cpp/kernels}), compilados com \code{-O3} e com \code{cargo --release}, mais a GEMM
+das bibliotecas, Eigen (C++) e \code{faer} (Rust):
+
+\begin{terminal}
+C++   calor 2048², 20 passos:    44.3 ms   u[n+1] = 0.191480564881
+C++   GEMM ikj 1024:            173.8 ms    12.4 GFLOP/s   c[0] = 983.720000
+Eigen GEMM 1024:                 49.6 ms    43.3 GFLOP/s   c[0] = 983.720000
+Rust  calor 2048², 20 passos:    47.2 ms   u[n+1] = 0.191480564881
+Rust  GEMM ikj 1024:            176.1 ms    12.2 GFLOP/s   c[0] = 983.720000
+\end{terminal}
+
+E numa segunda rodada, com o \code{faer} medido também num núcleo só (o Eigen, sem OpenMP, usa um):
+
+\begin{terminal}
+Rust  calor 2048², 20 passos:    39.0 ms   u[n+1] = 0.191480564881
+Rust  GEMM ikj 1024:            144.2 ms    14.9 GFLOP/s   c[0] = 983.720000
+faer  GEMM 1024, 6 núcleos:      17.8 ms   120.6 GFLOP/s   c[0] = 983.720000
+faer  GEMM 1024, 1 núcleo:       45.6 ms    47.1 GFLOP/s   c[0] = 983.720000
+C++   calor 2048², 20 passos:    36.2 ms   u[n+1] = 0.191480564881
+C++   GEMM ikj 1024:            153.2 ms    14.0 GFLOP/s   c[0] = 983.720000
+Eigen GEMM 1024:                 43.3 ms    49.6 GFLOP/s   c[0] = 983.720000
+\end{terminal}
+
+Os resultados numéricos são idênticos até a última casa nas duas linguagens. Os tempos \textbf{empatam dentro do ruído}: na primeira
+rodada, o C++ ganhou por 6,5\% no estêncil e 1,3\% na GEMM; na segunda, o estêncil foi do C++ e a GEMM, do Rust. A diferença entre duas rodadas da mesma
+linguagem (de 44 para 36 ms, no C++) é maior que a diferença entre as linguagens (capítulo~\capnum{medir}). As bibliotecas também
+empatam num núcleo (Eigen 49,6, \code{faer} 47,1 GFLOP/s); o \code{faer} usa os seis núcleos sem configuração, e o Eigen precisaria
+do OpenMP (capítulo~\capnum{paralelo}). Compilar os dois com as instruções da máquina (\code{-march=native} e
+\code{-C target-cpu=native}) não mudou nada mensurável. A escolha entre Rust e C++ não é de desempenho: é de segurança, ecossistema
+e equipe.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Os conceitos se traduzem: RAII é o \code{Drop}, \code{unique\_ptr} é o \code{Box}, \code{span} é a fatia, \emph{concepts}
+        são limites de \emph{trait}, \code{expected} é o \code{Result}.
+  \item Compilação separada: cabeçalhos (texto copiado), unidades de tradução, ligador; CMake na prática.
+  \item Quatro erros que o Rust recusa: o C++ avisou de um; os \emph{sanitizers} pegaram três; o uso depois de mover passou por
+        todos e deu ``média = inf''. A corrida deu o resultado certo porque o laço virou uma soma só.
+  \item Mesmo LLVM, mesmo desempenho: os \emph{kernels} empatam dentro do ruído, e Eigen e \code{faer} também.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+RAII & \emph{Resource Acquisition Is Initialization}: o recurso é liberado no destrutor \\
+unidade de tradução & um \code{.cpp} com os cabeçalhos que ele inclui, compilado sozinho \\
+cabeçalho & \emph{header}, \code{.hpp}: as declarações, copiadas por \code{\#include} \\
+ligador & \emph{linker}: junta os arquivos objeto num executável \\
+\emph{sanitizer} & versão instrumentada do programa que detecta erros enquanto roda (ASan, TSan, UBSan) \\
+ASan, TSan, UBSan & \emph{Address}, \emph{Thread} e \emph{Undefined Behavior Sanitizer} \\
+\emph{concept} & restrição sobre os parâmetros de um \emph{template} (C++20) \\
+CMake & o sistema de compilação mais usado em projetos C++ \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Reescreva o \code{1\_mover.cpp} para que \code{soma} receba \code{const std::vector<double>\&} (sem mover). O que muda no
+        custo e no resultado?
+  \item Rode \code{clang-tidy} com a verificação \code{bugprone-use-after-move} no \code{1\_mover.cpp}. Ele acusa?
+  \item Troque \code{long contador} por \code{std::atomic<long>} no \code{4\_corrida.cpp} e rode com o ThreadSanitizer. E compile sem
+        \code{-O2} a versão original: o resultado continua certo?
+  \item Escreva um \code{CMakeLists.txt} para o \code{tour} (uma biblioteca \code{matriz} e um executável) e compile com
+        \code{cmake -B build \&\& cmake --build build}.
+  \item \emph{(Para pensar.)} O C++ permite escrever código tão seguro quanto o Rust? O que seria preciso, e quem conferiria?
+\end{exercicios}
