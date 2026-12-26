@@ -7,6 +7,30 @@ escrever código que o \emph{compilador} vetoriza. Este capítulo trata de como 
 casos, cada um conferido no \emph{assembly} e medido, e um deles mostra uma vantagem de Rust sobre C que vem direto do
 \emph{borrow checker}.
 
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=0.7cm,f32/.style={draw,minimum width=1.4cm,minimum height=0.55cm,font=\scriptsize,inner sep=0pt},
+                    f64/.style={draw,minimum width=2.8cm,minimum height=0.55cm,font=\scriptsize,inner sep=0pt}]
+\node[font=\scriptsize,anchor=east] at (-0.3,0) {\code{v0} (\code{f32x4})};
+\foreach \i in {0,...,3} \node[f32,fill=acento!15!fundopagina] at (0.7+1.4*\i,0) {$a_{\i}$};
+\node[font=\scriptsize,anchor=east] at (-0.3,-1) {\code{v1} (\code{f32x4})};
+\foreach \i in {0,...,3} \node[f32,fill=acento!15!fundopagina] at (0.7+1.4*\i,-1) {$b_{\i}$};
+\node[font=\scriptsize,anchor=east] at (-0.3,-2) {\code{v2} (\code{f32x4})};
+\foreach \i in {0,...,3} \node[f32,fill=acento!15!fundopagina] at (0.7+1.4*\i,-2) {$c_{\i}$};
+\node[font=\scriptsize,anchor=east] at (-0.3,-3.3) {\code{fmla v0, v1, v2}};
+\foreach \i in {0,...,3} \node[f32,fill=verde!18!fundopagina] at (0.7+1.4*\i,-3.3) {$a_{\i} + b_{\i} c_{\i}$};
+\foreach \i in {0,...,3} \draw[->,gray] (0.7+1.4*\i,-2.3) -- (0.7+1.4*\i,-3.0);
+\node[font=\scriptsize,anchor=east] at (-0.3,-4.8) {o mesmo registrador como \code{f64x2}};
+\foreach \i in {0,1} \node[f64,fill=azul!12!fundopagina] at (1.4+2.8*\i,-4.8) {$x_{\i}$ (64 bits)};
+\draw[decorate,decoration={brace,amplitude=4pt,mirror}] (0,-5.25) -- (5.6,-5.25) node[midway,below=4pt,font=\scriptsize] {128 bits};
+\end{tikzpicture}
+\end{center}
+
+Um registrador NEON tem 128 bits, que o programa lê como 4 \code{f32} ou 2 \code{f64} (ou 16 bytes, 8 \code{i16}...). Uma
+instrução vetorial faz a mesma operação nas faixas (\emph{lanes}) ao mesmo tempo, faixa com faixa, sem misturar: a
+\code{fmla} acima são 4 FMAs pelo preço de uma instrução. Em \code{f64} são só 2 por instrução, e é por isso que o pico em
+\code{f32} é o dobro do pico em \code{f64}.
+
+
 %=====================================================================
 \section{Como saber se vetorizou}
 %=====================================================================

@@ -4,7 +4,7 @@ PDFs e fontes LaTeX dos livros da pasta `modelagens/`, no estado de 25/12/2026 (
 
 | Pasta | Livro | PDFs |
 |---|---|---|
-| `livro_rust/` | **Computação Científica do Zero** — da linguagem à rede neural: modelagem, alto desempenho e dados, em Rust (72 capítulos em 7 partes, 4 apêndices, 779 páginas; em andamento) | `livro.pdf` (a versão escura volta quando o livro for concluído) |
+| `livro_rust/` | **Computação Científica do Zero** — da linguagem à rede neural: modelagem, alto desempenho e dados, em Rust (82 capítulos em 7 partes, 2 apêndices, 873 páginas; em andamento) | `livro.pdf` |
 | `livro_cuda/` | **CUDA** — a linguagem e como usá-la (complemento) | `livro_cuda.pdf`, `livro_cuda_escuro.pdf` |
 | `livro_terminal/` | **O terminal** — Linux e macOS: história, comandos e como trabalhar com eles (complemento) | `livro_terminal.pdf`, `livro_terminal_escuro.pdf` |
 | `livro_c_cpp_cuda/` | Livro de C, C++ e CUDA | `livro.pdf`, `livro_escuro.pdf` |

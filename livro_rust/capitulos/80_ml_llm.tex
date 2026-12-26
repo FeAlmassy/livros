@@ -1,0 +1,792 @@
+\chapter{Modelos de linguagem grandes: como funcionam por dentro}
+\label{cap:ml-llm}
+
+O capítulo~\capnum{ml-transformer} construiu um Transformer pequeno que aprende a prever o próximo caractere de um texto. Um
+\termo{modelo de linguagem grande} (LLM, \emph{large language model}) é, no essencial, o mesmo programa. O que muda são quatro
+coisas, e cada uma é uma seção deste capítulo:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{As unidades.} Em vez de caracteres, o modelo lê \termo{tokens}: pedaços de palavra aprendidos do próprio texto,
+        com um algoritmo chamado BPE.
+  \item \textbf{A escala.} Bilhões de parâmetros, trilhões de tokens de treino, e uma regularidade empírica, as \termo{leis de
+        escala}, que diz quanto a perda cai quando se aumenta cada um.
+  \item \textbf{O custo.} Memória para guardar os pesos, operações para treinar, a memória que cresce com o tamanho do texto
+        durante a geração, e a \termo{quantização}, que guarda os pesos com menos bits.
+  \item \textbf{O pós-treino.} O modelo que só completa texto vira um assistente com ajuste por instruções e alinhamento por
+        preferências humanas (RLHF e DPO), e se adapta a tarefas novas treinando uma fração mínima dos pesos (LoRA).
+\end{enumerate}
+Um LLM de verdade não cabe numa CPU. Por isso o capítulo faz três tipos de coisa, e diz sempre qual está fazendo: \emph{implementa
+e mede} o que cabe (o tokenizador, modelos estatísticos de linguagem, uma lei de escala em miniatura, quantização e LoRA numa rede
+da biblioteca \code{aprendiz}); \emph{calcula} o que não cabe, com os hiperparâmetros publicados de modelos abertos; e
+\emph{explica sem executar} o alinhamento, com as fórmulas dos artigos originais.
+
+%=====================================================================
+\section{Tokens: o alfabeto aprendido}
+%=====================================================================
+
+Prever caractere por caractere funciona, mas é caro: a atenção compara cada posição com todas as anteriores
+(capítulo~\capnum{ml-transformer}), então o custo cresce com o quadrado do comprimento da sequência, e uma palavra de 10 letras
+ocupa 10 posições. No outro extremo, um token por palavra inteira exige um vocabulário enorme e não sabe o que fazer com uma
+palavra que nunca viu. O meio-termo usado pelos LLMs é o \termo{BPE} (\emph{byte pair encoding}), proposto para compressão de
+dados por Gage em 1994 e adaptado para tradução automática por Sennrich, Haddow e Birch em 2016. A versão sobre bytes, usada a
+partir do GPT-2 (Radford et al., 2019), é esta:
+\begin{enumerate}[leftmargin=1.5em]
+  \item O vocabulário começa com os 256 valores de um byte. Todo texto, em qualquer língua, é uma sequência de bytes UTF-8
+        (capítulo~\capnum{memoria}), então nenhum texto fica sem representação.
+  \item Conta-se, em todo o corpus de treino, quantas vezes cada par de símbolos aparece lado a lado.
+  \item O par mais frequente vira um símbolo novo (uma \termo{fusão}), e todas as ocorrências dele são substituídas.
+  \item Repete-se até o vocabulário ter o tamanho desejado.
+\end{enumerate}
+Antes disso, o texto é cortado em \termo{pedaços}: uma sequência de letras, uma de dígitos ou um símbolo isolado, cada um levando
+junto o espaço que o precede (como no GPT-2). As fusões acontecem só dentro de um pedaço, o que impede que um token
+atravesse duas palavras. Assim, o BPE só precisa olhar as palavras \emph{distintas}, cada uma com a sua contagem. O coração do
+treino é a fusão de um par em cada palavra que o contém:
+
+\begin{codigo}
+for wi in onde.remove(&par).unwrap_or_default() {
+    let w = &pal[wi];
+    // tira as contagens dos pares antigos desta palavra...
+    for p in w.windows(2) {
+        *pares.get_mut(&(p[0], p[1])).unwrap() -= conta[wi];
+    }
+    let nova = fundir(w, par, novo); // (a, b) -> novo, em toda a palavra
+    // ...e põe as dos pares novos
+    for p in nova.windows(2) {
+        *pares.entry((p[0], p[1])).or_default() += conta[wi];
+        onde.entry((p[0], p[1])).or_default().push(wi);
+    }
+    pal[wi] = nova;
+}
+\end{codigo}
+
+O índice \code{onde} guarda, para cada par, as palavras em que ele aparece, e as contagens ficam numa fila de prioridade: cada
+fusão só reconta as palavras afetadas, em vez do corpus inteiro. (O trecho acima omite a fila e a verificação de entradas
+repetidas, e \code{fundir} resume o laço que troca o par pelo símbolo novo; o código completo está em
+\code{codigo/ml-ia/llm/src/bpe.rs}.)
+
+\subsection{O corpus: este livro}
+
+O texto de treino é o próprio livro: os arquivos \code{capitulos/*.tex}, com o LaTeX removido de forma simples (comandos e
+fórmulas saem, o argumento de \code{\textbackslash emph} e parecidos fica) e sem os blocos de código e de terminal, para sobrar a
+prosa em português. Um capítulo a cada oito vai para o \emph{teste}: o tokenizador e os modelos nunca veem esses capítulos.
+
+\begin{terminal}
+corpus: 94 capítulos, 82 no treino e 12 no teste
+  teste: 04_hardware, 12_traits, 20_unsafe, 28_mat_calculo
+         36_integracao, 44_medir, 52_gpu, 60_projeto_dados
+         68_ml_arvores, 76_mnist, colecoes_galeria, testes_galeria
+  treino: 180124 pedaços, 808253 caracteres, 831741 bytes UTF-8
+  teste:  27445 pedaços, 124530 caracteres, 128294 bytes UTF-8
+  amostra limpa: "guardar algo cujo tamanho só é conhecido durante a"
+  pedaços distintos no treino: 11612
+\end{terminal}
+
+São 800 mil caracteres, menos de um megabyte. Os números de modelos de verdade, que aparecem adiante, são de trilhões de tokens:
+uns seis milhões de vezes mais. (O corpus é uma cópia congelada dos 94 capítulos que o livro tinha quando este foi escrito,
+guardada em \code{codigo/ml-ia/llm/corpus}; este capítulo e os escritos depois ficam de fora, e por isso os números não mudam
+quando o livro muda.)
+
+\subsection{O que o BPE aprende}
+
+\begin{terminal}
+BPE treinado: 16128 fusões (vocabulário de 16384)
+as 24 primeiras fusões (▁ = espaço; <XX> = byte solto de um caractere UTF-8):
+    1: ▁+d → ▁d                2: ▁+c → ▁c                3: ▁+e → ▁e
+    4: ▁+p → ▁p                5: ▁+a → ▁a                6: r+a → ra
+    7: ▁+o → ▁o                8: t+e → te                9: ▁d+e → ▁de
+   10: r+e → re               11: m+a → ma               12: o+s → os
+   13: ▁c+o → ▁co             14: ▁+s → ▁s               15: q+u → qu
+   16: <C3>+<A3> → ã          17: ã+o → ão               18: a+d → ad
+   19: ▁+n → ▁n               20: e+r → er               21: o+r → or
+   22: i+n → in               23: e+n → en               24: a+s → as
+fusões que completam um caractere acentuado (os 2 bytes UTF-8 dele):
+  ã (fusão 16, C3 A3)  ç (fusão 27, C3 A7)  é (fusão 36, C3 A9)
+  á (fusão 49, C3 A1)  í (fusão 55, C3 AD)  ó (fusão 60, C3 B3)
+  ê (fusão 85, C3 AA)  õ (fusão 97, C3 B5)  ú (fusão 131, C3 BA)
+  â (fusão 240, C3 A2)  ô (fusão 548, C3 B4)  ª (fusão 2726, C2 AA)
+os últimos tokens criados (fusões 16123 a 16128):
+  ▁abraçando  ▁derrubam  matmul  ▁colateral  ▁colaterais  ▁voz
+\end{terminal}
+
+O símbolo \texttt{▁} marca o espaço. As primeiras fusões são o português visto de perto: começos de palavra (``\texttt{▁d}'', ``\texttt{▁c}'', ``\texttt{▁de}'',
+``\texttt{▁co}''), sílabas (``ra'', ``te'', ``qu'') e terminações (``os'', ``as''). A fusão 16 é a mais instrutiva. O ``ã'' ocupa dois bytes
+em UTF-8, \code{C3 A3}, e para o BPE sobre bytes ele não é uma letra: é um par de bytes que aparece junto com muita frequência. O
+algoritmo descobre os caracteres acentuados sozinho, na ordem da frequência deles no texto: ``ã'' (16), ``ç'' (27), ``é'' (36), e
+só na fusão 2726 o ``ª'' de ``1ª''. A fusão seguinte, a 17, já cria ``ão'', a terminação mais característica da língua.
+
+As últimas fusões contam outra história. Com 16\,384 símbolos e só 11\,612 pedaços distintos no treino, o vocabulário sobra, e as
+fusões finais transformam em token palavras que aparecem duas ou três vezes, como ``\texttt{▁colaterais}'' e ``\texttt{▁voz}''. O tokenizador
+começou a \emph{decorar} o corpus. Veja como palavras inteiras são quebradas com vocabulários de tamanhos diferentes (cada
+vocabulário usa só as primeiras fusões, até completar o tamanho):
+
+\begin{terminal}
+como as palavras são quebradas (| separa tokens):
+  palavra             vocab. 1000             vocab. 4000          vocab. 16384
+  computação(23)      ▁comp|u|ta|ção          ▁computação          ▁computação
+  retropropagação(17) ▁re|tro|pro|pa|g|ação   ▁retropropagação     ▁retropropagação
+  paralelismo(26)     ▁para|l|el|is|mo        ▁paralelismo         ▁paralelismo
+  probabilidades(21)  ▁prob|a|bil|id|ad|es    ▁probabilidades      ▁probabilidades
+  aprendizado(42)     ▁apre|n|di|z|ado        ▁aprendizado         ▁aprendizado
+  ownership(9)        ▁o|w|n|er|s|h|i|p       ▁o|wn|ers|hip        ▁ownership
+  desempenho(59)      ▁des|em|pen|ho          ▁desempenho          ▁desempenho
+  inconstitucional(0) ▁in|con|s|ti|tu|cion|al ▁in|cons|titu|cional ▁incons|titu|cional
+  paralelepípedo(0)   ▁para|l|el|e|p|í|pe|do  ▁paralel|ep|í|pe|do  ▁paralel|ep|í|pe|do
+  Computação(1)       ▁Com|p|u|ta|ção         ▁Com|p|utação        ▁Computação
+  computacao(0)       ▁comp|u|ta|ca|o         ▁comp|u|ta|ca|o      ▁compu|ta|cao
+  (entre parênteses: quantas vezes a palavra aparece no treino)
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Palavras frequentes viram um token} assim que o vocabulário permite. Com 4000 símbolos,
+        ``\texttt{▁retropropagação}'' (17 vezes no treino) já é um token só. Com 1000, é quebrada em seis pedaços que lembram sílabas, mas não são: ``g'' sozinho e ``ação''
+        juntos são o que a frequência ditou.
+  \item \textbf{Palavras nunca vistas continuam representáveis}: ``inconstitucional'' e ``paralelepípedo'' não aparecem no livro,
+        e saem montadas de pedaços conhecidos: ``\texttt{▁in}'', ``cional'', ``\texttt{▁paralel}''. Nenhuma palavra fica
+        ``desconhecida''.
+  \item \textbf{A mesma palavra pode ter tokens diferentes.} ``Computação'' com maiúscula (1 vez no treino) só vira um token com
+        16\,384 símbolos; sem acento, ``computacao'' fica sempre em pedaços. Para o modelo, são sequências que ele precisa
+        aprender a relacionar, nada garante isso de antemão.
+  \item \textbf{O inglês do livro aparece}: ``ownership'' (o conceito de posse do Rust, 9 vezes) sai letra por letra com 1000
+        símbolos e inteira com 16\,384. As fusões refletem as frequências do corpus de treino, e um tokenizador treinado em outra
+        língua quebraria o português em mais pedaços.
+\end{itemize}
+
+\subsection{Bytes, caracteres e o tamanho do vocabulário}
+
+\begin{terminal}
+tamanho da sequência de teste com cada tokenização:
+  tokenização               vocab.      tokens  bytes/token tokens/pedaço
+  bytes UTF-8                  256      128294         1.00          4.67
+  caracteres                   122      124530         1.03          4.54
+  BPE                          512       63042         2.04          2.30
+  BPE                         1000       49242         2.61          1.79
+  BPE                         2000       40384         3.18          1.47
+  BPE                         4000       34701         3.70          1.26
+  BPE                         8000       31173         4.12          1.14
+  BPE                        16384       29212         4.39          1.06
+  caracteres do teste que não existem no treino: 0 tipos, 0 ocorrências
+\end{terminal}
+
+Em português, bytes e caracteres quase empatam: 128\,294 bytes contra 124\,530 caracteres, só 3\% a mais, porque os acentos são
+minoria e cada um custa só um byte extra. Tokenizar por caractere precisaria de 122 símbolos, os que aparecem no treino. Aqui
+nenhum caractere do teste ficou de fora, mas basta um emoji ou uma letra grega nova para um tokenizador por caractere não ter o
+que fazer; o de bytes nunca tem esse problema.
+
+O BPE corta a sequência pela metade já com 512 símbolos, e com 16\,384 chega a 4,39 bytes por token: quase um token por pedaço
+(1,06). O ganho, porém, diminui a cada duplicação do vocabulário (de 2000 para 4000: $+0{,}52$ byte por token; de 8000 para
+16\,384: $+0{,}27$). O gráfico mostra também os bytes por token no próprio texto de treino:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=5.2cm,xmode=log,log basis x=2,xlabel={tamanho do vocabulário (escala log)},
+             ylabel={bytes por token},legend pos=south east,xtick={512,1000,2000,4000,8000,16384},
+             xticklabels={512,1000,2000,4000,8000,16384}]
+  \addplot[azul,very thick,mark=square*,mark size=1.3pt] table[x=vocab,y=bytes_por_token_treino,col sep=comma]{figuras/dados/ml-llm/vocab.csv};
+  \addlegendentry{texto de treino}
+  \addplot[acento,very thick,mark=*,mark size=1.6pt] table[x=vocab,y=bytes_por_token_teste,col sep=comma]{figuras/dados/ml-llm/vocab.csv};
+  \addlegendentry{texto de teste}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Até 2000 símbolos, treino e teste quase coincidem: as fusões são padrões gerais da língua. Daí em diante as curvas se
+separam (4,58
+contra 4,39 com 16\,384), e é a decoreba das últimas fusões aparecendo como número. O tamanho do vocabulário é uma troca: um
+vocabulário maior encurta as sequências (menos posições para a atenção), mas aumenta a tabela de \emph{embeddings} e a camada
+de saída, e cria tokens raros, que o modelo vê poucas vezes no treino. Os LLMs abertos usam dezenas de milhares de tokens: o
+Llama 2, por exemplo, usa 32\,000 (Touvron et al., 2023), com um corpus de treino milhões de vezes maior que este.
+
+\begin{atencao}[O preço é cobrado em tokens]
+Tudo num LLM é contado em tokens: o tamanho máximo do contexto, o custo de cada chamada, a velocidade de geração. Como as fusões
+seguem as frequências do corpus de treino do tokenizador, o mesmo texto pode custar números de tokens bem diferentes em
+tokenizadores diferentes. Antes de comparar ``contextos de 4096 tokens'', vale medir quantos bytes de \emph{seu} texto cabem num
+token, como a tabela acima faz.
+\end{atencao}
+
+%=====================================================================
+\section{Prever o próximo token: os n-gramas}
+%=====================================================================
+
+Um modelo de linguagem atribui probabilidade a um texto pela regra da cadeia da probabilidade
+(capítulo~\capnum{mat-probabilidade}):
+\[
+  P(x_1, x_2, \dots, x_T) = \prod_{t=1}^{T} P(x_t \mid x_1, \dots, x_{t-1}).
+\]
+Um LLM aprende esse fator com uma rede. Antes das redes, a aproximação padrão era o \termo{modelo n-grama}: o próximo token só
+depende dos $n - 1$ anteriores, e a probabilidade é a frequência contada no treino,
+$P(w \mid h) = c(h, w) / c(h)$, em que $c$ conta ocorrências e $h$ é o contexto. É a \termo{máxima verossimilhança}. A
+qualidade se mede como em todo classificador, pela entropia cruzada no teste, aqui em bits por token:
+$H = -\frac{1}{T}\sum_t \log_2 P(x_t \mid h_t)$. A \termo{perplexidade} é $2^H$: o modelo está tão indeciso quanto se escolhesse
+ao acaso entre $2^H$ tokens.
+
+Com o BPE de 2000 símbolos, o livro vira 259\,011 tokens de treino e 40\,384 de teste. A primeira tentativa, a máxima
+verossimilhança pura:
+
+\begin{terminal}
+sem suavização (máxima verossimilhança): tokens do teste com probabilidade zero
+  n = 1:      0 de 40384 (0.0%)
+  n = 2:   6059 de 40384 (15.0%): perplexidade infinita
+  n = 3:  21883 de 40384 (54.2%): perplexidade infinita
+  n = 4:  31602 de 40384 (78.3%): perplexidade infinita
+\end{terminal}
+
+Este é o problema da \termo{esparsidade}. Com 2000 tokens existem $2000^3 = 8 \times 10^9$ contextos possíveis de 3 tokens, e o
+treino tem 259 mil posições. Mais da metade dos trigramas do teste nunca apareceu no treino, recebe probabilidade zero, e um único
+zero faz a perplexidade do texto inteiro ser infinita. A correção clássica é tirar um pouco de massa de probabilidade das
+contagens vistas e dá-la ao modelo de contexto mais curto. O programa usa o \termo{desconto absoluto interpolado}, a base do
+método de Kneser e Ney:
+\[
+  P(w \mid h) = \frac{\max(c(h, w) - D,\ 0) + D \cdot N(h) \cdot P(w \mid h')}{c(h)},
+\]
+em que $h'$ é o contexto sem o token mais antigo, $N(h)$ é o número de tokens diferentes vistos depois de $h$, e $D = 0{,}75$. Cada
+contagem perde $D$, o total retirado ($D \cdot N(h)$) vai para o modelo menor, e a soma continua sendo 1. No fim da recursão, o
+unigrama soma 1 a toda contagem, e nenhum token tem probabilidade zero.
+
+\begin{codigo}
+pub fn prob(&self, contexto: &[u32], w: u32) -> f64 {
+    if contexto.is_empty() {
+        let c = self.cont.get(&chave(&[w])).copied().unwrap_or(0) as f64;
+        return (c + 1.0) / (self.total as f64 + self.vocab as f64);
+    }
+    let menor = self.prob(&contexto[1..], w);
+    let Some(&(ch, nh)) = self.ctx.get(&chave(contexto)) else { return menor };
+    let mut seq = contexto.to_vec();
+    seq.push(w);
+    let c = self.cont.get(&chave(&seq)).copied().unwrap_or(0) as f64;
+    ((c - self.d).max(0.0) + self.d * nh as f64 * menor) / ch as f64
+}
+\end{codigo}
+
+\begin{terminal}
+com desconto absoluto interpolado (D = 0,75):
+   n   bits/token     perplexidade      bits/byte   n-gramas do teste
+       treino teste   treino   teste    teste       nunca vistos no treino
+   1     9.30  9.30    629.1   628.5    2.926         0.0%
+   2     5.75  6.65     53.9   100.5    2.094        15.0%
+   3     3.03  5.98      8.2    63.1    1.882        54.2%
+   4     1.64  5.95      3.1    62.0    1.874        78.3%
+   5     1.01  5.96      2.0    62.3    1.877        88.1%
+   6     0.67  5.97      1.6    62.5    1.878        92.4%
+\end{terminal}
+
+A tabela é a de viés e variância do capítulo~\capnum{ml-oficio}, com outro nome. No treino, a perplexidade despenca até 1,6 com
+$n = 6$: o modelo praticamente sabe de cor o próximo token de cada contexto que viu. No teste, ela cai de 628 (unigrama) para 63
+(trigrama) e para por aí: de $n = 3$ a $n = 6$, varia menos de 2\%. Contextos mais longos não ajudam porque 78\% dos 4-gramas do
+teste e 92\% dos 6-gramas nunca foram vistos, e nesses casos o modelo recai no contexto menor. Os n-gramas não generalizam de um
+contexto para outro \emph{parecido}: ``a rede densa'' e ``a rede convolucional'' são, para eles, contagens sem relação. Foi o que
+motivou o modelo neural de linguagem de Bengio e colaboradores (2003): representar cada token por um vetor aprendido
+(\emph{embedding}, capítulo~\capnum{ml-embeddings}), para que contextos semelhantes compartilhem estatística. Os LLMs são a
+continuação dessa ideia.
+
+\subsection{Comparar tokenizações: bits por byte}
+
+Bits por token não servem para comparar vocabulários diferentes: com tokens maiores, cada token carrega mais texto e,
+naturalmente, mais bits. A régua comum é o total de bits dividido pelo número de bytes do texto (a coluna ``bits/byte''). Quanto
+menor, melhor o modelo comprime o texto:
+
+\begin{terminal}
+bits por byte no teste, por tamanho de vocabulário e n:
+  vocab.     n=1    n=2    n=3    n=4    n=5
+     256   4.674  3.524  2.885  2.338  2.101
+     500   3.832  2.660  2.056  1.954  1.961
+    1000   3.329  2.301  1.936  1.905  1.912
+    2000   2.926  2.094  1.882  1.874  1.877
+    4000   2.621  1.975  1.858  1.855  1.856
+    8000   2.409  1.921  1.856  1.856  1.856
+\end{terminal}
+
+Com bytes (vocabulário 256), um 5-grama enxerga uns 5 caracteres, menos que uma palavra, e ainda está melhorando (2,101). Com
+8000 tokens, um trigrama já cobre umas três palavras e chega a 1,856. Para um modelo de contexto curto, tokens maiores são
+contexto de graça. O melhor valor, uns 1,86 bit por byte, é o teto desta abordagem com este corpus: o mesmo valor com 4000 e 8000
+símbolos e com $n$ de 3 a 5.
+
+\subsection{Gerar texto}
+
+Um modelo de linguagem gera texto sorteando o próximo token pela probabilidade prevista, acrescentando-o ao contexto e
+repetindo. É exatamente assim que um LLM escreve, um token por vez. A partir de ``A rede'', com a mesma semente:
+
+\begin{terminal}
+texto gerado pelo 3-grama suavizado (vocab. 2000), a partir de "A rede":
+  A rede densa não mut-of-time (mp comparação: o borrow checkerressador
+  (EGINGELOG.mer
+
+texto gerado pelo 3-grama máxima verossimilhança (vocab. 2000), a partir de "A rede":
+  A rede de camadas sem a suaviza, os grupos cedo, format: constante (capítulo ),
+  e não muda a fronteira entre os grupos são
+
+texto gerado pelo 6-grama máxima verossimilhança (vocab. 2000), a partir de "A rede":
+  A rede densa e a convolucional. A densa muda? E a convolucional? Por quê? Mostre
+  os 16 filtros da primeira camada como imagens depois do treino
+\end{terminal}
+
+O modelo suavizado produz lixo porque reserva muita probabilidade para tokens ``nunca vistos'' depois de cada contexto, e sorteia
+esses tokens com frequência. O trigrama sem suavização só escolhe continuações vistas no treino, e o resultado tem pedaços
+gramaticais de três em três tokens, sem sentido no todo. O 6-grama escreve português perfeito porque está \emph{copiando}: o
+texto é, palavra por palavra, o fim do primeiro exercício do capítulo~\capnum{ml-cnn} e o começo do segundo. Com contexto longo e poucos dados, todo contexto
+visto tem uma continuação só, e gerar vira recitar. LLMs também memorizam trechos do treino (Carlini et al., 2021, extraíram
+sequências literais do GPT-2), e a diferença entre generalizar e recitar é medida, como aqui, em texto que o modelo não viu.
+
+%=====================================================================
+\section{Pré-treino e leis de escala}
+%=====================================================================
+
+O \termo{pré-treino} de um LLM é o problema da seção anterior com uma rede no lugar das contagens: um Transformer recebe
+sequências de tokens e minimiza a entropia cruzada do próximo token em cada posição, sobre um corpus de trilhões de tokens. Não há
+rótulos humanos: o texto é o próprio rótulo. O resultado é um \termo{modelo base}, que sabe continuar texto, e só isso.
+
+A pergunta prática é como gastar um orçamento de computação: um modelo maior, ou mais dados? Dois trabalhos mediram a resposta,
+treinando centenas de modelos de tamanhos diferentes:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Kaplan et al. (2020)}, da OpenAI, encontraram que a perda de teste cai como uma \termo{lei de potência} no número
+        de parâmetros $N$ (sem contar os \emph{embeddings}) e no número de tokens $D$, quando o outro não limita:
+        $L(N) \propto N^{-0{,}076}$ e $L(D) \propto D^{-0{,}095}$, ao longo de várias ordens de grandeza. Num gráfico log-log,
+        uma reta.
+  \item \textbf{Hoffmann et al. (2022)}, da DeepMind, refizeram as medidas variando a duração do treino junto com o tamanho e
+        concluíram que, para um orçamento de computação fixo, $N$ e $D$ devem crescer na mesma proporção: cerca de
+        \textbf{20 tokens por parâmetro}. Para testar, treinaram o \emph{Chinchilla}: 70 bilhões de parâmetros e 1,4 trilhão de
+        tokens, com a mesma computação do Gopher (280 bilhões de parâmetros, 300 bilhões de tokens). O Chinchilla, quatro vezes
+        menor, foi melhor que o Gopher em quase todas as avaliações do artigo.
+\end{itemize}
+O artigo do Chinchilla ajusta a forma $L(N, D) = E + A/N^{\alpha} + B/D^{\beta}$, com $E \approx 1{,}69$, $\alpha \approx 0{,}34$
+e $\beta \approx 0{,}28$. O termo $E$ é a perda que nenhuma escala remove (a incerteza do próprio texto). Uma tentativa de
+replicação (Besiroglu et al., 2024), refeita com dados reconstruídos dos gráficos do artigo, chegou a outros valores
+($E \approx 1{,}82$, $\beta \approx 0{,}37$). A forma da lei é aceita; os expoentes exatos, não tanto.
+
+\subsection{Uma lei de escala em miniatura}
+
+Não dá para treinar centenas de Transformers numa CPU, mas a pergunta pode ser feita a uma rede menor. O programa treina redes
+densas da \code{aprendiz} no MNIST (capítulo~\capnum{mnist}), variando o tamanho da rede e o número de exemplos. Para que o teste
+não escolha nada, os 10\,000 últimos exemplos do treino viram validação: cada rede treina 6000 passos (lotes de 64, Adam), é
+avaliada na validação a cada 500 passos, e o número relatado é a perda de teste no ponto de menor perda de validação (a parada
+antecipada do capítulo~\capnum{treino}).
+
+\begin{terminal}
+1. perda de teste contra o tamanho da rede 784 → h → 10 (50 000 exemplos, 6000 passos)
+       h   parâmetros   perda de teste   erro de teste
+       1          805           1.7385          69.27%
+       2         1600           1.1316          38.60%
+       4         3190           0.5200          14.85%
+       8         6370           0.2729           7.98%
+      16        12730           0.1842           5.35%
+      32        25450           0.1316           4.04%
+      64        50890           0.0932           2.87%
+     128       101770           0.0723           2.19%
+     256       203530           0.0736           2.03%
+     512       407050           0.0643           1.96%
+  ajuste de h = 8 a 64:   L = 24.15 · N^(-0.514), r² = 0.9987
+  ajuste com piso, todos: L = 0.059 + 890.65 · N^(-0.936), r² = 0.9902
+\end{terminal}
+
+\begin{terminal}
+2. perda de teste contra o número de exemplos (rede 784 → 256 → 10, 6000 passos)
+  exemplos   perda de teste   erro de teste
+       391           0.5322          14.23%
+       781           0.4300          11.08%
+      1563           0.3332           9.00%
+      3125           0.2442           6.91%
+      6250           0.1763           4.74%
+     12500           0.1246           3.45%
+     25000           0.1012           2.58%
+     50000           0.0738           2.25%
+  ajuste da perda: L = 6.83 · D^(-0.418), r² = 0.9967
+  ajuste do erro:  erro = 1.64 · D^(-0.403), r² = 0.9923
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.49\textwidth,height=5.6cm,xmode=log,ymode=log,xlabel={parâmetros $N$},ylabel={perda de teste},
+             legend pos=north east,ymin=0.04,ymax=2.5]
+  \addplot[acento,very thick,mark=*,mark size=1.5pt,only marks] table[x=parametros,y=perda,col sep=comma]{figuras/dados/ml-llm/escala_parametros.csv};
+  \addlegendentry{medido}
+  \addplot[azul,thick,domain=6370:50890,samples=20] {24.15*x^(-0.514)};
+  \addlegendentry{$24{,}2\,N^{-0{,}514}$}
+  \addplot[azul,thick,dashed,domain=1600:407050,samples=40,forget plot] {24.15*x^(-0.514)};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.49\textwidth,height=5.6cm,xmode=log,ymode=log,xlabel={exemplos de treino $D$},
+             legend pos=north east,ymin=0.04,ymax=2.5]
+  \addplot[acento,very thick,mark=*,mark size=1.5pt,only marks] table[x=exemplos,y=perda,col sep=comma]{figuras/dados/ml-llm/escala_exemplos.csv};
+  \addlegendentry{medido}
+  \addplot[azul,thick,domain=391:50000,samples=20] {6.83*x^(-0.418)};
+  \addlegendentry{$6{,}83\,D^{-0{,}418}$}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O gráfico da direita é uma lei de escala limpa: de 391 a 50\,000 exemplos (duas ordens de grandeza), a perda cai sobre uma reta
+em log-log, com $r^2 = 0{,}997$. Cada duplicação dos dados multiplica a perda por $2^{-0{,}418} \approx 0{,}75$. O da esquerda é
+mais interessante, porque a reta só vale no meio (a linha cheia; a tracejada é a mesma reta prolongada):
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{De $h = 8$ a $h = 64$}, a perda segue $N^{-0{,}51}$ com $r^2 = 0{,}9987$. (O intervalo foi escolhido depois de
+        ver os dados, o que torna esse $r^2$ otimista; o ajuste com todos os pontos e um piso, $0{,}059 + 891\,N^{-0{,}94}$, dá
+        $r^2 = 0{,}990$.)
+  \item \textbf{Abaixo de $h = 8$}, a rede tem menos neurônios ocultos que classes: toda a informação passa por 1, 2 ou 4
+        números. A perda fica acima da reta.
+  \item \textbf{Acima de $h = 128$}, a curva achata: 0,0723, 0,0736, 0,0643. O modelo deixou de ser o gargalo; o que limita agora
+        são os 50\,000 exemplos e os 6000 passos, fixos. (A subida de 128 para 256 é ruído de uma semente só.) Esse é o achado do
+        Chinchilla em miniatura: aumentar $N$ sem aumentar $D$ deixa de render, e o termo $A/N^\alpha$ some diante do
+        $B/D^\beta$.
+\end{itemize}
+Os expoentes daqui não têm nada a ver com os dos LLMs: são outra tarefa, outra rede, outra perda. O que se reproduz é o
+fenômeno: retas em log-log enquanto um só recurso limita, e o achatamento quando o outro passa a limitar.
+
+%=====================================================================
+\section{As contas de um LLM}
+%=====================================================================
+
+Esta seção não executa nenhum modelo: faz as contas com os hiperparâmetros publicados do Llama 2 (Touvron et al., 2023), lidos
+do arquivo \code{config.json} distribuído com os pesos. As duas versões usadas:
+\begin{center}
+\small
+\begin{tabular}{l r r r r r r}
+\toprule
+ & camadas $L$ & $d$ & cabeças & cabeças kv & MLP interno & vocabulário \\
+\midrule
+Llama 2 7B & 32 & 4096 & 32 & 32 & 11\,008 & 32\,000 \\
+Llama 2 70B & 80 & 8192 & 64 & 8 & 28\,672 & 32\,000 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Cada camada tem a atenção (as matrizes de consulta e de saída, $d \times d$ cada, e as de chave e valor, menores no 70B, como se
+verá) e um MLP com três matrizes $d \times \text{interno}$ (a variante SwiGLU). Somam-se a tabela de \emph{embeddings} da entrada
+e a matriz de saída, $32\,000 \times d$ cada.
+
+\begin{terminal}
+1. parâmetros, contados matriz por matriz:
+  Llama 2 7B   32 × 202.4 M + embeddings 262.1 M = 6.738 bi (12·L·d²: 6.44 bi)
+  Llama 2 70B  80 × 855.7 M + embeddings 524.3 M = 68.977 bi (12·L·d²: 64.42 bi)
+\end{terminal}
+
+O ``7B'' tem 6,74 bilhões de parâmetros, e o ``70B'', 69,0 bilhões: os nomes são arredondamentos. A aproximação clássica
+$12 L d^2$ (4$d^2$ da atenção e 8$d^2$ de um MLP com camada interna de $4d$) erra por 5 a 7\% aqui, porque ignora os
+\emph{embeddings} e porque o MLP do Llama não tem exatamente $8d^2$.
+
+\begin{terminal}
+2. memória só para guardar os pesos (GiB):
+  modelo         fp32     fp16/bf16   int8     int4
+  Llama 2 7B      25.1      12.6       6.3      3.1
+  Llama 2 70B    257.0     128.5      64.2     32.1
+  treino com Adam em precisão mista (16 bytes por parâmetro), 7B: 100 GiB
+\end{terminal}
+
+Com 16 bits por peso (\code{f16} ou \code{bf16}, capítulo~\capnum{hpc-memoria}), o 7B ocupa 12,6 GiB, mais do que a memória de
+muitas placas de vídeo de consumo; com 4 bits, 3,1 GiB, cabe num notebook. Treinar é muito pior que guardar. Na contabilidade do
+artigo do ZeRO (Rajbhandari et al., 2020), o treino com Adam em precisão mista guarda 16 bytes por parâmetro: pesos e gradientes
+em 16 bits (2 + 2 bytes), e em 32 bits uma cópia mestra dos pesos e as duas médias do Adam (4 + 4 + 4). São 100 GiB para o 7B
+antes de contar as ativações guardadas para a retropropagação (capítulo~\capnum{autograd}).
+
+\subsection{Quanto custa treinar: 6·N·D}
+
+Cada parâmetro participa de uma multiplicação e uma soma por token na ida: 2 operações de ponto flutuante (FLOPs, \emph{floating
+point operations}). A retropropagação custa o dobro, porque calcula o gradiente em relação à entrada \emph{e} em relação ao peso
+(capítulo~\capnum{autograd}). O total, $2 + 4 = 6$ FLOPs por parâmetro por token, dá a fórmula usada por Kaplan et al.:
+$C \approx 6 N D$.
+
+\begin{terminal}
+3. FLOPs de treino ≈ 6 · N · D:
+  GPT-3 (2020)       N = 1.75e11, D = 3.0e11: 3.15e23 FLOPs,    2 tokens/parâm.
+  Chinchilla (2022)  N = 7.00e10, D = 1.4e12: 5.88e23 FLOPs,   20 tokens/parâm.
+  Llama 2 7B (2023)  N = 6.74e9, D = 2.0e12: 8.09e22 FLOPs,  297 tokens/parâm.
+  Chinchilla a 100 TFLOP/s sustentados: 186 anos numa máquina, 68 dias em 1000
+\end{terminal}
+
+Os tamanhos de treino são os publicados: 300 bilhões de tokens para o GPT-3 (Brown et al., 2020) e 2 trilhões para o Llama 2. O
+GPT-3, com 1,7 token por parâmetro, foi treinado ``curto'' pela régua do Chinchilla. O Llama 2 7B, com 297, foi treinado muito
+além dela, de propósito: a regra de 20 tokens por parâmetro minimiza a computação do \emph{treino}, mas um modelo é treinado uma
+vez e usado bilhões de vezes, e um modelo menor treinado por mais tempo é mais barato de usar. A última linha usa uma máquina
+hipotética de 100 TFLOP/s sustentados (um número redondo, não a ficha de um produto): 186 anos sozinha. Treinar um LLM é,
+antes de tudo, um problema de computação distribuída (capítulo~\capnum{distribuida}).
+
+\subsection{O KV cache}
+
+Ao gerar, o modelo produz um token por vez, e cada token novo faz atenção sobre todos os anteriores. As chaves e os valores dos
+tokens anteriores não mudam, então são guardados em vez de recalculados: o \termo{KV cache} (de \emph{keys} e \emph{values}). O
+tamanho dele, por token, é
+\[
+  2 \times L \times n_{kv} \times d_{\text{cabeça}} \times \text{bytes por número},
+\]
+com o 2 contando chaves e valores. O 70B usa \termo{atenção com consultas agrupadas} (GQA, \emph{grouped-query attention}, Ainslie
+et al., 2023): as 64 cabeças de consulta dividem só 8 cabeças de chave e valor, e o cache encolhe 8 vezes.
+
+\begin{terminal}
+4. KV cache (fp16, 2 bytes):
+  Llama 2 7B   2 × 32 camadas × 32 cabeças kv × 128 × 2 B = 512 KiB/token
+               contexto de 4096 tokens: 2.00 GiB por sequência; lote de 32: 64 GiB
+  Llama 2 70B  2 × 80 camadas × 8 cabeças kv × 128 × 2 B = 320 KiB/token
+               contexto de 4096 tokens: 1.25 GiB por sequência; lote de 32: 40 GiB
+  70B sem consultas agrupadas (64 cabeças kv): 2560 KiB por token, 8 vezes mais
+\end{terminal}
+
+Meio megabyte por token no 7B: uma conversa de 4096 tokens ocupa 2 GiB além dos pesos, e servir 32 conversas ao mesmo tempo
+precisa de 64 GiB só de cache, cinco vezes os pesos em 16 bits. O 70B, dez vezes maior, tem um cache \emph{menor} por token que
+o 7B, graças às consultas agrupadas. Em contextos longos e lotes grandes, a memória do servidor vai para o cache, não para o
+modelo.
+
+\begin{terminal}
+5. gerar um token lê todos os pesos uma vez (lote 1):
+  7B em fp16: 13.5 GB por token; a 55 GB/s, no máximo 4 tokens/s
+  7B em int4: 3.4 GB por token; a 55 GB/s, no máximo 16 tokens/s
+\end{terminal}
+
+Gerar um token custa $2N$ FLOPs, cerca de 13,5 bilhões no 7B, mas exige ler todos os pesos da memória. Com a banda de 55 GB/s
+medida no capítulo~\capnum{hpc-mapa}, a leitura sozinha limita a geração a 4 tokens por segundo em 16 bits. É o modelo
+\emph{roofline} daquele capítulo: com um token por vez, cada peso lido é usado em 2 operações, uma intensidade aritmética de
+cerca de 1 FLOP por byte, e a geração fica presa à banda da memória. Por isso a quantização acelera a geração, não só economiza
+espaço: 4 vezes menos bytes, 4 vezes mais tokens no limite (16 por segundo). Esses números são tetos calculados, não medidos.
+
+%=====================================================================
+\section{Quantização, medida}
+%=====================================================================
+
+\termo{Quantizar} é guardar cada peso como um inteiro pequeno $q$ e uma escala $s$ compartilhada por um bloco de pesos:
+$w \approx s \cdot q$. Na versão \emph{simétrica} com $b$ bits, $q$ vai de $-q_{\max}$ a $q_{\max} = 2^{b-1} - 1$ (127 em int8, 7
+em int4), e a escala é escolhida para que o maior peso do bloco caia no extremo:
+\[
+  s = \frac{\max_{\text{bloco}} |w|}{q_{\max}}, \qquad q = \operatorname{arred}(w / s).
+\]
+Quanto menor o bloco, mais escalas a guardar, e menor o erro, porque um peso grande só estraga a resolução do seu próprio bloco. O
+programa compara três tamanhos de bloco: o tensor inteiro, cada neurônio de saída (uma coluna de $W$, que no formato
+$\text{entradas} \times \text{saídas}$ da \code{aprendiz} é o que a literatura chama de ``por linha'') e grupos de 32 entradas
+dentro de cada neurônio.
+
+\begin{codigo}
+for b in &blocos {
+    let maior = b.iter().map(|&k| d[k].abs()).fold(0.0f32, f32::max);
+    let s = if maior > 0.0 { maior / qmax } else { 1.0 };
+    for &k in b {
+        let q = (d[k] / s).round().clamp(-qmax, qmax);
+        out[k] = q * s;
+    }
+}
+\end{codigo}
+
+A rede é a $784 \to 256 \to 256 \to 10$ do capítulo~\capnum{mnist}, treinada por 5 épocas. Só os pesos são quantizados; os vieses
+(522 números) e as contas continuam em \code{f32}. É uma quantização \emph{simulada}: a rede calcula com $s \cdot q$ em ponto
+flutuante, os mesmos números que um núcleo com inteiros produziria, a menos do arredondamento das somas. Por isso o programa
+mede a acurácia e a memória, e não a velocidade.
+
+\begin{terminal}
+rede 784 → 256 → 256 → 10: 269322 parâmetros (268800 pesos), acurácia 0.9797
+
+os pesos de cada camada:
+  camada      forma      max |w|   desvio   max |w| por neurônio: menor, maior
+  1        784 × 256     0.534   0.0790   0.157, 0.534
+  2        256 × 256     0.539   0.1144   0.254, 0.539
+  3        256 × 10      0.497   0.1325   0.337, 0.497
+\end{terminal}
+
+\begin{terminal}
+acurácia no teste com os pesos quantizados (vieses em f32):
+  bits  escala               acurácia   erro relativo   memória dos pesos
+  32    (original, f32)       0.9797        0           1050.0 KiB
+  8     por tensor            0.9795        0.0136          262.5 KiB
+  8     por neurônio          0.9799        0.0081          263.5 KiB
+  8     por grupo de 32       0.9797        0.0054          279.2 KiB
+  4     por tensor            0.9782        0.2465          131.3 KiB
+  4     por neurônio          0.9786        0.1461          132.3 KiB
+  4     por grupo de 32       0.9792        0.0981          147.9 KiB
+  3     por tensor            0.9733        0.5607           98.4 KiB
+  3     por neurônio          0.9748        0.3401           99.5 KiB
+  3     por grupo de 32       0.9767        0.2289          115.1 KiB
+  2     por tensor            0.1167        0.9772           65.6 KiB
+  2     por neurônio          0.5610        0.8462           66.6 KiB
+  2     por grupo de 32       0.9548        0.6546           82.3 KiB
+\end{terminal}
+
+O erro relativo é $\lVert W - \hat W\rVert / \lVert W \rVert$ somado sobre as três camadas, e a memória conta uma escala de 16
+bits por bloco.
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{int8 é de graça}: a acurácia muda na quarta casa (0,9795 a 0,9799, dentro do que o arredondamento faz por acaso),
+        com um quarto da memória.
+  \item \textbf{int4 quase também}: com uma escala por grupo de 32, perde 0,05 ponto, com um oitavo da memória (148 KiB). O
+        surpreendente é que o erro dos pesos é grande, 10 a 25\%, e a acurácia quase não sente. O erro de arredondamento é como um
+        ruído pequeno e sem direção preferida somado a cada peso, e uma rede bem treinada tolera ruído assim: o que decide a classe
+        é a maior das 10 saídas, e uma perturbação pequena raramente troca qual é a maior.
+  \item \textbf{Com 2 bits, o tamanho do bloco decide tudo.} Há só três valores, $\{-s, 0, s\}$, e todo peso menor que $s/2$ vira
+        zero. Com uma escala para o tensor inteiro, $s/2 = 0{,}27$ na primeira camada, mais de três desvios-padrão: quase todos os
+        pesos zeram (erro relativo 0,98), e a rede cai para 11,7\%, o acaso. Com grupos de 32, cada grupo tem a sua escala e a
+        rede ainda acerta 95,5\%.
+  \item \textbf{O maior peso manda.} Na primeira camada, o neurônio de pesos mais contidos tem máximo 0,157, e o maior, 0,534.
+        Com uma escala única, os pesos desse neurônio usam só 29\% da faixa de inteiros. Escalas menores sempre ganham, ao custo de mais
+        escalas: o grupo de 32 gasta 16 KiB a mais que o tensor inteiro.
+\end{itemize}
+Nos LLMs, esse último ponto é muito mais agudo. Dettmers et al. (2022) mostraram que, a partir de alguns bilhões de parâmetros,
+aparecem nas ativações algumas dimensões com valores muito maiores que as outras (\emph{outliers}), e que a quantização ingênua
+para int8 degrada muito o modelo; a solução deles trata essas dimensões à parte, em 16 bits. Os métodos usados hoje para 4 bits
+usam escalas por grupos pequenos, como os 32 daqui, e alguns corrigem o erro de cada peso nos vizinhos. A rede deste capítulo não
+tem \emph{outliers} assim, e por isso a quantização por tensor ainda funciona até 3 bits.
+
+%=====================================================================
+\section{Do modelo base ao assistente}
+%=====================================================================
+
+O modelo base continua texto: se o texto for uma pergunta, ele pode continuar com outra pergunta, porque é o que acontece em
+listas de exercícios (como o 6-grama acima). Transformar isso num assistente leva mais etapas, todas de \termo{ajuste fino}
+(\emph{fine-tuning}: continuar o treino de um modelo já treinado com outros dados). O roteiro clássico é o do InstructGPT
+(Ouyang et al., 2022). Nada desta subseção foi executado no livro; as fórmulas são as dos artigos.
+
+\textbf{1. Ajuste por instruções} (SFT, \emph{supervised fine-tuning}). Pares (instrução, resposta) escritos por pessoas, em
+quantidade muito menor que o texto do pré-treino. A perda é a mesma entropia cruzada do próximo token, só
+que somada apenas nos tokens da resposta: o modelo aprende o \emph{formato} de responder, não fatos novos.
+
+\textbf{2. Modelo de recompensa.} Para uma mesma instrução $x$, o modelo gera duas respostas, e uma pessoa diz qual prefere: $y_v$
+(a vencedora) ou $y_p$ (a perdedora). Comparar é mais fácil e mais consistente que dar notas. Uma rede $r(x, y)$, em geral o
+próprio LLM com uma saída escalar, aprende a dar nota maior à preferida, pelo modelo de Bradley e Terry:
+\[
+  P(y_v \succ y_p) = \sigma\big(r(x, y_v) - r(x, y_p)\big), \qquad
+  \text{perda} = -\log \sigma\big(r(x, y_v) - r(x, y_p)\big).
+\]
+É a regressão logística do capítulo~\capnum{neuronio}, aplicada à diferença das notas.
+
+\textbf{3. Aprendizado por reforço} (RLHF, \emph{reinforcement learning from human feedback}). O LLM vira uma política
+(capítulo~\capnum{ml-reforco}): cada resposta é uma ação, e a recompensa é a nota do modelo de recompensa. O objetivo é
+\[
+  \max_{\pi}\ \mathbb{E}_{y \sim \pi(\cdot \mid x)}\big[r(x, y)\big] - \beta\, \mathrm{KL}\big(\pi(\cdot \mid x)\ \|\ \pi_{\text{ref}}(\cdot \mid x)\big),
+\]
+otimizado com PPO (\emph{proximal policy optimization}), um gradiente de política com passos limitados. O termo de
+Kullback--Leibler (KL) prende a política $\pi$ perto do modelo de referência $\pi_{\text{ref}}$ (o do passo 1). Sem ele, a
+política aprende a explorar os defeitos do modelo de recompensa, que é só uma aproximação imperfeita do gosto humano, e produz
+textos de nota alta e qualidade baixa.
+
+\textbf{DPO} (\emph{direct preference optimization}, Rafailov et al., 2023) chega ao mesmo objetivo sem o modelo de recompensa e
+sem reforço. O artigo mostra que a política ótima do problema acima satisfaz
+$r(x, y) = \beta \log \frac{\pi(y \mid x)}{\pi_{\text{ref}}(y \mid x)} + \text{(termo que só depende de } x)$. Substituindo na
+perda de Bradley e Terry, o termo de $x$ se cancela na diferença, e sobra uma perda que treina o próprio LLM diretamente nos pares
+de preferência:
+\[
+  \text{perda}_{\text{DPO}} = -\log \sigma\!\left(\beta \log \frac{\pi(y_v \mid x)}{\pi_{\text{ref}}(y_v \mid x)}
+  - \beta \log \frac{\pi(y_p \mid x)}{\pi_{\text{ref}}(y_p \mid x)}\right).
+\]
+É uma perda supervisionada comum: aumenta a probabilidade da resposta preferida e diminui a da outra, ambas medidas em relação ao
+modelo de referência. Não há geração de respostas durante o treino, nem um segundo modelo a treinar.
+
+\begin{porque}[Por que o alinhamento usa comparações, e não respostas certas?]
+Para muitas instruções (``resuma este texto'', ``explique de forma simples'') não existe uma resposta certa, existem respostas
+melhores e piores. Escrever a resposta ideal é caro e varia de pessoa para pessoa; dizer qual de duas é melhor é rápido e mais
+consistente. As preferências ensinam ao modelo algo que a entropia cruzada do pré-treino não ensina: não ``o que vem depois
+neste texto'', mas ``o que uma pessoa preferiria ler''.
+\end{porque}
+
+\subsection{LoRA: ajustar treinando quase nada}
+
+Ajustar todos os pesos de um modelo de 7 bilhões custa os mesmos 100 GiB de memória de treino do pré-treino, e cada tarefa
+ajustada é uma cópia nova de 12,6 GiB. A \termo{LoRA} (\emph{low-rank adaptation}, Hu et al., 2021) parte da hipótese de que a
+\emph{mudança} que o ajuste faz nos pesos tem posto baixo. Ela congela $W$ (de $d \times k$) e treina só dois fatores, $A$ de
+$d \times r$ e $B$ de $r \times k$, com $r$ pequeno:
+\[
+  y = x W + x A B, \qquad \text{parâmetros treinados: } r(d + k) \text{ em vez de } d k.
+\]
+(O artigo escreve $W_0 + BA$ na convenção coluna; aqui é a convenção linha da \code{aprendiz}.) $B$ começa em zero, então no
+início a rede é exatamente a pré-treinada. Numa matriz $4096 \times 4096$ do Llama 2 7B, com $r = 8$: $8 \times 8192 = 65\,536$
+parâmetros em vez de 16,8 milhões, 0,39\%. O otimizador só guarda as médias do Adam desses poucos parâmetros, e o adaptador de
+cada tarefa ocupa megabytes, não gigabytes. Na \code{aprendiz}, uma camada com LoRA é uma linha a mais na ida:
+
+\begin{codigo}
+for (i, ((w, b), (a, bm))) in self.base.iter().zip(self.a.iter().zip(&self.b)).enumerate() {
+    // w e b são Var::constante (congelados); a e bm são Var::parametro
+    h = h.matmul(w).mais_linha(b).mais(&h.matmul(a).matmul(bm));
+    if i + 1 < n { h = h.relu(); }
+}
+\end{codigo}
+
+O experimento: a rede MNIST da seção anterior é o ``modelo pré-treinado'', e a tarefa nova são os mesmos dígitos girados 90 graus,
+que ela não reconhece. O ajuste dura 1 época, com Adam (taxa 0,001) para todos os métodos.
+
+\begin{terminal}
+rede pré-treinada 784 → 256 → 256 → 10 (269322 parâmetros):
+  dígitos normais 0.9797, dígitos girados 90 graus 0.1314
+
+ajuste fino para os dígitos girados: 1 época, Adam, taxa 0,001
+  método                   treináveis   % do total   girados   normais
+  ajuste fino completo         269322      100.00%   0.9676    0.3581
+  só a última camada             2570        0.95%   0.8851    0.3540
+  LoRA, posto r = 1              1818        0.68%   0.7835    0.6485
+  LoRA, posto r = 2              3636        1.35%   0.8458    0.5578
+  LoRA, posto r = 4              7272        2.70%   0.8904    0.4633
+  LoRA, posto r = 8             14544        5.40%   0.9152    0.4460
+  LoRA, posto r = 16            29088       10.80%   0.9349    0.4687
+  LoRA, posto r = 32            58176       21.60%   0.9485    0.4320
+
+LoRA r = 8 fundido nos pesos (W + A·B): maior diferença nas saídas 1.1e-5
+  acurácia da rede fundida nos girados: 0.9152
+  sem o adaptador, a rede é a original: normais 0.9797
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{O posto compra acurácia}: de 78,4\% com $r = 1$ (1818 parâmetros, 0,68\% da rede) a 94,9\% com $r = 32$, contra
+        96,8\% do ajuste completo. Cada duplicação de $r$ rende menos que a anterior.
+  \item \textbf{A surpresa é a última camada sozinha}: com 2570 parâmetros treinados, 88,5\%, mais que LoRA com 3636. As
+        características aprendidas pelas camadas ocultas (traços, curvas) servem razoavelmente para dígitos girados, e reaprender
+        só a leitura delas já vai longe. A LoRA não é mágica: é uma restrição a mais, e precisa ser comparada com a alternativa
+        simples.
+  \item \textbf{Esta tarefa é difícil para a LoRA.} Girar a imagem é permutar os 784 pixels de entrada, e a mudança ideal na
+        primeira camada (os pesos permutados menos os originais) não tem nenhum motivo para ter posto baixo. A hipótese da LoRA é
+        sobre ajustes que \emph{refinam} um comportamento já existente, como seguir instruções num estilo; o experimento daqui
+        está do lado desfavorável dela, e mesmo assim $r = 8$ chega a 91,5\% com 5\% dos parâmetros.
+  \item \textbf{O esquecimento}: depois do ajuste completo, a rede acerta 35,8\% dos dígitos normais; esqueceu a tarefa original.
+        A LoRA também esquece (43 a 65\%), mas o adaptador é separado: tirá-lo devolve a rede original, com os mesmos 97,97\%. Um
+        servidor pode guardar um modelo base e vários adaptadores pequenos, um por tarefa.
+  \item \textbf{Fundir não custa nada}: $W + AB$ é uma matriz do mesmo tamanho de $W$, e a rede fundida dá as mesmas saídas, a
+        menos de $1{,}1 \times 10^{-5}$ (arredondamento de \code{f32}, capítulo~\capnum{flutuante}), com o custo de inferência da
+        rede original.
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O BPE sobre bytes, treinado no livro, descobre sozinho os caracteres UTF-8 (``ã'' é a fusão 16) e a morfologia (``ão'' é
+        a 17). Com 16\,384 símbolos, chega a 4,39 bytes por token no teste, e as últimas fusões já decoram palavras raras.
+  \item Um n-grama sem suavização dá probabilidade zero a 54\% dos tokens do teste ($n = 3$). Com desconto absoluto, a
+        perplexidade de teste para em 62 a partir de $n = 4$, enquanto a de treino cai a 1,6: esparsidade, o motivo dos
+        \emph{embeddings}. O 6-grama gera texto recitando o treino.
+  \item Leis de escala: perda $\propto N^{-0{,}076}$ e $D^{-0{,}095}$ (Kaplan); cerca de 20 tokens por parâmetro (Chinchilla, 70
+        bilhões e 1,4 trilhão). No MNIST: $D^{-0{,}42}$ com $r^2 = 0{,}997$; em $N$, reta só no meio, e achatamento quando os
+        dados passam a limitar.
+  \item Llama 2 7B: 6,74 bilhões de parâmetros, 12,6 GiB em 16 bits, $8 \times 10^{22}$ FLOPs de treino, 512 KiB de KV cache por
+        token. Gerar é limitado pela banda de memória.
+  \item Quantização dos pesos de uma rede MNIST: int8 e int4 por grupo sem perda visível; com 2 bits, a escala por tensor cai ao
+        acaso (11,7\%) e a por grupo de 32 mantém 95,5\%.
+  \item Do base ao assistente: SFT, modelo de recompensa (Bradley--Terry), RLHF com KL, ou DPO direto nos pares. LoRA com $r = 8$:
+        5\% dos parâmetros, 91,5\% numa tarefa nova, adaptador removível.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+LLM & \emph{large language model}: modelo de linguagem grande \\
+token & a unidade que o modelo lê e prevê: um pedaço de texto do vocabulário \\
+BPE & \emph{byte pair encoding}: tokenização por fusões sucessivas do par mais frequente \\
+perplexidade & $2^H$, com $H$ a entropia cruzada em bits por token \\
+n-grama & modelo em que o próximo token depende só dos $n - 1$ anteriores \\
+pré-treino & treino de prever o próximo token num corpus grande, sem rótulos humanos \\
+FLOP & \emph{floating point operation}: uma operação de ponto flutuante \\
+KV cache & \emph{key-value cache}: chaves e valores da atenção guardados durante a geração \\
+GQA & \emph{grouped-query attention}: várias cabeças de consulta dividem uma de chave e valor \\
+int8, int4 & inteiros de 8 e 4 bits, usados para guardar pesos quantizados \\
+SFT & \emph{supervised fine-tuning}: ajuste supervisionado com pares instrução--resposta \\
+RLHF & \emph{reinforcement learning from human feedback}: reforço com recompensa aprendida de preferências \\
+PPO & \emph{proximal policy optimization}: gradiente de política com passos limitados \\
+KL & divergência de Kullback--Leibler entre duas distribuições \\
+DPO & \emph{direct preference optimization}: perda supervisionada direta nos pares de preferência \\
+LoRA & \emph{low-rank adaptation}: ajuste fino treinando só um produto $AB$ de posto baixo \\
+SwiGLU & variante do MLP do Transformer com três matrizes e uma porta multiplicativa \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Treine o BPE sem a pré-tokenização (fusões atravessando espaços). Quais tokens aparecem entre as 100 primeiras fusões? Os
+        bytes por token no teste sobem ou descem? Por quê?
+  \item Tokenize um texto em inglês (por exemplo, os comentários de código do livro) com o BPE treinado no português e meça os
+        bytes por token. Compare com o português.
+  \item No n-grama, varie o desconto $D$ de 0,1 a 0,95 para $n = 3$ e trace a perplexidade de teste. Depois implemente o
+        Kneser--Ney de verdade, trocando as contagens dos modelos menores pelo número de contextos distintos em que cada token
+        aparece. Quanto melhora?
+  \item Repita a lei de escala em $N$ com 3 sementes por tamanho e barras de erro. O ``degrau'' entre $h = 128$ e $h = 256$
+        continua? Treine com 4 vezes mais passos: o achatamento se desloca para a direita?
+  \item Aplique LoRA só na primeira camada, e depois só nas duas últimas. Onde está a adaptação que importa para os dígitos
+        girados? Compare também com uma tarefa ``fácil'': os dígitos com o contraste invertido ($1 - x$).
+\end{exercicios}

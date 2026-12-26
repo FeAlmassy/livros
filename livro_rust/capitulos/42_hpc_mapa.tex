@@ -78,6 +78,41 @@ Esta tabela, sozinha, explica metade da \parte{hpc}:
         cabem todos, e o compilador passa a guardar alguns na memória (\termo{register spilling}).
 \end{itemize}
 
+\begin{center}
+\begin{tikzpicture}[x=0.62cm,y=0.5cm,cel/.style={draw=gray!60!fundopagina,text=corpotexto,minimum width=0.62cm,minimum height=0.5cm,inner sep=0pt,font=\tiny}]
+\node[font=\small\bfseries,anchor=west] at (-0.5,5.6) {1 acumulador: cada FMA espera a anterior};
+\foreach \s in {0,...,3} \node[font=\tiny,anchor=east] at (-0.6,3.5-\s) {estágio \s};
+\foreach \t in {0,...,11} {
+  \node[font=\tiny] at (\t,4.6) {\t};
+  \foreach \s in {0,...,3} {
+    \pgfmathtruncatemacro{\op}{floor(\t/4)}
+    \pgfmathtruncatemacro{\st}{mod(\t,4)}
+    \ifnum\st=\s \node[cel,fill=acento!35!fundopagina] at (\t,3.5-\s) {\op};
+    \else \node[cel] at (\t,3.5-\s) {}; \fi
+  }
+}
+\node[font=\tiny,anchor=west] at (12,2) {1 FMA a cada 4 ciclos};
+\node[font=\small\bfseries,anchor=west] at (-0.5,-0.9) {4 acumuladores: uma FMA nova por ciclo, em cada unidade};
+\foreach \s in {0,...,3} \node[font=\tiny,anchor=east] at (-0.6,-2.5-\s) {estágio \s};
+\foreach \t in {0,...,11} {
+  \node[font=\tiny] at (\t,-1.6) {\t};
+  \foreach \s in {0,...,3} {
+    \pgfmathtruncatemacro{\op}{\t-\s}
+    \ifnum\op<0 \node[cel] at (\t,-2.5-\s) {};
+    \else \node[cel,fill=azul!30!fundopagina] at (\t,-2.5-\s) {\op}; \fi
+  }
+}
+\node[font=\tiny,anchor=west] at (12,-4) {1 FMA por ciclo};
+\node[font=\scriptsize,anchor=west] at (-0.5,-7.3) {ciclo $\rightarrow$ \quad (o número na célula é a FMA que está naquele estágio)};
+\end{tikzpicture}
+\end{center}
+
+O desenho mostra \emph{uma} das 4 unidades de FMA, com os seus 4 estágios. Em cima, com um acumulador, a FMA 1 só pode começar
+quando a 0 sai do último estágio, e a unidade passa três quartos do tempo vazia. Embaixo, com operações independentes, entra uma
+FMA nova a cada ciclo e os 4 estágios ficam sempre ocupados. Para encher as 4 unidades, são 4 operações independentes por
+unidade: os 16 acumuladores da tabela.
+
+
 O pico de um núcleo de desempenho é, portanto, \textbf{63,5~GFLOP/s}. Com os 6 núcleos:
 
 \begin{terminal}

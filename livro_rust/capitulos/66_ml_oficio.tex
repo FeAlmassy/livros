@@ -1,0 +1,467 @@
+\chapter{O ofício: medir, comparar e não se enganar}
+\label{cap:ml-oficio}
+
+Até aqui, todo modelo foi julgado por um número só: a acurácia, a fração de acertos. Este capítulo mostra que esse número
+esconde quase tudo o que importa, e apresenta as ferramentas que quem trabalha com aprendizado de máquina usa todos os dias para
+decidir se um modelo presta. Elas valem para qualquer modelo, do neurônio de uma linha até um modelo de linguagem, e por isso vêm
+antes dos modelos clássicos dos próximos capítulos.
+
+O modelo usado em todo o capítulo é o neurônio do capítulo~\capnum{neuronio} (a regressão logística), agora na biblioteca comum
+\code{codigo/ml-classicos/coracao}. A primeira coisa que o programa faz é conferir que ela reproduz o resultado daquele capítulo,
+com as mesmas dobras:
+
+\begin{terminal}
+  regressão logística        0.862 ± 0.033   [0.848 0.815 0.864 0.880 0.902]
+\end{terminal}
+
+Os mesmos 0,862, com as mesmas cinco dobras, número por número.
+
+%=====================================================================
+\section{A matriz de confusão}
+%=====================================================================
+
+Para avaliar o modelo em todos os 918 pacientes, cada um recebe a probabilidade prevista pelo modelo treinado \emph{sem} ele (o
+da dobra em que ele estava no teste). São as \termo{previsões fora da dobra}: 918 notas honestas, nenhuma de um modelo que viu o
+paciente. Com elas, há quatro casos possíveis para cada paciente:
+
+\begin{center}
+\small
+\begin{tabular}{l c c}
+\toprule
+ & \textbf{previsto saudável} & \textbf{previsto doente} \\
+\midrule
+\textbf{saudável de verdade} & VN (verdadeiro negativo) & FP (falso positivo) \\
+\textbf{doente de verdade} & FN (falso negativo) & VP (verdadeiro positivo) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Dessa tabela saem as métricas que todo artigo e toda biblioteca usam:
+\begin{itemize}[leftmargin=1.2em]
+  \item \termo{Precisão} (\emph{precision}): $\text{VP}/(\text{VP} + \text{FP})$. Dos que o modelo chamou de doentes, quantos são.
+  \item \termo{Sensibilidade} (\emph{recall}, ou taxa de verdadeiros positivos): $\text{VP}/(\text{VP} + \text{FN})$. Dos
+        doentes, quantos o modelo encontrou.
+  \item \termo{Especificidade}: $\text{VN}/(\text{VN} + \text{FP})$. Dos saudáveis, quantos o modelo liberou.
+  \item \termo{F1}: a média harmônica da precisão e da sensibilidade, $2PS/(P + S)$. Só é alta se as duas forem.
+\end{itemize}
+
+\begin{terminal}
+918 pacientes, 508 doentes (55.3%)
+
+matriz de confusão (limiar 0,5):
+                    VN   FP   FN   VP   acur.  prec.  sens.  espec. F1
+  logística        338   72   55  453   0.862  0.863  0.892  0.824  0.877
+  sempre 'doente'    0  410    0  508   0.553  0.553  1.000  0.000  0.712
+\end{terminal}
+
+A linha de baixo é o modelo que não aprende nada: chama todo mundo de doente. A sensibilidade dele é perfeita (1,000: não perde
+nenhum doente), e o F1 é 0,712, o que parece razoável. A especificidade é zero: ele manda todos os 410 saudáveis para o
+cateterismo. Cada métrica, sozinha, pode ser enganada por um modelo bobo. Por isso se olha a tabela inteira.
+
+A logística erra 127 pacientes: 72 saudáveis alarmados à toa e 55 doentes mandados para casa. Num problema médico, esses dois
+erros não custam o mesmo. Mandar um doente para casa é muito pior que pedir um exame a mais.
+
+%=====================================================================
+\section{O limiar é uma escolha, não uma constante}
+%=====================================================================
+
+O modelo dá uma probabilidade, e o 0,5 que transforma a probabilidade em decisão foi escolhido por hábito. Nada obriga a usar
+esse valor:
+
+\begin{terminal}
+mudando o limiar:
+                    VN   FP   FN   VP   acur.  prec.  sens.  espec. F1
+  limiar 0.1       223  187   13  495   0.782  0.726  0.974  0.544  0.832
+  limiar 0.2       273  137   19  489   0.830  0.781  0.963  0.666  0.862
+  limiar 0.3       317   93   30  478   0.866  0.837  0.941  0.773  0.886
+  limiar 0.5       338   72   55  453   0.862  0.863  0.892  0.824  0.877
+  limiar 0.7       362   48   94  414   0.845  0.896  0.815  0.883  0.854
+  limiar 0.9       390   20  225  283   0.733  0.934  0.557  0.951  0.698
+\end{terminal}
+
+Baixar o limiar para 0,2 reduz os doentes perdidos de 55 para 19. O custo são 137 alarmes falsos em vez de 72. Se cada doente
+perdido custar, digamos, dez vezes mais que um exame desnecessário, o custo total com 0,5 é $55 \times 10 + 72 = 622$, e com 0,2 é
+$19 \times 10 + 137 = 327$. O modelo é o mesmo, com os mesmos pesos; só a decisão mudou. Escolher o limiar é decidir quanto vale
+cada tipo de erro, e essa decisão é de quem usa o modelo, não do algoritmo.
+
+Repare também que a maior acurácia não está no 0,5: está no 0,3 (0,866). Com classes de tamanhos diferentes e um modelo
+imperfeito, o limiar que maximiza a acurácia raramente é exatamente 0,5.
+
+\subsection{A curva ROC e a AUC}
+
+Para comparar modelos sem escolher um limiar, desenha-se a \termo{curva ROC} (\emph{receiver operating characteristic}, um
+nome herdado dos radares da Segunda Guerra): para cada limiar possível, um ponto com a taxa de falsos positivos
+($1 -$ especificidade) no eixo horizontal e a sensibilidade no vertical. O programa ordena os 918 pacientes pela probabilidade e
+anda pela lista, baixando o limiar um paciente por vez.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.62\textwidth,height=6cm,xmin=0,xmax=1,ymin=0,ymax=1.02,axis equal image,
+             xlabel={taxa de falsos positivos},ylabel={sensibilidade},legend pos=south east]
+  \addplot[acento,very thick] table[x=fpr,y=tpr,col sep=comma]{figuras/dados/ml-oficio/roc.csv};
+  \addlegendentry{logística (AUC 0,927)}
+  \addplot[gray,dashed,domain=0:1] {x};
+  \addlegendentry{ao acaso (AUC 0,5)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Um modelo perfeito sobe reto até o canto superior esquerdo (encontra todos os doentes antes de qualquer saudável). Um modelo que
+sorteia notas fica na diagonal. A \termo{AUC} (\emph{area under the curve}) é a área sob a curva, e tem uma leitura direta: é a
+probabilidade de que um doente sorteado receba uma nota maior que um saudável sorteado. O programa calcula a AUC exatamente assim,
+comparando todos os $508 \times 410$ pares:
+
+\begin{codigo}
+pub fn auc(nota: &[f64], y: &[usize]) -> f64 {
+    let (mut soma, mut pares) = (0.0, 0.0);
+    for (ni, &yi) in nota.iter().zip(y) {
+        if yi != 1 { continue; }
+        for (nj, &yj) in nota.iter().zip(y) {
+            if yj != 0 { continue; }
+            pares += 1.0;
+            soma += if ni > nj { 1.0 } else if ni == nj { 0.5 } else { 0.0 };
+        }
+    }
+    soma / pares
+}
+\end{codigo}
+
+\begin{terminal}
+AUC (área sob a curva ROC): 0.9266
+AUC usando só a idade como nota: 0.6681
+\end{terminal}
+
+Em 92,7\% dos pares, o doente recebe nota maior que o saudável. Usar só a idade como nota (``mais velho, mais suspeito'') dá
+0,668: melhor que o acaso, muito pior que o modelo. A AUC não depende do limiar, nem de quantos doentes há na base, e por isso é a
+métrica mais usada para comparar classificadores.
+
+%=====================================================================
+\section{Calibração: a probabilidade quer dizer o que diz?}
+%=====================================================================
+
+Um modelo pode ordenar bem os pacientes (AUC alta) e ainda assim dar probabilidades sem sentido: dizer 0,9 para um grupo em que só
+metade é doente. Um modelo é \termo{calibrado} se, entre os pacientes a quem ele dá 0,7, cerca de 70\% são de fato doentes. Para
+conferir, o programa agrupa os pacientes em dez faixas de probabilidade prevista e compara a média prevista com a fração real:
+
+\begin{terminal}
+calibração (faixas de probabilidade prevista):
+  faixa       pacientes  prevista média  fração real
+  0.0-0.1        236        0.041         0.055
+  0.1-0.2         56        0.141         0.107
+  0.2-0.3         55        0.244         0.200
+  0.3-0.4         22        0.339         0.500
+  0.4-0.5         24        0.452         0.583
+  0.5-0.6         22        0.537         0.364
+  0.6-0.7         41        0.649         0.756
+  0.7-0.8         68        0.755         0.794
+  0.8-0.9         91        0.854         0.846
+  0.9-1.0        303        0.960         0.934
+escore de Brier: modelo 0.1015, sempre 0.553 0.2472
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.55\textwidth,height=6cm,xmin=0,xmax=1,ymin=0,ymax=1,axis equal image,
+             xlabel={probabilidade prevista},ylabel={fração real de doentes},legend pos=south east]
+  \addplot[gray,dashed,domain=0:1] {x};
+  \addlegendentry{calibração perfeita}
+  \addplot[acento,very thick,mark=*,mark size=1.6pt] table[x=prevista,y=real,col sep=comma]{figuras/dados/ml-oficio/calibracao.csv};
+  \addlegendentry{logística}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Nas faixas cheias (236, 303, 91 pacientes), previsto e real batem com diferença de 1 a 3 pontos percentuais. As faixas do meio
+desviam mais (0,339 previsto contra 0,500 real), mas têm só 22 a 24 pacientes cada. Com 22 pacientes e uma fração real perto de
+0,5, o erro-padrão de uma proporção (capítulo~\capnum{mat-estatistica}) é $\sqrt{0{,}5 \times 0{,}5 / 22} \approx 0{,}107$. Um
+desvio de 0,16 está a 1,5 erro-padrão: não é evidência de descalibração. A regressão logística costuma sair bem calibrada, porque
+a entropia cruzada que ela minimiza é justamente a medida de quão boas são as probabilidades (capítulo~\capnum{mat-probabilidade}).
+Redes neurais grandes e florestas, como os próximos capítulos vão mostrar, nem sempre saem.
+
+O \termo{escore de Brier} resume a calibração e a separação num número: a média de $(p - y)^2$, o erro quadrático das
+probabilidades. O modelo tem 0,1015. Dar a todos a mesma probabilidade, a fração de doentes (0,553), tem 0,2472.
+
+%=====================================================================
+\section{Classes desbalanceadas}
+%=====================================================================
+
+No \code{heart.csv}, 55\% são doentes. Na maioria dos problemas reais (fraude, doenças raras, peças defeituosas), a classe
+interessante é rara. Para ver o que muda, o programa monta uma base com os 410 saudáveis e só 46 doentes sorteados. A preparação
+da base usa as medianas da base inteira, o que não interfere na comparação: os modelos padronizam dentro de cada dobra, como
+antes.
+
+\begin{terminal}
+base rara: 456 pacientes, 46 doentes (10.1%)
+                          VN   FP   FN   VP   acur.  sens.  prec.
+  sempre 'saudável'       410    0   46    0   0.899  0.000  NaN
+  logística, limiar 0,5   396   14   22   24   0.921  0.522  0.632
+  logística, limiar 0,1   356   54   11   35   0.857  0.761  0.393
+  com pesos, limiar 0,5   360   50   11   35   0.866  0.761  0.412
+AUC: sem pesos 0.932, com pesos 0.937
+precisão média: sem pesos 0.673, com pesos 0.655, nota ao acaso ≈ 0.101
+\end{terminal}
+
+Quatro lições, todas na tabela:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{A acurácia vira enfeite.} Chamar todo mundo de saudável acerta 89,9\% e não encontra nenhum doente. A precisão
+        dele é ``NaN'': ele nunca disse ``doente'', e $0/0$ não tem valor.
+  \item \textbf{O limiar 0,5 perde metade dos doentes.} A logística acerta 92,1\%, mas encontra só 24 dos 46 doentes. Com tão
+        poucos doentes no treino, as probabilidades raramente passam de 0,5.
+  \item \textbf{Pesar as classes e baixar o limiar fazem quase a mesma coisa.} Dar a cada doente um peso maior na perda (aqui,
+        $n/(2 n_{\text{doentes}}) \approx 5$, para que as duas classes pesem igual no total) leva à mesma sensibilidade que manter o
+        modelo e baixar o limiar para 0,1: 35 doentes encontrados nos dois casos. O peso desloca as probabilidades para cima, e o
+        limiar move a régua para baixo: as duas coisas fazem mais pacientes passarem da linha.
+  \item \textbf{A AUC quase não muda, e engana pelo otimismo.} 0,932 e 0,937 parecem ótimos, mas a precisão no melhor ponto de
+        operação é 0,4: de cada 10 alarmes, 6 são falsos. A AUC compara doentes com saudáveis em pares e não sente que os saudáveis
+        são nove vezes mais numerosos. A \termo{precisão média} (a área sob a curva de precisão contra sensibilidade) sente: 0,67,
+        contra 0,10 de um modelo ao acaso. Com classes raras, essa é a métrica a relatar.
+\end{enumerate}
+
+\begin{raciocinioerrado}{``O modelo erra muito os doentes; preciso de mais doentes, então vou duplicá-los''}
+Duplicar ou sortear com reposição os exemplos da classe rara antes de dividir em treino e teste coloca cópias do mesmo paciente
+dos dois lados. O teste deixa de ser independente, e as métricas sobem por um motivo falso (a seção seguinte mede um caso assim).
+\end{raciocinioerrado}
+\begin{raciociniocerto}{Primeiro divida; depois equilibre só o treino}
+Pesos na perda, um limiar diferente ou reamostragem são legítimos, desde que aplicados só dentro do treino de cada dobra. O teste
+fica com a proporção real, porque é ela que o modelo vai encontrar em uso.
+\end{raciociniocerto}
+
+%=====================================================================
+\section{Vazamento: quando o teste vê o treino}
+%=====================================================================
+
+\termo{Vazamento} (\emph{leakage}) é qualquer caminho pelo qual informação do teste entra no treino. É o erro mais comum, e o mais
+perigoso, da área: não dá nenhum aviso, só números bonitos demais. O programa mede três casos.
+
+\subsection{Selecionar atributos antes de validar}
+
+O programa cria 2000 colunas de puro ruído (números sorteados, sem nenhuma relação com a doença), escolhe as 20 mais
+correlacionadas com o diagnóstico e treina a logística só com elas. A diferença entre as duas linhas é \emph{onde} as 20 são
+escolhidas:
+
+\begin{terminal}
+1. 2000 colunas de ruído, as 20 mais correlacionadas com a doença, logística:
+   escolhidas com a base inteira      acurácia 0.643 ± 0.007
+   escolhidas dentro de cada dobra    acurácia 0.541 ± 0.027
+   (chutar sempre 'doente' acerta 0.553)
+\end{terminal}
+
+Com 2000 colunas aleatórias, algumas se correlacionam com a doença por acaso. Escolhidas com a base inteira, elas carregam essa
+correlação de acaso \emph{também nos pacientes do teste}, e a validação mostra 0,643, um modelo que parece ter aprendido algo com
+ruído. Escolhidas só com o treino de cada dobra, a coincidência do treino não se repete no teste, e o resultado cai para 0,541,
+abaixo de chutar ``doente''. A segunda linha é a verdade: não há nada a aprender. A regra é que \textbf{tudo} o que olha os
+rótulos (seleção de atributos, escolha de parâmetros, até a inspeção dos dados para ``ver o que funciona'') faz parte do treino.
+
+\subsection{Padronizar com a base inteira}
+
+\begin{terminal}
+2. padronização (heart.csv, logística):
+   média e desvio só do treino      acurácia 0.862
+   média e desvio da base inteira   acurácia 0.862
+\end{terminal}
+
+Este é o exemplo de vazamento que aparece em todo tutorial, e aqui ele não muda nada. A média e o desvio de 918 pacientes e os de
+734 são quase iguais, e a padronização não olha os rótulos. O livro mostra o caso para ser honesto: não é todo vazamento que
+infla o resultado. Mas o hábito certo continua sendo calcular tudo só com o treino, porque com bases pequenas, ou com
+transformações que olham os rótulos, a diferença aparece.
+
+\subsection{O mesmo paciente dos dois lados}
+
+Em bases médicas, o mesmo paciente costuma aparecer mais de uma vez: dois exames, duas consultas. O programa simula isso. Cada
+paciente vira duas linhas, a segunda com um ruído pequeno em cada atributo, como um segundo exame quase igual. Depois avalia o
+1-NN (o vizinho mais próximo) com dois tipos de dobra:
+
+\begin{terminal}
+3. cada paciente aparece duas vezes (segundo exame com ruído pequeno), 1-NN:
+   dobras sorteadas por linha         acurácia 0.973 ± 0.013
+   dobras por paciente                acurácia 0.822 ± 0.031
+\end{terminal}
+
+Sorteando as linhas, o segundo exame de quase todo paciente do teste está no treino, e o vizinho mais próximo é ele mesmo:
+97,3\%. Pondo os dois exames de cada paciente sempre na mesma dobra, o 1-NN volta para os 0,82 que tem de verdade (o 0,819 da
+próxima seção). Essa é a \termo{validação por grupos}: quando as linhas não são independentes (mesmo paciente, mesma loja, mesma
+semana), a dobra é sorteada por grupo, não por linha. Em séries temporais vale a mesma ideia: treina-se no passado e testa-se no
+futuro, nunca o contrário.
+
+%=====================================================================
+\section{Viés e variância}
+%=====================================================================
+
+O $k$-NN tem um botão só, o $k$, e ele ilustra o dilema central do aprendizado. Com $k = 1$, o modelo decora o treino: cada
+paciente do treino é o próprio vizinho mais próximo. Com $k = 401$, mais da metade do treino vota em cada decisão, e o modelo fica
+perto de sempre responder a classe mais comum. O programa mede o acerto no treino e no teste para vários $k$. Mede também a
+\termo{instabilidade}: treina o modelo em 20 reamostragens do treino (sorteios com reposição, o \emph{bootstrap} do
+capítulo~\capnum{probabilidade}) e conta em quantos pacientes do teste a previsão não é unânime.
+
+\begin{terminal}
+   k   acerto no treino   acerto no teste   instabilidade
+   1        1.000              0.819             0.250
+   3        0.917              0.853             0.304
+   5        0.897              0.856             0.245
+   9        0.885              0.858             0.223
+  15        0.873              0.863             0.168
+  25        0.876              0.866             0.147
+  51        0.873              0.880             0.098
+ 101        0.870              0.870             0.071
+ 201        0.864              0.865             0.060
+ 401        0.861              0.862             0.049
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=5.5cm,xmode=log,log basis x=10,xlabel={$k$ (escala logarítmica)},
+             ylabel={acerto},ymin=0.8,ymax=1.01,legend pos=north east]
+  \addplot[azul,very thick,mark=square*,mark size=1.3pt] table[x=k,y=treino,col sep=comma]{figuras/dados/ml-oficio/knn_k.csv};
+  \addlegendentry{treino}
+  \addplot[acento,very thick,mark=*,mark size=1.6pt] table[x=k,y=teste,col sep=comma]{figuras/dados/ml-oficio/knn_k.csv};
+  \addlegendentry{teste}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O erro de um modelo tem duas fontes:
+\begin{itemize}[leftmargin=1.2em]
+  \item A \termo{variância}: o quanto o modelo muda quando o treino muda um pouco. Com $k$ pequeno, um quarto das previsões do
+        teste muda de uma reamostragem para outra (0,25 e 0,30). O modelo reage a cada paciente individual, inclusive ao
+        ruído. Acerta tudo no treino (1,000) e bem menos no teste (0,819): essa distância é o \termo{sobreajuste}.
+  \item O \termo{viés}: o erro que sobra mesmo com treino infinito, porque o modelo é simples demais. Com $k$ grande, a
+        instabilidade cai para 5\%, mas o modelo perde detalhes: com $k$ igual ao treino inteiro, ele responderia sempre a
+        classe mais comum.
+\end{itemize}
+No meio, perto de $k = 51$, treino e teste se encontram e o teste é máximo (0,880). A instabilidade não cai de forma perfeitamente
+regular para $k$ muito pequeno: de 1 para 3 ela sobe, porque com $k = 1$ as reamostragens repetem pacientes, e o paciente repetido
+continua sendo o mesmo vizinho. A partir de $k = 3$, cai sempre. O desenho geral é o clássico: aumentar a flexibilidade do modelo
+diminui o viés e aumenta a variância, e o melhor modelo fica no meio. (Nas redes neurais muito grandes, o capítulo~\capnum{ml-profundas}
+mostra que essa curva tem uma surpresa, a ``dupla descida''.)
+
+%=====================================================================
+\section{Regularização: L2 e L1}
+%=====================================================================
+
+Num modelo linear, a flexibilidade está no tamanho dos pesos. \termo{Regularizar} é acrescentar à perda uma penalidade que cresce
+com eles, para que o treino só use um peso grande quando ele compensa muito:
+\[
+  L_{\text{total}} = L_{\text{entropia cruzada}} + \lambda_2 \sum_j \tfrac{1}{2} w_j^2 + \lambda_1 \sum_j |w_j| .
+\]
+A penalidade \termo{L2} (\emph{ridge}, ou \emph{weight decay}) soma os quadrados. O gradiente dela é $\lambda_2 w_j$, então cada
+passo encolhe todos os pesos um pouco, na proporção do tamanho deles. A \termo{L1} (\emph{lasso}) soma os valores absolutos. Ela
+empurra todo peso para zero com a mesma força $\lambda_1$, grande ou pequeno. Um peso cujo efeito na perda é menor que esse
+empurrão chega a zero e fica lá. Para isso funcionar com gradiente, a L1 é aplicada como um ``encolhimento suave'' depois de cada
+passo (o método do gradiente proximal):
+
+\begin{codigo}
+for (wj, g) in w.iter_mut().zip(&gw) {
+    *wj -= taxa * (g / n + l2 * *wj);
+    // encolhimento suave: aproxima de zero por taxa·l1, e para em zero
+    *wj = wj.signum() * (wj.abs() - taxa * l1).max(0.0);
+}
+\end{codigo}
+
+Para tornar o teste difícil, o programa acrescenta 100 colunas de ruído aos 19 atributos reais. Sem regularização, a logística
+pode usar o ruído para decorar o treino:
+
+\begin{terminal}
+19 atributos reais + 100 de ruído; 2000 passos, taxa 0,5
+  penalidade      treino  teste   |w| reais  |w| ruído  zerados (reais, ruído)
+  nenhuma         0.910   0.824    0.548      0.204       0 de 19,   0 de 100
+  L2 λ=0,01       0.904   0.834    0.348      0.112       0 de 19,   0 de 100
+  L2 λ=0,1        0.894   0.848    0.189      0.041       0 de 19,   0 de 100
+  L2 λ=1          0.873   0.852    0.074      0.009       0 de 19,   0 de 100
+  L1 λ=0,003      0.904   0.838    0.327      0.092       5 de 19,  18 de 100
+  L1 λ=0,01       0.885   0.865    0.229      0.025       8 de 19,  63 de 100
+  L1 λ=0,03       0.873   0.868    0.162      0.000       9 de 19,  99 de 100
+  L1 λ=0,1        0.828   0.826    0.071      0.000      14 de 19, 100 de 100
+(|w| = valor absoluto médio dos pesos; zerados: dobra 1)
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Sem penalidade}, as 100 colunas de ruído derrubam o teste de 0,862 para 0,824, e o treino sobe para 0,910: o
+        modelo usa o ruído para decorar.
+  \item \textbf{A L2 encolhe tudo e não zera nada.} Os pesos do ruído caem de 0,204 para 0,009 em média, e o teste volta a
+        0,852. Mas nenhum peso chega a zero: o modelo continua dependendo, um pouquinho, das 119 colunas.
+  \item \textbf{A L1 seleciona atributos.} Com $\lambda_1 = 0{,}03$, 99 das 100 colunas de ruído são zeradas, e também 9 dos 19
+        atributos reais (os que pouco acrescentam, dado o resto). O teste chega a 0,868, um pouco acima até do modelo sem ruído
+        (0,862), com um modelo que usa só 11 colunas. A L1 serve também para descobrir quais variáveis importam.
+  \item \textbf{Demais também estraga.} Com $\lambda_1 = 0{,}1$, sobram 5 atributos reais, e o teste cai para 0,826. A
+        regularização troca variância por viés, e a quantidade certa é um hiperparâmetro.
+\end{itemize}
+
+%=====================================================================
+\section{Hiperparâmetros e a validação aninhada}
+%=====================================================================
+
+$k$, $\lambda$, a taxa de aprendizado, o número de camadas: tudo o que é escolhido \emph{antes} do treino, e não por ele, é um
+\termo{hiperparâmetro}. A tentação é escolhê-los pela nota na validação: experimentar 25 valores de $k$ e relatar o melhor. O
+problema é que o melhor de 25 é escolhido \emph{porque} teve sorte naquelas dobras, e a sorte não se repete com pacientes novos. A
+correção é a \termo{validação aninhada}: em cada dobra externa, o $k$ é escolhido com uma validação \emph{interna}, de 4 dobras,
+feita só no treino. A dobra externa é usada uma única vez, para dar a nota do $k$ escolhido.
+
+\begin{terminal}
+heart.csv (19 atributos):
+  melhor k olhando o teste: k =  51, acurácia 0.880
+  validação aninhada:       k = [17, 71, 71, 33, 17], acurácia 0.863 ± 0.034
+19 colunas de ruído (nada a aprender):
+  melhor k olhando o teste: k =  81, acurácia 0.561
+  validação aninhada:       k = [201, 201, 101, 61, 251], acurácia 0.547 ± 0.016
+(chutar sempre 'doente' acerta 0.553)
+\end{terminal}
+
+No coração, escolher olhando o teste promete 0,880; o que se obtém de fato, medido pela aninhada, é 0,863. A diferença, quase 2
+pontos, é otimismo puro, e é do mesmo tamanho das diferenças que costumam ser anunciadas como ``o nosso método é melhor''. No
+ruído, a escolha otimista promete 0,561, acima de chutar; a aninhada mostra 0,547, abaixo. Repare também que a aninhada escolhe
+$k$ diferentes em cada dobra (de 17 a 71): o ``melhor $k$'' não é um número bem definido, é uma região larga em que todos dão
+resultados parecidos.
+
+\begin{atencao}[A regra que resume o capítulo]
+O conjunto de teste só pode ser usado \textbf{uma vez}, no fim, para relatar o resultado. Toda decisão (atributos, limiar,
+hiperparâmetros, até qual modelo usar) é tomada com dados de treino, por validação dentro dele. Cada olhada no teste para decidir
+algo o transforma, um pouco, em treino, e o número final passa a ser otimista.
+\end{atencao}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item A acurácia esconde os dois tipos de erro. A matriz de confusão os separa, e dela saem precisão, sensibilidade,
+        especificidade e F1.
+  \item O limiar é uma decisão de custo: no coração, 0,2 em vez de 0,5 perde 19 doentes em vez de 55. A AUC (0,927) compara
+        modelos sem escolher limiar; com classes raras, a precisão média é mais honesta.
+  \item A logística sai calibrada: nas faixas com muitos pacientes, probabilidade prevista e fração real batem em 1 a 3 pontos.
+  \item Vazamento infla os resultados sem aviso: ruído escolhido com a base inteira parece prever (0,643); pacientes repetidos
+        dos dois lados fazem o 1-NN parecer quase perfeito (0,973 contra 0,822).
+  \item Viés e variância: $k$ pequeno decora e oscila; $k$ grande simplifica. L2 encolhe os pesos; L1 zera os inúteis (99 de 100
+        colunas de ruído).
+  \item Escolher hiperparâmetros olhando o teste é otimista (0,880 contra 0,863 medido com validação aninhada).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+VP, VN, FP, FN & verdadeiros positivos e negativos, falsos positivos e negativos \\
+precisão & \emph{precision}: dos previstos positivos, a fração correta \\
+sensibilidade & \emph{recall}, TPR (\emph{true positive rate}): dos positivos, a fração encontrada \\
+especificidade & dos negativos, a fração reconhecida como negativa \\
+F1 & média harmônica da precisão e da sensibilidade \\
+ROC & \emph{receiver operating characteristic}: curva de sensibilidade contra falsos positivos \\
+AUC & \emph{area under the curve}: área sob a curva ROC \\
+Brier & escore de Brier: erro quadrático médio das probabilidades \\
+vazamento & \emph{leakage}: informação do teste que entra no treino \\
+L1, L2 & penalidades pela soma dos valores absolutos (\emph{lasso}) e dos quadrados (\emph{ridge}) dos pesos \\
+hiperparâmetro & escolha feita antes do treino ($k$, $\lambda$, taxa), e não por ele \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Com as previsões fora da dobra, encontre o limiar que minimiza o custo $10 \times \text{FN} + \text{FP}$. Ele muda se o
+        custo for $3 \times \text{FN} + \text{FP}$?
+  \item Desenhe a curva de precisão contra sensibilidade da base rara e confira que a área sob ela é a precisão média do
+        programa.
+  \item No caso do vazamento por seleção, troque 2000 colunas de ruído por 200 e por 20000. Como a acurácia falsa muda? Por quê?
+  \item Na regularização, faça um gráfico do peso de cada um dos 19 atributos reais em função de $\lambda_1$ (o ``caminho do
+        lasso''). Em que ordem eles são zerados? Compare com os maiores pesos do capítulo~\capnum{neuronio}.
+  \item Repita a validação aninhada com 10 sementes diferentes para as dobras internas. O otimismo da escolha olhando o teste é
+        sempre positivo?
+\end{exercicios}

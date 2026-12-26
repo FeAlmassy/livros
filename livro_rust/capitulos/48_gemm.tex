@@ -26,6 +26,34 @@ até o fim, e reaproveitar cada número carregado de $A$ e de $B$ em várias con
 Um bloco de $4 \times 8$ elementos de $C$ são 32 \code{f64}: 16 registradores NEON. Para cada $k$, carregam-se os 8 valores da
 linha $k$ de $B$ (4 registradores) e os 4 valores da coluna $k$ de $A$ (2 registradores), e fazem-se 16 FMAs:
 
+\begin{center}
+\begin{tikzpicture}[x=1.5cm,y=0.62cm,reg/.style={draw,rounded corners=1.5pt,minimum width=1.4cm,minimum height=0.5cm,inner sep=0pt,font=\scriptsize}]
+\foreach \r in {0,...,3} {
+  \pgfmathtruncatemacro{\ja}{2*\r}\pgfmathtruncatemacro{\jb}{2*\r+1}
+  \node[reg,fill=azul!14!fundopagina] at (\r,1.6) {$b_{\ja}$, $b_{\jb}$};
+  \node[font=\tiny] at (\r,2.2) {\code{b\r}};
+}
+\node[font=\scriptsize,anchor=west] at (3.6,1.6) {linha $k$ de $B$: 4 registradores};
+\node[reg,fill=acento!16!fundopagina,minimum width=0.9cm,minimum height=1.12cm,align=center] at (-1.0,-0.5) {$a_0$\\$a_1$};
+\node[reg,fill=acento!16!fundopagina,minimum width=0.9cm,minimum height=1.12cm,align=center] at (-1.0,-2.5) {$a_2$\\$a_3$};
+\node[font=\tiny,anchor=east] at (-1.35,-0.5) {\code{a01}};
+\node[font=\tiny,anchor=east] at (-1.35,-2.5) {\code{a23}};
+\node[font=\scriptsize,anchor=north] at (-1.0,-3.5) {coluna $k$ de $A$};
+\foreach \i in {0,...,3} \foreach \r in {0,...,3} {
+  \pgfmathtruncatemacro{\ja}{2*\r}\pgfmathtruncatemacro{\jb}{2*\r+1}
+  \node[reg,fill=verde!12!fundopagina] at (\r,-\i) {$c_{\i\ja}$, $c_{\i\jb}$};
+}
+\node[font=\scriptsize,anchor=west] at (3.6,-1.2) {bloco $4 \times 8$ de $C$:};
+\node[font=\scriptsize,anchor=west] at (3.6,-1.8) {16 registradores acumuladores};
+\end{tikzpicture}
+\end{center}
+
+A cada $k$, o \emph{kernel} lê 6 registradores (os 4 de $B$ e os 2 de $A$) e faz 16 FMAs, uma por caixa verde: cada uma
+soma $a_i \times (b_j, b_{j+1})$ a dois elementos de $C$. São 16 acumuladores independentes, o número exato que a lei de
+Little do capítulo~\capnum{hpc-mapa} pede para ocupar as 4 unidades de FMA, e $16 + 6 = 22$ dos 32 registradores NEON, sem
+sobra para derramar na memória.
+
+
 \begin{codigo}
 #[inline(always)]
 unsafe fn kernel_4x8(kc: usize, ap: *const f64, bp: *const f64, c: *mut f64, ldc: usize) {

@@ -43,6 +43,31 @@ código. Dividir o trabalho em pedaços que caibam no \emph{cache} (a técnica d
 %=====================================================================
 
 A memória não entrega um \code{f64}: entrega uma \termo{linha de cache} inteira, de 128 bytes nesta máquina (16 \code{f64}).
+
+\begin{center}
+\begin{tikzpicture}[x=0.36cm,y=0.5cm,cel/.style={draw,gray!70!fundopagina,minimum width=0.36cm,minimum height=0.42cm,inner sep=0pt}]
+\foreach \p/\y/\nome in {1/0/{passo 1},4/-1.4/{passo 4},16/-2.8/{passo 16}} {
+  \node[font=\scriptsize,anchor=east] at (-0.8,\y) {\nome};
+  \foreach \i in {0,...,31} {
+    \pgfmathtruncatemacro{\r}{mod(\i,\p)}
+    \ifnum\r=0 \node[cel,fill=acento!55!fundopagina] at (\i,\y) {};
+    \else \node[cel,fill=azul!8!fundopagina] at (\i,\y) {}; \fi
+  }
+}
+\draw[very thick,corpotexto] (-0.5,0.55) -- (-0.5,-3.35) (15.5,0.55) -- (15.5,-3.35) (31.5,0.55) -- (31.5,-3.35);
+\node[font=\scriptsize] at (7.5,1.1) {linha 1: 128 bytes = 16 \code{f64}};
+\node[font=\scriptsize] at (23.5,1.1) {linha 2: 128 bytes = 16 \code{f64}};
+\node[font=\scriptsize,anchor=west] at (32.2,0) {16 de 16 usados};
+\node[font=\scriptsize,anchor=west] at (32.2,-1.4) {4 de 16};
+\node[font=\scriptsize,anchor=west] at (32.2,-2.8) {1 de 16};
+\end{tikzpicture}
+\end{center}
+
+Cada linha vem inteira da RAM, com os 16 \code{f64}, use-se um ou todos. Com passo 1, os 128 bytes trazidos são todos
+aproveitados. Com passo 16, cada número lido custa uma linha inteira, e 15 dos 16 números viajam à toa. Por isso, na tabela
+abaixo, o tempo por número lido dobra a cada vez que o passo dobra, até 16, e depois para de dobrar: a partir daí, cada leitura
+já é uma linha.
+
 Ler um a cada $p$ elementos de um vetor de 512~MiB, com 8 acumuladores (para não medir a latência da soma, como aconteceu na
 primeira versão deste experimento):
 

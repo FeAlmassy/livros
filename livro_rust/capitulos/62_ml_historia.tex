@@ -1,0 +1,299 @@
+\chapter{Uma breve história: do perceptron aos modelos de linguagem}
+\label{cap:ml-historia}
+
+O capítulo anterior mostrou a ideia em uma tela: um modelo com parâmetros, uma perda e um jeito de diminuí-la. Essa ideia tem
+quase setenta anos, e a história dela não é uma linha reta. Houve promessas exageradas, dois ``invernos'' em que quase ninguém
+financiava a área, métodos que dominaram por uma década e foram esquecidos, e uma virada em 2012 que ninguém previu na forma que
+aconteceu. Este capítulo conta essa história, porque ela explica por que os capítulos seguintes estão na ordem em que estão. E
+implementa a primeira máquina que aprendeu, o perceptron de 1958, com a regra original, para medir com as próprias mãos o que os
+críticos de 1969 disseram dele.
+
+%=====================================================================
+\section{A linha do tempo}
+%=====================================================================
+
+{\small
+\begin{longtable}{@{}l p{0.84\textwidth}@{}}
+\toprule
+\textbf{Ano} & \textbf{O que aconteceu} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Ano} & \textbf{O que aconteceu (continuação)} \\
+\midrule
+\endhead
+1943 & McCulloch e Pitts descrevem o neurônio como uma unidade lógica: soma entradas e ``dispara'' acima de um limiar. Não aprende nada. \\
+1950 & Turing publica \emph{Computing Machinery and Intelligence} e propõe o ``jogo da imitação''. \\
+1956 & A conferência de Dartmouth dá nome à área: \emph{artificial intelligence}. \\
+1958 & Rosenblatt publica o \textbf{perceptron}: o primeiro neurônio que \emph{aprende} os pesos a partir de exemplos. \\
+1960 & Widrow e Hoff criam o ADALINE, que ajusta os pesos pelo gradiente do erro quadrático: a regra do capítulo~\capnum{ml-intro}. \\
+1969 & Minsky e Papert publicam o livro \emph{Perceptrons}, que prova os limites de uma camada só (o XOR, logo adiante). \\
+1973 & O relatório Lighthill, no Reino Unido, conclui que a IA não cumpriu as promessas; os cortes de verba abrem o \textbf{primeiro inverno}. \\
+anos 1980 & Sistemas especialistas (regras escritas à mão por especialistas) viram produto; o mercado deles desaba no fim da década: \textbf{segundo inverno}. \\
+1986 & Rumelhart, Hinton e Williams popularizam a \textbf{retropropagação} (\emph{backpropagation}): treinar redes de várias camadas (capítulo~\capnum{autograd}). \\
+1989 & LeCun treina uma rede \textbf{convolucional} que lê códigos postais escritos à mão (capítulo~\capnum{ml-cnn}). \\
+1995 & Cortes e Vapnik publicam a \textbf{máquina de vetores de suporte} (SVM, capítulo~\capnum{ml-bayes-svm}); Freund e Schapire, o AdaBoost. \\
+1997 & Hochreiter e Schmidhuber publicam a LSTM (capítulo~\capnum{ml-rnn}); o Deep Blue, da IBM, vence Kasparov no xadrez, sem aprender nada: é busca. \\
+2001 & Breiman publica a \textbf{floresta aleatória}; Friedman, o \emph{gradient boosting} (capítulo~\capnum{ml-arvores}). \\
+2009 & O ImageNet: milhões de fotos rotuladas à mão em milhares de categorias. Dados em escala, pela primeira vez. \\
+2012 & A \textbf{AlexNet}, uma rede convolucional treinada em duas GPUs, erra 15,3\% no ImageNet (entre as 5 primeiras respostas); o segundo colocado erra 26,2\%. Começa a era do \emph{deep learning}. \\
+2013 & O word2vec transforma palavras em vetores que guardam significado (capítulo~\capnum{ml-embeddings}). \\
+2014 & As GANs (capítulo~\capnum{ml-generativos}) e o otimizador Adam (capítulo~\capnum{otimizadores}). \\
+2015 & A ResNet e suas conexões residuais permitem redes de mais de cem camadas (capítulo~\capnum{ml-profundas}). \\
+2016 & O AlphaGo vence Lee Sedol no Go, combinando redes neurais e aprendizado por reforço (capítulo~\capnum{ml-reforco}). \\
+2017 & \emph{Attention Is All You Need}: o \textbf{Transformer} (capítulo~\capnum{ml-transformer}). \\
+2018--2020 & BERT, GPT-2 e GPT-3 (175 bilhões de parâmetros); as \textbf{leis de escala} mostram que a perda cai de forma previsível com mais dados, parâmetros e contas (capítulo~\capnum{ml-llm}). \\
+2020 & Os modelos de difusão viram a forma padrão de gerar imagens (capítulo~\capnum{ml-generativos}). \\
+2022 & O ajuste com preferências humanas (RLHF) vira produto: o ChatGPT é lançado em 30 de novembro. \\
+2024 & O Nobel de Física vai para Hopfield e Hinton, pelas redes neurais; o de Química, em parte, para Hassabis e Jumper, pelo AlphaFold. \\
+\bottomrule
+\end{longtable}
+}
+
+Três padrões aparecem nessa tabela e voltam no livro inteiro:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Quase toda ideia é antiga.} A retropropagação de 1986 é a regra da cadeia do capítulo~\capnum{mat-calculo}; a
+        rede convolucional é de 1989. O que mudou em 2012 foi a escala: dados (o ImageNet) e contas baratas (GPUs, a
+        \parte{hpc}).
+  \item \textbf{Cada inverno veio de uma promessa.} Em 1958, o \emph{New York Times} noticiou o perceptron como o ``embrião'' de
+        um computador que a Marinha americana esperava que viesse a ``andar, falar, ver, escrever, se reproduzir e ter consciência
+        da própria existência''. O que a máquina fazia era separar pontos com uma reta. O tombo foi do tamanho da promessa.
+  \item \textbf{Os métodos ``antigos'' não morreram.} Em tabelas como o \code{heart.csv}, a floresta e o \emph{boosting} de 2001
+        ainda costumam ganhar das redes neurais. O capítulo~\capnum{ml-arvores} mede isso.
+\end{itemize}
+
+%=====================================================================
+\section{O perceptron de 1958}
+%=====================================================================
+
+O perceptron de Rosenblatt é o neurônio do capítulo~\capnum{neuronio} sem a sigmoide e sem derivadas. Ele calcula
+$z = w \cdot x + b$ e responde $+1$ se $z > 0$, $-1$ caso contrário. Os rótulos são $+1$ e $-1$ (e não 1 e 0) porque assim a
+regra de aprendizado cabe numa linha:
+\begin{center}
+\emph{para cada exemplo $(x, y)$: se errou, faça $w \leftarrow w + y\,x$ e $b \leftarrow b + y$.}
+\end{center}
+Se o exemplo era positivo ($y = +1$) e o perceptron respondeu $-1$, somar $x$ aos pesos aumenta $w \cdot x$ em $\|x\|^2$, e a
+próxima resposta para esse exemplo fica mais perto de positiva. Se acertou, nada muda. Não há taxa de aprendizado, não há perda,
+não há gradiente: é só ``corrigir quando errar''.
+
+\begin{codigo}
+struct Perceptron {
+    w: Vec<f64>,
+    b: f64,
+}
+
+impl Perceptron {
+    fn decide(&self, x: &[f64]) -> f64 {
+        let z: f64 = self.w.iter().zip(x).map(|(w, x)| w * x).sum::<f64>() + self.b;
+        if z > 0.0 { 1.0 } else { -1.0 }
+    }
+    /// Uma passada pelos dados; devolve quantas correções foram feitas.
+    fn epoca(&mut self, x: &[Vec<f64>], y: &[f64]) -> usize {
+        let mut correcoes = 0;
+        for (xi, &yi) in x.iter().zip(y) {
+            if self.decide(xi) != yi {
+                for (w, v) in self.w.iter_mut().zip(xi) { *w += yi * v; }
+                self.b += yi;
+                correcoes += 1;
+            }
+        }
+        correcoes
+    }
+}
+\end{codigo}
+
+O Mark I Perceptron, a máquina que Rosenblatt construiu, fazia exatamente isso, em hardware: uma grade de 400 fotocélulas
+ligadas a pesos que eram potenciômetros, girados por motores elétricos a cada correção.
+
+\subsection{E, OU e XOR}
+
+O teste mais simples são as portas lógicas: duas entradas, 0 ou 1, e a saída da tabela-verdade. O programa treina uma época por
+vez e para quando uma época passa sem nenhuma correção. Se os pesos no fim de uma época forem iguais aos do fim de uma época
+anterior, o programa também para: a regra é determinística, então dali em diante tudo se repete.
+
+\begin{terminal}
+portas lógicas:
+  E  : convergiu na época 6, w = [2.0, 1.0], b = -2
+  OU : convergiu na época 4, w = [1.0, 1.0], b = 0
+  XOR: no fim da época 3, w = [-1.0, 0.0] e b = 1, iguais ao fim da época 2
+       daqui em diante as épocas se repetem para sempre
+\end{terminal}
+
+O E e o OU são aprendidos em poucas épocas. Confira o E à mão: com $w = (2, 1)$ e $b = -2$, a entrada $(1, 1)$ dá
+$z = 2 + 1 - 2 = 1 > 0$ (sim), e $(1, 0)$ dá $z = 0$, que não é maior que zero (não). O XOR nunca para de errar: depois de
+duas épocas, os pesos entram num ciclo.
+
+O motivo é geométrico, e é o argumento de Minsky e Papert. A decisão do perceptron é o lado de uma reta
+($w_1 x_1 + w_2 x_2 + b = 0$) em que o ponto cai. No XOR, os pontos $(0,1)$ e $(1,0)$ são ``sim'' e $(0,0)$ e $(1,1)$ são
+``não'': estão em cantos opostos de um quadrado, e nenhuma reta deixa os dois ``sim'' de um lado e os dois ``não'' do outro.
+O capítulo~\capnum{camadas} resolve o XOR com uma camada escondida, que é exatamente a saída que Minsky e Papert sabiam existir
+(redes de várias camadas). O que faltava em 1969 era um jeito de \emph{treinar} as camadas escondidas. Esse jeito, a
+retropropagação, só se popularizou em 1986.
+
+\begin{raciocinioerrado}{O livro de 1969 ``provou que redes neurais não funcionam''}
+Essa é a versão que circula, e ela é injusta com o livro. Minsky e Papert provaram teoremas sobre perceptrons de \emph{uma}
+camada: o que eles conseguem e o que não conseguem representar. O XOR é o exemplo mais simples do que não conseguem.
+\end{raciocinioerrado}
+\begin{raciociniocerto}{O livro provou um limite de uma camada; a área concluiu o resto}
+O livro não demonstrou nada sobre redes de várias camadas, que eles conheciam. O efeito histórico (o desinteresse pela área, que
+somou com os cortes de verba dos anos 1970) veio de como o resultado foi lido, não do que ele dizia.
+\end{raciociniocerto}
+
+%=====================================================================
+\section{O teorema de convergência, medido}
+%=====================================================================
+
+Rosenblatt e, numa forma mais limpa, Novikoff (1962) provaram um teorema que diz quando a regra funciona:
+
+\begin{nota}[Teorema de convergência do perceptron]
+Se existe uma reta (um hiperplano, em mais dimensões) que separa as duas classes com uma folga $\gamma > 0$ (a menor distância
+de um ponto até ela), e se nenhum ponto está a mais de $R$ da origem, então o perceptron faz no máximo $(R/\gamma)^2$ correções
+no total, em qualquer ordem dos exemplos, e depois disso não erra mais nenhum.
+\end{nota}
+
+A folga $\gamma$ é chamada de \termo{margem}. O teorema diz duas coisas: com margem, a regra \emph{sempre} termina; e quanto
+menor a margem, mais correções ela pode precisar, com o limite crescendo com $1/\gamma^2$. O programa confere isso. Ele sorteia
+200 pontos no quadrado $[-1, 1]^2$, rotula pela reta $x_2 = 0{,}3\,x_1 + 0{,}1$ e descarta os pontos a menos de uma distância
+\code{margem} dela. Depois treina até não errar e conta as correções. Para tratar o viés, cada ponto ganha uma terceira
+coordenada igual a 1 ao calcular $R$ e $\gamma$, porque é assim que $b$ entra na conta. Cada margem é repetida com 20 sorteios.
+
+\begin{terminal}
+teorema de convergência (200 pontos, 20 sorteios por margem):
+  margem   correções (média, máx.)   limite (R/γ)²
+     0.2          6.5       15                   73
+     0.1         11.3       34                  288
+    0.05         52.6       85                 1180
+    0.02         91.4      193                 7303
+    0.01        111.3      193                29508
+\end{terminal}
+
+O teorema e o que ele não diz aparecem na tabela:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Termina sempre.} Os 100 treinos (5 margens, 20 sorteios cada) acabaram sem nenhum erro no treino.
+  \item \textbf{O limite é respeitado.} O pior caso, 193 correções, fica muito abaixo do limite. O teorema garante um teto, e
+        não diz que ele é atingido. Na prática, o número fica longe dele, porque os pontos sorteados raramente estão todos no
+        pior arranjo possível.
+  \item \textbf{Margem menor pede mais correções.} A média vai de 6,5 para 111,3 quando a margem cai de 0,2 para 0,01. Cresce
+        bem menos que o limite, que se multiplica por 400 (o fator $(0{,}2/0{,}01)^2$).
+\end{itemize}
+
+%=====================================================================
+\section{O perceptron em dados reais}
+%=====================================================================
+
+O \code{heart.csv} não é separável por uma reta. Pacientes com os mesmos exames podem ter diagnósticos diferentes, e nenhum
+conjunto de pesos acerta todos. O teorema, então, não promete nada, e o programa mostra o que acontece. Os dados são os do
+capítulo~\capnum{projeto-dados}: os mesmos 19 atributos (faltantes trocados pela mediana do treino, com a coluna ``colesterol
+medido''), padronizados, e as mesmas 5 dobras. Daqui até o fim dos capítulos de modelos clássicos, todo modelo usa essa mesma
+preparação, numa biblioteca comum (\code{codigo/ml-classicos/coracao}), para que os números possam ser comparados.
+
+\begin{terminal}
+heart.csv, 5 dobras:
+  dobra 1, correções por época (das 734 linhas de treino):
+    épocas  1-10: [131, 131, 130, 121, 132, 137, 127, 140, 130, 139]
+    épocas 11-20: [136, 127, 134, 128, 135, 121, 130, 136, 130, 126]
+    épocas 21-30: [132, 127, 132, 120, 128, 131, 131, 127, 129, 128]
+    épocas 91-100: [130, 134, 137, 133, 133, 135, 128, 130, 141, 136]
+\end{terminal}
+
+O número de correções por época não cai. Fica em torno de 130 de 734 (18\%) desde a primeira época até a centésima. Cada
+correção conserta o exemplo da vez e estraga outros, e os pesos ficam pulando de um lado para o outro sem se fixar. A
+consequência é que \emph{os pesos finais dependem de quando você para}: são os pesos logo depois da última correção, e a última
+correção é quase um acaso.
+
+A saída clássica, de Freund e Schapire (1999), é o \termo{perceptron com média}: em vez de usar os pesos finais, use a média dos
+pesos depois de cada exemplo, ao longo de todo o treino. Os pulos para um lado e para o outro se cancelam na média.
+
+\begin{codigo}
+for (xi, &yi) in d.xtr.iter().zip(&y) {
+    if p.decide(xi) != yi {
+        for (w, v) in p.w.iter_mut().zip(xi) { *w += yi * v; }
+        p.b += yi;
+    }
+    for (s, w) in soma_w.iter_mut().zip(&p.w) { *s += w; }
+    soma_b += p.b;
+    n += 1.0;
+}
+\end{codigo}
+
+\begin{terminal}
+  acurácia no teste:
+  perceptron (pesos finais)  0.766 ± 0.030   [0.777 0.772 0.766 0.716 0.798]
+  perceptron com média       0.857 ± 0.027   [0.859 0.821 0.853 0.858 0.896]
+\end{terminal}
+
+A média dá 0,857, contra 0,766 dos pesos finais, e ganha em todas as cinco dobras. É praticamente o resultado do neurônio com
+sigmoide do capítulo~\capnum{neuronio} (0,862), que minimiza a entropia cruzada com gradiente. Os dois são modelos lineares, com
+uma reta como fronteira; a diferença é como a reta é escolhida, e nos dois casos ela fica num lugar parecido.
+
+\begin{porque}[Por que vale a pena ver o perceptron, se ele perde?]
+Porque três ideias do livro inteiro já estão nele. A \textbf{margem}, que no teorema controla a dificuldade, vira o objetivo da
+SVM (capítulo~\capnum{ml-bayes-svm}): escolher a reta com a maior margem possível. A \textbf{média dos pesos} reaparece nos
+otimizadores modernos, que fazem médias móveis dos gradientes e às vezes dos próprios pesos. E o \textbf{limite de uma camada}
+é o motivo de existirem as camadas escondidas.
+\end{porque}
+
+%=====================================================================
+\section{O que mudou, e por que os próximos capítulos estão nesta ordem}
+%=====================================================================
+
+A história explica a estrutura desta parte do livro:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Modelos lineares e o ofício} (capítulos~\capnum{ml-regressao} a~\capnum{ml-oficio}): regressão, o neurônio, e
+        as ferramentas para medir se um modelo é bom (métricas, validação, regularização). Valem para qualquer modelo.
+  \item \textbf{Os clássicos} (capítulos~\capnum{ml-bayes-svm} a~\capnum{ml-visualizar}): Naive Bayes, SVM, árvores e florestas,
+        agrupamento e visualização. São o estado da arte de 1995 a 2012, e muitos continuam sendo a melhor escolha para tabelas.
+  \item \textbf{A rede neural, peça por peça} (capítulos~\capnum{tensor} a~\capnum{ml-rapido}): tensores, retropropagação,
+        camadas, otimizadores e o MNIST, tudo na biblioteca \code{aprendiz}.
+  \item \textbf{Deep learning moderno} (capítulos~\capnum{ml-cnn} a~\capnum{ml-gnn}): convoluções, redes profundas, recorrentes,
+        \emph{embeddings}, atenção e o Transformer, redes em grafos.
+  \item \textbf{Gerar, agir e conversar} (capítulos~\capnum{ml-generativos} a~\capnum{ml-producao}): modelos generativos,
+        aprendizado por reforço, modelos de linguagem e o que é preciso para pôr um modelo em produção.
+\end{enumerate}
+
+Uma ressalva honesta sobre o fim desta lista: tudo o que cabe numa CPU de notebook vai ser implementado e treinado de verdade,
+incluindo um Transformer pequeno. Um modelo de linguagem grande não cabe. Para esses, o livro explica como funcionam, com
+contas que você pode conferir, e diz claramente o que muda com a escala.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item A ideia de aprender pesos com exemplos é de 1958; a retropropagação, de 1986; a virada de 2012 foi de escala (dados e
+        GPUs), não de ideia.
+  \item O perceptron corrige os pesos só quando erra: $w \leftarrow w + y\,x$. No E e no OU converge em poucas épocas; no XOR,
+        entra em ciclo, porque nenhuma reta separa os pontos.
+  \item Com margem $\gamma$, o perceptron faz no máximo $(R/\gamma)^2$ correções; medido, o número real fica muito abaixo do
+        limite, mas cresce quando a margem encolhe.
+  \item Em dados não separáveis, os pesos finais oscilam (0,766 no coração); a média dos pesos estabiliza (0,857), empatando com
+        o neurônio com sigmoide.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+perceptron & o neurônio de Rosenblatt (1958): soma ponderada, limiar, correção só quando erra \\
+margem & a menor distância entre um exemplo e a fronteira de decisão \\
+ADALINE & \emph{adaptive linear neuron}: neurônio de Widrow e Hoff (1960), treinado pelo gradiente do erro quadrático \\
+inverno da IA & período de cortes de verba e desinteresse (anos 1970 e fim dos anos 1980) \\
+ImageNet & base de milhões de imagens rotuladas, usada na competição em que a AlexNet venceu em 2012 \\
+SVM & \emph{support vector machine}: máquina de vetores de suporte \\
+LSTM & \emph{long short-term memory}: rede recorrente com memória controlada por portas \\
+GAN & \emph{generative adversarial network}: rede generativa adversária \\
+RLHF & \emph{reinforcement learning from human feedback}: ajuste por reforço com preferências humanas \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Embaralhe a ordem dos 4 exemplos do E antes de cada época. O número de épocas muda? E os pesos finais? O teorema diz algo
+        sobre os pesos, ou só sobre o número de correções?
+  \item No XOR, acrescente uma terceira entrada $x_3 = x_1 \cdot x_2$. O perceptron converge agora? Que reta, no espaço de três
+        dimensões, ele encontrou? (Esta é a ideia dos \emph{kernels} do capítulo~\capnum{ml-bayes-svm}.)
+  \item No teste do teorema, troque a reta $x_2 = 0{,}3\,x_1 + 0{,}1$ por $x_2 = 0{,}3\,x_1 + 5$, deslocada para longe dos pontos.
+        O que acontece com $R$, com o limite e com o número real de correções?
+  \item No coração, treine o perceptron por 1, 2, 5, 10 e 100 épocas e meça a acurácia dos pesos finais e da média. A média
+        precisa de muitas épocas?
+\end{exercicios}

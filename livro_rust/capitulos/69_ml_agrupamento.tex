@@ -1,0 +1,289 @@
+\chapter{Agrupamento: aprender sem rótulos}
+\label{cap:ml-agrupamento}
+
+Todos os modelos até aqui aprenderam com a resposta certa ao lado de cada exemplo: o diagnóstico de cada paciente. Isso é
+\termo{aprendizado supervisionado}. Muitas vezes, porém, não há resposta nenhuma: só os dados. Clientes sem rótulo de ``tipo'',
+genes sem função conhecida, pacientes antes do diagnóstico. A pergunta passa a ser ``que grupos naturais existem aqui?'', e é o
+\termo{aprendizado não supervisionado}. Este capítulo implementa os três algoritmos de agrupamento mais usados, cada um com uma
+ideia diferente do que é um ``grupo'': o \emph{k-means} (grupos são bolas em volta de um centro), as misturas gaussianas (grupos
+são nuvens elípticas com probabilidades) e o DBSCAN (grupos são regiões densas, de qualquer forma). O código fica em
+\code{codigo/ml-classicos/agrupamento}.
+
+%=====================================================================
+\section{\emph{k-means}}
+%=====================================================================
+
+O capítulo~\capnum{checklist} usou o \emph{k-means} como exemplo de otimização de desempenho e o deixou 13,8 vezes mais rápido.
+Aqui o interesse é o que ele encontra. O algoritmo de Lloyd alterna dois passos até nada mudar:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{atribuir:} cada ponto vai para o centro mais próximo;
+  \item \textbf{mover:} cada centro vai para a média dos seus pontos.
+\end{enumerate}
+Os dois passos diminuem (ou mantêm) a mesma quantidade, a \termo{inércia}: a soma das distâncias ao quadrado de cada ponto ao seu
+centro. O passo 1 escolhe, para cada ponto, o centro que minimiza a sua parcela. O passo 2 põe cada centro na média, que é o ponto
+que minimiza a soma de distâncias ao quadrado (capítulo~\capnum{mmq}). Como a inércia nunca sobe e só há um número finito de
+partições, o algoritmo sempre termina. Mas termina num \emph{mínimo local}, que depende de onde os centros começaram.
+
+\subsection{A inicialização importa}
+
+O \termo{k-means++} (Arthur e Vassilvitskii, 2007) escolhe os centros iniciais espalhados: o primeiro ao acaso, e cada um dos
+seguintes sorteado com probabilidade proporcional à distância ao quadrado até o centro mais próximo já escolhido. Pontos longe de
+tudo têm mais chance.
+
+\begin{codigo}
+let total: f64 = d.iter().sum();
+let mut alvo = rng.random::<f64>() * total;
+let mut escolhido = n - 1;
+for (i, &di) in d.iter().enumerate() {
+    alvo -= di;
+    if alvo <= 0.0 { escolhido = i; break; }
+}
+\end{codigo}
+
+No \code{heart.csv} padronizado, sem os rótulos, com 4 grupos e 20 sementes para cada método:
+
+\begin{terminal}
+inércia final com k = 4, 20 sementes:
+  centros sorteados  melhor 12582.0  pior 13575.5  no melhor  1/20  iterações 12.7
+  k-means++          melhor 12582.0  pior 13437.1  no melhor  2/20  iterações 11.6
+\end{terminal}
+
+As duas inicializações chegam ao mesmo melhor resultado (12582,0), mas só em 1 ou 2 das 20 sementes. As outras param em mínimos
+locais até 8\% piores. Neste problema, o k-means++ ajuda pouco: o pior caso melhora um pouco e a convergência é uma iteração
+mais rápida. A prática que resolve é a que as bibliotecas fazem por padrão: rodar várias sementes e ficar com a de menor inércia.
+É o que o programa faz daqui em diante, com 10 sementes.
+
+\subsection{Quantos grupos?}
+
+O \emph{k-means} exige $k$, e os dados não dizem qual é. Dois critérios comuns:
+\begin{itemize}[leftmargin=1.2em]
+  \item o \termo{cotovelo}: a inércia sempre cai com $k$ (com $k = n$, ela é zero); procura-se o ponto em que ela para de cair
+        depressa;
+  \item a \termo{silhueta}: para cada ponto, $a$ é a distância média aos pontos do próprio grupo e $b$ a distância média aos do
+        grupo vizinho mais próximo; a silhueta é $(b - a) / \max(a, b)$, perto de 1 se o ponto está bem dentro do seu grupo, perto
+        de 0 se está na fronteira, negativa se está no grupo errado.
+\end{itemize}
+Como aqui existe o diagnóstico (que o algoritmo não viu), o programa mede também o \termo{índice de Rand ajustado}: a
+concordância entre os grupos e o diagnóstico, com 0 para uma partição ao acaso e 1 para idêntica.
+
+\begin{terminal}
+  k   inércia   silhueta   Rand ajustado com o diagnóstico
+  1   17442.0       NaN      0.000
+  2   14666.1     0.160      0.529
+  3   13582.8     0.174      0.457
+  4   12582.0     0.159      0.265
+  5   11713.5     0.167      0.241
+  6   11000.1     0.161      0.172
+  7   10310.7     0.176      0.178
+  8    9694.5     0.185      0.154
+\end{terminal}
+
+A resposta honesta é que \textbf{estes dados não têm grupos bem definidos}. A inércia cai de forma quase regular, sem cotovelo
+claro; a maior queda é de 1 para 2 grupos (16\%), e depois as quedas ficam entre 6\% e 8\%. A silhueta fica entre 0,16 e 0,19
+para todo $k$. Valores assim indicam pontos espalhados, com grupos que se tocam, e a silhueta até \emph{sobe} com $k$ maior, sem
+indicar nenhum $k$. O que se encontra é uma partição útil de uma nuvem contínua, não grupos que estejam ``lá''.
+
+\subsection{Os grupos têm a ver com a doença?}
+
+\begin{terminal}
+k = 2 contra o diagnóstico (que o algoritmo não viu):
+  grupo 0: 525 pacientes, 454 doentes (86.5%)
+  grupo 1: 393 pacientes,  54 doentes (13.7%)
+  chamando o grupo 0 de 'doente' e o 1 de 'saudável': acurácia 0.864
+  colunas que mais separam os centros (grupo 1 menos grupo 0, em desvios):
+    ST Up           +1.63
+    ST Flat         -1.43
+    angina          -1.20
+    dor ASY         -1.09
+    freq. máx.      +1.05
+    oldpeak         -0.97
+\end{terminal}
+
+Este é o resultado mais surpreendente do capítulo. Sem ver um único diagnóstico, o \emph{k-means} divide os pacientes em um grupo
+com 86,5\% de doentes e outro com 13,7\%. Chamando cada grupo pela maioria, a acurácia é 0,864, empatada com os melhores modelos
+supervisionados do capítulo~\capnum{ml-arvores}. As colunas que separam os centros são as mesmas que a árvore e a floresta
+escolheram: inclinação do ST, angina, dor assintomática, frequência máxima. A doença é a maior fonte de variação nestes exames,
+e o agrupamento a encontra sozinho.
+
+\begin{atencao}[Não generalize]
+Isso acontece porque, neste conjunto, a diferença entre doentes e saudáveis é a principal estrutura dos dados. Em outro problema,
+a maior estrutura pode ser outra (sexo, idade, o hospital de origem), e o agrupamento a encontraria no lugar da doença. E a
+acurácia de 0,864 foi calculada \emph{depois}, olhando os rótulos para dar nome aos grupos. Sem rótulos, ninguém saberia qual
+grupo é qual, nem se a partição tem algum sentido clínico.
+\end{atencao}
+
+%=====================================================================
+\section{Misturas gaussianas e o algoritmo EM}
+%=====================================================================
+
+O \emph{k-means} supõe, sem dizer, que cada grupo é uma bola: o ponto vai para o centro mais próximo, e a distância é a mesma em
+todas as direções. Para grupos alongados isso falha. Uma \termo{mistura gaussiana} (GMM, \emph{Gaussian mixture model}) supõe que
+os dados vêm de $k$ distribuições normais, cada uma com média $\mu_j$, \emph{matriz de covariância} $\Sigma_j$ (que dá a forma e
+a inclinação da elipse) e peso $\pi_j$:
+\[
+  p(x) = \sum_{j=1}^{k} \pi_j\, \mathcal{N}(x \mid \mu_j, \Sigma_j).
+\]
+Os parâmetros são escolhidos por máxima verossimilhança (capítulo~\capnum{mat-probabilidade}), mas não há fórmula fechada: não se
+sabe de qual componente veio cada ponto. O \termo{algoritmo EM} (\emph{expectation--maximization}, Dempster, Laird e Rubin, 1977)
+contorna isso alternando:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{E:} com os parâmetros atuais, calcula a \emph{responsabilidade} de cada componente por cada ponto: a probabilidade
+        de o ponto ter vindo dela (Bayes, de novo);
+  \item \textbf{M:} recalcula pesos, médias e covariâncias como médias ponderadas pelas responsabilidades.
+\end{enumerate}
+É o \emph{k-means} com atribuições ``suaves'': em vez de cada ponto pertencer a um grupo, ele pertence a todos, com pesos. E, como
+no \emph{k-means}, cada passo nunca diminui a verossimilhança. O programa testa com dois grupos alongados e paralelos, esticados
+na diagonal:
+
+\begin{terminal}
+grupos alongados (600 pontos):
+  k-means:             Rand ajustado 0.001
+  mistura gaussiana:   Rand ajustado 1.000
+  log-verossimilhança média do EM, passos 1, 2, 5, 10, 20, 60:
+    -4.8378  -4.0512  -4.0115  -4.0055  -4.0035  -3.4351
+  passos em que a verossimilhança caiu: 0 de 59
+  componente 0: peso 0.500, média (+0.73, -0.67), correlação +0.983
+  componente 1: peso 0.500, média (-0.63, +0.78), correlação +0.981
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.47\textwidth,height=0.47\textwidth,title={\emph{k-means}},xmin=-7,xmax=7,ymin=-7,ymax=7,
+             scatter/classes={0={mark=*,mark size=0.7pt,acento},1={mark=*,mark size=0.7pt,azul}}]
+  \addplot[scatter,only marks,scatter src=explicit symbolic] table[x=x,y=y,meta=km,col sep=comma]{figuras/dados/ml-agrupamento/alongados.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.47\textwidth,height=0.47\textwidth,title={mistura gaussiana},xmin=-7,xmax=7,ymin=-7,ymax=7,
+             scatter/classes={0={mark=*,mark size=0.7pt,acento},1={mark=*,mark size=0.7pt,azul}}]
+  \addplot[scatter,only marks,scatter src=explicit symbolic] table[x=x,y=y,meta=gmm,col sep=comma]{figuras/dados/ml-agrupamento/alongados.csv};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O \emph{k-means} corta as duas faixas ao meio, na direção errada: o Rand ajustado é 0,001, o mesmo que o acaso. As faixas são
+compridas (desvio 3 ao longo delas) e estreitas (0,3 na largura), e o centro mais próximo de um ponto da ponta de uma faixa é o
+centro da faixa errada. A mistura gaussiana, que aprende a covariância, acerta todos os pontos (1,000), com correlação de 0,98 em
+cada componente: duas elipses finas e inclinadas a 45 graus.
+
+A sequência de verossimilhanças mostra duas coisas. Ela nunca cai (0 em 59 passos), como a teoria garante. E ela não é regular:
+fica quase parada em $-4{,}00$ por uns 20 passos e depois sobe para $-3{,}44$. O EM, começando dos centros do \emph{k-means}, passa
+um tempo numa solução ruim, quase um ponto de sela, antes de as elipses girarem para a direção certa. Parar o EM ``quando a
+melhora for pequena'', com uma tolerância apressada, teria parado na solução errada.
+
+%=====================================================================
+\section{DBSCAN: grupos são regiões densas}
+%=====================================================================
+
+As misturas ainda supõem formas elípticas. O \termo{DBSCAN} (\emph{density-based spatial clustering of applications with noise},
+Ester e outros, 1996) não supõe forma nenhuma. Ele usa dois parâmetros, um raio $\varepsilon$ e um número mínimo de vizinhos:
+\begin{itemize}[leftmargin=1.2em]
+  \item um ponto com pelo menos o mínimo de vizinhos a menos de $\varepsilon$ é um \termo{núcleo};
+  \item núcleos a menos de $\varepsilon$ uns dos outros ficam no mesmo grupo, que cresce como uma mancha de tinta;
+  \item pontos perto de um núcleo, mas sem vizinhos suficientes, são \emph{borda}: entram no grupo, mas não o expandem;
+  \item o resto é \textbf{ruído}: o DBSCAN é o único dos três que pode dizer ``este ponto não pertence a grupo nenhum''.
+\end{itemize}
+O número de grupos não é dado: sai do algoritmo.
+
+\begin{codigo}
+while let Some(p) = pilha.pop() {
+    if viz[p].len() < min_pts { continue; } // borda: entra no grupo, mas não expande
+    for &q in &viz[p] {
+        if rot[q] == usize::MAX { rot[q] = grupo; pilha.push(q); }
+    }
+}
+\end{codigo}
+
+O teste clássico são duas luas entrelaçadas, cada uma abraçando a ponta da outra, e o programa acrescenta 40 pontos de ruído
+espalhados por cima:
+
+\begin{terminal}
+luas entrelaçadas (400 pontos + 40 de ruído):
+  k-means, k = 2:      Rand ajustado 0.253 (nos pontos das luas)
+  DBSCAN:  ε     mín.  grupos  Rand aj.  ruído marcado  luas marcadas como ruído
+          0.1      5       6     0.451      25/40             22/400
+          0.15     5       2     0.980      23/40              4/400
+          0.15    10       3     0.774      24/40              6/400
+          0.15    15       7     0.277      24/40             44/400
+          0.2     10       2     0.995      21/40              1/400
+          0.2     15       2     0.990      22/40              2/400
+          0.3     15       1     0.000      15/40              0/400
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.48\textwidth,height=4.6cm,title={\emph{k-means}, $k = 2$},xmin=-1.6,xmax=2.6,ymin=-1.1,ymax=1.6,
+             scatter/classes={0={mark=*,mark size=0.8pt,acento},1={mark=*,mark size=0.8pt,azul}}]
+  \addplot[scatter,only marks,scatter src=explicit symbolic] table[x=x,y=y,meta=km,col sep=comma]{figuras/dados/ml-agrupamento/luas.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.48\textwidth,height=4.6cm,title={DBSCAN, $\varepsilon = 0{,}2$, mín. 10},xmin=-1.6,xmax=2.6,ymin=-1.1,ymax=1.6,
+             scatter/classes={0={mark=*,mark size=0.8pt,acento},1={mark=*,mark size=0.8pt,azul},-1={mark=x,mark size=1.6pt,corpotexto}}]
+  \addplot[scatter,only marks,scatter src=explicit symbolic] table[x=x,y=y,meta=db,col sep=comma]{figuras/dados/ml-agrupamento/luas.csv};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{O \emph{k-means} corta as luas com uma reta} (Rand 0,253): duas bolas não descrevem duas luas.
+  \item \textbf{O DBSCAN, bem ajustado, acerta quase tudo} ($\varepsilon = 0{,}2$ e 10 vizinhos: Rand 0,995) e marca como ruído
+        só 1 dos 400 pontos das luas. No gráfico, tudo o que ele marcou como ruído aparece com $\times$.
+  \item \textbf{Ele encontra só metade do ruído} (21 de 40). Não é erro: os pontos de ruído foram sorteados no retângulo todo, e
+        os que caíram em cima de uma lua são indistinguíveis dos pontos dela. Nenhum algoritmo poderia separá-los.
+  \item \textbf{Ele é muito sensível aos parâmetros.} Com $\varepsilon$ pequeno demais (0,1), as luas se partem em 6 pedaços. Com
+        0,15, mudar o mínimo de vizinhos de 5 para 15 leva de 2 grupos (Rand 0,980) a 7 (Rand 0,277). Com 0,3, o ruído faz ponte
+        entre as luas e tudo vira um grupo só. Sem rótulos para conferir, escolher esses parâmetros é difícil, e esse é o preço
+        de não supor forma nenhuma.
+\end{itemize}
+
+\begin{porque}[Por que não existe ``o melhor algoritmo de agrupamento''?]
+Porque ``grupo'' não tem uma definição única. Para o \emph{k-means}, é uma bola; para a mistura, uma elipse com probabilidades;
+para o DBSCAN, uma região densa. Cada algoritmo responde certo à sua própria pergunta. Na aprendizagem supervisionada, os rótulos
+dizem qual resposta é a certa. Aqui, quem decide é você, a partir do que sabe do problema: por isso o agrupamento é mais uma
+ferramenta de exploração do que de previsão.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O \emph{k-means} alterna atribuir e mover, e a inércia nunca sobe; para em mínimos locais. No coração, só 1 ou 2 de 20
+        sementes chegam ao melhor; rode várias.
+  \item O \code{heart.csv} não tem grupos nítidos (silhueta de 0,16 a 0,19 para todo $k$, sem cotovelo). Mesmo assim, com $k = 2$
+        e sem rótulos, os grupos têm 86,5\% e 13,7\% de doentes: acurácia de 0,864, como os supervisionados.
+  \item A mistura gaussiana aprende a forma de cada grupo e resolve faixas alongadas (Rand 1,000 contra 0,001 do
+        \emph{k-means}). O EM nunca diminui a verossimilhança, mas pode ficar parado antes de achar a solução boa.
+  \item O DBSCAN acha grupos de qualquer forma e marca ruído, mas depende muito de $\varepsilon$ e do mínimo de vizinhos (Rand de
+        0 a 0,995 nas luas).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+supervisionado & aprendizado com a resposta certa de cada exemplo \\
+não supervisionado & aprendizado só com os dados, sem respostas \\
+inércia & soma das distâncias ao quadrado de cada ponto ao seu centro \\
+k-means++ & inicialização que sorteia centros proporcionalmente à distância² ao mais próximo \\
+silhueta & $(b - a)/\max(a, b)$: quão bem cada ponto cabe no próprio grupo \\
+Rand ajustado & ARI, \emph{adjusted Rand index}: concordância entre partições, 0 = acaso, 1 = iguais \\
+GMM & \emph{Gaussian mixture model}: mistura de distribuições normais \\
+EM & \emph{expectation--maximization}: alterna responsabilidades (E) e parâmetros (M) \\
+DBSCAN & \emph{density-based spatial clustering of applications with noise} \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Prove que o passo ``mover'' do \emph{k-means} não aumenta a inércia: para um grupo fixo, mostre que a média minimiza
+        $\sum_i \|x_i - c\|^2$ derivando em relação a $c$.
+  \item No coração, rode o \emph{k-means} com $k = 2$ só nas colunas idade, pressão e colesterol. Os grupos ainda se parecem com o
+        diagnóstico? O que isso diz sobre a atenção anterior?
+  \item Inicialize o EM dos grupos alongados com centros sorteados em vez dos do \emph{k-means}, em 20 sementes. Quantas chegam à
+        solução boa? Em quantos passos?
+  \item O DBSCAN do programa calcula os vizinhos comparando todos os pares ($n^2$). Use uma grade de células de lado
+        $\varepsilon$ para só comparar pontos de células vizinhas e meça o ganho com 20000 pontos (o capítulo~\capnum{hpc-mapa}
+        ajuda a prever o resultado).
+\end{exercicios}

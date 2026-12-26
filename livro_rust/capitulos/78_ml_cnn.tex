@@ -1,0 +1,282 @@
+\chapter{Redes convolucionais}
+\label{cap:ml-cnn}
+
+A rede do capítulo~\capnum{mnist} acerta 98\% dos dígitos sem saber que eles são imagens. Para ela, os 784 pixels são 784
+números sem ordem: embaralhar as colunas de todas as imagens do mesmo jeito daria o mesmo resultado. Este capítulo começa medindo o
+preço dessa cegueira e depois constrói, dentro da \code{aprendiz}, a camada que resolve o problema: a \termo{convolução}, a ideia
+de LeCun em 1989, que a AlexNet levou à vitória em 2012 (capítulo~\capnum{ml-historia}). O resultado passa de 99\% no MNIST, numa
+CPU, com uma rede menor que a densa.
+
+%=====================================================================
+\section{O que a rede densa não vê}
+%=====================================================================
+
+O teste é simples. A rede densa $784 \to 256 \to 256 \to 10$ é treinada por 5 épocas, como no capítulo~\capnum{mnist}. Depois,
+as imagens de teste são deslocadas alguns pixels, o que para um olho humano não muda nada.
+
+\begin{terminal}
+densa 784 → 256 → 256 → 10: 269322 parâmetros
+  época 1: perda 0.2173, teste 0.9666, 0.2 s
+  época 2: perda 0.0869, teste 0.9752, 0.2 s
+  época 3: perda 0.0559, teste 0.9758, 0.3 s
+  época 4: perda 0.0416, teste 0.9784, 0.2 s
+  época 5: perda 0.0321, teste 0.9784, 0.3 s
+\end{terminal}
+
+\begin{terminal}
+teste com os dígitos deslocados (acurácia):
+  deslocamento      densa    convolucional
+  ( 0,  0) pixels    0.9784    0.9881
+  ( 1,  0) pixels    0.9606    0.9842
+  ( 2,  0) pixels    0.8570    0.9421
+  ( 2,  2) pixels    0.5710    0.8461
+  ( 3,  3) pixels    0.2580    0.4855
+  (-3,  0) pixels    0.6209    0.8558
+\end{terminal}
+
+Por enquanto, olhe só a coluna da densa. Com 1 pixel de deslocamento, ela perde 2 pontos. Com 2 pixels na diagonal, cai para
+57\%. Com 3 na diagonal, 26\%. A rede aprendeu ``pixel 300 aceso e pixel 412 apagado'', não ``um traço vertical''. Os dígitos do
+MNIST vêm centralizados pelo centro de massa, então no teste normal isso não aparece. Numa foto de verdade, em que o dígito pode
+estar em qualquer lugar, a rede densa não funcionaria. A coluna da direita é a rede deste capítulo, explicada a seguir.
+
+%=====================================================================
+\section{A convolução}
+%=====================================================================
+
+Uma camada convolucional aplica o \emph{mesmo} pequeno conjunto de pesos (um \termo{filtro}, aqui de $5 \times 5$) em todas as
+posições da imagem. Em cada posição $(y, x)$, a saída é o produto escalar entre o filtro e a janela $5 \times 5$ de pixels em volta
+de $(y, x)$:
+\[
+  s(y, x) = b + \sum_{d_y = -2}^{2} \sum_{d_x = -2}^{2} \sum_{c} w(d_y, d_x, c)\; e(y + d_y,\, x + d_x,\, c).
+\]
+O filtro desliza pela imagem, e a saída é outra imagem: um \termo{mapa de características}, que acende onde o padrão do filtro
+aparece. Uma camada tem vários filtros (16, na primeira camada aqui), cada um aprendendo um padrão diferente, e a saída tem um
+\termo{canal} por filtro. (O nome matemático exato desta operação é \emph{correlação cruzada}; a convolução de verdade inverte o
+filtro. Como o filtro é aprendido, a diferença não importa, e toda a área chama de convolução.)
+
+Duas ideias fazem a convolução funcionar:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Localidade.} Cada saída depende só de uma vizinhança pequena. Um traço é um traço por causa dos pixels em volta,
+        não dos pixels do outro lado da imagem.
+  \item \textbf{Pesos compartilhados.} O mesmo filtro em todas as posições: um detector de traço vertical aprendido no canto
+        serve no centro. É daí que vem a tolerância ao deslocamento: se a imagem anda 2 pixels, o mapa de características anda
+        2 pixels junto.
+\end{itemize}
+E o número de parâmetros despenca. Um filtro $5 \times 5$ sobre 1 canal tem 25 pesos e um viés; 16 filtros, 416 parâmetros. Uma
+camada densa de 784 entradas para 256 saídas tem 200\,960.
+
+Depois da convolução vem o \termo{max pooling} $2 \times 2$: de cada quadrado de $2 \times 2$ posições, fica só o maior valor, em
+cada canal. A imagem encolhe pela metade em cada direção, e um padrão que andou 1 pixel dentro do quadrado dá o mesmo resultado. A
+rede deste capítulo empilha duas convoluções com pooling, e depois duas camadas densas:
+\begin{center}
+\small
+$28 \times 28 \times 1 \xrightarrow{\text{conv } 5\times5,\ 16} 28 \times 28 \times 16 \xrightarrow{\text{pool}} 14 \times 14 \times 16
+\xrightarrow{\text{conv } 5\times5,\ 32} 14 \times 14 \times 32 \xrightarrow{\text{pool}} 7 \times 7 \times 32 = 1568 \to 128 \to 10$
+\end{center}
+A segunda convolução vê janelas $5 \times 5$ de uma imagem já reduzida, o que corresponde a uma região de uns $14 \times 14$ pixels
+da imagem original: as camadas de cima combinam traços em partes de dígitos.
+
+%=====================================================================
+\section{Na \texttt{aprendiz}: convolução é uma multiplicação de matrizes}
+%=====================================================================
+
+A biblioteca só tem tensores de duas dimensões. Isso basta, com uma escolha de formato e uma operação nova.
+
+\textbf{O formato.} Cada imagem é uma linha do tensor, com os valores na ordem altura, largura, canal, com o canal variando mais
+depressa (o formato chamado HWC). Um lote de 64 imagens de $28 \times 28 \times 16$ é um tensor de $64 \times 12\,544$.
+
+\textbf{O truque im2col.} Para cada posição de saída, copia-se a janela $5 \times 5 \times c$ correspondente para uma linha de uma
+matriz grande: uma linha por (imagem, $y$, $x$), $25c$ colunas. Multiplicar essa matriz pela matriz de filtros ($25c \times$
+filtros) calcula \emph{todas} as saídas de uma vez, numa GEMM (capítulo~\capnum{gemm}). E o resultado, com uma linha por (imagem,
+$y$, $x$) e uma coluna por filtro, já está no formato HWC da camada seguinte. Basta reler os mesmos dados com $n$ linhas:
+
+\begin{codigo}
+fn frente(&self, x: &Var) -> Var {
+    let n = x.valor().forma().0;
+    let Forma { altura: h, largura: l, canais: c } = self.entrada;
+    let janelas = x.coletar(self.im2col(n), n * h * l, self.k * self.k * c);
+    // (n·h·l) × filtros: linha = (imagem, y, x), coluna = filtro, que é exatamente o formato HWC da saída
+    janelas.matmul(&self.w).mais_linha(&self.b).remodelar(n, h * l * self.filtros)
+}
+\end{codigo}
+
+\textbf{A operação nova, \code{coletar}.} O im2col é uma lista de índices: o elemento $t$ da matriz de janelas é o elemento
+\code{indices[t]} da entrada, ou zero, para as janelas que saem da borda da imagem (o \emph{preenchimento} que mantém o tamanho
+$28 \times 28$). O gradiente de ``copiar daqui para lá'' é ``somar de lá para cá'': cada gradiente da saída é somado na posição de
+onde o valor veio. Um pixel que aparece em 25 janelas recebe a soma de 25 gradientes, que é a regra do capítulo~\capnum{autograd}
+para um nó usado várias vezes.
+
+\begin{codigo}
+Op::Coletar(a, indices) => {
+    let (l, c) = a.valor().forma();
+    let mut d = Tensor::zeros(l, c);
+    let dd = d.dados_mut();
+    for (&i, &gv) in indices.iter().zip(g.dados()) {
+        if i != SEM_INDICE { dd[i as usize] += gv; }
+    }
+    a.acumula(&d);
+}
+\end{codigo}
+
+O \emph{max pooling} também é um \code{coletar}: na ida, para cada quadrado, guarda-se o índice da posição que venceu. Na volta, o
+gradiente vai só para ela, porque as outras três não influenciaram a saída. Com \code{coletar} e \code{remodelar} (os mesmos dados
+com outra forma; o gradiente é o gradiente com a forma de volta), a convolução e o pooling ficam prontos sem nenhuma regra de
+derivada nova além dessas duas. A verificação de gradiente do capítulo~\capnum{autograd} ganhou dois testes, e todos passam:
+
+\begin{terminal}
+test coletar_e_remodelar ... ok
+test entropia_cruzada ... ok
+test ativacoes ... ok
+test matmul_lado_direito ... ok
+test matmul ... ok
+test produto_e_subtracao ... ok
+test reuso_de_um_no_soma_os_gradientes ... ok
+test vies ... ok
+test rede_de_duas_camadas ... ok
+test convolucao_e_pooling ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+\end{terminal}
+
+O teste \code{convolucao\_e\_pooling} confere, por diferenças finitas, o gradiente em relação à entrada e em relação aos filtros,
+numa imagem $4 \times 4$ com 2 canais, 3 filtros $3 \times 3$ e pooling.
+
+%=====================================================================
+\section{Treinando}
+%=====================================================================
+
+Mesmo otimizador (Adam, taxa 0,001), mesmos lotes de 64, mesmas 5 épocas da rede densa:
+
+\begin{terminal}
+convolucional: conv 5×5 ×16, pool, conv 5×5 ×32, pool, 1568 → 128 → 10: 215370 parâmetros
+  época 1: perda 0.1340, teste 0.9863, 15.2 s
+  época 2: perda 0.0444, teste 0.9881, 16.6 s
+  época 3: perda 0.0305, teste 0.9891, 16.8 s
+  época 4: perda 0.0227, teste 0.9897, 16.9 s
+  época 5: perda 0.0169, teste 0.9881, 17.1 s
+\end{terminal}
+
+Com 20\% menos parâmetros que a densa, a rede convolucional acerta 98,6\% já na primeira época, mais do que a densa depois de
+cinco (97,8\%). Ela chega a 98,97\% e termina em 98,81\%. Os erros caem de 216 para 119 das 10\,000 imagens de teste. Na tabela de
+deslocamentos, a coluna da direita mostra a tolerância prometida: com 2 pixels na diagonal, 84,6\% contra 57,1\%. Mas ela ainda
+cai. O pooling dá tolerância a deslocamentos pequenos dentro de cada quadrado, e a convolução acompanha o deslocamento, mas as
+camadas densas do fim continuam presas a posições.
+
+\subsection{Aumento de dados e uma agenda de taxa}
+
+Duas técnicas padrão, ambas baratas, fecham a diferença:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Aumento de dados} (\emph{data augmentation}): a cada lote, cada imagem de treino é deslocada ao acaso, de $-2$ a
+        $2$ pixels em cada direção. A rede nunca vê a mesma imagem duas vezes exatamente igual e aprende que a posição não
+        importa. É conhecimento do problema (``um dígito deslocado é o mesmo dígito'') posto nos dados, em vez de na arquitetura.
+  \item \textbf{Taxa decrescente}: a taxa do Adam é multiplicada por 0,8 a cada época. No começo, passos grandes; no fim,
+        pequenos, para assentar no mínimo (capítulo~\capnum{otimizadores}).
+\end{itemize}
+O número de épocas, 10, foi fixado antes de rodar, para que o último valor seja o resultado, sem escolher a melhor época olhando
+o teste (capítulo~\capnum{ml-oficio}).
+
+\begin{terminal}
+convolucional com aumento de dados (deslocamentos de -2 a 2 pixels)
+e taxa 0,001 · 0,8^(época-1):
+  época  1: taxa 0.001000, perda 0.2129, teste 0.9793, 16.3 s
+  época  2: taxa 0.000800, perda 0.0683, teste 0.9880, 18.2 s
+  época  3: taxa 0.000640, perda 0.0483, teste 0.9901, 18.1 s
+  época  4: taxa 0.000512, perda 0.0404, teste 0.9903, 18.3 s
+  época  5: taxa 0.000410, perda 0.0318, teste 0.9915, 18.2 s
+  época  6: taxa 0.000328, perda 0.0279, teste 0.9932, 18.2 s
+  época  7: taxa 0.000262, perda 0.0243, teste 0.9930, 18.4 s
+  época  8: taxa 0.000210, perda 0.0209, teste 0.9934, 18.1 s
+  época  9: taxa 0.000168, perda 0.0190, teste 0.9938, 18.2 s
+  época 10: taxa 0.000134, perda 0.0176, teste 0.9936, 18.1 s
+\end{terminal}
+
+E o mesmo teste dos dígitos deslocados, agora com esta rede:
+
+\begin{terminal}
+teste com os dígitos deslocados (acurácia):
+  ( 0,  0) pixels    0.9936
+  ( 1,  0) pixels    0.9936
+  ( 2,  0) pixels    0.9922
+  ( 2,  2) pixels    0.9896
+  ( 3,  3) pixels    0.9687
+  (-3,  0) pixels    0.9905
+\end{terminal}
+
+\textbf{99,36\%}: 64 erros em 10\,000 imagens, contra 216 da rede densa e 119 da convolucional sem aumento. A perda de treino é
+\emph{maior} que a da rede sem aumento na mesma época (0,0318 contra 0,0169 na quinta), e o teste é melhor: decorar ficou mais
+difícil, e generalizar, mais fácil. E os deslocamentos quase não importam mais: 98,96\% com 2 pixels na diagonal. Mesmo com 3
+pixels, além do que o treino viu, a rede acerta 96,9\%.
+
+%=====================================================================
+\section{Para onde vai o tempo}
+%=====================================================================
+
+A rede densa treina uma época em 0,2 s; a convolucional, em 17 s. As contas explicam parte disso. A segunda convolução, sozinha,
+é uma GEMM de $(64 \cdot 196) \times 400$ por $400 \times 32$ a cada lote, mais as duas da retropropagação, e a rede toda faz uns
+1,1 trilhão de operações por época. O programa mede um passo isolado e, separadamente, só as 12 multiplicações de matrizes com as
+mesmas formas:
+
+\begin{terminal}
+um passo (lote de 64, frente + retropropagação): 11.9 ms
+  só as 12 multiplicações de matrizes:           3.5 ms (29%), 333 GFLOP/s
+  o resto (coletar, somar de volta, ReLU, pooling, alocações): 8.4 ms
+  por época (938 lotes): 11.2 s
+\end{terminal}
+
+As multiplicações rodam a 333 GFLOP/s, no Accelerate (capítulo~\capnum{bibliotecas-hpc}), e são só 29\% do tempo. Os outros 71\%
+são o que a \code{aprendiz} faz em Rust simples: copiar as janelas do im2col (a matriz da segunda convolução tem
+$12\,544 \times 400$ elementos, 20 MB por lote), somá-las de volta na retropropagação, alocar tensores novos a cada operação. A
+época de treino real (15 a 19 s) é mais lenta que a estimativa de 11,2 s porque inclui montar os lotes e, no aumento de dados,
+deslocar cada imagem. É o padrão da \parte{hpc}: depois que a parte pesada está otimizada, o gargalo passa a ser a movimentação de
+memória em volta dela. Bibliotecas como o PyTorch fundem essas operações em \emph{kernels} especializados (a convolução direta, sem
+montar o im2col inteiro, ou o algoritmo de Winograd), e é por isso que elas são muito mais rápidas que esta implementação.
+
+\begin{porque}[Por que as redes convolucionais mudaram tudo em 2012?]
+Não por serem novas: a rede deste capítulo é, em essência, a LeNet de LeCun (anos 1990), com ReLU e Adam no lugar de sigmoide e
+gradiente simples. O que mudou foi o tamanho das imagens e das bases. Com fotos de $224 \times 224 \times 3$ e um milhão de
+exemplos, só a convolução, com os pesos compartilhados, torna o número de parâmetros administrável. E a convolução é uma GEMM, o
+que as GPUs fazem melhor que tudo (capítulo~\capnum{gpu}). A AlexNet foi essa combinação, numa escala que não existia antes.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item A rede densa não sabe que a entrada é uma imagem: deslocar o dígito 2 pixels na diagonal derruba a acurácia de 97,8\% para
+        57,1\%.
+  \item A convolução aplica o mesmo filtro pequeno em todas as posições (localidade e pesos compartilhados); o \emph{max pooling}
+        reduz a imagem e tolera deslocamentos pequenos.
+  \item Na \code{aprendiz}: imagens no formato HWC, im2col como uma operação \code{coletar} (gradiente: somar de volta) e uma GEMM;
+        o pooling também é um \code{coletar}. Os 10 testes de gradiente passam.
+  \item Convolucional, 5 épocas: 98,8\%, com menos parâmetros. Com aumento de dados e taxa decrescente, 10 épocas: 99,36\%, e
+        quase insensível a deslocamentos (98,96\% com 2 pixels na diagonal).
+  \item Só 29\% do tempo está nas multiplicações (333 GFLOP/s); o resto é copiar e somar as janelas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+CNN & \emph{convolutional neural network}: rede neural convolucional \\
+filtro & os pesos de uma convolução, aplicados em todas as posições \\
+mapa de características & \emph{feature map}: a saída de um filtro, uma imagem \\
+canal & uma das ``camadas'' de uma imagem (cores, ou as saídas de cada filtro) \\
+\emph{max pooling} & reduzir a imagem ficando com o maior valor de cada bloco \\
+HWC & formato altura, largura, canal (o canal varia mais depressa) \\
+im2col & \emph{image to columns}: copiar as janelas para uma matriz, para usar GEMM \\
+aumento de dados & \emph{data augmentation}: variações sintéticas dos exemplos de treino \\
+LeNet & a rede convolucional de LeCun e colaboradores para dígitos (anos 1990) \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Embaralhe as 784 colunas de todas as imagens (a mesma permutação para treino e teste) e treine a rede densa e a
+        convolucional. A densa muda? E a convolucional? Por quê?
+  \item Mostre os 16 filtros da primeira camada como imagens $5 \times 5$ depois do treino. Algum se parece com um detector de
+        bordas?
+  \item Tire o \emph{max pooling} e use convoluções com passo 2. O resultado muda? E o tempo?
+  \item Reescreva o \code{coletar} da retropropagação da convolução para não alocar o tensor de zeros a cada lote, reaproveitando
+        um \emph{buffer}, e meça o ganho no passo isolado.
+  \item Acrescente rotações pequenas (até 10 graus) ao aumento de dados. O teste melhora?
+\end{exercicios}

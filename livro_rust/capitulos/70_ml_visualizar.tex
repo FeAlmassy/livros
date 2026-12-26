@@ -1,0 +1,259 @@
+\chapter{Ver em duas dimensões: PCA e t-SNE}
+\label{cap:ml-visualizar}
+
+Um paciente do \code{heart.csv} é um ponto num espaço de 19 dimensões; uma imagem do MNIST, um ponto em 784. Ninguém enxerga isso.
+Mas olhar os dados é o primeiro passo de qualquer análise, e por isso existem métodos que levam pontos de muitas dimensões para o
+plano tentando preservar alguma coisa. Este capítulo compara os dois mais usados, que preservam coisas diferentes. A PCA
+preserva a \emph{variância} e é uma projeção linear. O t-SNE preserva \emph{quem é vizinho de quem} e é uma otimização não
+linear. O t-SNE é implementado do zero, e o capítulo mede o que ele mostra e também o que ele inventa. O código fica em
+\code{codigo/ml-classicos/visualizar}.
+
+%=====================================================================
+\section{PCA: a melhor sombra}
+%=====================================================================
+
+O capítulo~\capnum{autovalores} construiu a análise de componentes principais (PCA): as direções em que os dados mais variam são os
+autovetores da matriz de covariância, e projetar nas duas primeiras dá a ``sombra'' dos dados no plano que guarda a maior
+variância possível. Aqui ela é calculada pelo método da potência, com deflação (depois de achar a primeira direção, retira-se a
+parte nela e repete-se). O teste são 2000 imagens de teste do MNIST, a base de dígitos escritos à mão que o
+capítulo~\capnum{mnist} vai usar para treinar uma rede: cada imagem tem $28 \times 28 = 784$ pixels.
+
+Para medir o quanto uma visualização preserva, o programa usa o $k$-NN (capítulo~\capnum{projeto-dados}) com $k = 5$: para cada
+imagem, os 5 vizinhos mais próximos votam no dígito, deixando a própria imagem de fora. Se a visualização mantém juntos os dígitos
+iguais, o $k$-NN no plano acerta muito.
+
+\begin{terminal}
+2000 imagens de teste do MNIST, 784 pixels cada
+  5-NN com os 784 pixels: acurácia 0.875
+
+PCA: as 2 componentes explicam 17.3% da variância (0.66 s)
+  5-NN no plano da PCA:   acurácia 0.392
+\end{terminal}
+
+Com todos os pixels, os vizinhos acertam 87,5\% dos dígitos. A sombra da PCA guarda só 17,3\% da variância, e no plano dela os
+vizinhos acertam 39,2\%. É melhor que o acaso (10\%), mas a maior parte dos dígitos está misturada:
+
+\begin{center}
+\pgfplotsset{digitos/.style={scatter/classes={0={mark=*,mark size=0.5pt,red},1={mark=*,mark size=0.5pt,blue},
+  2={mark=*,mark size=0.5pt,green!60!black},3={mark=*,mark size=0.5pt,orange},4={mark=*,mark size=0.5pt,violet},
+  5={mark=*,mark size=0.5pt,brown},6={mark=*,mark size=0.5pt,cyan!70!black},7={mark=*,mark size=0.5pt,magenta},
+  8={mark=*,mark size=0.5pt,gray},9={mark=*,mark size=0.5pt,olive}}}}
+\begin{tikzpicture}
+\begin{axis}[livro,digitos,width=0.48\textwidth,height=0.48\textwidth,title={PCA},xticklabels={},yticklabels={}]
+  \addplot[scatter,only marks,scatter src=explicit symbolic] table[x=x,y=y,meta=d,col sep=comma]{figuras/dados/ml-visualizar/mnist_pca.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,digitos,width=0.48\textwidth,height=0.48\textwidth,title={t-SNE, perplexidade 30},xticklabels={},yticklabels={},
+             legend style={at={(1.03,0.5)},anchor=west,font=\scriptsize,draw=none,fill=none}]
+  \addplot[scatter,only marks,scatter src=explicit symbolic] table[x=x,y=y,meta=d,col sep=comma]{figuras/dados/ml-visualizar/mnist_tsne.csv};
+\end{axis}
+\end{tikzpicture}
+
+\small cores: \textcolor{red}{0} \textcolor{blue}{1} \textcolor{green!60!black}{2} \textcolor{orange}{3} \textcolor{violet}{4}
+\textcolor{brown}{5} \textcolor{cyan!70!black}{6} \textcolor{magenta}{7} \textcolor{gray}{8} \textcolor{olive}{9}
+\end{center}
+
+%=====================================================================
+\section{t-SNE: preservar os vizinhos}
+%=====================================================================
+
+O t-SNE (\emph{t-distributed stochastic neighbor embedding}, van der Maaten e Hinton, 2008) muda a pergunta. Em vez de
+``que projeção guarda mais variância'', ele pergunta ``onde pôr cada ponto no plano para que os vizinhos de cada um continuem sendo
+os mesmos''. A resposta é construída em três passos.
+
+\textbf{1. Vizinhança no espaço original.} Para cada ponto $i$, uma distribuição de probabilidade sobre os outros: o ponto $j$
+recebe peso proporcional a $e^{-\|x_i - x_j\|^2 / 2\sigma_i^2}$. A largura $\sigma_i$ é diferente para cada ponto, e é escolhida
+para que a distribuição tenha uma \termo{perplexidade} dada, $2^{H}$, em que $H$ é a entropia em bits. Intuitivamente, a
+perplexidade é o ``número efetivo de vizinhos'': com perplexidade 30, cada ponto distribui a atenção como se tivesse uns 30
+vizinhos, esteja ele numa região densa (onde $\sigma_i$ fica pequeno) ou rarefeita (onde fica grande). O $\sigma_i$ é achado por
+bisseção (capítulo~\capnum{otimizacao}), e depois as probabilidades são simetrizadas: $p_{ij} = (p_{j|i} + p_{i|j}) / 2n$.
+
+\textbf{2. Vizinhança no plano.} Para pontos $y_i$ no plano, as afinidades usam uma distribuição $t$ de Student com um grau de
+liberdade, que tem caudas pesadas:
+\[
+  q_{ij} = \frac{(1 + \|y_i - y_j\|^2)^{-1}}{\sum_{k \neq l} (1 + \|y_k - y_l\|^2)^{-1}} .
+\]
+O ``t'' do nome vem daí, e é a ideia principal do método. Em 784 dimensões cabem muito mais pontos a uma distância moderada de um
+ponto do que no plano. As caudas pesadas deixam que pontos moderadamente distantes no original fiquem \emph{bem} distantes no
+plano, abrindo espaço entre os grupos.
+
+\textbf{3. Aproximar uma da outra.} Os $y_i$ começam ao acaso, perto da origem, e são movidos por gradiente descendente para
+minimizar a divergência de Kullback--Leibler, $\mathrm{KL}(P \| Q) = \sum p_{ij} \ln (p_{ij} / q_{ij})$, que mede o quanto $Q$ erra
+ao imitar $P$ (é a entropia cruzada do capítulo~\capnum{mat-probabilidade} menos a entropia de $P$). O gradiente tem uma forma
+simples:
+\[
+  \frac{\partial\, \mathrm{KL}}{\partial y_i} = 4 \sum_j (p_{ij} - q_{ij})\,(y_i - y_j)\,(1 + \|y_i - y_j\|^2)^{-1} .
+\]
+Cada par age como uma mola: se $p_{ij} > q_{ij}$ (vizinhos no original, longe no plano), puxa; se $p_{ij} < q_{ij}$, empurra.
+
+\begin{codigo}
+let grad: Vec<[f64; 2]> = (0..n).into_par_iter().map(|i| {
+    let mut g = [0.0; 2];
+    for j in 0..n {
+        let m = (exagero * p[i * n + j] - num[i * n + j] / z) * num[i * n + j];
+        g[0] += 4.0 * m * (y[i][0] - y[j][0]);
+        g[1] += 4.0 * m * (y[i][1] - y[j][1]);
+    }
+    g
+}).collect();
+\end{codigo}
+
+A implementação segue o artigo original em dois truques. Nas primeiras 250 iterações, $P$ é multiplicada por 12 (o
+\emph{exagero inicial}), o que forma os grupos cedo, quando os pontos ainda podem se mover livremente. E o passo usa momento
+(capítulo~\capnum{otimizadores}) com ganhos adaptativos por coordenada. O cálculo é exato, com todos os $n^2$ pares; com 2000 pontos
+são 4 milhões de pares por iteração, paralelizados com \code{rayon} (capítulo~\capnum{paralelo}). Uma soma ficou de fora da
+paralelização de propósito: a do denominador de $q_{ij}$. Somada em paralelo, a ordem das parcelas muda a cada execução, o
+arredondamento muda na última casa (capítulo~\capnum{flutuante}), e mil iterações de uma otimização não convexa amplificam essa
+diferença até mudar o gráfico e o terceiro dígito do 5-NN. Somada em ordem fixa, duas execuções dão o mesmo resultado, bit a bit.
+
+\begin{terminal}
+t-SNE, 1000 iterações:
+  perplexidade   5-NN no plano   KL final   tempo
+         5          0.862       1.187    7.8 s
+        30          0.869       1.122    8.2 s
+       100          0.862       0.980    8.4 s
+\end{terminal}
+
+No plano do t-SNE, o 5-NN acerta 86,9\%, quase os 87,5\% com os 784 pixels: a vizinhança foi preservada quase inteira, em duas
+coordenadas. No gráfico, a maioria dos dígitos forma ilhas separadas. Os 4, 7 e 9, que têm traços parecidos, formam um bloco só,
+embaixo; os 3, 5 e 8 ficam próximos uns dos outros. A perplexidade, entre 5 e 100, muda pouco a qualidade da vizinhança. Os valores de KL das três linhas não são
+comparáveis entre si: cada perplexidade define um $P$ diferente, e a KL mede a distância até o próprio $P$.
+
+%=====================================================================
+\section{O que o t-SNE não mostra}
+%=====================================================================
+
+O t-SNE preserva vizinhanças e mais nada, e é fácil ler no gráfico coisas que ele não garante. O programa testa com três grupos de
+200 pontos em 10 dimensões, de geometria conhecida: A é espalhado (desvio 1 em cada eixo), B e C são compactos (desvio 0,1). A e
+B estão a 10 de distância; C está a 50 de ambos.
+
+\begin{terminal}
+três grupos em 10 dimensões (A espalhado, B e C compactos):
+                         original    t-SNE
+  raio médio de A            3.07      5.85
+  raio médio de B            0.30      5.79
+  raio médio de C            0.31      5.74
+  raio de A / raio de B       10.3       1.0
+  distância A-B               10.1      56.8
+  distância A-C               50.0      57.9
+  (A-C) / (A-B)                5.0       1.0
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Os tamanhos se igualam.} No original, A é 10 vezes mais espalhado que B. No t-SNE, os três grupos têm o mesmo
+        raio (5,85, 5,79 e 5,74). É consequência direta da perplexidade: cada ponto ``vê'' uns 30 vizinhos, e o $\sigma_i$ se
+        adapta à densidade local. Um grupo espalhado e um compacto viram a mesma coisa.
+  \item \textbf{As distâncias entre grupos se perdem.} C está 5 vezes mais longe de A do que B está. No t-SNE, as duas distâncias
+        são praticamente iguais (56,8 e 57,9). Com perplexidade 30 e grupos de 200 pontos, nenhum ponto de um grupo é vizinho de outro grupo,
+        e as afinidades entre grupos são praticamente zero, seja a distância 10 ou 50. Sem informação, o t-SNE põe os grupos
+        onde a otimização deixar.
+\end{itemize}
+
+\begin{raciocinioerrado}{``No t-SNE, o grupo dos 1 é menor e está longe dos 0, então os 1 variam pouco e são muito diferentes dos 0''}
+Tamanho e distância entre ilhas, num gráfico de t-SNE, não querem dizer nada: o experimento acima mostra grupos 10 vezes
+diferentes em tamanho saindo iguais, e distâncias 5 vezes diferentes saindo iguais.
+\end{raciocinioerrado}
+\begin{raciociniocerto}{Leia só ``quem está perto de quem'', dentro das ilhas}
+O que o t-SNE preserva é a vizinhança local: pontos juntos no gráfico eram vizinhos no original. Para tamanhos e distâncias, use
+a PCA (que é uma projeção linear e preserva proporções, mas perde estrutura) ou meça no espaço original.
+\end{raciociniocerto}
+
+Duas outras ressalvas práticas. O resultado depende da semente: outra inicialização dá ilhas em posições diferentes, às vezes
+espelhadas ou giradas. E o t-SNE não cria uma função: não há como pôr um ponto novo no mapa sem refazer tudo. Por isso ele serve
+para olhar, não como etapa de um modelo.
+
+\subsection{E o UMAP?}
+
+O UMAP (\emph{uniform manifold approximation and projection}, McInnes, Healy e Melville, 2018) é o sucessor mais usado do t-SNE.
+A ideia é parecida: um grafo de vizinhos no espaço original e um layout no plano que o imita. Ele troca as probabilidades
+normalizadas por pesos de um grafo, otimiza com amostragem (e não com todos os $n^2$ pares), e por isso escala para milhões de
+pontos. Na prática, costuma preservar um pouco melhor a estrutura global. As ressalvas deste capítulo valem também para ele:
+tamanhos e distâncias entre ilhas continuam sem garantia. O livro não o implementa. A versão com amostragem e grafo aproximado de
+vizinhos é um projeto bem maior, e o que se aprenderia é o mesmo do t-SNE.
+
+%=====================================================================
+\section{O coração no plano}
+%=====================================================================
+
+\begin{terminal}
+heart.csv (19 atributos padronizados), 5-NN deixando o próprio ponto de fora:
+  nos 19 atributos   0.868
+  no plano da PCA    0.846   (2 componentes: 30.1% da variância)
+  no plano do t-SNE  0.871
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.55\textwidth,height=0.55\textwidth,title={t-SNE do \texttt{heart.csv}},xticklabels={},yticklabels={},
+             scatter/classes={0={mark=*,mark size=0.8pt,azul},1={mark=*,mark size=0.8pt,acento}},legend pos=outer north east]
+  \addplot[scatter,only marks,scatter src=explicit symbolic] table[x=x,y=y,meta=d,col sep=comma]{figuras/dados/ml-visualizar/coracao_tsne.csv};
+  \legend{saudável,doente}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Pelo 5-NN, as duas visualizações funcionam: a PCA, com 30\% da variância, já separa o bastante para acertar 84,6\%, e o
+t-SNE chega a 87,1\%, o mesmo que nos 19 atributos (86,8\%). Mas o gráfico do t-SNE mostra algo que o capítulo~\capnum{ml-agrupamento}
+não encontrou: dezenas de ilhas pequenas e bem separadas, algumas só de doentes, outras só de saudáveis, outras misturadas. Será que
+existem subtipos de pacientes?
+
+O programa testa uma explicação mais simples. Das 19 colunas, 14 são 0 ou 1 (sexo, glicemia, angina, as categorias de dor, de
+ECG e de ST, ``colesterol medido''). Dois pacientes com a mesma combinação dessas 14 colunas diferem só nas 5 contínuas; com uma
+categoria diferente, a distância entre eles salta de uma vez, porque cada coluna 0/1 padronizada vale cerca de 2 desvios
+quando muda.
+
+\begin{terminal}
+as ilhas do t-SNE do coração:
+  combinações distintas das 14 colunas 0/1: 204 (em 918 pacientes)
+  dos 5 vizinhos de cada paciente, fração com a mesma combinação:
+    nos 19 atributos 0.691   no plano da PCA 0.236   no plano do t-SNE 0.703
+\end{terminal}
+
+No t-SNE, 70\% dos vizinhos de um paciente têm \emph{exatamente} a mesma combinação de categorias, a mesma fração que nos 19
+atributos originais (69\%). Na PCA, só 24\%. As ilhas são as combinações de categorias mais comuns. O t-SNE, que preserva
+vizinhanças com fidelidade, transformou cada degrau das colunas 0/1 num vão entre ilhas. Não há subtipos de pacientes; há
+\code{um\_quente} (capítulo~\capnum{projeto-dados}).
+
+\begin{atencao}[Ilhas no t-SNE não são grupos naturais até prova em contrário]
+O t-SNE mostra a estrutura de vizinhança da representação que você deu a ele, inclusive a que foi criada pela codificação. Antes
+de interpretar uma ilha como ``um tipo de paciente'' (ou de cliente, ou de célula), confira se ela não é uma categoria, um lote
+de coleta ou um artefato de pré-processamento. Aqui, uma conta de 10 linhas mostrou que era.
+\end{atencao}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item A PCA é a sombra linear de maior variância. No MNIST, 2 componentes guardam 17,3\% da variância, e os vizinhos no plano
+        acertam o dígito em 39,2\% dos casos.
+  \item O t-SNE posiciona os pontos para que as vizinhanças no plano imitem as do original (KL entre $P$ e $Q$, com $t$ de Student
+        no plano). No MNIST, o 5-NN no plano acerta 86,9\%, contra 87,5\% com os 784 pixels.
+  \item O t-SNE iguala os tamanhos dos grupos (razão 10,3 vira 1,0) e apaga as distâncias entre eles (razão 5,0 vira 1,0). Leia
+        só a vizinhança local.
+  \item No coração, o t-SNE mostra dezenas de ilhas, mas 70\% dos vizinhos têm a mesma combinação das 14 colunas 0/1: as ilhas
+        são a codificação das categorias, não subtipos de pacientes.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+PCA & \emph{principal component analysis}: análise de componentes principais \\
+t-SNE & \emph{t-distributed stochastic neighbor embedding}: mapa de vizinhos com $t$ de Student \\
+perplexidade & $2^H$ da distribuição de vizinhos de um ponto: o número efetivo de vizinhos \\
+KL & divergência de Kullback--Leibler, $\sum p \ln(p/q)$ \\
+exagero inicial & multiplicar $P$ nas primeiras iterações para formar os grupos cedo \\
+UMAP & \emph{uniform manifold approximation and projection} \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode o t-SNE do MNIST com 5 sementes diferentes. As ilhas mudam de lugar? O 5-NN no plano muda?
+  \item Troque a $t$ de Student no plano por uma gaussiana (o SNE original, de 2002) e compare os gráficos. O que acontece com o
+        espaço entre as ilhas? (É o ``problema da aglomeração'' que o t-SNE resolveu.)
+  \item Tire o exagero inicial e compare a KL final e o 5-NN no plano.
+  \item Aplique a PCA para 50 dimensões antes do t-SNE do MNIST (a receita usual). O tempo cai? O resultado muda?
+\end{exercicios}

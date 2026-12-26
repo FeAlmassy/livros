@@ -1,0 +1,593 @@
+\chapter{Aprendizado por reforço}
+\label{cap:ml-reforco}
+
+Em todos os capítulos anteriores, alguém deu as respostas certas: cada paciente do \code{heart.csv} veio com o diagnóstico, cada
+imagem do MNIST com o dígito. O \termo{aprendizado por reforço} (\sigla{RL}{reinforcement learning}) trata de outro problema. Um
+\termo{agente} age num ambiente, um passo de cada vez, e recebe de volta só um número, a \termo{recompensa}. Ninguém diz qual
+ação era a certa. Pior: a recompensa pode chegar muito depois da ação que a causou, como no xadrez, em que só o fim da partida diz
+se um lance do começo foi bom. O agente precisa descobrir sozinho o que fazer, e para isso precisa experimentar, inclusive coisas
+que podem dar errado.
+
+Este capítulo constrói as ideias centrais do zero, num crate pequeno (\code{codigo/ml-ia/reforco}, sem nenhuma dependência além do
+\code{rand}). Primeiro, o problema bem formulado e a equação de Bellman, resolvida exatamente num ambiente pequeno, a caminhada à
+beira do penhasco de Sutton e Barto. Depois, dois algoritmos que aprendem sem conhecer o ambiente, o Q-learning e o SARSA, e a
+diferença clássica entre eles, medida em vez de suposta. Por fim, uma ideia diferente, o gradiente de política, que aprende a
+equilibrar um pêndulo sobre um carrinho simulado à mão. Ela é a raiz do que fez o AlphaGo e do ajuste dos modelos de linguagem por
+preferências humanas.
+
+%=====================================================================
+\section{O problema: estados, ações, recompensa e desconto}
+%=====================================================================
+
+O modelo matemático do reforço é o \termo{processo de decisão de Markov} (\sigla{MDP}{Markov decision process}). Ele tem cinco
+peças:
+\begin{itemize}[leftmargin=1.2em]
+  \item um conjunto de \termo{estados} $s$ (onde o agente está);
+  \item um conjunto de \termo{ações} $a$ (o que ele pode fazer);
+  \item as \termo{transições} $P(s' \mid s, a)$: a probabilidade de ir para $s'$ ao fazer $a$ em $s$;
+  \item a \termo{recompensa} $r(s, a, s')$, o número que o ambiente devolve;
+  \item o \termo{desconto} $\gamma \in [0, 1]$, que diz quanto vale uma recompensa futura em comparação com uma imediata.
+\end{itemize}
+``De Markov'' quer dizer que o próximo estado depende só do estado e da ação atuais, não do caminho que levou até ali
+(capítulo~\capnum{mat-probabilidade}). O objetivo do agente é maximizar o \termo{retorno}, a soma descontada das recompensas
+dali em diante:
+\[
+  G_t = r_{t+1} + \gamma\, r_{t+2} + \gamma^2 r_{t+3} + \cdots .
+\]
+Com $\gamma < 1$, recompensas distantes valem menos, e a soma é finita mesmo numa tarefa que nunca termina. Quando a tarefa tem
+fim garantido, como as deste capítulo, pode-se usar $\gamma = 1$: o retorno é simplesmente a soma de tudo o que o agente ganha até
+o fim do \termo{episódio}. O que o agente escolhe é a \termo{política} $\pi(a \mid s)$, a probabilidade de cada ação em cada estado.
+
+\subsection{O penhasco}
+
+O ambiente das próximas seções é uma grade de 4 linhas por 12 colunas (figura abaixo). O agente começa no canto de baixo à
+esquerda (S) e precisa chegar ao canto de baixo à direita (G). As 10 casas entre os dois são um penhasco (C). As ações são as
+quatro direções; andar contra a borda deixa o agente no lugar. Cada passo vale $-1$, e cair no penhasco vale $-100$ e manda o
+agente de volta ao início. As linhas são numeradas de 0 (a de cima) a 3 (a do penhasco). São 48 estados e 4 ações; o ambiente
+inteiro cabe numa função:
+
+\begin{codigo}
+pub fn passo(s: usize, a: usize) -> (usize, f64, bool) {
+    let (l, c) = (linha(s) as i64, coluna(s) as i64);
+    // ação 0 cima, 1 direita, 2 baixo, 3 esquerda; a borda segura o agente no lugar
+    let (dl, dc) = [(-1, 0), (0, 1), (1, 0), (0, -1)][a];
+    let nl = (l + dl).clamp(0, LINHAS as i64 - 1);
+    let nc = (c + dc).clamp(0, COLUNAS as i64 - 1);
+    let novo = nl as usize * COLUNAS + nc as usize;
+    if penhasco(novo) { (INICIO, -100.0, false) } else { (novo, -1.0, novo == META) }
+}
+\end{codigo}
+
+\begin{center}
+\begin{tikzpicture}[scale=0.58]
+  \foreach \c in {1,...,10} \fill[vermelho!30!fundopagina] (\c,0) rectangle (\c+1,1);
+  \draw[corpotexto!40] (0,0) grid (12,4);
+  \node at (0.5,0.5) {\small S};
+  \node at (11.5,0.5) {\small G};
+  \foreach \c in {1,...,10} \node[vermelho] at (\c+0.5,0.5) {\scriptsize C};
+  \draw[acento,very thick,->] (0.5,0.75) -- (0.5,1.5) -- (11.5,1.5) -- (11.5,0.8);
+  \draw[azul,very thick,->] (0.35,0.75) -- (0.35,2.5) -- (11.65,2.5) -- (11.65,0.8);
+  \draw[verde!70!black,very thick,->] (0.2,0.75) -- (0.2,3.5) -- (11.8,3.5) -- (11.8,0.8);
+  \foreach \l/\y in {0/3.5,1/2.5,2/1.5,3/0.5} \node[left] at (-0.1,\y) {\scriptsize linha \l};
+\end{tikzpicture}
+
+\small Os três caminhos: rente ao penhasco pela linha 2 (13 passos), pela linha 1 (15) e pela linha 0 (17).
+\end{center}
+
+Com $\gamma = 1$ e $-1$ por passo, o retorno de um episódio é menos o número de passos, menos 100 por queda. O melhor caminho é
+óbvio para nós: andar pela linha 2, rente ao penhasco, em 13 passos. A pergunta do capítulo é como um algoritmo chega a isso, e o
+que acontece quando o agente não pode confiar em cada passo.
+
+%=====================================================================
+\section{A equação de Bellman e a iteração de valor}
+%=====================================================================
+
+O \termo{valor} de um estado sob uma política, $V^\pi(s)$, é o retorno esperado começando em $s$ e seguindo $\pi$. O valor
+\emph{ótimo} $V^*(s)$ é o melhor valor possível, com a melhor política. Richard Bellman observou, nos anos 1950, que ele satisfaz
+uma equação recursiva: o valor de um estado é o da melhor ação, e o valor de uma ação é a recompensa imediata mais o valor (descontado)
+de onde ela leva,
+\[
+  V^*(s) = \max_a \sum_{s'} P(s' \mid s, a)\,\bigl[\, r(s, a, s') + \gamma\, V^*(s') \,\bigr].
+\]
+É a \termo{equação de Bellman}. Ela troca um problema sobre caminhos inteiros (escolher a melhor sequência de ações) por um
+problema local, casa a casa. A mesma ideia, de resolver um problema grande a partir das soluções de problemas menores, é a
+\termo{programação dinâmica}, nome que também é de Bellman.
+
+Quando se conhecem $P$ e $r$, a equação pode ser resolvida por ponto fixo: começa-se com $V = 0$ e aplica-se o lado direito
+repetidas vezes, a \termo{iteração de valor}. O programa atualiza cada casa no lugar, usando já os valores novos das casas
+vizinhas (como o Gauss-Seidel do capítulo~\capnum{esparsos}), até a maior mudança numa varredura ficar abaixo de $10^{-12}$. Para
+preparar a próxima seção, o ambiente ganha um parâmetro: com probabilidade $p$, o chão ``escorrega'' e a ação é trocada por uma
+das quatro sorteada ao acaso. O coração do programa é o valor de tentar a ação $a$ no estado $s$:
+
+\begin{codigo}
+let q = |v: &[f64], s: usize, a: usize| -> f64 {
+    let mut total = 0.0;
+    for b in 0..ACOES {
+        // b é a ação que de fato acontece
+        let prob = if b == a { 1.0 - p + p / 4.0 } else { p / 4.0 };
+        if prob == 0.0 { continue; }
+        let (s2, r, fim) = passo(s, b);
+        total += prob * (r + if fim { 0.0 } else { gama * v[s2] });
+    }
+    total
+};
+\end{codigo}
+
+\begin{terminal}
+penhasco 4 x 12, -1 por passo, -100 no penhasco, γ = 1, sem escorregão
+convergiu em 15 varreduras (|ΔV| < 1e-12)
+V* (valor ótimo de cada casa):
+   -14   -13   -12   -11   -10    -9    -8    -7    -6    -5    -4    -3
+   -13   -12   -11   -10    -9    -8    -7    -6    -5    -4    -3    -2
+   -12   -11   -10    -9    -8    -7    -6    -5    -4    -3    -2    -1
+   -13     C     C     C     C     C     C     C     C     C     C     G
+política ótima:
+   v v v v v v v v v v v v
+   v v v v v v v v v v v v
+   > > > > > > > > > > > v
+   ^ C C C C C C C C C C G
+\end{terminal}
+
+Sem escorregão, $V^*(s)$ é exatamente menos o número de passos até a meta: $-13$ no início, $-1$ ao lado da meta. A política
+ótima sai de graça: em cada casa, a ação que realiza o máximo. Na linha 2 ela anda para a direita, rente ao penhasco. Nas linhas
+0 e 1 ela desce, mas ``para a direita'' teria o mesmo valor; é um empate, e o programa fica com a última ação empatada. Bastaram
+15 varreduras: em cada uma, os valores certos avançam pelo menos uma casa a partir da meta, e a última só confirma que nada mudou.
+
+\subsection{Quando o chão escorrega}
+
+\begin{terminal}
+chão escorregadio: com probabilidade p a ação vira uma das 4 ao acaso
+    p    varreduras   V*(início)   caminho ótimo na coluna do meio
+  0.00       15        -13.00     linha 2 (rente ao penhasco)
+  0.01       49        -15.44     linha 1
+  0.05       60        -17.52     linha 1
+  0.10       74        -20.71     linha 1
+              > > > > > > > > > > > v
+              > > > > > > > > > > > v
+              ^ ^ ^ ^ ^ ^ ^ ^ ^ ^ > v
+              ^ C C C C C C C C C C G
+  0.20      104        -28.63     linha 0 (a mais longe)
+\end{terminal}
+
+Um escorregão de só 1\% já tira o caminho ótimo da beira. A conta explica por quê. Na linha 2, cada um dos 10 passos sobre o
+penhasco tem probabilidade $p/4 = 0{,}0025$ de virar ``para baixo''. São, em média, $10 \times 0{,}0025 = 0{,}025$ quedas por
+travessia, e cada queda custa os 100 da recompensa mais uns 13 passos para refazer o caminho: $0{,}025 \times 113 \approx 2{,}8$ de
+retorno perdido. Subir para a linha 1 custa 2 passos a mais e quase elimina o risco, porque cair dela exige dois escorregões
+seguidos. Como $2 < 2{,}8$, a linha 1 vence. Com $p = 0{,}2$, até a linha 1 fica arriscada, e o ótimo vai para a linha 0. Repare
+também que a convergência fica mais lenta (de 15 para 104 varreduras): com escorregões, o agente pode voltar para trás, e a
+informação deixa de andar uma casa por varredura.
+
+Esta tabela vai voltar. Ela é a resposta exata para uma pergunta que, na próxima seção, os algoritmos vão responder por tentativa
+e erro.
+
+%=====================================================================
+\section{Aprender sem conhecer o ambiente: Q-learning e SARSA}
+%=====================================================================
+
+A iteração de valor precisa de $P$ e $r$, o modelo do ambiente. Na maioria dos problemas interessantes não há modelo: um robô não
+tem a fórmula do atrito do chão, e um jogador não tem a tabela das respostas do adversário. O agente só pode agir e ver o que
+acontece. Os dois algoritmos desta seção aprendem, a partir dessa experiência, uma tabela $Q(s, a)$: o retorno esperado de fazer
+$a$ em $s$ e continuar dali. Com ela, agir bem é escolher $\arg\max_a Q(s, a)$.
+
+A ideia comum é a do \termo{aprendizado por diferença temporal} (\sigla{TD}{temporal difference}). Depois de um passo
+$(s, a) \to (r, s')$, o agente tem uma estimativa nova para $Q(s, a)$, o \termo{alvo} $r + \gamma \times (\text{valor de } s')$, e
+move a tabela um pouco na direção dele, com taxa $\alpha$:
+\[
+  Q(s, a) \leftarrow Q(s, a) + \alpha\,\bigl[\,\text{alvo} - Q(s, a)\,\bigr].
+\]
+É a equação de Bellman usada como passo de gradiente, com uma amostra no lugar da soma sobre $s'$. Os dois algoritmos diferem só
+no ``valor de $s'$'':
+
+\begin{codigo}
+let alvo = if fim { r } else {
+    match metodo {
+        // Q-learning: o melhor valor do próximo estado, seja qual for a ação que vai tomar
+        Metodo::QLearning => r + q[s2].iter().cloned().fold(f64::NEG_INFINITY, f64::max),
+        // SARSA: o valor da ação que o agente vai de fato tomar (S, A, R, S', A')
+        Metodo::Sarsa => r + q[s2][a2],
+    }
+};
+q[s][a] += alfa * (alvo - q[s][a]);
+\end{codigo}
+
+O \termo{Q-learning} (Watkins, 1989) usa o máximo: ele aprende o valor da política \emph{ótima}, mesmo enquanto age de outro
+jeito. O \termo{SARSA} (o nome vem das cinco coisas que a atualização usa: $s, a, r, s', a'$) usa a ação $a'$ que o agente vai
+realmente executar: ele aprende o valor da política que está seguindo, com erros e tudo.
+
+\subsection{Explorar ou aproveitar}
+
+Se o agente sempre escolher a melhor ação segundo a tabela atual, ele pode nunca experimentar a ação que seria melhor. A solução
+mais simples é a política \termo{$\varepsilon$-gulosa}: com probabilidade $\varepsilon$, uma ação ao acaso; senão, a melhor da
+tabela (com empates desfeitos por sorteio). Com $\varepsilon = 0{,}1$, o agente explora em um de cada dez passos. A exploração
+custa caro à beira do penhasco: um passo ao acaso na linha 2 tem 1 chance em 4 de ser ``para baixo''.
+
+\subsection{A experiência: quem aprende o quê}
+
+O programa treina cada algoritmo por 500 episódios, com $\varepsilon = 0{,}1$ fixo, a tabela começando em zero, e repete tudo
+com 200 sementes diferentes. Para cada rodada, mede a recompensa recebida \emph{enquanto} aprende, extrai no fim a política gulosa
+(sem exploração) e registra por qual linha ela passa na coluna do meio:
+
+\begin{terminal}
+penhasco, ε = 0,1, Q inicial 0, 500 episódios, 200 rodadas
+
+Q-learning, α = 0,5:
+  recompensa por episódio enquanto aprende (episódios 401-500):     -50.0
+  valor exato da política aprendida, seguida com ε = 0,1 (mediana): -50.6
+  política gulosa (ε = 0): chega à meta em 200 de 200 rodadas
+    nessas, retorno médio -13.00; passos: mín 13, máx 13
+    na coluna do meio passa pela linha 2 (rente) 200, linha 1 0, linha 0 0
+
+SARSA, α = 0,5:
+  recompensa por episódio enquanto aprende (episódios 401-500):     -26.7
+  valor exato da política aprendida, seguida com ε = 0,1 (mediana): -22.9
+  política gulosa (ε = 0): chega à meta em 165 de 200 rodadas
+    nessas, retorno médio -17.17; passos: mín 15, máx 19
+    na coluna do meio passa pela linha 2 (rente) 0, linha 1 13, linha 0 152
+  caminho guloso da rodada 1:
+     o o o o o o o o o o o o
+     o . . . . . . . . . . o
+     o . . . . . . . . . . o
+     S C C C C C C C C C C G
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=6cm,xmin=0,xmax=500,ymin=-100,ymax=0,
+             xlabel={episódio},ylabel={recompensa no episódio},legend pos=south east]
+  \addplot[acento,very thick] table[x=episodio,y=q,col sep=comma]{figuras/dados/ml-reforco/q_sarsa.csv};
+  \addlegendentry{Q-learning, $\alpha = 0{,}5$}
+  \addplot[azul,very thick] table[x=episodio,y=sarsa05,col sep=comma]{figuras/dados/ml-reforco/q_sarsa.csv};
+  \addlegendentry{SARSA, $\alpha = 0{,}5$}
+  \addplot[verde,very thick,dashed] table[x=episodio,y=sarsa01,col sep=comma]{figuras/dados/ml-reforco/q_sarsa.csv};
+  \addlegendentry{SARSA, $\alpha = 0{,}1$}
+\end{axis}
+\end{tikzpicture}
+
+\small Média de 200 rodadas, suavizada por média móvel de 10 episódios. Os primeiros episódios ficam fora da escala (o primeiro
+custa, em média, de $-1774$ a $-2215$: o agente vagueia e cai muitas vezes até achar a meta).
+\end{center}
+
+A diferença clássica aparece inteira:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{O Q-learning aprende o caminho rente ao penhasco}, nas 200 rodadas, e a política gulosa dele é a ótima (13
+        passos, retorno $-13$). Mas ele \emph{vive} mal: enquanto aprende, recebe $-50$ por episódio, porque segue a política
+        rente com exploração, e uma em cada tantas travessias um passo ao acaso o joga no penhasco. O programa confere esse número
+        de outro jeito: avaliando exatamente (com a iteração da seção anterior, sem o máximo) a política aprendida seguida com
+        $\varepsilon = 0{,}1$, sai $-50{,}6$. O Q-learning aprende o valor de uma política que ele mesmo não executa.
+  \item \textbf{O SARSA aprende um caminho afastado}, e recebe $-26{,}7$ por episódio, metade da perda. Ele sabe que vai
+        explorar, e o valor que aprende já desconta as quedas que a exploração causa.
+  \item \textbf{A política gulosa do SARSA nem sempre chega.} Em 35 das 200 rodadas, seguir o máximo da tabela, sem
+        exploração, faz o agente ficar parado contra uma parede ou ir e voltar entre duas casas. Olhando as tabelas dessas
+        rodadas, as duas ações em disputa têm valores praticamente iguais: com $\alpha = 0{,}5$, cada atualização move o valor
+        metade do caminho até o último alvo, e a tabela nunca para de oscilar. O SARSA aprendeu a agir bem \emph{com}
+        exploração; a política sem ela não foi o que ele avaliou.
+\end{itemize}
+
+\subsection{Qual caminho é o ``seguro''?}
+
+Na figura do livro de Sutton e Barto, o SARSA passa pela linha de cima, a 0. Aqui, com o mesmo $\alpha = 0{,}5$, também: 152 das
+165 rodadas que chegam. Mas a tabela do chão escorregadio dizia outra coisa. Explorar com $\varepsilon$ é exatamente um chão que
+escorrega com $p = \varepsilon$: com probabilidade $\varepsilon$, a ação executada é sorteada entre as quatro. A equação que o
+SARSA tenta satisfazer com $\varepsilon = 0{,}1$ é, termo a termo, a equação de Bellman com $p = 0{,}1$, e o ótimo dela passa
+pela linha 1. O programa avalia cada caminho exatamente e treina o SARSA de novo, com um $\alpha$ menor:
+
+\begin{terminal}
+SARSA, α = 0,1:
+  recompensa por episódio enquanto aprende (episódios 401-500):     -22.3
+  valor exato da política aprendida, seguida com ε = 0,1 (mediana): -23.5
+  política gulosa (ε = 0): chega à meta em 191 de 200 rodadas
+    nessas, retorno médio -15.13; passos: mín 15, máx 17
+    na coluna do meio passa pela linha 2 (rente) 1, linha 1 183, linha 0 7
+
+referência, valor exato de cada caminho seguido com ε = 0,1:
+  pela linha 2: -51.8
+  pela linha 1: -21.1
+  pela linha 0: -22.3
+  melhor política ε-gulosa (iteração de valor com p = 0,1): -20.7
+\end{terminal}
+
+Com $\varepsilon = 0{,}1$, a linha 1 ($-21{,}1$) é melhor que a linha 0 ($-22{,}3$), e as duas são muito melhores que a rente
+($-51{,}8$, o que o Q-learning recebe). Com $\alpha = 0{,}1$, o SARSA encontra a linha 1 em 183 de 200 rodadas, como a conta
+exata manda, e recebe $-22{,}3$ por episódio, melhor que com $\alpha = 0{,}5$. O caminho pela linha 0 da figura clássica não é
+o ponto fixo do SARSA: é um efeito da taxa grande. A explicação mais provável (o programa não a mede diretamente) é que, com
+$\alpha = 0{,}5$, o valor de cada casa é dominado pelos últimos dois ou três episódios que passaram por ela, e uma queda rara
+derruba à metade o valor das casas que levaram a ela. As casas da linha 1, a dois escorregões do penhasco, vivem ``assustadas''
+pela última queda; a linha 0, a três, quase nunca. Com $\alpha = 0{,}1$, a tabela faz a média de mais episódios, e a queda
+rara pesa o que ela vale de fato.
+
+\begin{raciocinioerrado}{``O SARSA é cauteloso e o Q-learning é corajoso''}
+Nenhum dos dois tem personalidade. Os dois respondem exatamente a uma pergunta, e as perguntas são diferentes. O Q-learning
+calcula o melhor caminho para quem nunca erra um passo; o SARSA, o melhor para quem erra 10\% dos passos ao acaso. A ``cautela''
+é a conta certa para um agente que explora.
+\end{raciocinioerrado}
+\begin{raciociniocerto}{Qual dos dois depende de quem vai executar a política}
+Se no fim a política será executada sem exploração (um jogo treinado em simulação e depois jogado a sério), o Q-learning aprende a
+melhor. Se o agente continuará explorando, ou se o mundo real tem ruído de verdade (o robô escorrega), o valor que importa é o do
+SARSA, e o caminho rente custa $-51{,}8$ em vez de $-21{,}1$.
+\end{raciociniocerto}
+
+%=====================================================================
+\section{O efeito de \texorpdfstring{$\varepsilon$}{ε}}
+%=====================================================================
+
+O programa seguinte varia $\varepsilon$ de 0 a 0,3, com $\alpha = 0{,}1$, 1000 episódios e 100 rodadas. Mede a recompensa nos
+últimos 100 episódios (``fim''), a média nos 1000 (``tudo'', que inclui o custo de aprender) e a contagem das políticas gulosas
+finais por caminho:
+
+\begin{terminal}
+                    Q-learning                       SARSA
+  ε         fim    tudo   caminhos          fim    tudo   caminhos
+  0.00      -13.0   -23.0  100/  0/  0/  0    -13.0   -23.0  100/  0/  0/  0
+  0.01      -16.1   -26.1  100/  0/  0/  0    -16.1   -26.9    3/ 95/  1/  1
+  0.05      -29.4   -39.7  100/  0/  0/  0    -17.9   -31.4    0/100/  0/  0
+  0.10      -49.2   -60.1  100/  0/  0/  0    -21.8   -36.8    0/ 86/ 14/  0
+  0.20     -101.3  -112.1  100/  0/  0/  0    -30.5   -47.6    0/ 22/ 76/  2
+  0.30     -188.5  -188.5  100/  0/  0/  0    -41.5   -61.4    0/  3/ 96/  1
+  0,1 → 0   -14.5   -41.0  100/  0/  0/  0    -15.2   -32.6    0/100/  0/  0
+\end{terminal}
+
+(Os caminhos são contados como rente / linha 1 / linha 0 / não chega.)
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.62\textwidth,height=5.5cm,xmin=0,xmax=0.3,ymin=-200,ymax=0,
+             xlabel={$\varepsilon$},ylabel={recompensa por episódio (fim)},legend pos=south west,
+             xticklabel style={/pgf/number format/.cd,fixed,precision=2}]
+  \addplot[acento,very thick,mark=*,mark size=1.6pt] table[x=eps,y=q,col sep=comma]{figuras/dados/ml-reforco/epsilon.csv};
+  \addlegendentry{Q-learning}
+  \addplot[azul,very thick,mark=square*,mark size=1.4pt] table[x=eps,y=sarsa,col sep=comma]{figuras/dados/ml-reforco/epsilon.csv};
+  \addlegendentry{SARSA}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Com $\varepsilon = 0$, tudo funciona}, e os dois algoritmos dão números idênticos. Não deveria ser preciso
+        explorar? Aqui a exploração vem de outro lugar: a tabela começa em 0, e todo passo custa $-1$. Cada ação experimentada
+        passa a valer menos que zero, e as ainda não experimentadas, com seu 0 inicial, parecem as melhores. O agente guloso
+        experimenta sistematicamente tudo o que ainda não tentou. É o \termo{otimismo inicial}. E sem passos ao acaso, a ação
+        que o SARSA vai tomar é a de valor máximo, e a atualização dele vira a do Q-learning, sorteio por sorteio.
+  \item \textbf{O custo de explorar cresce muito mais rápido no Q-learning}: de $-13$ para $-188{,}5$ com $\varepsilon = 0{,}3$,
+        contra $-41{,}5$ do SARSA. O Q-learning continua aprendendo o caminho rente em todas as rodadas, qualquer que seja
+        $\varepsilon$, porque o alvo dele ignora a exploração; e continua pagando por ela à beira do penhasco.
+  \item \textbf{O caminho do SARSA se afasta conforme $\varepsilon$ cresce}, e acompanha a tabela exata do chão escorregadio: linha
+        1 para $\varepsilon$ de 0,01 a 0,1, linha 0 para 0,2 e 0,3. Com 0,1 e $\alpha = 0{,}1$, 14 rodadas ficam na linha 0,
+        que perde da linha 1 por pouco ($-22{,}3$ contra $-21{,}1$).
+  \item \textbf{Diminuir $\varepsilon$ até zero} (de 0,1 no primeiro episódio a 0 no último) dá ao Q-learning quase o ótimo no
+        fim ($-14{,}5$). A teoria garante que o SARSA também chega ao caminho rente se a exploração e a taxa forem a zero do jeito
+        certo, mas em 1000 episódios ele não chegou: as 100 rodadas ficaram na linha 1 (15 passos, $-15{,}2$). Depois que o
+        agente prefere a linha 1, as casas da linha 2 só são revisitadas pela exploração, que está acabando. A garantia é
+        assintótica, e 1000 episódios não são o infinito.
+\end{itemize}
+
+O otimismo inicial merece um teste próprio: o que acontece com $\varepsilon = 0$ e uma tabela que começa baixa?
+
+\begin{terminal}
+ε = 0, variando o Q inicial (V* vai de -1 a -14):
+  Q0 0      -13.0   -23.0  100/  0/  0/  0    -13.0   -23.0  100/  0/  0/  0
+  Q0 -20    -13.0   -17.4  100/  0/  0/  0    -13.0   -17.4  100/  0/  0/  0
+  Q0 -200   -13.2   -16.9   91/  9/  0/  0    -13.2   -16.9   91/  9/  0/  0
+\end{terminal}
+
+O resultado não é o esperado, e vale entender. Com $Q_0 = -200$, abaixo de qualquer valor verdadeiro, 91 das 100 rodadas ainda
+acham o caminho ótimo, e o custo total de aprender é até menor ($-16{,}9$ contra $-23{,}0$). O motivo está na atualização: no
+começo, tudo vale $-200$, e o alvo de um passo é $-1 + (-200) = -201$. A ação experimentada desce um pouco abaixo das outras, e o
+agente guloso passa a preferir as que ainda não tentou. A tabela ``pessimista'' continua otimista em relação às ações já
+tentadas, até que os valores verdadeiros, que vêm da meta, se propaguem. Mas nem sempre: em 9 rodadas o agente se fixou na linha
+1 antes de experimentar a 2. Sem exploração de verdade, o resultado depende de detalhes como o valor inicial da tabela.
+
+%=====================================================================
+\section{Gradiente de política: REINFORCE}
+%=====================================================================
+
+Uma tabela com uma linha por estado não serve quando os estados são contínuos ou numerosos demais. Uma saída é trocar a tabela
+$Q$ por uma rede neural (o caminho do DQN, \emph{deep Q-network}, que aprendeu a jogar jogos de Atari). Outra é deixar de lado os
+valores e ajustar a própria política: $\pi_\theta(a \mid s)$, uma função com parâmetros $\theta$, ajustada por subida de gradiente
+no retorno esperado $J(\theta) = E[G_0]$.
+
+O problema é que $G_0$ depende de $\theta$ através dos sorteios das ações, e não se deriva um sorteio. O truque é derivar a
+probabilidade. Uma trajetória $\tau$ tem probabilidade $P_\theta(\tau) = \prod_t \pi_\theta(a_t \mid s_t) \times (\text{termos
+do ambiente, sem }\theta)$, e
+\[
+  \nabla_\theta J = \sum_\tau G(\tau)\, \nabla_\theta P_\theta(\tau)
+                  = \sum_\tau G(\tau)\, P_\theta(\tau)\, \nabla_\theta \log P_\theta(\tau)
+                  = E\Bigl[\, G \sum_t \nabla_\theta \log \pi_\theta(a_t \mid s_t) \Bigr],
+\]
+usando $\nabla P = P\, \nabla \log P$; os termos do ambiente somem na derivada do logaritmo. O gradiente é uma esperança, e
+pode ser estimado com episódios jogados: é o \termo{REINFORCE} (Williams, 1992). Um refinamento padrão troca $G$ por $G_t$, o
+retorno a partir do passo $t$, porque uma ação não afeta as recompensas que vieram antes dela. A leitura é direta: aumentar a
+probabilidade das ações que vieram antes de retornos grandes.
+
+\subsection{O carrinho com pêndulo}
+
+O problema é o clássico de Barto, Sutton e Anderson (1983): uma haste presa por uma dobradiça a um carrinho que anda num trilho.
+A cada 0,02 s, o agente empurra o carrinho com 10~N para a direita ou para a esquerda. O episódio termina se a haste passar de
+12° da vertical ou o carrinho sair do trilho ($|x| > 2{,}4$~m); a recompensa é $+1$ por passo em pé, até 500 passos (10 s). O
+estado é $(x, \dot x, \vartheta, \dot\vartheta)$, e a física, com massa do carrinho $m_c = 1$~kg, da haste $m_h = 0{,}1$~kg e
+meio comprimento $\ell = 0{,}5$~m, é
+\[
+  \ddot\vartheta = \frac{g \sin\vartheta - \cos\vartheta\; \dfrac{F + m_h \ell \dot\vartheta^2 \sin\vartheta}{m_c + m_h}}
+                        {\ell \left(\dfrac{4}{3} - \dfrac{m_h \cos^2\vartheta}{m_c + m_h}\right)}, \qquad
+  \ddot x = \frac{F + m_h \ell \dot\vartheta^2 \sin\vartheta}{m_c + m_h} - \frac{m_h \ell\, \ddot\vartheta \cos\vartheta}{m_c + m_h},
+\]
+integrada pelo método de Euler (capítulo~\capnum{edo}). O programa a escreve linha a linha, sem biblioteca.
+
+A política é uma regressão logística (capítulo~\capnum{neuronio}): $\pi(\text{direita} \mid s) = \sigma(\theta \cdot s)$, com os
+quatro números do estado mais um 1 para o viés. São 5 parâmetros. A derivada do logaritmo é a mesma da logística:
+$\nabla_\theta \log \pi(a \mid s) = (a - p)\, s$, com $a = 1$ para direita e $p = \sigma(\theta \cdot s)$. Um episódio, um passo
+de gradiente:
+
+\begin{codigo}
+let mut grad = [0.0; 5];
+for t in 0..n {
+    let p = sigmoide(theta.iter().zip(&xs[t]).map(|(a, b)| a * b).sum());
+    let vantagem = match base { Base::Nenhuma => g[t], Base::Media => g[t] - b[t] };
+    let peso = gama.powi(t as i32) * vantagem * (acs[t] as f64 - p);
+    for j in 0..5 { grad[j] += peso * xs[t][j]; }
+}
+for j in 0..5 { theta[j] += alfa * grad[j]; }
+\end{codigo}
+
+A variável \code{b[t]} é a \termo{linha de base}: uma média móvel dos retornos $G_t$ dos episódios anteriores no mesmo instante
+$t$. Subtraí-la não muda o valor esperado do gradiente, porque $E[\nabla \log \pi] = \sum_a \nabla \pi(a \mid s) =
+\nabla \sum_a \pi(a \mid s) = \nabla 1 = 0$. O que ela muda, e muito, aparece logo abaixo.
+
+\begin{terminal}
+carrinho com pêndulo: até 500 passos de 0,02 s, recompensa +1 por passo em pé
+política ao acaso: 22.7 passos em média (1000 episódios)
+
+REINFORCE, γ = 0,99, 2000 episódios, 10 sementes; passos em pé por episódio
+  caso                            ep. 1-200  901-1100  1801-2000  pior semente (fim)
+  sem linha de base, α = 0,001      41.3     224.8     296.2       179.5
+  sem linha de base, α = 0,003      58.2     228.5     247.9       103.6
+  com linha de base, α = 0,001      41.7     367.3     442.9       418.2
+  com linha de base, α = 0,003     117.3     472.0     491.6       475.3
+  com linha de base, α = 0,01       66.2     446.0     499.2       496.9
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.62\textwidth,height=6cm,xmin=0,xmax=2000,ymin=0,ymax=510,
+             xlabel={episódio},ylabel={passos em pé (média de 10 sementes)},legend pos=outer north east,
+             legend style={font=\scriptsize}]
+  \addplot[vermelho,thick,dashed] table[x=episodio,y=sem1,col sep=comma]{figuras/dados/ml-reforco/reinforce.csv};
+  \addlegendentry{sem base, $\alpha = 0{,}001$}
+  \addplot[amarelo,thick,dashed] table[x=episodio,y=sem3,col sep=comma]{figuras/dados/ml-reforco/reinforce.csv};
+  \addlegendentry{sem base, $\alpha = 0{,}003$}
+  \addplot[verde,very thick] table[x=episodio,y=com1,col sep=comma]{figuras/dados/ml-reforco/reinforce.csv};
+  \addlegendentry{com base, $\alpha = 0{,}001$}
+  \addplot[acento,very thick] table[x=episodio,y=com3,col sep=comma]{figuras/dados/ml-reforco/reinforce.csv};
+  \addlegendentry{com base, $\alpha = 0{,}003$}
+  \addplot[azul,very thick] table[x=episodio,y=com10,col sep=comma]{figuras/dados/ml-reforco/reinforce.csv};
+  \addlegendentry{com base, $\alpha = 0{,}01$}
+\end{axis}
+\end{tikzpicture}
+
+\small Cada ponto é a média de 50 episódios e de 10 sementes.
+\end{center}
+
+Ao acaso, a haste cai em 22,7 passos (menos de meio segundo). Com a linha de base e $\alpha = 0{,}01$, depois de 2000 episódios a
+política fica em pé 499,2 dos 500 passos em média, e a pior das 10 sementes, 496,9. Sem linha de base, o aprendizado é bem mais
+lento e irregular: 296,2 no fim, com uma semente parada em 179,5. E aumentar a taxa sem linha de base \emph{piora} (247,9 com
+0,003 contra 296,2 com 0,001), enquanto com linha de base a taxa maior ajuda. É o sinal de um gradiente ruidoso: passos maiores
+numa direção errada custam mais que o tempo que economizam.
+
+\subsection{Por que a linha de base ajuda tanto}
+
+O programa congela uma política (a de um treino interrompido depois de 300 episódios) e estima o gradiente com 10\,000 episódios
+independentes, com e sem linha de base:
+
+\begin{terminal}
+variância do gradiente de um episódio, θ fixo (após 300 episódios), 10000 episódios:
+  sem linha de base: |média|² =  1613.6   variância total =  72084.1   razão  44.7
+  com linha de base: |média|² =  1588.6   variância total =   5191.7   razão   3.3
+  cosseno entre as duas médias: 0.9997
+\end{terminal}
+
+As duas estimativas apontam para o mesmo lugar (cosseno 0,9997 entre as médias, como a conta prometia), mas a variância de um
+episódio cai de 72\,084 para 5\,192, quase 14 vezes. Sem linha de base, todo $G_t$ é positivo (a recompensa é sempre $+1$), e o
+gradiente empurra para cima a probabilidade de \emph{todas} as ações tomadas; só o tamanho do empurrão diz o que foi bom. Com a
+linha de base, as ações de um episódio que durou mais que o normal sobem, e as de um que durou menos descem. Na razão entre
+variância e sinal, um episódio sem linha de base vale tanto quanto $44{,}7 / 3{,}3 \approx 14$ episódios com ela.
+
+\subsection{O que foi aprendido, e o que não foi}
+
+\begin{terminal}
+θ aprendido (com linha de base, α = 0,003), sementes 0 a 2:
+           x   dx/dt       θ   dθ/dt    viés
+   -0.159   2.025   5.809   8.627   0.002
+   -0.250   2.097   5.614   7.719   0.076
+   -0.245   2.275   5.733   8.134  -0.037
+política determinística (sem sorteio), 10 sementes x 10 partidas, até 100000 passos:
+  0 de 100 ficam em pé os 100000 passos; duração mín 498, mediana 2513, máx 18157
+  das que caem, 100 saem do trilho (|x| > 2,4) e 0 tombam a haste (|θ| > 12°)
+\end{terminal}
+
+As três sementes chegam a quase os mesmos 5 números. Os pesos grandes e positivos de $\vartheta$ e $d\vartheta/dt$ dizem
+``empurre para o lado em que a haste está caindo'', a regra de quem equilibra uma vassoura na palma da mão. O viés fica perto de
+zero, como a simetria do problema pede. (Os pesos não se comparam diretamente entre si: $\vartheta$ fica abaixo de 0,21 rad, e
+$\dot x$ é medido em m/s.)
+
+O teste sem sorteio, empurrando para o lado mais provável, mostra o limite. Nenhuma das 100 partidas chega aos 100\,000 passos,
+e \emph{todas} terminam do mesmo jeito: a haste nunca cai, o carrinho é que escorrega devagar até sair do trilho. A pior dura 498
+passos, quase exatamente o horizonte do treino; a mediana, 2513 (50 s). O agente foi recompensado por ficar 500 passos em pé, e é
+isso que ele aprendeu: deriva lenta que só tira o carrinho do trilho depois de 10 segundos nunca custou nada no treino. É a
+lição mais geral do reforço: o agente otimiza a recompensa que foi definida, não a intenção de quem a definiu.
+
+\begin{porque}[Por quê? Do pêndulo ao AlphaGo e ao RLHF]
+O REINFORCE deste capítulo, com 5 parâmetros, é o antepassado direto de dois resultados famosos.
+
+\medskip
+O \textbf{AlphaGo}, da DeepMind, venceu Lee Sedol no Go em 2016 (capítulo~\capnum{ml-historia}). Uma rede de política foi
+treinada primeiro com aprendizado supervisionado, imitando lances de partidas humanas, e depois melhorada por gradiente de
+política em partidas contra versões anteriores dela mesma. A recompensa era só o resultado da partida: $+1$ ou $-1$, no fim. Uma
+segunda rede aprendeu o valor das posições (o $V$ deste capítulo), e uma busca em árvore (\sigla{MCTS}{Monte Carlo tree
+search}) combinava as duas na hora de jogar.
+
+\medskip
+O \textbf{ajuste por reforço com preferências humanas} (\sigla{RLHF}{reinforcement learning from human feedback}) usa a mesma
+estrutura num modelo de linguagem: a política é o modelo, uma ``ação'' é a resposta inteira, e a recompensa vem de um segundo
+modelo treinado com comparações feitas por pessoas (``esta resposta é melhor que aquela''). O algoritmo mais usado é o
+\sigla{PPO}{proximal policy optimization}, um gradiente de política com linha de base aprendida e com um limite para o tamanho de
+cada passo, mais uma penalidade que impede a política de se afastar demais do modelo original. A lição do carrinho que sai do
+trilho reaparece lá com outro nome: um modelo pode aprender a agradar o modelo de recompensa sem fazer o que as pessoas queriam.
+O capítulo~\capnum{ml-llm} mostra como isso é feito.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Um MDP tem estados, ações, transições, recompensa e desconto; o objetivo é o retorno, a soma (descontada) das
+        recompensas. A equação de Bellman torna o problema local, e a iteração de valor a resolve: 15 varreduras no penhasco, com
+        $V^*(\text{início}) = -13$.
+  \item Com um escorregão de só 1\%, o caminho ótimo sai da beira do penhasco: o risco esperado da linha 2 (cerca de 2,8) passa
+        do custo dos 2 passos a mais.
+  \item Q-learning e SARSA aprendem $Q$ sem modelo, por diferença temporal. Com $\varepsilon = 0{,}1$, o Q-learning aprende o
+        caminho rente (200 de 200) e recebe $-50$ por episódio enquanto explora; o SARSA aprende um caminho afastado e recebe
+        $-26{,}7$ (com $\alpha = 0{,}5$) ou $-22{,}3$ (com $\alpha = 0{,}1$).
+  \item O SARSA com $\varepsilon$ resolve a equação de Bellman do chão que escorrega com $p = \varepsilon$. O caminho da linha 0
+        da figura clássica é efeito de $\alpha = 0{,}5$; com $\alpha = 0{,}1$, o SARSA acha a linha 1, a ótima pela conta exata.
+  \item Explorar custa: com $\varepsilon = 0{,}3$, o Q-learning recebe $-188{,}5$ por episódio. Valores iniciais otimistas
+        exploram sem sorteio nenhum.
+  \item O REINFORCE ajusta a política direto pelo gradiente do retorno. A linha de base não muda a direção (cosseno 0,9997)
+        e divide a variância por 14; com ela, uma política de 5 números equilibra o pêndulo 499 de 500 passos.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+RL & \emph{reinforcement learning}: aprendizado por reforço \\
+MDP & \emph{Markov decision process}: processo de decisão de Markov \\
+$\gamma$ & desconto: o peso de uma recompensa um passo no futuro \\
+$V$, $Q$ & valor de um estado; valor de uma ação num estado \\
+TD & \emph{temporal difference}: aprender com a diferença entre a estimativa e o alvo de um passo \\
+Q-learning & TD com o máximo do próximo estado: aprende a política ótima \\
+SARSA & TD com a ação tomada de fato ($s, a, r, s', a'$): aprende a política seguida \\
+$\varepsilon$-gulosa & a melhor ação, exceto numa fração $\varepsilon$ dos passos, em que a ação é sorteada \\
+REINFORCE & gradiente de política estimado com episódios inteiros \\
+linha de base & valor subtraído do retorno para reduzir a variância do gradiente \\
+DQN & \emph{deep Q-network}: Q-learning com uma rede neural no lugar da tabela \\
+MCTS & \emph{Monte Carlo tree search}: busca em árvore por sorteios \\
+RLHF & \emph{reinforcement learning from human feedback}: reforço com preferências humanas \\
+PPO & \emph{proximal policy optimization}: gradiente de política com passos limitados \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode a iteração de valor do penhasco com $\gamma = 0{,}9$ e sem escorregão. A política ótima muda? E $V^*$ no início?
+        Explique pela fórmula do retorno com desconto.
+  \item Encontre, com a iteração de valor, o menor $p$ para o qual o caminho ótimo deixa a linha 2, e o menor para o qual deixa a
+        linha 1. Confira o primeiro com a conta aproximada do texto ($10 \cdot p/4 \cdot 113 = 2$).
+  \item Treine o SARSA com $\varepsilon = 0{,}1$ e $\alpha$ decrescendo como $1/(\text{número de visitas a } (s, a))$. A política
+        gulosa final passa a chegar à meta em todas as rodadas? Por qual linha?
+  \item Acrescente ao penhasco um vento: nas colunas 3 a 8, todo passo empurra o agente uma casa para baixo com probabilidade
+        0,2. Compare de novo Q-learning e SARSA. O caminho do Q-learning continua sendo o melhor para executar sem exploração?
+  \item No carrinho, mude a recompensa para $+1 - |x|/2{,}4$ por passo e treine de novo. A política determinística passa a
+        ficar em pé os 100\,000 passos? O que mudou nos pesos de $x$ e $\dot x$?
+  \item Teste a explicação proposta para o SARSA com $\alpha = 0{,}5$: registre, ao longo do treino, o valor das casas da
+        linha 1 logo depois de cada queda no penhasco e alguns episódios depois. Ele cai e se recupera como o texto supõe?
+\end{exercicios}

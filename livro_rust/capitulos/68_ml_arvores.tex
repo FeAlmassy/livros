@@ -1,0 +1,355 @@
+\chapter{Árvores, florestas e \emph{boosting}}
+\label{cap:ml-arvores}
+
+Uma árvore de decisão é o modelo que qualquer pessoa entende: uma sequência de perguntas de sim ou não, como ``a inclinação do ST
+é ascendente?'' e ``a dor é assintomática?'', até chegar a uma resposta. Sozinha, ela é instável e fraca. Mas duas ideias
+transformam árvores fracas no modelo mais usado para dados em tabelas até hoje: fazer a \emph{média} de centenas delas, cada uma
+um pouco diferente (a floresta aleatória), ou fazê-las em \emph{sequência}, cada uma corrigindo os erros das anteriores (o
+\emph{gradient boosting}). Este capítulo constrói as três coisas do zero, numa biblioteca de 200 linhas
+(\code{codigo/ml-classicos/arvores}), e as compara com todos os modelos anteriores, com as mesmas dobras.
+
+%=====================================================================
+\section{Uma árvore de decisão}
+%=====================================================================
+
+A árvore é construída de cima para baixo. Na raiz estão todos os pacientes do treino. O algoritmo testa \emph{todas} as perguntas
+possíveis da forma ``$x_j \leq t$?'', para cada coluna $j$ e cada limiar $t$ entre dois valores vizinhos, e escolhe a que melhor
+separa doentes de saudáveis. Depois repete o processo em cada um dos dois grupos, até uma profundidade máxima. Cada folha
+responde a fração de doentes que caiu nela. É o algoritmo CART (\emph{classification and regression trees}, Breiman e outros,
+1984).
+
+O que é ``melhor separa''? Para rótulos 0/1, o critério usado aqui é a redução do erro quadrático: escolher o corte que deixa
+cada grupo o mais homogêneo possível. Esse critério é equivalente ao \termo{índice de Gini} clássico. Num grupo com fração $p$ de
+doentes, a variância dos rótulos é $p(1-p)$ e o Gini é $2p(1-p)$, a mesma coisa vezes 2. O erro quadrático tem uma vantagem: o
+mesmo código serve para o \emph{boosting}, em que os alvos deixam de ser 0 e 1. Para cada coluna, o programa ordena os pacientes
+e percorre a lista uma vez, acumulando a soma dos alvos à esquerda:
+
+\begin{codigo}
+for k in 0..idx.len() - 1 {
+    esq += alvo[idx[k]];
+    let (ne, nd) = ((k + 1) as f64, n - (k + 1) as f64);
+    if x[idx[k]][j] == x[idx[k + 1]][j] { continue; } // não dá para cortar entre valores iguais
+    if k + 1 < cfg.min_folha || idx.len() - k - 1 < cfg.min_folha { continue; }
+    let ganho = esq * esq / ne + (soma - esq).powi(2) / nd - base;
+    if melhor.is_none_or(|m| ganho > m.0) {
+        melhor = Some((ganho, j, (x[idx[k]][j] + x[idx[k + 1]][j]) / 2.0));
+    }
+}
+\end{codigo}
+
+O ganho usa uma identidade: o erro quadrático de um grupo é $\sum y^2 - (\sum y)^2 / n$, e $\sum y^2$ não muda com o corte.
+Minimizar o erro dos dois filhos é, então, maximizar $(\sum_{\text{esq}} y)^2 / n_{\text{esq}} + (\sum_{\text{dir}} y)^2 /
+n_{\text{dir}}$, e isso se atualiza em tempo constante a cada passo do laço. Os dados não são padronizados: uma árvore só compara
+valores de uma coluna com um limiar, e mudar a escala da coluna só muda o limiar.
+
+\begin{terminal}
+árvore de profundidade 2 (dobra 1):
+  ST Up <= 0.50?
+    sim:
+      dor ASY <= 0.50?
+        sim:
+          -> P(doente) = 0.62  (131 pacientes)
+        não:
+          -> P(doente) = 0.91  (286 pacientes)
+    não:
+      dor ASY <= 0.50?
+        sim:
+          -> P(doente) = 0.05  (209 pacientes)
+        não:
+          -> P(doente) = 0.50  (108 pacientes)
+\end{terminal}
+
+Lida em português (``ST Up $\leq 0{,}5$'' quer dizer que a inclinação \emph{não} é ascendente): pacientes com ST ascendente e
+sem dor assintomática são 5\% doentes; com ST não ascendente e dor assintomática, 91\%. Duas perguntas separam os 734 pacientes em
+grupos com riscos de 5\% a 91\%, e um médico consegue conferir cada passo. Nenhum dos modelos anteriores é tão fácil de explicar.
+
+\subsection{A profundidade decide tudo}
+
+\begin{terminal}
+profundidade  folhas (média)  treino  teste
+       1            2.0       0.814   0.814
+       2            4.0       0.824   0.803
+       3            8.0       0.859   0.832
+       4           15.2       0.879   0.836
+       5           26.0       0.903   0.834
+       6           41.8       0.925   0.822
+       8           75.0       0.967   0.824
+      10           95.8       0.987   0.817
+      15          108.8       1.000   0.806
+      30          108.4       1.000   0.812
+\end{terminal}
+
+O padrão do viés e da variância (capítulo~\capnum{ml-oficio}) aparece limpo. Uma pergunta só (profundidade 1) já acerta 81\%. O
+melhor teste, 0,836, está na profundidade 4. Daí em diante a árvore continua acertando mais no treino, até 100\% com cerca de 108
+folhas, das quais muitas têm um paciente só, e o teste piora. Mesmo no melhor ponto, a árvore perde para todos os modelos lineares
+(0,862 a 0,872). Uma árvore é ruim por um motivo preciso: ela é \textbf{instável}. Trocar alguns pacientes do treino muda o
+primeiro corte, e um primeiro corte diferente muda a árvore inteira abaixo dele.
+
+%=====================================================================
+\section{A floresta aleatória: a média de árvores diferentes}
+%=====================================================================
+
+Se cada árvore é instável mas não tendenciosa, a média de muitas árvores diferentes tem a mesma tendência e muito menos variância.
+É a mesma conta da média de $n$ medidas independentes (capítulo~\capnum{mat-estatistica}): a variância cai com $1/n$, desde que os
+erros não sejam correlacionados. O desafio é fazer árvores \emph{diferentes} a partir dos mesmos dados. A floresta aleatória
+(Breiman, 2001) usa duas fontes de diferença:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Reamostragem} (\emph{bagging}, de \emph{bootstrap aggregating}): cada árvore é treinada com uma amostra com
+        reposição do treino, do mesmo tamanho. Cerca de 63\% dos pacientes aparecem nela, alguns repetidos, e 37\% ficam de fora.
+  \item \textbf{Colunas sorteadas em cada corte}: em vez de procurar o melhor corte entre todas as 19 colunas, cada nó sorteia
+        algumas e escolhe o melhor só entre elas. O valor usual é $\sqrt{19} \approx 4$.
+\end{enumerate}
+As árvores crescem até o fim (sem limite de profundidade), cada uma decorando a sua amostra, e a floresta responde a média das
+probabilidades.
+
+\begin{terminal}
+acurácia no teste (média de 5 dobras) por número de árvores:
+  colunas por corte           1     5    10    25    50   100   200   500
+  19 (só reamostragem)  0.787 0.841 0.838 0.851 0.846 0.844 0.854 0.854   (2.3 s)
+  4                     0.787 0.826 0.842 0.860 0.862 0.865 0.869 0.867   (0.6 s)
+  1                     0.732 0.833 0.852 0.866 0.869 0.877 0.873 0.881   (0.1 s)
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Uma árvore crescida até o fim acerta 0,787}, pior que a árvore de profundidade 4: ela decora a amostra.
+        Com 50 árvores na média, o resultado passa de 0,86. Nenhuma árvore melhorou; a média é que cancelou os erros.
+  \item \textbf{Só reamostrar não basta.} Com as 19 colunas disponíveis em todo corte, as árvores tendem a começar pelas mesmas
+        perguntas fortes (como ``ST Up''), e os erros delas ficam correlacionados. A média para em 0,854.
+  \item \textbf{Sortear colunas descorrelaciona.} Com 4 colunas por corte, 0,867. Com \emph{uma} coluna (cada corte usa uma coluna
+        ao acaso e só escolhe o limiar), 0,881, o melhor número do capítulo até aqui. É uma surpresa: árvores quase aleatórias,
+        individualmente piores (0,732 sozinhas), dão a melhor média. Neste problema, ``diferentes'' vale mais que ``boas''. Mas
+        repare que 0,881 é o melhor de 24 combinações olhadas no teste, exatamente o otimismo que o capítulo~\capnum{ml-oficio}
+        mediu. Para relatar, o número honesto é o da configuração padrão, escolhida antes de olhar: 0,867.
+  \item \textbf{O tempo cai com menos colunas:} 2,3 s para as 19, 0,1 s para uma, porque achar o corte é ordenar e percorrer cada
+        coluna candidata.
+\end{itemize}
+
+\subsection{A validação de graça: fora da sacola}
+
+Cada paciente fica fora de cerca de 37\% das árvores. Votando só com essas árvores, que nunca o viram, obtém-se uma estimativa do
+erro de teste sem separar dados de validação, a estimativa \termo{fora da sacola} (\emph{out-of-bag}, OOB):
+
+\begin{terminal}
+floresta (4 colunas, 500 árvores): teste 0.867 ± 0.039
+  por dobra:        ["0.853", "0.821", "0.848", "0.896", "0.918"]
+  fora da sacola:   ["0.879", "0.879", "0.875", "0.867", "0.856"]
+  acerto no próprio treino: 0.999
+\end{terminal}
+
+A média da estimativa fora da sacola é 0,871, perto do teste médio (0,867), e ela usa só o treino. Dobra a dobra, as duas não
+acompanham uma à outra, e nem precisam: a OOB mede a floresta nos 734 pacientes do treino, e o teste mede nos outros 184. A linha
+de baixo é o aviso: no próprio treino a floresta acerta 99,9\%, porque cada paciente está em 63\% das árvores, que o decoraram.
+Avaliar uma floresta no treino não diz nada.
+
+\subsection{O que importa: impureza contra permutação}
+
+Florestas dão duas medidas de importância dos atributos. A \termo{importância por impureza} soma o ganho de todos os cortes que
+usaram cada coluna. A \termo{importância por permutação} embaralha uma coluna no teste, quebrando a relação dela com o diagnóstico,
+e mede quanto a acurácia cai.
+
+\begin{terminal}
+importância dos atributos (as 10 maiores por impureza):
+  atributo         impureza   permutação (queda da acurácia)
+  ST Up              0.155    +0.027
+  ST Flat            0.107    +0.011
+  oldpeak            0.098    +0.014
+  freq. máx.         0.093    -0.000
+  dor ASY            0.091    +0.010
+  idade              0.070    +0.001
+  angina             0.070    +0.004
+  colesterol         0.064    -0.000
+  pressão            0.063    +0.008
+  colest. medido     0.040    +0.019
+\end{terminal}
+
+As duas medidas discordam de um jeito sistemático. Frequência máxima, idade, colesterol e pressão aparecem em 4º, 6º, 8º e 9º
+lugar por impureza, e por permutação valem praticamente zero: embaralhá-las não muda a acurácia. O motivo é o que a árvore faz
+quando cresce até o fim. Colunas contínuas têm centenas de limiares possíveis, e nas folhas profundas, com poucos pacientes,
+sempre há algum limiar que separa o grupo por acaso. Cada um desses cortes de acaso soma ganho à coluna. As colunas 0/1 têm um
+limiar só e não conseguem acumular ganho desse jeito. A importância por impureza favorece colunas com muitos valores, mesmo que
+inúteis. A por permutação mede o que se quer saber, o quanto o modelo depende da coluna em pacientes novos.
+
+Um caso a notar: ``colesterol medido'', a coluna que o projeto do capítulo~\capnum{projeto-dados} criou para marcar os zeros
+impossíveis, é a 2ª mais importante por permutação (0,019). O fato de o exame não ter sido registrado diz algo sobre o paciente.
+
+\begin{raciocinioerrado}{``A floresta diz que a idade é o 6º fator de risco mais importante''}
+A importância por impureza não é uma medida de risco, nem da floresta. Ela mede quanto cada coluna foi usada para cortar, e
+colunas contínuas são usadas mais, por terem mais limiares. E nenhuma importância de modelo é causal: o modelo usa o que prevê, não
+o que causa.
+\end{raciocinioerrado}
+\begin{raciociniocerto}{Use permutação, nos dados de teste, e leia como ``dependência do modelo''}
+Embaralhar a idade no teste não muda a acurácia (0,001): dados os outros atributos, o modelo não precisa dela. A idade pode
+estar correlacionada com a doença e ser redundante com a frequência máxima. A frase certa é ``o modelo não depende da idade'', não
+``a idade não importa''.
+\end{raciociniocerto}
+
+%=====================================================================
+\section{\emph{Gradient boosting}: árvores em sequência}
+%=====================================================================
+
+A floresta reduz a variância de árvores profundas. O \emph{boosting} faz o contrário: parte de árvores rasas, com muito viés, e
+reduz o viés empilhando-as. A ideia de Friedman (2001) é tratar o treino como um gradiente descendente, só que no espaço das
+funções. O modelo é uma soma
+\[
+  F(x) = F_0 + \eta\,\bigl(a_1(x) + a_2(x) + \cdots + a_M(x)\bigr),
+\]
+em que cada $a_m$ é uma árvore pequena e $\eta$ é a taxa de aprendizado. $F(x)$ é o $z$ do neurônio, e a probabilidade é
+$\sigma(F(x))$. Cada árvore nova é treinada para prever o \emph{resíduo} das anteriores, $y - p$, que é exatamente menos o
+gradiente da entropia cruzada em relação a $F$ (o $p - y$ do capítulo~\capnum{neuronio}). Cada árvore é um passo de descida.
+Na folha, em vez da média do resíduo, entra o passo de Newton, $\sum (y - p) / \sum p(1 - p)$, que usa a curvatura da perda.
+É o que fazem o XGBoost e o LightGBM.
+
+\begin{codigo}
+for _ in 0..n_arvores {
+    let p: Vec<f64> = f.iter().map(|&z| coracao::sigmoide(z)).collect();
+    let residuo: Vec<f64> = (0..n).map(|i| y[i] as f64 - p[i]).collect();
+    let h: Vec<f64> = p.iter().map(|q| q * (1.0 - q)).collect();
+    let mut idx: Vec<usize> = (0..n).collect();
+    let a = crescer(x, &mut idx, &residuo, &residuo, &h, cfg, 0, rng);
+    for i in 0..n { f[i] += taxa * a.prever(&x[i]); }
+    arvores.push(a);
+}
+\end{codigo}
+
+É a mesma função \code{crescer} da árvore: o corte é escolhido pelo erro quadrático do resíduo, e a folha recebe
+$\sum g / \sum h$ com $g = y - p$ e $h = p(1-p)$. Na árvore de classificação, $g = y$ e $h = 1$, e a folha é a média.
+
+\subsection{Quantas árvores? A perda conta a história}
+
+\begin{terminal}
+perda logística média (5 dobras), árvores de profundidade 3:
+  taxa                  1     10     25     50    100    200    400    800
+  0.3   treino    0.541  0.271  0.188  0.120  0.053  0.014  0.001  0.000
+        teste     0.553  0.335  0.330  0.356  0.415  0.525  0.779  1.295   (1.4 s)
+  0.1   treino    0.633  0.402  0.293  0.227  0.165  0.097  0.038  0.007
+        teste     0.637  0.422  0.343  0.328  0.335  0.359  0.429  0.587   (1.4 s)
+  0.03  treino    0.671  0.555  0.444  0.353  0.276  0.212  0.148  0.082
+        teste     0.672  0.563  0.459  0.382  0.336  0.325  0.337  0.370   (1.5 s)
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.75\textwidth,height=6cm,xmode=log,log basis x=10,xmin=10,xmax=800,ymin=0.3,ymax=0.8,
+             xtick={10,25,50,100,200,400,800},xticklabels={10,25,50,100,200,400,800},
+             xlabel={número de árvores (escala logarítmica)},ylabel={perda logística no teste},legend pos=north west]
+  \addplot[acento,very thick] table[x=arvores,y=teste,col sep=comma,restrict expr to domain={\thisrow{taxa}}{0.3:0.3}]{figuras/dados/ml-arvores/boosting.csv};
+  \addlegendentry{taxa 0,3}
+  \addplot[azul,very thick] table[x=arvores,y=teste,col sep=comma,restrict expr to domain={\thisrow{taxa}}{0.1:0.1}]{figuras/dados/ml-arvores/boosting.csv};
+  \addlegendentry{taxa 0,1}
+  \addplot[verde,very thick] table[x=arvores,y=teste,col sep=comma,restrict expr to domain={\thisrow{taxa}}{0.03:0.03}]{figuras/dados/ml-arvores/boosting.csv};
+  \addlegendentry{taxa 0,03}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{No treino, a perda sempre cai}, até zero: com árvores suficientes, o \emph{boosting} decora qualquer coisa.
+  \item \textbf{No teste, a perda tem um mínimo e depois sobe}, e sobe muito. Com taxa 0,3, o mínimo (0,330) vem com 25 árvores;
+        com 800, a perda é 1,295, pior que não ter modelo nenhum (0,69, a perda de responder sempre a fração de doentes). Ao
+        contrário da floresta, em que mais árvores nunca pioram, no \emph{boosting} o número de árvores é o principal
+        hiperparâmetro.
+  \item \textbf{A taxa troca velocidade por estabilidade.} Taxa menor exige mais árvores (o mínimo passa de 25 para cerca de 50
+        e depois para cerca de 200), mas o mínimo fica mais largo e um pouco mais baixo (0,325 com 0,03). É por isso que a
+        receita prática é: taxa pequena e o número de árvores escolhido por validação, com parada antecipada.
+\end{itemize}
+
+Com taxa 0,1, o número de árvores é escolhido em cada dobra externa por 4 dobras internas, pela perda logística (sem olhar o
+teste):
+
+\begin{terminal}
+número de árvores escolhido por validação interna (taxa 0,1): [54, 52, 58, 50, 46]
+\end{terminal}
+
+As escolhas, entre 46 e 58, ficam perto do mínimo da curva de teste (cerca de 50).
+
+%=====================================================================
+\section{O placar}
+%=====================================================================
+
+\begin{terminal}
+comparação no heart.csv (mesmas 5 dobras):
+  gradient boosting          0.872 ± 0.038   [0.886 0.832 0.837 0.880 0.923]
+  floresta aleatória         0.868 ± 0.042   [0.853 0.815 0.853 0.896 0.923]
+  AUC fora da dobra: boosting 0.928, floresta 0.927
+\end{terminal}
+
+Com todos os modelos do livro até aqui, nas mesmas dobras:
+
+\begin{center}
+\small
+\begin{tabular}{l c l}
+\toprule
+\textbf{Modelo} & \textbf{Acurácia} & \textbf{Onde} \\
+\midrule
+sempre ``doente'' & 0,553 & capítulo~\capnum{projeto-dados} \\
+árvore de decisão (profundidade 4) & 0,836 & este capítulo \\
+rede com uma camada escondida de 16 & 0,852 & capítulo~\capnum{treino} \\
+perceptron com média & 0,857 & capítulo~\capnum{ml-historia} \\
+regressão logística (o neurônio) & 0,862 & capítulo~\capnum{neuronio} \\
+Naive Bayes & 0,862 & capítulo~\capnum{ml-bayes-svm} \\
+$k$-NN, $k$ escolhido por validação aninhada & 0,863 & capítulo~\capnum{ml-oficio} \\
+classificador genético & 0,867 & capítulo~\capnum{projeto-dados} \\
+floresta aleatória & 0,868 & este capítulo \\
+SVM linear & 0,872 & capítulo~\capnum{ml-bayes-svm} \\
+\emph{gradient boosting} & 0,872 & este capítulo \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A leitura honesta da tabela tem três partes:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Tudo entre 0,857 e 0,872 é empate.} O desvio entre dobras é de 0,03 a 0,04, e 1 ponto são 9 pacientes. Nenhum
+        modelo deste grupo é claramente melhor que outro com 918 pacientes.
+  \item \textbf{A floresta e o \emph{boosting} ganham da árvore sozinha} (0,836) e das redes com camada escondida (0,852 e menos),
+        e empatam com os lineares. Neste problema a fronteira é quase linear e a base é pequena, então não há muito o que a
+        flexibilidade extra encontre.
+  \item \textbf{Em tabelas maiores, com interações entre atributos}, a vantagem dos métodos de árvore cresce, e o
+        \emph{gradient boosting} costuma ser o primeiro modelo a testar. Essa é a experiência relatada em competições de dados
+        tabulares, não uma medida deste livro. Aqui, o que se mediu foi o empate.
+\end{itemize}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Uma árvore escolhe, a cada nó, o corte ``$x_j \leq t$'' que mais reduz o erro quadrático (equivalente ao Gini para 0/1). É
+        legível, mas instável: no coração, no máximo 0,836 (profundidade 4); crescida até o fim, decora o treino.
+  \item A floresta faz a média de árvores treinadas em reamostragens, com colunas sorteadas por corte. A média passa de 0,86;
+        sortear colunas descorrelaciona as árvores e ajuda mais que reamostrar. A estimativa fora da sacola (0,871) dispensa
+        separar validação.
+  \item A importância por impureza favorece colunas contínuas (frequência máxima: 4º lugar por impureza, zero por permutação). Use
+        permutação no teste.
+  \item O \emph{boosting} soma árvores rasas, cada uma ajustada ao resíduo $y - p$ (o gradiente). Muitas árvores sobreajustam
+        (perda 1,295 com 800 árvores e taxa 0,3); o número de árvores se escolhe por validação.
+  \item No coração, \emph{boosting} 0,872 e floresta 0,868 empatam com a SVM linear e a logística.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+CART & \emph{classification and regression trees}: o algoritmo de árvore de Breiman e outros (1984) \\
+Gini & índice de impureza $1 - \sum_c p_c^2$; para duas classes, $2p(1-p)$ \\
+\emph{bagging} & \emph{bootstrap aggregating}: média de modelos treinados em reamostragens \\
+floresta aleatória & \emph{random forest}: \emph{bagging} de árvores com colunas sorteadas em cada corte \\
+OOB & \emph{out-of-bag}: avaliação de cada exemplo só pelas árvores que não o viram \\
+\emph{boosting} & modelos fracos somados em sequência, cada um corrigindo os anteriores \\
+\emph{gradient boosting} & \emph{boosting} em que cada modelo ajusta o gradiente negativo da perda \\
+XGBoost, LightGBM & bibliotecas populares de \emph{gradient boosting} \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Confira a afirmação dos 63\%: sorteie 734 índices com reposição, conte quantos valores distintos saem, e compare com
+        $1 - (1 - 1/n)^n \to 1 - 1/e$.
+  \item Acrescente 20 colunas de ruído contínuo ao \code{heart.csv} e recalcule as duas importâncias. Em que posição o ruído
+        aparece por impureza? E por permutação?
+  \item Na floresta, troque ``crescer até o fim'' por profundidade máxima 4. A floresta melhora ou piora? Por quê, se a árvore
+        sozinha era melhor com profundidade 4?
+  \item No \emph{boosting}, use árvores de profundidade 1 (uma pergunta só). O modelo continua capaz de representar interações
+        entre dois atributos? Compare a curva de perda com a de profundidade 3.
+  \item Faça a tabela de calibração (capítulo~\capnum{ml-oficio}) da floresta e do \emph{boosting}. Algum dos dois exagera a
+        confiança, como o Naive Bayes?
+\end{exercicios}

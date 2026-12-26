@@ -162,6 +162,60 @@ $ sysctl -n hw.perflevel0.physicalcpu hw.perflevel1.physicalcpu hw.logicalcpu
 
 (2 núcleos de desempenho, 4 de eficiência, 6 ``CPUs lógicas'' no total: sem SMT, uma por núcleo.)
 
+\subsection{O chip desta máquina, por dentro}
+
+O \code{sysctl} também diz o tamanho de cada \emph{cache} e quantos núcleos dividem cada um:
+
+\begin{terminal}
+$ sysctl hw.perflevel0.cpusperl2 hw.perflevel0.l1icachesize ... hw.cachelinesize hw.memsize
+hw.perflevel0.cpusperl2: 2
+hw.perflevel0.l1icachesize: 196608
+hw.perflevel0.l1dcachesize: 131072
+hw.perflevel0.l2cachesize: 16777216
+hw.perflevel1.cpusperl2: 4
+hw.perflevel1.l1icachesize: 131072
+hw.perflevel1.l1dcachesize: 65536
+hw.perflevel1.l2cachesize: 4194304
+hw.cachelinesize: 128
+hw.memsize: 8589934592
+\end{terminal}
+
+Em desenho, com esses números (o \emph{perflevel0} são os núcleos de desempenho, o \emph{perflevel1} os de eficiência):
+
+\begin{center}
+\begin{tikzpicture}[
+  nucleo/.style={draw,rounded corners=2pt,fill=fundopagina,minimum width=1.9cm,minimum height=1.25cm,align=center,font=\scriptsize},
+  faixa/.style={draw,rounded corners=2pt,minimum height=0.5cm,align=center,font=\scriptsize},
+  grupo/.style={draw,rounded corners=4pt,inner sep=5pt}]
+% núcleos de desempenho
+\node[nucleo,fill=acento!12!fundopagina] (p1) at (0,0) {\textbf{P}\\L1i 192 KiB\\L1d 128 KiB};
+\node[nucleo,fill=acento!12!fundopagina] (p2) at (2.05,0) {\textbf{P}\\L1i 192 KiB\\L1d 128 KiB};
+\node[faixa,fill=acento!25!fundopagina,minimum width=3.95cm] (l2p) at (1.025,-1.05) {L2 de 16 MiB (dos 2 P)};
+% núcleos de eficiência
+\foreach \i in {0,1,2,3} {
+  \node[nucleo,fill=azul!10!fundopagina] (e\i) at (5.0+2.05*\i,0) {\textbf{E}\\L1i 128 KiB\\L1d 64 KiB};
+}
+\node[faixa,fill=azul!22!fundopagina,minimum width=8.1cm] (l2e) at (8.075,-1.05) {L2 de 4 MiB (dos 4 E)};
+% o resto do chip
+\node[faixa,fill=verde!14!fundopagina,minimum width=13.0cm] (slc) at (4.55,-2.0) {cache do sistema (SLC), dividido por CPU, GPU e Neural Engine};
+\node[faixa,fill=amarelo!18!fundopagina,minimum width=3.2cm,minimum height=0.8cm] (gpu) at (0.6,-3.1) {GPU\\(6 núcleos)};
+\node[faixa,fill=amarelo!18!fundopagina,minimum width=3.2cm,minimum height=0.8cm] (ne) at (4.55,-3.1) {Neural Engine\\(16 núcleos)};
+\node[faixa,fill=corpotexto!8!fundopagina,minimum width=3.4cm,minimum height=0.8cm] (ram) at (8.6,-3.1) {RAM unificada\\8 GiB (CPU e GPU)};
+\draw[thick,gray] (p1.south) -- (p1.south|-l2p.north) (p2.south) -- (p2.south|-l2p.north);
+\foreach \i in {0,1,2,3} \draw[thick,gray] (e\i.south) -- (e\i.south|-l2e.north);
+\draw[thick,gray] (l2p.south) -- (l2p.south|-slc.north) (l2e.south) -- (l2e.south|-slc.north);
+\draw[thick,gray] (gpu.north) -- (gpu.north|-slc.south) (ne.north) -- (ne.north|-slc.south) (ram.north) -- (ram.north|-slc.south);
+\end{tikzpicture}
+\end{center}
+
+Três detalhes do desenho importam para o resto do livro. Cada par de núcleos de desempenho divide um L2 grande, de 16~MiB,
+e os 4 de eficiência dividem um L2 de 4~MiB: dados que cabem em 16~MiB ficam ``perto'' para os núcleos rápidos. A linha de
+\emph{cache} tem 128~bytes, o dobro dos 64 dos processadores x86 comuns (capítulo~\capnum{hpc-memoria}). E a RAM é
+\emph{unificada}: a GPU usa a mesma memória da CPU, sem cópia entre as duas (capítulo~\capnum{gpu}). O número de núcleos da
+GPU e da Neural Engine não aparece no \code{sysctl}: vem da ficha técnica da Apple. O tamanho do \emph{cache} do sistema não
+aparece em nenhum dos dois; o degrau medido logo adiante, perto de 32~MiB, é a pista que se tem dele.
+
+
 \subsection{Medindo: o que cada núcleo a mais rende}
 
 Um cálculo puramente aritmético, $\sum_{k=1}^{2 \times 10^9} 1/k^2 \approx \pi^2/6$, dividido igualmente entre 1 a

@@ -1,0 +1,299 @@
+\chapter{Naive Bayes e máquinas de vetores de suporte}
+\label{cap:ml-bayes-svm}
+
+Este capítulo apresenta dois modelos clássicos que pensam de formas opostas. O \termo{Naive Bayes} parte da probabilidade: aprende
+como cada exame se distribui entre doentes e saudáveis e usa o teorema de Bayes para inverter a pergunta. A \termo{máquina de
+vetores de suporte} (SVM) parte da geometria: procura a fronteira que fica o mais longe possível dos dois grupos, e com o
+``truque do kernel'' desenha fronteiras curvas sem nunca sair das contas lineares. Os dois são implementados do zero e testados
+com o mesmo protocolo do capítulo anterior: as mesmas dobras e, para os hiperparâmetros, validação aninhada.
+
+%=====================================================================
+\section{Naive Bayes: Bayes com uma hipótese ingênua}
+%=====================================================================
+
+O teorema de Bayes (capítulo~\capnum{mat-probabilidade}) diz como passar de ``a probabilidade do exame, dada a doença'' para ``a
+probabilidade da doença, dado o exame'':
+\[
+  P(\text{doente} \mid x) = \frac{P(x \mid \text{doente})\, P(\text{doente})}{P(x)} .
+\]
+$P(\text{doente})$ é fácil: é a fração de doentes no treino. O difícil é $P(x \mid \text{doente})$, a probabilidade de um paciente
+doente ter \emph{exatamente} essa combinação de 19 valores. Nenhuma base tem pacientes suficientes para estimar isso. A hipótese
+``ingênua'' (\emph{naive}) que resolve o problema é supor que, dentro de cada classe, os atributos são independentes. Com isso, a
+probabilidade conjunta vira um produto de probabilidades de um atributo só:
+\[
+  P(x \mid \text{doente}) = P(x_1 \mid \text{doente})\, P(x_2 \mid \text{doente}) \cdots P(x_{19} \mid \text{doente}).
+\]
+Cada fator é fácil de estimar. Para uma coluna contínua (idade, frequência máxima), o programa supõe uma distribuição normal e
+guarda a média e o desvio em cada classe. Para uma coluna 0/1 (sexo, angina), guarda a fração de uns em cada classe. Para não
+multiplicar centenas de números pequenos (o produto viraria zero no ponto flutuante, capítulo~\capnum{flutuante}), as contas são
+feitas com logaritmos, que transformam o produto em soma:
+
+\begin{codigo}
+fn log_posterior(&self, x: &[f64]) -> [f64; 2] {
+    let mut s = self.log_prior;
+    for c in 0..2 {
+        for (j, &v) in x.iter().enumerate() {
+            s[c] += if CONTINUAS.contains(&j) {
+                let (m, var) = (self.media[c][j], self.var[c][j]);
+                -0.5 * ((2.0 * std::f64::consts::PI * var).ln() + (v - m).powi(2) / var)
+            } else if v == 1.0 { self.p1[c][j].ln() } else { (1.0 - self.p1[c][j]).ln() };
+        }
+    }
+    s
+}
+\end{codigo}
+
+As frações das colunas 0/1 recebem a \termo{suavização de Laplace}: somam 1 a cada contagem e 2 ao total. Sem ela, uma
+combinação que nunca apareceu no treino teria probabilidade zero, e o logaritmo de zero é $-\infty$. Um único atributo raro
+decidiria o paciente sozinho.
+
+Treinar é só contar e tirar médias. O que o modelo aprende é legível:
+
+\begin{terminal}
+dobra 1, o que o modelo aprendeu (algumas colunas):
+  coluna          saudáveis            doentes
+  idade        média   50.6 desvio   9.5   média   56.0 desvio   8.7
+  freq. máx.   média  147.9 desvio  22.9   média  128.4 desvio  23.0
+  oldpeak      média    0.4 desvio   0.7   média    1.3 desvio   1.2
+  sexo M       P(=1) 0.652                P(=1) 0.895
+  angina       P(=1) 0.145                P(=1) 0.623
+  dor ASY      P(=1) 0.245                P(=1) 0.772
+  ST Flat      P(=1) 0.206                P(=1) 0.743
+\end{terminal}
+
+Os doentes são em média 5 anos mais velhos e atingem 20 batimentos a menos. Entre eles, 62\% têm angina no esforço, contra 15\%
+dos saudáveis. Cada linha é uma pequena tabela que um médico leria sem ajuda.
+
+\begin{terminal}
+Naive Bayes: acurácia 0.862 ± 0.026, AUC 0.924
+\end{terminal}
+
+O resultado empata com a regressão logística (0,862 e AUC 0,927). Para um modelo cujo treino é só contar, sem gradiente e sem
+iterações, é um resultado notável, e é por isso que o Naive Bayes foi por muito tempo o padrão em filtros de \emph{spam}: milhares
+de palavras, treino instantâneo, resultado razoável.
+
+\subsection{O preço da ingenuidade: probabilidades exageradas}
+
+A hipótese de independência é falsa no \code{heart.csv}, e o programa mede o quanto:
+
+\begin{terminal}
+correlações entre atributos (a independência que o modelo supõe):
+  ST Up       × ST Flat     -0.871
+  angina      × dor ASY      0.430
+  angina      × oldpeak      0.409
+  idade       × freq. máx.  -0.382
+\end{terminal}
+
+``ST Up'' e ``ST Flat'' são categorias da mesma coluna original: se uma é 1, a outra quase sempre é 0. Angina, dor assintomática
+e \emph{oldpeak} medem facetas do mesmo problema. O Naive Bayes trata cada uma como uma prova independente e soma os logaritmos
+de todas. É como ouvir a mesma testemunha três vezes e contar como três testemunhas. A classificação quase não sofre, porque o
+exagero é parecido para todos e a ordem dos pacientes se mantém. As probabilidades, sim:
+
+\begin{terminal}
+probabilidades abaixo de 0,01 ou acima de 0,99: 623 de 918
+  faixa 0.00-0.01: 269 pacientes, prevista média 0.0017, fração real de doentes 0.056
+  faixa 0.99-1.00: 354 pacientes, prevista média 0.9985, fração real de doentes 0.929
+\end{terminal}
+
+Dois terços dos pacientes recebem uma probabilidade ``quase certa''. Entre os 269 a quem o modelo dá 0,17\% de chance de doença,
+5,6\% estão doentes, 33 vezes mais do que ele diz. Entre os 354 com 99,85\%, 7\% são saudáveis. O modelo acerta a direção e
+exagera a confiança. Use o Naive Bayes para ordenar ou decidir; não leia as probabilidades dele ao pé da letra sem recalibrar (a
+calibração do capítulo~\capnum{ml-oficio}).
+
+%=====================================================================
+\section{A SVM: a reta com a maior margem}
+%=====================================================================
+
+O capítulo~\capnum{ml-historia} mostrou que, em dados separáveis, o perceptron para na primeira reta que separa, seja ela qual
+for. Muitas retas separam; qual é a melhor? A resposta da SVM é a reta que deixa a maior \termo{margem}, a maior distância até o
+ponto mais próximo. A intuição é de robustez: com folga dos dois lados, um paciente novo, um pouco diferente dos do treino, tem
+menos chance de cair do lado errado.
+
+Escrevendo a fronteira como $w \cdot x + b = 0$, a margem é $1 / \|w\|$ quando se exige que todo ponto satisfaça
+$y_i (w \cdot x_i + b) \geq 1$. Maximizar a margem é então minimizar $\|w\|^2$ sob essas restrições. Como dados reais não são
+separáveis, cada ponto ganha uma folga $\xi_i \geq 0$ para violar a margem, paga com um custo $C$:
+\[
+  \min_{w, b, \xi} \; \tfrac{1}{2}\|w\|^2 + C \sum_i \xi_i \quad\text{com}\quad y_i (w \cdot x_i + b) \geq 1 - \xi_i .
+\]
+$C$ grande pune muito cada violação e aproxima a margem rígida. $C$ pequeno aceita mais violações em troca de uma margem maior, e
+é a regularização da SVM.
+
+\subsection{O problema dual e os vetores de suporte}
+
+Esse problema de otimização com restrições tem uma forma equivalente, o \termo{dual}, obtido com os multiplicadores de Lagrange (a
+técnica clássica para otimizar com restrições: cada restrição ganha uma variável, o seu ``preço''). Nela, cada exemplo de treino ganha um peso $\alpha_i$ entre 0 e $C$, e a decisão vira
+\[
+  f(x) = \sum_i \alpha_i\, y_i\, (x_i \cdot x) + b .
+\]
+Dois fatos dessa forma são o coração da SVM:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Quase todos os $\alpha_i$ são zero.} Só os pontos na margem ou do lado errado dela têm $\alpha_i > 0$. São os
+        \termo{vetores de suporte}: a fronteira depende só deles, e os outros podem ser apagados sem mudar nada.
+  \item \textbf{Os dados só aparecem em produtos escalares} $x_i \cdot x$. É isso que permite o truque da próxima seção.
+\end{itemize}
+
+O programa resolve o dual com o \termo{SMO} (\emph{sequential minimal optimization}, Platt, 1998). A ideia é escolher dois
+$\alpha$ de cada vez, porque com dois a otimização tem solução exata em uma linha. Repete-se até nenhum par conseguir melhorar.
+Mudar um $\alpha$ sozinho é impossível: a restrição $\sum_i \alpha_i y_i = 0$ do dual quebraria. Com dois, um compensa o outro.
+
+\begin{codigo}
+let eta = 2.0 * k[i * n + j] - k[i * n + i] - k[j * n + j];
+if eta >= 0.0 { continue; }
+let aj_novo = (aj - y[j] * (ei - ej) / eta).clamp(lo, hi);
+let ai_novo = ai + y[i] * y[j] * (aj - aj_novo);
+\end{codigo}
+
+$\eta$ é a curvatura da função objetivo na direção que muda o par; o passo é o de Newton (capítulo~\capnum{otimizacao}) nessa
+direção. O \code{clamp} mantém $\alpha_j$ dentro do intervalo permitido pelas restrições, e $\alpha_i$ se move ao contrário para
+manter a soma.
+
+\subsection{Margem máxima contra o perceptron}
+
+Nos mesmos 100 pontos separáveis, gerados com uma folga mínima de 0,05 até a reta verdadeira:
+
+\begin{terminal}
+100 pontos separáveis (folga mínima de 0,05 até a reta verdadeira):
+  perceptron: margem 0.0003
+  SVM linear: margem 0.0565, 8 vetores de suporte
+\end{terminal}
+
+O perceptron para numa reta que passa a 0,0003 do ponto mais próximo: separa, mas raspando. A SVM encontra uma reta com margem
+0,0565, acima da folga mínima com que os pontos foram gerados (0,05): ela acha o corredor mais largo que os pontos sorteados
+permitem. A fronteira é determinada por só 8 dos 100 pontos.
+
+%=====================================================================
+\section{O truque do kernel}
+%=====================================================================
+
+Uma fronteira curva pode ser uma reta num espaço com mais dimensões. Em duas dimensões, nenhuma reta separa um disco de um anel em
+volta dele. Mas acrescentando a coordenada $x_1^2 + x_2^2$ (o quadrado da distância à origem), o disco fica embaixo e o anel em
+cima, e um plano horizontal separa os dois. O exercício~2 do capítulo~\capnum{ml-historia} faz o mesmo com o XOR.
+
+O problema é que espaços com muitas coordenadas novas custam caro. O \termo{truque do kernel} evita isso, e funciona porque o
+dual só usa produtos escalares. Basta uma função $K(x, z)$ que calcule o produto escalar no espaço maior \emph{sem construí-lo}.
+Para o kernel polinomial de grau 2 em duas dimensões, $K(x, z) = (x \cdot z + 1)^2$ é exatamente o produto escalar de
+\[
+  \varphi(x) = \bigl(x_1^2,\; x_2^2,\; \sqrt2\, x_1 x_2,\; \sqrt2\, x_1,\; \sqrt2\, x_2,\; 1\bigr) ,
+\]
+com 6 coordenadas. O programa confere com dois vetores quaisquer:
+
+\begin{terminal}
+kernel polinomial de grau 2:
+  (a·b + 1)²          = 3.802500000000
+  φ(a)·φ(b), 6 coords = 3.802500000000
+\end{terminal}
+
+O mesmo número, por dois caminhos: uma conta em 2 dimensões e um produto escalar em 6. Com grau 3 e 19 atributos, o espaço
+explícito teria 1540 coordenadas, e o kernel continua custando um produto escalar de 19 termos e uma potência. O kernel mais usado,
+o \termo{RBF} (\emph{radial basis function}), $K(x, z) = e^{-\gamma \|x - z\|^2}$, corresponde a um espaço de dimensão
+\emph{infinita}, e ainda assim custa uma exponencial. $\gamma$ controla o alcance de cada vetor de suporte: grande, cada um só
+influencia a vizinhança imediata; pequeno, a fronteira fica suave.
+
+\subsection{O anel}
+
+O programa sorteia 300 pontos de treino e 1000 de teste: a classe 1 num disco de raio 1, a classe 0 num anel de raio 1,3 a 2,3,
+com ruído nas coordenadas.
+
+\begin{terminal}
+anel (300 de treino, 1000 de teste):
+  linear               treino 0.693  teste 0.647  vetores de suporte 272
+  polinomial, grau 2   treino 0.997  teste 0.987  vetores de suporte  26
+  RBF, γ = 1           treino 0.997  teste 0.984  vetores de suporte  44
+  RBF, γ = 100         treino 0.997  teste 0.920  vetores de suporte 273
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Linear:} 0,647 no teste, pouco acima de chutar (0,5). Quase todos os pontos (272 de 300) viram vetores de suporte,
+        o sinal de que a reta não tem onde se apoiar.
+  \item \textbf{Polinomial de grau 2:} 0,987, com 26 vetores de suporte. O círculo é uma curva de grau 2, e esse kernel tem
+        exatamente as coordenadas necessárias.
+  \item \textbf{RBF com $\gamma = 1$:} 0,984, sem saber nada sobre círculos.
+  \item \textbf{RBF com $\gamma = 100$:} acerta o treino igual (0,997), mas cai para 0,920 no teste. Cada vetor de suporte só
+        enxerga um raio de cerca de $1/\sqrt{100} = 0{,}1$, e o modelo decora pontos em vez de desenhar o círculo. São 273 vetores
+        de suporte. É o sobreajuste do capítulo~\capnum{ml-oficio}, agora controlado por $\gamma$.
+\end{itemize}
+
+%=====================================================================
+\section{A SVM no coração}
+%=====================================================================
+
+No \code{heart.csv}, $C$ (e $\gamma$, no RBF) são escolhidos por validação aninhada: em cada dobra externa, 4 dobras internas
+testam 4 valores de $C$ e 4 de $\gamma$, só com o treino.
+
+\begin{terminal}
+heart.csv, 5 dobras, hiperparâmetros por validação aninhada (4 dobras internas):
+  SVM linear                 0.872 ± 0.028   [0.859 0.832 0.875 0.891 0.902]
+  SVM RBF                    0.860 ± 0.047   [0.837 0.793 0.864 0.891 0.913]
+  escolhas, linear: C=1 C=100 C=100 C=0.1 C=1
+  escolhas, RBF:    C=1,γ=0.1 C=10,γ=0.01 C=10,γ=0.01 C=1,γ=0.1 C=10,γ=0.003
+  vetores de suporte por dobra (de 734):
+    linear [240, 225, 243, 249, 262]
+    RBF    [382, 235, 240, 381, 278]
+  tempo total (inclui as 410 SVMs da busca): 36.8 s
+\end{terminal}
+
+Três observações:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{A SVM linear é a melhor até aqui:} 0,872, contra 0,862 da logística. Ela ganha ou empata em todas as cinco dobras
+        (compare com as dobras da logística no capítulo~\capnum{ml-oficio}), mas a diferença é de 1 ponto, uns 9 pacientes em 918.
+        Com 5 dobras, isso não basta para afirmar que ela é melhor. O exercício~4 pede o teste.
+  \item \textbf{O kernel RBF não ajuda:} 0,860, e com o dobro da variação entre dobras. Num problema em que a fronteira é quase
+        reta, o kernel acrescenta flexibilidade que não tem uso e que a validação interna, com 550 pacientes, não consegue ajustar
+        bem. As escolhas oscilam de $\gamma = 0{,}003$ a $0{,}1$, um fator de 33.
+  \item \textbf{Um terço do treino vira vetor de suporte.} Num problema com classes misturadas, muitos pacientes ficam dentro da
+        margem. Prever exige um kernel com cada um deles, e é por isso que a SVM com kernel fica lenta em bases grandes: o
+        treino guarda uma matriz $n \times n$ de kernels (734 × 734 aqui; com um milhão de exemplos, seriam 8 terabytes em
+        \code{f64}).
+\end{itemize}
+
+\begin{porque}[Por que as SVMs perderam espaço depois de 2012?]
+Pelo último item. O custo de memória e de tempo cresce com $n^2$ ou mais, e a era do \emph{deep learning} é a dos milhões de
+exemplos. Além disso, a escolha do kernel é feita à mão, e as redes neurais \emph{aprendem} as coordenadas novas (as camadas
+escondidas fazem o papel de $\varphi$). Mas a ideia da margem sobreviveu: a perda \emph{hinge}, $\max(0, 1 - y f(x))$, é a perda
+da SVM e ainda é usada para treinar redes.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O Naive Bayes aplica Bayes supondo atributos independentes em cada classe; treinar é contar. No coração, empata com a
+        logística (0,862, AUC 0,924).
+  \item A independência é falsa (correlação $-0{,}871$ entre categorias da mesma coluna), e o modelo exagera a confiança: no grupo
+        com probabilidade prevista de 0,17\%, 5,6\% estão doentes.
+  \item A SVM escolhe a fronteira de margem máxima; só os vetores de suporte importam. Nos pontos separáveis, margem de 0,0565
+        contra 0,0003 do perceptron.
+  \item O truque do kernel calcula produtos escalares em espaços maiores sem construí-los ($(a \cdot b + 1)^2$ igual a
+        $\varphi(a) \cdot \varphi(b)$ em 6 coordenadas). No anel, linear 0,647 contra 0,98 com kernels; $\gamma$ grande decora.
+  \item No coração, SVM linear 0,872 (a melhor até aqui, por 1 ponto); RBF 0,860: o kernel não ajuda numa fronteira quase reta.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+Naive Bayes & classificador de Bayes com atributos supostos independentes em cada classe \\
+suavização de Laplace & somar 1 às contagens para nenhuma probabilidade estimada ser zero \\
+SVM & \emph{support vector machine}: máquina de vetores de suporte \\
+vetor de suporte & exemplo de treino com $\alpha_i > 0$, na margem ou do lado errado dela \\
+dual & forma equivalente do problema de otimização, nos multiplicadores $\alpha_i$ \\
+SMO & \emph{sequential minimal optimization}: resolve o dual otimizando dois $\alpha$ por vez \\
+kernel & função que dá o produto escalar num espaço transformado sem construí-lo \\
+RBF & \emph{radial basis function}: kernel $e^{-\gamma\|x - z\|^2}$ \\
+\emph{hinge} & perda $\max(0, 1 - y f(x))$, a da SVM \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Tire a suavização de Laplace do Naive Bayes e treine numa base com só 50 pacientes. Aparece algum $-\infty$? O que
+        acontece com a previsão desses pacientes?
+  \item Recalibre o Naive Bayes: ajuste uma regressão logística de uma variável (a nota $\log P(\text{doente}|x) - \log
+        P(\text{saudável}|x)$) nas previsões fora da dobra e refaça a tabela de calibração do capítulo~\capnum{ml-oficio}.
+  \item Treine a SVM do anel com kernel polinomial de grau 3, 4 e 8. O teste melhora ou piora? Por quê, se o grau 2 já basta?
+  \item Compare a SVM linear e a logística no coração com 20 repetições da validação de 5 dobras (sementes diferentes) e um teste
+        de permutação pareado (capítulo~\capnum{mat-estatistica}). A diferença de 1 ponto é real?
+  \item Implemente a SVM linear pelo gradiente da perda \emph{hinge} com penalidade L2 (o algoritmo Pegasos) e compare com o SMO
+        em tempo e em acurácia.
+\end{exercicios}

@@ -1,0 +1,655 @@
+\chapter{Modelos em produção: monitorar, explicar e não discriminar}
+\label{cap:ml-producao}
+
+Todos os capítulos anteriores terminam no mesmo ponto: um número medido com validação cruzada, como os 0,862 da regressão
+logística no \code{heart.csv}. Na prática, é aí que o trabalho começa. O modelo vai ser usado por outras pessoas, em outros
+pacientes, meses depois de treinado, e quatro perguntas aparecem que a validação cruzada não responde:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Dá para refazer?} Daqui a seis meses, alguém consegue obter exatamente o mesmo modelo, e as mesmas previsões?
+  \item \textbf{Continua valendo?} Os pacientes de um hospital novo não são os do \code{heart.csv}. O que acontece com a
+        acurácia, e como perceber o problema antes de ter os diagnósticos?
+  \item \textbf{Por que ele disse isso?} Um médico quer saber o que levou o modelo a chamar este paciente de doente.
+  \item \textbf{Ele trata grupos de forma diferente?} No \code{heart.csv} há 725 homens e 193 mulheres. O modelo erra do mesmo
+        jeito nos dois grupos?
+\end{enumerate}
+O conjunto de práticas que cuida das duas primeiras costuma ser chamado de MLOps (\emph{machine learning operations},
+operações de aprendizado de máquina); as duas últimas são os temas de interpretabilidade e justiça. Este capítulo mede as quatro
+no \code{heart.csv}, com a logística da biblioteca comum \code{codigo/ml-classicos/coracao} e as mesmas cinco dobras do
+capítulo~\capnum{ml-oficio}. O código está em \code{codigo/ml-ia/producao}: uma biblioteca pequena e quatro programas.
+
+%=====================================================================
+\section{Reprodutibilidade: o modelo é um arquivo, e o arquivo tem história}
+%=====================================================================
+
+Um modelo treinado é uma lista de números. Mas o que a logística do livro usa para prever não são só os 19 pesos e o viés: antes
+de multiplicar, cada paciente passa pelo \emph{preparo} (os zeros impossíveis de colesterol e pressão trocados pela mediana do
+treino, e cada coluna padronizada com a média e o desvio do treino). Se o preparo não for salvo junto, o modelo recarregado
+recebe números em outra escala e erra sem avisar. Por isso a biblioteca do capítulo guarda as duas coisas num só objeto:
+
+\begin{codigo}
+pub struct Preparo {
+    pub med_col: f64,
+    pub med_pres: f64,
+    pub media: Vec<f64>,
+    pub desvio: Vec<f64>,
+}
+
+pub struct Modelo {
+    pub preparo: Preparo,
+    pub log: Logistica,
+}
+\end{codigo}
+
+O programa \code{reproduzir} treina o modelo da dobra 1 e o grava num arquivo de texto, uma chave por linha. As primeiras
+linhas não são do modelo: são o \termo{registro do experimento}, tudo o que seria preciso para refazê-lo.
+
+\begin{terminal}
+modelo.txt (1474 bytes):
+# modelo: regressão logística, heart.csv
+dados = heart.csv, 918 linhas, fnv1a db8bf9abf62b2589
+dobras = 5 estratificadas, semente 7, teste = dobra 1
+treino = gradiente em lote, taxa 0.5, 2000 passos, sem penalidade
+programa = producao 0.1.0, rand 0.10.5, rustc 1.100.1 (20ddd0171 2026-11-25)
+med_col = 236
+med_pres = 130
+media = 53.59809264305177 0.7874659400544959 132.9632152588556 242.06948228882834...
+desvio = 9.447145188907596 0.40910063958467113 18.085853641000522 53.761805070822...
+w = 0.15093446168425304 0.6927020234661811 0.0857195370410279 0.17023043019568046...
+b = 0.2959987872360934
+\end{terminal}
+
+(As linhas longas aparecem cortadas na tela; o arquivo tem os 19 valores de cada lista.) Cada linha do registro está lá por um
+motivo:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{A impressão digital dos dados.} O número \code{db8bf9abf62b2589} é o FNV-1a (\emph{Fowler–Noll–Vo}, uma função
+        de \emph{hash} simples) dos bytes do arquivo: se uma única linha do \code{heart.csv} mudar, ele muda. Um modelo sem a
+        identidade exata dos dados de treino não pode ser refeito. (O FNV-1a foi escolhido por caber em quatro linhas; ele não
+        protege contra alguém que queira forjar um arquivo com o mesmo \emph{hash}. Para isso se usa SHA-256, \emph{secure hash
+        algorithm}.)
+  \item \textbf{A semente.} As dobras vêm de um embaralhamento com semente 7; outra semente dá outras dobras.
+  \item \textbf{As versões.} O capítulo~\capnum{probabilidade} mostrou que a documentação do \code{StdRng} não promete a mesma
+        sequência entre versões do \code{rand}: a mesma semente com outra versão pode dar outras dobras. A versão do compilador
+        entra pelo mesmo motivo.
+\end{itemize}
+
+\subsection{Recarregar e conferir bit a bit}
+
+Cada número foi escrito com \code{format!("\{x\}")}. Para um \code{f64}, o \code{\{\}} do Rust escreve o menor número de dígitos
+que, lido de volta, dá exatamente o mesmo \code{f64}. Ninguém precisa decidir quantas casas guardar, e nada se perde. O programa
+recarrega o arquivo e compara as 184 previsões da dobra de teste, bit a bit (\code{to\_bits}), com as do modelo original. Para
+comparar, grava também versões com 6 e com 3 casas decimais, o que muitas ferramentas fazem por padrão:
+
+\begin{terminal}
+recarregado do texto, previsões nos 184 pacientes de teste:
+  todos os dígitos ({})    0/184 diferentes, maior |Δp| 0.0e0, decisões trocadas 0
+  6 casas ({:.6})        184/184 diferentes, maior |Δp| 9.6e-7, decisões trocadas 0
+  3 casas ({:.3})        184/184 diferentes, maior |Δp| 9.7e-4, decisões trocadas 0
+  treinado de novo         0/184 diferentes, maior |Δp| 0.0e0, decisões trocadas 0
+\end{terminal}
+
+Com todos os dígitos, as 184 probabilidades saem idênticas, bit a bit. Com 6 casas, \emph{todas} mudam, na sexta casa; com 3,
+na quarta. Nenhuma decisão mudou aqui, mas ``quase igual'' é um estado ruim para um modelo em produção: um paciente com
+probabilidade 0,50004 muda de lado, e qualquer teste automático que compare as previsões de hoje com as de ontem passa a acusar
+diferenças que não são erros. A última linha mostra que treinar de novo, com os mesmos dados e os mesmos parâmetros, também dá
+os mesmos bits: o gradiente em lote não sorteia nada e soma os pacientes sempre na mesma ordem. Com várias \emph{threads}, essa
+garantia some, porque a soma de \code{f64} depende da ordem (capítulo~\capnum{paralelo}).
+
+\subsection{A semente também é um resultado}
+
+O mesmo programa refaz a validação cruzada inteira com dez sementes de dobras diferentes. O modelo, os dados e o treino são os
+mesmos; só muda quais pacientes caem em cada dobra:
+
+\begin{terminal}
+mesmo modelo, mesma base, só a semente das dobras muda:
+  semente      7     1     2     3     4     5     6     8     9    10
+  acurácia 0.862 0.864 0.870 0.868 0.868 0.865 0.867 0.870 0.871 0.869
+  de 0.862 a 0.871; média 0.868
+\end{terminal}
+
+Uma surpresa: a semente 7, usada no livro inteiro, é a \emph{pior} das dez. O 0,862 que todos os capítulos citam para a
+logística é um sorteio azarado; a média das dez é 0,868. A semente 7 foi fixada no projeto do capítulo~\capnum{projeto-dados}
+e mantida desde então, e é por isso que o número é honesto: trocá-la agora pela mais favorável seria escolher olhando o teste. Mas a variação de 0,862 a 0,871, quase um ponto, só por trocar as dobras, é do tamanho das diferenças entre os modelos
+do placar do capítulo~\capnum{ml-arvores}. Comparar dois modelos com dobras diferentes é comparar sorteios. Por isso o placar
+usou sempre as mesmas dobras, e por isso a semente é registrada.
+
+%=====================================================================
+\section{Mudança de distribuição: o hospital novo}
+%=====================================================================
+
+A validação cruzada estima o desempenho em pacientes \emph{parecidos com os do treino}: as dobras são sorteadas da mesma base.
+Um modelo em uso encontra outra coisa. A \termo{mudança de distribuição} (\emph{dataset shift}, ou \emph{drift}) tem três formas
+clássicas, e o programa \code{drift} simula uma de cada:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Mudança nos atributos} (\emph{covariate shift}): a população muda, mas a relação entre atributos e doença não.
+        Simulação: um hospital com pacientes mais velhos. Cada paciente do \code{heart.csv} recebe um peso
+        $e^{0{,}8\,(\text{idade} - \bar{a})/s_a}$ (com $\bar{a}$ e $s_a$ a média e o desvio das idades); um paciente de 63 anos
+        pesa cerca de duas vezes mais que um de 54. A idade média sobe de 53,5 para 60,3 anos.
+  \item \textbf{Mudança na prevalência} (\emph{label shift}): a fração de doentes muda, mas os doentes continuam parecidos com
+        os doentes e os saudáveis com os saudáveis. Simulação: doentes e saudáveis pesados para que 20\% sejam doentes, como numa
+        clínica que atende qualquer pessoa com dor no peito, e não só os encaminhados para investigação.
+  \item \textbf{Mudança no registro}: os pacientes são os mesmos, mas um atributo é medido de outro jeito. Simulação: o
+        colesterol lançado em mmol/L (milimol por litro) em vez de mg/dL (miligrama por decilitro), dividido por 38,67. O
+        modelo não sabe disso.
+\end{itemize}
+Nos dois primeiros casos, nenhum paciente é inventado: os pesos dizem quanto cada paciente real do \code{heart.csv} vale no
+hospital novo, e as métricas são calculadas com esses pesos. A previsão de cada paciente é sempre a fora da dobra, do modelo
+que não o viu. Para a calibração, além da probabilidade média prevista, o programa calcula o \termo{erro de calibração esperado}
+(ECE, \emph{expected calibration error}): com os pacientes divididos em dez faixas de probabilidade prevista, como na tabela de
+calibração do capítulo~\capnum{ml-oficio}, a média de $|\text{prevista} - \text{real}|$ das faixas, ponderada pelo tamanho de
+cada faixa.
+
+\begin{terminal}
+o modelo do heart.csv (fora da dobra) em hospitais diferentes:
+  cenário                     idade  doentes  acur.  AUC    prevista  ECE
+  o próprio heart.csv          53.5   0.553   0.862  0.927   0.553   0.037
+  pacientes mais velhos        60.3   0.645   0.849  0.897   0.643   0.052
+  colesterol em mmol/L         53.5   0.553   0.854  0.924   0.511   0.056
+  prevalência 20%              51.6   0.200   0.838  0.927   0.340   0.140
+  prevalência 20%, corrigida   51.6   0.200   0.879  0.927   0.206   0.032
+\end{terminal}
+
+Cada cenário estraga uma coisa diferente.
+
+\paragraph{Pacientes mais velhos: a calibração aguenta, a AUC cai.} A fração de doentes sobe para 0,645, e o modelo acompanha
+(prevê 0,643 em média): como a relação entre atributos e doença não mudou, e a idade está entre os atributos, as probabilidades
+continuam valendo. O que cai é a AUC, de 0,927 para 0,897. Ela não é uma propriedade só do modelo: depende de quem é avaliado.
+Entre os mais velhos, as notas de doentes e saudáveis se sobrepõem mais, e separar os dois fica mais difícil. A curva abaixo
+repete a conta com 21 intensidades de envelhecimento (e de rejuvenescimento):
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.72\textwidth,height=5.8cm,xlabel={idade média da população nova (anos)},ylabel={métrica},
+             ymin=0.83,ymax=0.97,legend pos=north east]
+  \addplot[acento,very thick,mark=*,mark size=1.2pt] table[x=idade,y=auc,col sep=comma]{figuras/dados/ml-producao/idade.csv};
+  \addlegendentry{AUC}
+  \addplot[azul,very thick,mark=square*,mark size=1.1pt] table[x=idade,y=acc,col sep=comma]{figuras/dados/ml-producao/idade.csv};
+  \addlegendentry{acurácia}
+  \addplot[gray,dashed] coordinates {(53.5,0.83) (53.5,0.97)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+A linha tracejada marca o \code{heart.csv}. Numa população de 42 anos de média, o mesmo modelo teria AUC 0,96; numa de 63, 0,88.
+Um número de validação vale para a população em que foi medido.
+
+\paragraph{Colesterol em mmol/L: um erro grosseiro com efeito pequeno.} Um colesterol de 300 mg/dL vira 7,8, que para o modelo
+é um colesterol absurdamente baixo:
+
+\begin{terminal}
+colesterol em mmol/L:
+  peso do colesterol nas 5 dobras: [0.170, 0.024, 0.117, 0.193, 0.075]
+  colesterol 300 mg/dL = 7.8 mmol/L vira z = -4.4 (era 1.1), dobra 1
+  probabilidade muda em média -0.042; 31 de 918 decisões trocam de lado
+\end{terminal}
+
+Era de esperar um desastre, e a acurácia cai só de 0,862 para 0,854. O motivo está na segunda linha: o peso do colesterol é
+pequeno, e nem é estável (de 0,024 a 0,193 conforme a dobra). Um $z$ que cai cerca de 4,5 unidades, vezes um peso médio de
+0,12, tira cerca de 0,5 do logito, o que muda a decisão de 31 pacientes, os que estavam perto do limiar. O mesmo erro de unidade num atributo de peso
+grande teria outro efeito. A lição não é ``erros de unidade são inofensivos''; é que o tamanho do estrago depende do peso, e ele
+pode ficar escondido. A calibração denuncia: a probabilidade média cai para 0,511, e o ECE passa de 0,037 para 0,056.
+
+\paragraph{Prevalência de 20\%: a AUC não muda, a calibração desaba.} A AUC fica em 0,927, exatamente: ela compara doentes com
+saudáveis em pares, e os doentes continuam os mesmos, só que em menor número. Mas o modelo, treinado com 55\% de doentes, prevê
+em média 0,340 numa população com 0,200, e o ECE quadruplica (0,140). Quem usar as probabilidades para decidir vai superestimar
+o risco de todo mundo. Aqui há uma correção exata, se a prevalência nova $\pi'$ for conhecida. Pela regra de Bayes
+(capítulo~\capnum{mat-probabilidade}), o log-chance $\ln \frac{p}{1-p}$ é a soma do log-chance a priori com um termo que só
+depende de como os atributos se distribuem em cada classe, e esse termo não mudou. Basta trocar a parte a priori:
+\[
+  \text{logito}' = \text{logito} + \ln\frac{\pi'}{1 - \pi'} - \ln\frac{\pi}{1 - \pi},
+  \qquad \pi = 0{,}553,\ \pi' = 0{,}2 .
+\]
+A última linha da tabela mostra o resultado: prevista 0,206 contra 0,200 real, ECE 0,032, melhor que o original. A acurácia
+também sobe (0,879), porque o limiar 0,5 sobre as probabilidades corrigidas passa a ser o limiar certo para essa população.
+
+\subsection{Detectar sem rótulos: Kolmogorov--Smirnov e PSI}
+
+Num hospital novo, os diagnósticos confirmados chegam semanas depois, quando chegam. Até lá, o que se tem são os atributos dos
+pacientes e as notas do modelo. A pergunta possível é: \emph{os pacientes de agora se parecem com os do treino?}
+
+O \termo{teste de Kolmogorov--Smirnov} (KS) compara duas amostras de um número (as idades do treino e as idades de agora, por
+exemplo) pela maior distância vertical entre as duas funções de distribuição acumulada empíricas, $D = \max_v |F_1(v) -
+F_2(v)|$. Para calcular, ordenam-se as duas amostras e anda-se pelas duas ao mesmo tempo, como na intercalação do
+\emph{merge sort}:
+
+\begin{codigo}
+let (mut i, mut j, mut d) = (0, 0, 0.0f64);
+while i < na && j < nb {
+    // avança os dois lados até passar do menor valor atual (empates andam juntos)
+    let v = a[i].min(b[j]);
+    while i < na && a[i] <= v { i += 1; }
+    while j < nb && b[j] <= v { j += 1; }
+    d = d.max((i as f64 / na as f64 - j as f64 / nb as f64).abs());
+}
+\end{codigo}
+
+Se as duas amostras vêm da mesma distribuição, $\sqrt{n_e}\,D$, com $n_e = n_1 n_2/(n_1 + n_2)$, segue aproximadamente a
+distribuição de Kolmogorov, e o valor-p sai da série $P(K > \lambda) = 2\sum_{k \geq 1} (-1)^{k-1} e^{-2k^2\lambda^2}$ (o
+programa usa uma pequena correção para amostras finitas no $\lambda$). Essa conta supõe valores contínuos; com empates (as
+idades são inteiras), o valor-p fica maior do que deveria, e o teste, mais cauteloso.
+
+O \termo{índice de estabilidade populacional} (PSI, \emph{population stability index}) é a alternativa usada há muito tempo em
+modelos de crédito. Divide-se a variável em dez faixas pelos decis do treino (então cada faixa tem 10\% do treino), conta-se a
+fração $a_k$ dos dados novos em cada faixa e soma-se
+\[
+  \text{PSI} = \sum_k (a_k - e_k)\,\ln\frac{a_k}{e_k}, \qquad e_k = 0{,}1 .
+\]
+Cada termo é positivo (os dois fatores têm o mesmo sinal), e o total é zero só se as frações forem iguais. Uma regra prática
+muito citada diz: abaixo de 0,1, estável; de 0,1 a 0,25, mudança moderada; acima de 0,25, mudança grande. O programa sorteia 300
+pacientes de cada cenário, com os pesos dele (como um mês de atendimento no hospital novo), e compara com os 918 do treino:
+
+\begin{terminal}
+detecção sem rótulos: 300 pacientes novos contra os 918 do treino
+teste de Kolmogorov-Smirnov, D (valor-p):
+  cenário               idade           colesterol      freq. máx.      nota do modelo
+  sem mudança           0.04 (0.77)     0.06 (0.35)     0.02 (1.00)     0.06 (0.38)
+  pacientes mais velhos 0.30 (2e-18)    0.06 (0.36)     0.09 (0.04)     0.10 (0.02)
+  colesterol em mmol/L  0.02 (1.00)     0.81 (3e-132)   0.04 (0.79)     0.11 (0.010)
+  prevalência 20%       0.10 (0.01)     0.07 (0.16)     0.12 (0.003)    0.26 (3e-14)
+índice de estabilidade populacional (PSI):
+  cenário               idade           colesterol      freq. máx.      nota do modelo
+  sem mudança           0.036           0.036           0.012           0.024
+  pacientes mais velhos 0.548           0.101           0.067           0.098
+  colesterol em mmol/L  0.020           6.817           0.022           0.084
+  prevalência 20%       0.102           0.053           0.085           0.293
+PSI da idade em 1000 amostras sem mudança: média 0.031, acima de 0,1 em 0
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Sem mudança, nada acusa.} Os valores-p ficam entre 0,35 e 1,00, e os PSI entre 0,012 e 0,036. Mesmo sem
+        mudança, o PSI não é zero: 300 pacientes sorteados nunca caem exatamente 10\% em cada faixa. A última linha mede esse
+        ruído: em 1000 amostras sem mudança, o PSI da idade dá 0,031 em média e nunca passa de 0,1. É o que a aproximação
+        $\text{PSI} \approx \sum_k (a_k - e_k)^2/e_k$ prevê: essa soma é a estatística qui-quadrado dividida por $n$, e a
+        média dela é $(k - 1)/n = 9/300 = 0{,}03$.
+  \item \textbf{Os mais velhos aparecem na idade}, com $D = 0{,}30$ e PSI 0,548, e mal aparecem na nota do modelo (PSI 0,098,
+        abaixo do limite de 0,1). Monitorar só a saída do modelo teria deixado passar uma mudança que custou 3 pontos de AUC.
+  \item \textbf{O erro de unidade é o mais fácil de ver}: PSI 6,8 no colesterol. O $D$ é 0,81, e não 1, por um motivo que o
+        livro já conhece: os 172 colesteróis zero (os não medidos) continuam zero em qualquer unidade, e $1 - 172/918 = 0{,}81$.
+  \item \textbf{A prevalência nova aparece na nota do modelo} ($D = 0{,}26$, PSI 0,293), mais do que em qualquer atributo
+        isolado. Faz sentido: com menos doentes, há mais notas baixas, e a nota é o resumo de todos os atributos ao mesmo
+        tempo. Um PSI alto na nota sem PSI alto nos atributos individuais sugere mudança de prevalência, e a correção da seção
+        anterior.
+\end{itemize}
+
+Um cuidado: com vinte atributos e um teste por semana, algum valor-p abaixo de 0,05 vai aparecer por acaso (são as comparações
+múltiplas do capítulo~\capnum{mat-estatistica}). Na prática se usa um limite mais rigoroso, ou se exige que o alarme se repita.
+
+\begin{atencao}[Detectar não é corrigir]
+KS e PSI dizem que \emph{os pacientes mudaram}, não que \emph{o modelo piorou}. Os mais velhos mudaram muito a idade (PSI
+0,548) e custaram 1,3 ponto de acurácia; o erro de unidade mudou o colesterol de forma absurda (PSI 6,8) e custou 0,8 ponto. Só
+os rótulos, quando chegam, medem o desempenho. O monitoramento sem rótulos serve para saber onde olhar primeiro.
+\end{atencao}
+
+%=====================================================================
+\section{Interpretabilidade: o que o modelo usa}
+%=====================================================================
+
+Há duas perguntas diferentes atrás de ``por que o modelo decidiu isso?''. Uma é \textbf{global}: de quais variáveis o modelo
+depende, no conjunto dos pacientes? A outra é \textbf{local}: o que pesou para \emph{este} paciente? O programa \code{explicar}
+responde às duas, sempre com as 11 variáveis originais do \code{heart.csv}, e não com as 19 colunas: ``tipo de dor'' é uma
+variável, mesmo que vire quatro colunas 0/1.
+
+\subsection{Importância por permutação}
+
+O capítulo~\capnum{ml-arvores} usou a importância por permutação na floresta (a ideia é de Breiman, 2001). Aqui ela é aplicada
+à logística, nas previsões fora da dobra: dentro do teste de cada dobra, os valores de uma variável são embaralhados entre os
+pacientes, o que quebra a relação dela com o diagnóstico sem mudar a distribuição dela, e mede-se quanto a AUC e a acurácia
+caem. O embaralhamento é repetido 20 vezes; o ``$\pm$'' é o desvio entre as repetições. A última coluna, a média de $|\text{SHAP}|$,
+é explicada na próxima subseção.
+
+\begin{terminal}
+importância por permutação (logística, fora da dobra, 20 embaralhamentos):
+  sem embaralhar: AUC 0.9266, acurácia 0.862
+  variável         queda da AUC      queda da acurácia   média |SHAP|
+  inclinação ST    0.0805 ± 0.0058    0.0851 ± 0.0067     1.154
+  tipo de dor      0.0326 ± 0.0048    0.0319 ± 0.0056     0.831
+  sexo             0.0174 ± 0.0031    0.0224 ± 0.0068     0.515
+  colesterol       0.0173 ± 0.0034    0.0281 ± 0.0041     0.537
+  angina           0.0096 ± 0.0025    0.0103 ± 0.0038     0.434
+  glicemia         0.0075 ± 0.0024    0.0062 ± 0.0043     0.345
+  oldpeak          0.0071 ± 0.0024    0.0064 ± 0.0044     0.358
+  idade            0.0009 ± 0.0007   -0.0008 ± 0.0034     0.136
+  pressão          0.0003 ± 0.0005   -0.0023 ± 0.0024     0.085
+  ECG              0.0002 ± 0.0007   -0.0060 ± 0.0023     0.074
+  freq. máx.      -0.0006 ± 0.0005   -0.0023 ± 0.0017     0.067
+\end{terminal}
+
+A inclinação do ST domina: sem ela, a AUC cai 8 pontos. Depois vêm o tipo de dor, o sexo e o colesterol (que inclui a coluna
+``colesterol medido'', o indicador dos zeros). As quatro últimas não fazem falta nenhuma: embaralhá-las muda a AUC em menos de
+0,001, e a acurácia às vezes até \emph{sobe} um pouco, o que só quer dizer que a queda verdadeira é zero e o resto é ruído. A
+idade é o caso instrutivo. O capítulo~\capnum{ml-oficio} mediu que a idade, sozinha, separa doentes de saudáveis com AUC 0,668.
+Aqui, embaralhá-la não muda nada. As duas medidas estão certas: a idade carrega informação, mas a mesma informação já está nas
+outras variáveis (a correlação entre idade e frequência máxima, por exemplo, é $-0{,}382$), e o modelo não precisa dela. A permutação mede
+\emph{dependência do modelo}, não relevância médica.
+
+\subsection{SHAP: dividir a decisão entre os atributos}
+
+Para um paciente só, a pergunta é: quanto cada atributo contribuiu para a nota dele, comparada com a nota de um paciente
+``típico''? A resposta clássica vem da teoria dos jogos. Lloyd Shapley (1953) perguntou como dividir o ganho de uma coalizão
+entre os jogadores de forma justa, e mostrou que há uma única divisão com quatro propriedades razoáveis (entre elas, que as partes
+somam o total). O \termo{valor de Shapley} do jogador $j$ é o ganho médio de acrescentá-lo, em todas as ordens possíveis de
+chegada:
+\[
+  \phi_j = \sum_{S \subseteq N \setminus \{j\}} \frac{|S|!\,(n - |S| - 1)!}{n!}\,\bigl(v(S \cup \{j\}) - v(S)\bigr).
+\]
+Lundberg e Lee (2017) aplicaram isso a modelos, com o nome SHAP (\emph{SHapley Additive exPlanations}): os jogadores são os
+atributos, e $v(S)$ é a nota média do modelo quando os atributos em $S$ têm os valores do paciente e os outros vêm de pacientes
+do treino (o ``fundo''), sorteados \emph{independentemente} dos primeiros. Calcular pela definição custa $2^n$ coalizões, cada
+uma com uma média sobre o fundo inteiro. O programa faz exatamente isso:
+
+\begin{codigo}
+let v: Vec<f64> = (0..1usize << d).map(|s| {
+    fundo.iter().map(|b| {
+        let z: Vec<f64> = (0..d).map(|j| if s >> j & 1 == 1 { x[j] } else { b[j] }).collect();
+        f(&z)
+    }).sum::<f64>() / fundo.len() as f64
+}).collect();
+(0..d).map(|j| {
+    (0..1usize << d).filter(|s| s >> j & 1 == 0).map(|s| {
+        let k = s.count_ones() as usize;
+        fat(k) * fat(d - k - 1) / fat(d) * (v[s | 1 << j] - v[s])
+    }).sum()
+}).collect()
+\end{codigo}
+
+Cada coalizão é um número de $d$ bits: o bit $j$ ligado quer dizer ``o atributo $j$ tem o valor do paciente''. Para um modelo
+linear, $f(x) = \sum_j w_j x_j + b$, a conta tem resposta fechada. Como $f$ é uma soma e o fundo é sorteado de forma
+independente, $v(S) = b + \sum_{j \in S} w_j x_j + \sum_{j \notin S} w_j \bar{x}_j$, e acrescentar $j$ a qualquer coalizão
+soma sempre o mesmo $w_j (x_j - \bar{x}_j)$. A média de uma constante é a constante:
+\[
+  \phi_j = w_j\,(x_j - \bar{x}_j).
+\]
+Para conferir, o programa treina uma logística com 6 atributos ($2^6 = 64$ coalizões, fundo de 734 pacientes) e compara as duas
+contas nos 184 pacientes de teste. A nota $f$ pode ser o logito (o log-chance, onde o modelo é linear) ou a probabilidade (onde
+não é):
+
+\begin{terminal}
+SHAP, modelo de 6 atributos (dobra 1, fundo: 734 pacientes do treino, 64 coalizões):
+  maior |w_j (x_j - média_j) - Shapley|, em log-chance, 184 pacientes: 1.3e-14
+  na probabilidade: maior |Σ φ_j - (p(x) - média de p)|: 1.7e-14
+  um paciente (37 anos, sexo M, colesterol 283, freq. máx. 98, angina N, oldpeak 0):
+    atributo       x padron.  w (x - média)  coalizões  na probabilidade
+    idade            -1.757      -0.4137     -0.4137     -0.0787
+    sexo M            0.520      +0.3308     +0.3308     +0.0615
+    colesterol        0.761      +0.2004     +0.2004     +0.0392
+    freq. máx.       -1.571      +0.8583     +0.8583     +0.1692
+    angina           -0.831      -0.5872     -0.5872     -0.1018
+    oldpeak          -0.842      -0.6002     -0.6002     -0.1034
+    soma em log-chance:    -0.2116 = 0.1568 - 0.3684
+    soma na probabilidade: -0.0140 = 0.5391 - 0.5531
+\end{terminal}
+
+Em log-chance, fórmula e definição concordam até $10^{-14}$, o arredondamento de somar 64 médias de 734 números. Na
+probabilidade, a fórmula fechada não vale (a sigmoide não é linear), mas a propriedade de eficiência vale: as contribuições
+somam exatamente a diferença entre a nota do paciente e a nota média do fundo. A leitura do paciente é direta: 37 anos, sem
+angina e com oldpeak 0 puxam para ``saudável''; a frequência cardíaca máxima baixa (98, $z = -1{,}57$) e o sexo masculino puxam
+para ``doente''; o saldo deixa a probabilidade em 0,539, perto da média do treino (0,553).
+
+No modelo completo, com 19 colunas, a fórmula fechada dá o SHAP de cada paciente de graça, e a média de $|\phi|$ (somando as
+colunas de cada variável) é a última coluna da tabela de permutação. As duas medidas concordam no topo (inclinação do ST, tipo de
+dor, sexo, colesterol) e no fundo (frequência máxima, ECG, pressão). Elas discordam no meio, e a discordância é instrutiva:
+glicemia e oldpeak têm SHAP médio de 0,35, mas embaralhá-las custa menos de 0,01 de AUC. O SHAP mede o quanto a nota se
+\emph{move} com a variável; a permutação mede o quanto a nota \emph{acerta menos} sem ela. Uma variável pode mover a nota sem
+acrescentar acerto, quando o que ela informa já está, em parte, nas outras.
+
+\begin{nota}[Atributos correlacionados]
+A fórmula $w_j (x_j - \bar{x}_j)$ vale para a versão de SHAP que preenche os atributos ausentes com valores do fundo sorteados
+de forma independente, como no código acima. Ela trata os atributos como se fossem independentes, e no \code{heart.csv} eles não
+são: idade e frequência máxima andam juntas. Existe uma versão ``condicional'', que sorteia os ausentes de acordo com os
+presentes; ela dá outros números e é muito mais difícil de calcular. As duas respondem a perguntas diferentes, e nenhuma é causal.
+\end{nota}
+
+\subsection{Dependência parcial}
+
+A \termo{dependência parcial} (Friedman, 2001, o mesmo artigo do \emph{gradient boosting}) mostra a nota em função de uma
+variável: para cada valor $v$, dá-se o valor $v$ a \emph{todos} os pacientes do treino, mantendo o resto de cada um, e faz-se a
+média das probabilidades. O programa desenha a curva para a logística e para um \emph{gradient boosting} do
+capítulo~\capnum{ml-arvores} (50 árvores de profundidade 3, taxa 0,1), os dois treinados na dobra 1:
+
+\begin{terminal}
+dependência parcial (dobra 1; boosting: 50 árvores de profundidade 3, taxa 0,1)
+  AUC na dobra 1: logística 0.915, boosting 0.925
+  colesterol    logística  boosting
+     100         0.469     0.521
+     200         0.504     0.519
+     300         0.538     0.542
+     400         0.570     0.549
+     500         0.602     0.549
+  0 (não medido) 0.706     0.663
+  como está      0.553     0.553
+  no treino: 132 colesteróis zero, 90% deles doentes
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.49\textwidth,height=5.2cm,xlabel={idade (anos)},ylabel={probabilidade média},
+             ymin=0.45,ymax=0.62,legend pos=north west,legend style={font=\scriptsize}]
+  \addplot[acento,very thick] table[x=idade,y=logistica,col sep=comma]{figuras/dados/ml-producao/dp_idade.csv};
+  \addlegendentry{logística}
+  \addplot[azul,very thick] table[x=idade,y=boosting,col sep=comma]{figuras/dados/ml-producao/dp_idade.csv};
+  \addlegendentry{\emph{boosting}}
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.49\textwidth,height=5.2cm,xlabel={colesterol (mg/dL)},
+             ymin=0.45,ymax=0.62,legend pos=north west,legend style={font=\scriptsize}]
+  \addplot[acento,very thick] table[x=colesterol,y=logistica,col sep=comma]{figuras/dados/ml-producao/dp_colesterol.csv};
+  \addlegendentry{logística}
+  \addplot[azul,very thick] table[x=colesterol,y=boosting,col sep=comma]{figuras/dados/ml-producao/dp_colesterol.csv};
+  \addlegendentry{\emph{boosting}}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Três coisas aparecem.
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{A idade quase não move o modelo}: de 30 a 76 anos, a probabilidade média sobe só de 0,52 para 0,59 na
+        logística, e de 0,53 para 0,57 no \emph{boosting}. É o mesmo recado da permutação, visto de outro ângulo.
+  \item \textbf{No colesterol, os modelos discordam na forma.} A logística só sabe fazer uma reta no logito: de 100 a 500,
+        sobe sem parar, de 0,47 para 0,60. O \emph{boosting} fica praticamente plano (0,52 a 0,55): é constante abaixo de 220,
+        sobe um pouco até 340 e não muda mais daí em diante. Os dois têm AUC parecida (0,915 e 0,925), e a dependência parcial é a única ferramenta
+        deste capítulo que mostra essa diferença.
+  \item \textbf{O maior efeito do colesterol é não ter sido medido.} Pôr colesterol 0 em todo mundo leva a probabilidade média a
+        0,706 (logística) e 0,663 (\emph{boosting}), mais do que qualquer valor real. No treino, 90\% dos 132 pacientes sem
+        colesterol registrado são doentes. Os dois modelos aprenderam um fato sobre \emph{como os dados foram coletados}, não
+        sobre o corpo humano. Num hospital que mede o colesterol de todo mundo, esse sinal desaparece, e é exatamente o tipo de
+        mudança de registro da seção anterior.
+\end{itemize}
+
+%=====================================================================
+\section{Vieses e justiça: o modelo erra igual para todos?}
+%=====================================================================
+
+O programa \code{justica} separa as previsões fora da dobra por sexo. As mulheres são 21\% da base e têm uma fração de doentes
+muito menor (25,9\% contra 63,2\%). Para cada grupo, mede a calibração (prevista média contra fração real), a AUC, a
+sensibilidade (dos doentes, quantos o modelo encontra), a taxa de falsos positivos (dos saudáveis, quantos ele alarma) e a
+precisão (dos alarmes, quantos são doentes), as métricas do capítulo~\capnum{ml-oficio}. O ``$\pm$'' é o erro-padrão de uma
+proporção, $\sqrt{q(1-q)/m}$, com $m$ o número de doentes (para a sensibilidade) ou de saudáveis (para os falsos positivos):
+
+\begin{terminal}
+logística com todas as colunas (fora da dobra, limiar 0,5; ± = erro-padrão):
+  grupo     n  doentes  prevista  AUC    sensib.        falsos pos.    precisão
+  M      725  0.632    0.630     0.915  0.906 ± 0.014  0.213 ± 0.025  0.879
+  F      193  0.259    0.262     0.923  0.760 ± 0.060  0.105 ± 0.026  0.717
+
+calibração por grupo (prevista média → fração real; pacientes)
+  M:  0.07→0.07 (171)  0.28→0.29 (59)  0.48→0.53 (38)  0.71→0.81 (85)  0.94→0.91 (372)
+  F:  0.04→0.06 (121)  0.25→0.28 (18)  0.54→0.25 (8)  0.73→0.67 (24)  0.88→0.91 (22)
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.55\textwidth,height=6cm,xmin=0,xmax=1,ymin=0,ymax=1,axis equal image,
+             xlabel={probabilidade prevista},ylabel={fração real de doentes},legend pos=outer north east,legend style={font=\scriptsize}]
+  \addplot[gray,dashed,domain=0:1] {x};
+  \addlegendentry{calibração perfeita}
+  \addplot[azul,very thick,mark=square*,mark size=1.6pt] table[x=prevista,y=real,col sep=comma]{figuras/dados/ml-producao/calibracao_M.csv};
+  \addlegendentry{homens}
+  \addplot[acento,very thick,mark=*,mark size=1.8pt] table[x=prevista,y=real,col sep=comma]{figuras/dados/ml-producao/calibracao_F.csv};
+  \addlegendentry{mulheres}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O modelo é \textbf{calibrado nos dois grupos}: prevê 0,630 para homens com 0,632 de doentes, e 0,262 para mulheres com 0,259.
+Faixa a faixa, quase todos os pontos ficam perto da diagonal. Os dois desvios maiores são 0,71 previsto contra 0,81 real nos
+homens (85 pacientes; o erro-padrão é $\sqrt{0{,}8 \times 0{,}2/85} \approx 0{,}043$, então o desvio é de cerca de 2,3 erros-padrão) e
+0,54 contra 0,25 numa faixa com só 8 mulheres, em que uma mulher a mais ou a menos muda a fração em 0,125. A AUC também é parecida (0,915 e 0,923). Mesmo assim, \textbf{as taxas de
+erro são muito diferentes}: o modelo encontra 90,6\% dos homens doentes e só 76,0\% das mulheres doentes, uma diferença de
+quase 15 pontos. O erro-padrão das mulheres é grande, 0,060, porque há só 50 mulheres doentes; o da diferença é
+$\sqrt{0{,}014^2 + 0{,}060^2} \approx 0{,}062$, e 15 pontos são 2,4 vezes isso. Em
+compensação, alarma à toa 21,3\% dos homens saudáveis e só 10,5\% das mulheres saudáveis.
+
+O que seria ``justo'' aqui? Pelo menos três definições são defendidas, e todas parecem razoáveis:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Calibração por grupo}: uma nota 0,7 quer dizer 70\% de risco, seja quem for. (Vale aqui.)
+  \item \textbf{Mesma sensibilidade} (``igualdade de oportunidade''): um doente tem a mesma chance de ser encontrado, seja quem for.
+        (Não vale: 0,906 contra 0,760.)
+  \item \textbf{Mesmas taxas de erro} (``chances equalizadas''): mesma sensibilidade e mesma taxa de falsos positivos. (Não vale.)
+\end{itemize}
+
+\subsection{O teorema de impossibilidade}
+
+Não é falta de esforço. Kleinberg, Mullainathan e Raghavan (2016) e, de forma independente, Chouldechova (2017) mostraram que,
+quando as prevalências dos grupos são diferentes, nenhum classificador imperfeito consegue ter ao mesmo tempo calibração por grupo
+e taxas de erro iguais. (A discussão ficou famosa em 2016, quando a ProPublica mostrou que um sistema de previsão de reincidência
+criminal usado nos Estados Unidos, o COMPAS, tinha taxas de falsos positivos diferentes entre réus negros e brancos, e a empresa
+respondeu que o sistema era calibrado nos dois grupos. As duas afirmações podiam ser verdadeiras ao mesmo tempo.)
+
+A versão de Chouldechova cabe numa linha. Com $p$ a prevalência do grupo, PPV (\emph{positive predictive value}) a precisão,
+TPR (\emph{true positive rate}) a sensibilidade e FPR (\emph{false positive rate}) a taxa de falsos positivos, as definições dão
+$\text{FP} = \text{VP}\,(1 - \text{PPV})/\text{PPV}$, $\text{VP} = \text{TPR}\cdot np$ e $\text{FPR} = \text{FP}/(n(1-p))$.
+Juntando:
+\[
+  \text{FPR} = \frac{p}{1 - p} \cdot \frac{1 - \text{PPV}}{\text{PPV}} \cdot \text{TPR}.
+\]
+Não é uma aproximação: é uma identidade, e vale para qualquer classificador. O programa a confere com os números medidos:
+
+\begin{terminal}
+identidade FPR = p/(1-p) · (1-PPV)/PPV · TPR, com os números medidos:
+  M: 0.632/0.368 · 0.121/0.879 · 0.906 = 0.213   (medido: 0.213)
+  F: 0.259/0.741 · 0.283/0.717 · 0.760 = 0.105   (medido: 0.105)
+  se as mulheres tivessem a precisão (0.879) e a sensibilidade (0.906) dos homens,
+  a taxa de falsos positivos delas seria obrigatoriamente 0.044 (a deles: 0.213)
+\end{terminal}
+
+A identidade diz que, fixadas a precisão e a sensibilidade, a taxa de falsos positivos é proporcional a $p/(1-p)$, a chance a
+priori. Para os homens, $0{,}632/0{,}368 = 1{,}72$; para as mulheres, $0{,}259/0{,}741 = 0{,}35$, cinco vezes menos. Se as
+mulheres tivessem a mesma precisão e a mesma sensibilidade dos homens, a taxa de falsos positivos delas seria forçosamente 0,044,
+cinco vezes menor que a deles. Igualar as três é impossível, salvo se as prevalências forem iguais ou o modelo for perfeito
+($\text{PPV} = 1$ e $\text{FPR} = 0$ nos dois grupos). E a precisão, num modelo calibrado, acompanha a prevalência: entre os
+alarmados, a fração de doentes é maior onde há mais doentes.
+
+Dá para forçar uma das igualdades. Com um limiar só para as mulheres, o programa baixa o limiar até a sensibilidade delas
+alcançar a dos homens:
+
+\begin{terminal}
+limiar 0,5 para M e 0.095 para F (iguala a sensibilidade):
+  grupo     n  doentes  prevista  AUC    sensib.        falsos pos.    precisão
+  M      725  0.632    0.630     0.915  0.906 ± 0.014  0.213 ± 0.025  0.879
+  F      193  0.259    0.262     0.923  0.920 ± 0.038  0.308 ± 0.039  0.511
+\end{terminal}
+
+O limiar cai para 0,095 (como há só 50 mulheres doentes, cada uma vale 2 pontos de sensibilidade, e o primeiro limiar que
+alcança os homens passa um pouco: 0,920). O preço aparece no resto da linha: a taxa de falsos positivos das mulheres triplica,
+de 0,105 para 0,308, e passa a ser \emph{maior} que a dos homens; de cada dois alarmes nas mulheres, um é falso. A identidade
+garantiu isso. Qual das igualdades importa mais não é uma pergunta de matemática: num exame de triagem barato, perder um doente é
+muito pior que um alarme falso, e igualar a sensibilidade pode ser o certo; num tratamento arriscado, pode não ser. A matemática
+só garante que não dá para ter tudo, e quanto custa cada escolha. (Usar o sexo explicitamente na decisão, como aqui, levanta
+questões legais e éticas que dependem do contexto e do país; este capítulo só mede.)
+
+\subsection{Tirar a coluna resolve?}
+
+\begin{raciocinioerrado}{``É só não dar o sexo ao modelo: o que ele não vê, ele não pode usar para discriminar''}
+Parece o caminho mais limpo: retreinar sem a coluna ``sexo'' e declarar o modelo neutro. A ideia tem até nome em inglês,
+\emph{fairness through unawareness}, ``justiça pela ignorância''.
+\end{raciocinioerrado}
+
+O programa retreina a logística, com as mesmas dobras, sem a coluna 1 (``sexo M''), e refaz a tabela por grupo. Depois tenta
+prever o próprio sexo a partir das outras 18 colunas:
+
+\begin{terminal}
+sem a coluna sexo (acurácia 0.861; com ela, 0.862):
+  grupo     n  doentes  prevista  AUC    sensib.        falsos pos.    precisão
+  M      725  0.632    0.601     0.914  0.891 ± 0.015  0.176 ± 0.023  0.897
+  F      193  0.259    0.372     0.923  0.820 ± 0.054  0.154 ± 0.030  0.651
+
+o sexo escondido nas outras 18 colunas: AUC para prever o sexo 0.683
+  peso padronizado da coluna sexo (base inteira): +0.630
+\end{terminal}
+
+A acurácia total quase não muda (0,861 contra 0,862), mas as diferenças entre os grupos não somem; mudam de forma.
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{As taxas de erro se aproximam.} A diferença de sensibilidade cai de 15 para 7 pontos (0,891 contra 0,820), e a
+        de falsos positivos, de 11 para 2 pontos (0,176 contra 0,154). Os 7 pontos que sobram são 1,3 erro-padrão da diferença
+        ($\sqrt{0{,}015^2 + 0{,}054^2} \approx 0{,}056$): com 50 mulheres doentes, não dá para dizer se são reais.
+  \item \textbf{A calibração por grupo quebra.} O modelo passa a prever 0,372 para as mulheres, que têm 0,259 de doentes: um
+        exagero de 11 pontos, para todas elas. E 0,601 para os homens, que têm 0,632. Sem saber o sexo, o modelo dá a todos um
+        risco ``médio'' entre os dois grupos, e erra na direção de cada um. A precisão nas mulheres cai de 0,717 para 0,651.
+  \item \textbf{O sexo não sumiu dos dados.} As outras 18 colunas preveem o sexo com AUC 0,683: o modelo ainda consegue usá-lo em
+        parte, por variáveis que andam junto com ele (as \termo{variáveis substitutas}, \emph{proxies}). Com mais atributos, como
+        num prontuário de verdade, a reconstrução tende a ser melhor.
+\end{itemize}
+Tirar a coluna foi trocar um tipo de diferença (taxas de erro) por outro (calibração), exatamente o que o teorema diz que
+acontece quando as prevalências são diferentes. O peso da coluna sexo no modelo completo é $+0{,}630$ em unidades padronizadas,
+um dos maiores, e esconder essa informação não muda o fato de que, nestes dados, os homens têm mais doença.
+
+\begin{raciociniocerto}{Medir por grupo, escolher a igualdade que importa, e dizer o preço}
+Tirar o atributo não garante nada: o modelo usa substitutos, e a calibração por grupo pode piorar. O caminho honesto é medir as
+métricas por grupo (com os erros-padrão, porque os grupos pequenos têm números instáveis), decidir com quem vai usar o modelo qual
+igualdade importa naquele uso, e relatar o que se sacrificou. Às vezes manter o atributo é o que permite corrigir: só com ele se
+pode calibrar ou escolher limiares por grupo.
+\end{raciociniocerto}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Um modelo é o preparo mais os pesos, com o registro de dados (\emph{hash}), semente e versões. Salvos com \code{\{\}},
+        os \code{f64} voltam idênticos, e as 184 previsões recarregadas batem bit a bit; com 6 casas, todas mudam.
+  \item Só trocar a semente das dobras move a acurácia da logística de 0,862 a 0,871; a semente 7 do livro é a pior de dez.
+  \item Pacientes mais velhos derrubam a AUC (0,927 para 0,897) com a calibração intacta; prevalência de 20\% mantém a AUC e
+        estraga a calibração (ECE 0,140), que se corrige somando ao logito a diferença dos log-chances a priori.
+  \item KS e PSI detectam mudanças sem rótulos (PSI 0,548 na idade, 6,8 no colesterol em mmol/L, 0,293 na nota com outra
+        prevalência), mas não medem o estrago: o maior PSI custou menos de 1 ponto de acurácia.
+  \item A permutação mede a dependência do modelo: inclinação do ST 0,08 de AUC, idade zero (embora sozinha tenha AUC 0,668).
+        Para a logística, SHAP $= w_j(x_j - \bar{x}_j)$, conferido contra as 64 coalizões até $10^{-14}$. A dependência parcial
+        mostrou que ``colesterol não medido'' vale mais que qualquer colesterol.
+  \item O modelo é calibrado nos dois sexos e tem sensibilidade 0,906 nos homens e 0,760 nas mulheres. Com prevalências
+        diferentes (0,632 e 0,259), a identidade $\text{FPR} = \frac{p}{1-p}\frac{1-\text{PPV}}{\text{PPV}}\text{TPR}$ impede
+        igualar tudo. Tirar a coluna sexo aproxima as taxas de erro, quebra a calibração (0,372 previsto, 0,259 real) e não
+        apaga o sexo (AUC 0,683 para reconstruí-lo).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+MLOps & \emph{machine learning operations}: práticas para treinar, publicar e manter modelos em uso \\
+FNV-1a & \emph{Fowler–Noll–Vo}: função de \emph{hash} simples, não criptográfica \\
+SHA-256 & \emph{secure hash algorithm} de 256 bits: \emph{hash} criptográfico \\
+\emph{drift} & \emph{dataset shift}: mudança entre a distribuição do treino e a do uso \\
+ECE & \emph{expected calibration error}: média ponderada de $|\text{prevista} - \text{real}|$ por faixa \\
+KS & teste de Kolmogorov--Smirnov: maior distância entre duas distribuições acumuladas \\
+PSI & \emph{population stability index}: $\sum (a - e)\ln(a/e)$ em faixas do treino \\
+SHAP & \emph{SHapley Additive exPlanations}: valores de Shapley aplicados aos atributos de um modelo \\
+dependência parcial & nota média do modelo com uma variável fixada num valor para todos \\
+PPV, TPR, FPR & \emph{positive predictive value} (precisão), \emph{true} e \emph{false positive rate} \\
+\emph{proxy} & variável substituta: carrega a informação de um atributo retirado \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Grave o modelo em binário, com \code{f64::to\_le\_bytes}, e compare o tamanho com o \code{modelo.txt}. As previsões
+        recarregadas continuam idênticas bit a bit? Que vantagem o texto tem que o binário não tem?
+  \item No cenário de prevalência de 20\%, suponha que a prevalência nova não é conhecida. Estime-a sem rótulos, com a média das
+        probabilidades previstas depois da correção, e repita até convergir (é o algoritmo EM, do capítulo~\capnum{ml-agrupamento},
+        para este problema). Chega perto de 0,2?
+  \item Repita a detecção com 50, 100 e 1000 pacientes novos. A partir de quantos pacientes o KS acusa os mais velhos na idade
+        com valor-p abaixo de 0,01? E o PSI passa de 0,25?
+  \item Calcule o SHAP do \emph{boosting} pela definição por coalizões, com 6 atributos, e compare com o da logística no mesmo
+        paciente. A eficiência (soma igual a $f(x)$ menos a média) continua valendo?
+  \item No modelo sem a coluna sexo, escolha um limiar por grupo que iguale a taxa de falsos positivos. O que acontece com a
+        sensibilidade e a precisão? Confira os números com a identidade de Chouldechova.
+\end{exercicios}
