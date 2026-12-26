@@ -1,0 +1,715 @@
+\chapter{Busca, RAG e agentes}
+\label{cap:ml-rag}
+
+O capítulo~\capnum{ml-llm} terminou com um modelo que sabe continuar texto e seguir instruções. Duas coisas ele não sabe fazer
+sozinho: usar o que não estava no treino e dizer de onde tirou o que diz. Este capítulo constrói a parte que resolve as duas, a
+\termo{busca}, e explica a parte que usa o resultado dela, a geração. Ele constrói, medindo cada passo:
+\begin{enumerate}[leftmargin=1.5em]
+  \item uma base de busca feita com o próprio livro, cortado em trechos, e um conjunto de 80 perguntas para avaliá-la;
+  \item a busca lexical (TF-IDF e BM25) com um índice invertido, implementados à mão;
+  \item a busca vetorial (LSA, vetores densos obtidos com uma SVD truncada), exata e aproximada (IVF com $k$-means);
+  \item a montagem do contexto que seria entregue a um modelo de linguagem, com a citação das fontes;
+  \item um agente de brinquedo, que mostra o laço ``pensar, chamar uma ferramenta, observar'' com uma política escrita à mão.
+\end{enumerate}
+\begin{atencao}[O que não foi executado]
+Nesta máquina não roda nenhum modelo de linguagem. Tudo o que é \emph{busca} foi implementado e medido. Tudo o que é
+\emph{geração} (o modelo lendo o contexto e escrevendo a resposta, o modelo escolhendo ferramentas) é explicado, e o texto diz,
+em cada caso, que não foi executado. O ``cérebro'' do agente da seção sobre agentes é uma regra escrita à mão, não um modelo.
+\end{atencao}
+O código está em \code{codigo/ml-ia/rag}, só com \code{std} e \code{rand}.
+
+%=====================================================================
+\section{Por que buscar}
+%=====================================================================
+
+Um modelo de linguagem guarda o que aprendeu nos pesos, e os pesos param de mudar quando o treino termina. Daí três limites:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{O que não estava no treino, o modelo não sabe}: um documento interno de uma empresa, a versão nova de uma
+        biblioteca, este capítulo. Ele pode até responder com segurança, mas a resposta sai do que é \emph{plausível}, não do que
+        é verdade.
+  \item \textbf{O modelo não cita fonte.} Nos pesos não há um ponteiro para o documento de onde um fato veio. Sem fonte, quem lê
+        não tem como conferir.
+  \item \textbf{Atualizar é caro.} Ensinar um fato novo pelos pesos exige mais treino (o ajuste fino do capítulo~\capnum{ml-llm}),
+        e nada garante que o fato fique guardado sem estragar outros.
+\end{itemize}
+A \termo{geração aumentada por recuperação} (RAG, \emph{retrieval-augmented generation}; o nome é do artigo de Lewis e
+colaboradores, de 2020) contorna os três: antes de responder, um \termo{buscador} procura, numa base de documentos, os trechos
+mais relacionados à pergunta, e esses trechos são colocados no texto de entrada do modelo (o \termo{contexto}, ou
+\emph{prompt}). O modelo responde lendo, e não lembrando. Atualizar a base é trocar arquivos; a fonte é o trecho, que pode ser
+citado. No artigo original o buscador e o gerador eram redes treinadas juntas; na prática de hoje, quase sempre o buscador é um
+sistema separado, como o deste capítulo, e o gerador é um LLM usado sem nenhum treino a mais.
+
+A qualidade do RAG fica limitada pela da busca: se o trecho certo não chegar ao contexto, o modelo não tem como usá-lo. Por isso
+o capítulo gasta a maior parte do espaço na busca, que é também a parte que dá para medir sem modelo.
+
+%=====================================================================
+\section{A base: o livro em trechos}
+%=====================================================================
+
+A base é o próprio livro: a cópia congelada dos 94 capítulos usada no capítulo~\capnum{ml-llm} (em
+\code{codigo/ml-ia/llm/corpus}), com o LaTeX removido pela mesma rotina, que tira blocos de código, terminais e fórmulas e deixa a
+prosa. Este capítulo e os escritos depois daquela cópia não estão na base.
+
+\begin{terminal}
+corpus: 94 capítulos, 160622 palavras, 3823 parágrafos
+trechos: janelas de 100 palavras, uma a cada 50: 3167 trechos
+\end{terminal}
+
+Um documento inteiro é grande demais para ir ao contexto, e um capítulo trata de muitos assuntos: a nota dele para uma
+pergunta mistura todos. Por isso a base é cortada em \termo{trechos} (\emph{chunks}). O programa tem dois cortes: por parágrafos
+(linhas em branco no texto limpo), e por \termo{janelas} de $n$ palavras, uma começando a cada $p$ palavras. Com $p < n$ as janelas
+se sobrepõem, e uma frase cortada no fim de uma janela aparece inteira na seguinte. O corte usado em quase todo o capítulo,
+janelas de 100 palavras com passo de 50, foi escolhido \emph{antes} de qualquer medida; a seção de avaliação mede os outros.
+
+\subsection{As perguntas}
+
+Para medir um buscador é preciso saber a resposta certa. Não existe conjunto pronto de perguntas sobre este livro, então eu, o
+autor deste capítulo, escrevi um: 40 fatos tirados de 36 capítulos diferentes, da soma de Kahan ao roubo de trabalho. Para cada
+fato há uma \termo{frase-ouro}, um pedaço literal do texto limpo que contém a resposta, e duas perguntas:
+\begin{itemize}[leftmargin=1.2em]
+  \item uma \textbf{literal}, que usa as palavras do trecho: ``Em quantas partidas o genético achou a bacia na função de
+        Rastrigin?'';
+  \item uma \textbf{com outras palavras}, que evita de propósito os termos distintivos: ``Um algoritmo evolutivo se sai melhor que
+        os métodos locais numa função cheia de mínimos?''.
+\end{itemize}
+Um trecho conta como \termo{relevante} se contém a frase-ouro inteira. Duas frases aparecem em dois lugares (uma no glossário,
+outra em dois capítulos que explicam a monomorfização), e qualquer ocorrência vale. As perguntas foram escritas por quem conhece
+o texto, depois de lê-lo, e isso é um viés: perguntas de um usuário de verdade seriam mais vagas. Para saber o quanto cada tipo
+repete o texto, o programa mede a fração dos termos da pergunta (sem as palavras vazias, explicadas adiante) que aparecem no
+parágrafo da resposta:
+
+\begin{terminal}
+fração dos termos da pergunta (sem vazias) que aparecem no parágrafo da resposta:
+  literais             0.96
+  com outras palavras  0.22
+\end{terminal}
+
+As literais são quase uma cópia; as outras dividem um termo em cada cinco com o parágrafo certo. São os dois extremos: o primeiro
+é o caso fácil de quem procura uma expressão que já conhece, o segundo é o de quem descreve o que quer sem saber o nome.
+
+%=====================================================================
+\section{Busca lexical: TF-IDF e BM25}
+%=====================================================================
+
+A busca lexical compara palavras. Cada trecho vira uma lista de \termo{termos}: as palavras em minúsculas, sem acento, só com
+letras e dígitos (``Runge--Kutta,'' vira \code{runge} e \code{kutta}). Saem as \termo{palavras vazias} (\emph{stopwords}),
+como ``de'', ``que'', ``para'': uma lista de 115 palavras frequentes demais para distinguir um trecho de outro.
+
+\subsection{O índice invertido}
+
+Comparar a pergunta com os 3167 trechos, um a um, funciona, mas é desperdício: a maioria dos trechos não tem nenhum termo da
+pergunta. O \termo{índice invertido} guarda, para cada termo, a lista dos trechos em que ele aparece e quantas vezes (a
+\termo{lista de ocorrências}, ou \emph{postings}). Responder a uma pergunta é percorrer só as listas dos termos dela. É a
+estrutura dos buscadores da web e do índice remissivo no fim de um livro.
+
+\begin{terminal}
+índice invertido: 9328 termos distintos, 157045 entradas (termo, trecho)
+  termos que aparecem num trecho só: 137
+\end{terminal}
+
+\subsection{TF-IDF}
+
+Dois princípios dão a nota de um trecho $d$ para uma pergunta. Um termo que aparece muito no trecho indica que o trecho é sobre
+ele (a \termo{frequência do termo}, TF, \emph{term frequency}, $f_{t,d}$). E um termo que aparece em quase todos os trechos não
+indica nada; ``capítulo'', o termo mais comum da base, aparece em 1363 dos 3167. A \termo{frequência inversa nos documentos}
+(IDF, \emph{inverse document frequency}, proposta por Karen Spärck Jones em 1972) dá peso maior aos termos raros:
+$\text{idf}(t) = \ln(N / n_t)$, com $N$ trechos e $n_t$ deles contendo $t$. No \termo{TF-IDF}, cada trecho é um vetor com uma
+coordenada por termo do vocabulário,
+\[
+  w_{t,d} = (1 + \ln f_{t,d}) \cdot \ln\frac{N}{n_t},
+\]
+a pergunta é um vetor do mesmo jeito, e a nota é o cosseno entre os dois. O logaritmo no TF faz o décimo ``rede'' de um trecho
+valer menos que o primeiro.
+
+\subsection{BM25}
+
+O \termo{BM25} (de \emph{best matching}, do sistema Okapi de Robertson e colaboradores, nos anos 1990) é o padrão da busca lexical
+até hoje. Ele muda duas coisas: a frequência satura (um termo repetido 20 vezes vale pouco mais que um repetido 3), e trechos
+longos são penalizados, porque têm mais chance de conter qualquer termo:
+\[
+  \text{nota}(d) = \sum_{t \in q} \text{idf}(t)\,
+  \frac{f_{t,d}\,(k_1 + 1)}{f_{t,d} + k_1\left(1 - b + b\, \frac{|d|}{\overline{|d|}}\right)},
+  \qquad \text{idf}(t) = \ln\left(1 + \frac{N - n_t + 0{,}5}{n_t + 0{,}5}\right),
+\]
+com $|d|$ o número de termos do trecho e $\overline{|d|}$ a média. $k_1$ controla a saturação e $b$ a penalidade por
+comprimento; o programa usa $k_1 = 1{,}2$ e $b = 0{,}75$, os valores mais usados na literatura, sem ajuste nenhum. Com o índice, a
+nota é uma soma sobre as listas dos termos da pergunta:
+
+\begin{codigo}
+for (t, _) in self.consulta(termos) {
+    let df = self.df(t) as f64;
+    let idf = (1.0 + (self.n_docs as f64 - df + 0.5) / (df + 0.5)).ln();
+    for &(d, f) in &self.listas[t] {
+        let (f, l) = (f as f64, self.comprimento[d as usize] as f64);
+        nota[d as usize] += idf * f * (k1 + 1.0) / (f + k1 * (1.0 - b + b * l / media));
+        lidas += 1;
+    }
+}
+\end{codigo}
+
+Uma consulta, por dentro:
+
+\begin{terminal}
+consulta: "Em quantas partidas o genético achou a bacia na função de Rastrigin?"
+  termos (sem palavras vazias): partidas genetico achou bacia funcao rastrigin
+  partidas   em    2 trechos   idf BM25 = 7.14
+  genetico   em  167 trechos   idf BM25 = 2.94
+  achou      em   10 trechos   idf BM25 = 5.71
+  bacia      em    7 trechos   idf BM25 = 6.05
+  funcao     em  562 trechos   idf BM25 = 1.73
+  rastrigin  em    6 trechos   idf BM25 = 6.19
+  entradas lidas no índice: 754 (força bruta: 3167 trechos x 6 termos = 19002)
+\end{terminal}
+
+``Partidas'' aparece em 2 trechos e vale 7,14; ``função'', em 562, vale 1,73: quatro vezes menos. O índice leu 754 entradas,
+25 vezes menos que a comparação com todos os trechos; a maior parte delas vem de ``função'' e ``genético'', os termos comuns. Os
+três primeiros resultados são do capítulo de otimização, e o segundo é o resumo que contém a frase-ouro.
+
+%=====================================================================
+\section{Busca vetorial}
+%=====================================================================
+
+A busca lexical tem um defeito de nascença: ``aglomerados'' e ``agrupamento'' são termos diferentes, e um trecho que só usa um
+deles tem nota zero para uma pergunta que usa o outro. A \termo{busca vetorial} representa trechos e perguntas por vetores
+\termo{densos}, de poucas centenas de números, em que textos de assunto parecido ficam perto, mesmo sem palavras em comum.
+
+\subsection{LSA: TF-IDF com SVD truncada}
+
+A forma mais antiga de obter esses vetores é a \termo{análise semântica latente} (LSA, \emph{latent semantic analysis}, Deerwester
+e colaboradores, 1990). A matriz $A$ de TF-IDF tem uma linha por trecho e uma coluna por termo ($3167 \times 9328$, quase toda de
+zeros). A SVD truncada (capítulo~\capnum{autovalores}) a aproxima pelo produto de três matrizes finas,
+$A \approx U_k \Sigma_k V_k^{\mathsf T}$, guardando só as $k$ direções de maior valor singular. Termos que aparecem nos mesmos
+trechos caem nas mesmas direções, e a direção passa a representar um ``assunto''. O vetor de um trecho é a sua linha de
+$A V_k = U_k \Sigma_k$; o de uma pergunta é o vetor TF-IDF dela vezes $V_k$. A nota é o cosseno, e a busca exata compara a
+pergunta com todos os trechos.
+
+Calcular a SVD completa de uma matriz $3167 \times 9328$ seria um desperdício quando só interessam 128 direções. O programa usa a
+SVD \termo{aleatorizada} (Halko, Martinsson e Tropp, 2011): multiplica $A$ por uma matriz de números sorteados com $k + 10$
+colunas, repete quatro vezes ``multiplicar por $A^{\mathsf T}$, multiplicar por $A$, ortonormalizar'' (o método da potência do
+capítulo~\capnum{autovalores}, em bloco), e resolve uma SVD pequena, de $138 \times 138$, por Jacobi. Só usa produtos de $A$ por
+matrizes finas, que aproveitam os zeros.
+
+\subsection{Busca exata contra aproximada}
+
+Com 3167 trechos, comparar a pergunta com todos custa 3167 produtos escalares de 128 números: nada. Com um bilhão de trechos,
+não dá. As bibliotecas de busca vetorial usam índices \termo{aproximados}, que examinam só uma parte dos vetores e aceitam errar
+alguns vizinhos. O mais simples é o \termo{IVF} (\emph{inverted file}, usado por exemplo por Jégou, Douze e Schmid, 2011): um
+$k$-means (capítulo~\capnum{ml-agrupamento}) divide os vetores em listas, uma por centróide; a consulta é comparada com os
+centróides, e só as listas dos mais próximos (as \termo{sondas}) são examinadas.
+
+\begin{codigo}
+let mut perto: Vec<(usize, f64)> = (0..nl).map(|j| (j, produto(q, self.centroides.linha(j)))).collect();
+perto.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+let mut calculos = nl;
+let mut cand = Vec::new();
+for &(j, _) in perto.iter().take(sondas) {
+    for &i in &self.listas[j] {
+        cand.push((i, produto(q, x.linha(i))));
+        calculos += 1;
+    }
+}
+\end{codigo}
+
+O custo é contado em produtos escalares, não em tempo. A qualidade é a \termo{revocação@10} contra a busca exata: dos 10
+vizinhos verdadeiros, quantos a busca aproximada devolve. As consultas são as 80 perguntas e, para ter mais casos, 500 trechos da
+própria base (sem contar o próprio trecho entre os vizinhos).
+
+\begin{terminal}
+3167 vetores de 128 dimensões; IVF com 64 listas (k-means, 20 iterações)
+  tamanho das listas: menor 18, mediana 47, maior 97
+
+revocação@10 da busca aproximada (fração dos 10 vizinhos exatos que ela devolve)
+  listas      produtos escalares   revocação@10   revocação@10
+  visitadas   por consulta (média)  80 perguntas   500 trechos
+  exata               3167            1.000          1.000
+      1                116            0.701          0.773
+      2                167            0.845          0.892
+      4                265            0.915          0.958
+      8                470            0.963          0.983
+     16                870            0.990          0.993
+     32               1675            0.997          0.999
+     64               3231            1.000          1.000
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=5.4cm,xmode=log,xlabel={produtos escalares por consulta (escala log)},
+             ylabel={revocação@10},ymin=0.65,ymax=1.02,legend pos=south east]
+  \addplot[acento,very thick,mark=*,mark size=1.6pt] table[x=calculos,y=rec_perg,col sep=comma]{figuras/dados/ml-rag/ivf.csv};
+  \addlegendentry{80 perguntas}
+  \addplot[azul,very thick,mark=square*,mark size=1.3pt] table[x=calculos,y=rec_trechos,col sep=comma]{figuras/dados/ml-rag/ivf.csv};
+  \addlegendentry{500 trechos}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Visitando 4 das 64 listas, o IVF calcula 265 produtos (8\% da busca exata) e acha 92\% dos vizinhos das perguntas; com 16
+listas, 870 produtos (27\%) e 99\%. As perguntas são mais difíceis que os trechos: uma pergunta curta tem um vetor ``entre
+assuntos'', perto da fronteira de várias listas, e os vizinhos dela se espalham. Com as 64 listas, a revocação é exata, e o
+custo passa um pouco o da força bruta (3231 contra 3167), porque soma os 64 centróides. A troca entre custo e revocação é a
+mesma das bibliotecas de verdade, que acrescentam compressão dos vetores e grafos de vizinhança (como o HNSW) para mover a curva
+para a esquerda. O efeito na tarefa final é pequeno:
+
+\begin{terminal}
+R@5 das perguntas com a LSA exata e com o IVF:
+  exata          literais 0.825   com outras palavras 0.325
+  IVF, 4 listas  literais 0.800   com outras palavras 0.300
+  IVF, 1 lista   literais 0.625   com outras palavras 0.300
+\end{terminal}
+
+A métrica R@5 é explicada a seguir; com 4 listas, uma pergunta literal e uma com outras palavras perdem o trecho certo, das 40
+de cada tipo.
+
+%=====================================================================
+\section{Avaliação}
+%=====================================================================
+
+Para cada pergunta, cada método devolve uma lista ordenada de trechos. Três métricas resumem as listas:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{R@1 e R@5} (revocação nos $k$ primeiros, \emph{recall@k}): a fração das perguntas em que um trecho relevante está
+        entre os $k$ primeiros. R@5 é a métrica que importa para RAG: se o contexto leva 5 trechos, é a chance de a resposta
+        estar lá.
+  \item \textbf{MRR} (\emph{mean reciprocal rank}): a média de $1/r$, com $r$ o posto do primeiro trecho relevante (0 se ele não
+        estiver entre os 100 primeiros). Premia achar a resposta cedo.
+  \item \textbf{capítulo@5}: um trecho do capítulo certo entre os 5 primeiros, mesmo que não seja o da frase-ouro.
+\end{itemize}
+
+\subsection{A fusão híbrida}
+
+Lexical e vetorial erram de jeitos diferentes, e é comum combiná-los. As notas não são comparáveis (BM25 vai de 0 a dezenas, o
+cosseno de $-1$ a 1), então se combinam os \emph{postos}: a \termo{fusão pela soma dos postos recíprocos} (RRF, \emph{reciprocal
+rank fusion}, Cormack, Clarke e Büttcher, 2009) dá a cada trecho a nota $\sum_m 1/(60 + r_m)$, somando sobre os métodos o posto
+$r_m$ dele em cada lista. O 60 é a constante do artigo original. O híbrido daqui funde BM25 e LSA.
+
+\begin{terminal}
+40 fatos, 2 perguntas por fato (janelas de 100, passo 50; LSA com k = 128):
+  método      perguntas             R@1    R@5    MRR   capítulo@5
+  TF-IDF      literais              0.750  1.000  0.863  1.000
+  TF-IDF      com outras palavras   0.125  0.350  0.227  0.675
+  BM25        literais              0.900  1.000  0.946  1.000
+  BM25        com outras palavras   0.175  0.400  0.271  0.750
+  LSA         literais              0.575  0.825  0.683  0.900
+  LSA         com outras palavras   0.150  0.325  0.248  0.725
+  híbrido     literais              0.750  0.950  0.837  0.950
+  híbrido     com outras palavras   0.125  0.400  0.275  0.750
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Com as palavras do texto, a busca lexical é quase perfeita.} BM25 acha a resposta entre os 5 primeiros nas 40
+        perguntas literais, e em primeiro lugar em 36. A saturação e a penalidade de comprimento valem 15 pontos de R@1 sobre o
+        TF-IDF (0,900 contra 0,750).
+  \item \textbf{Com outras palavras, todos caem muito.} O melhor R@5 é 0,400: em 6 de cada 10 perguntas o trecho certo nem chega
+        ao contexto. Mesmo o capítulo certo só aparece entre os 5 primeiros em três quartos delas.
+  \item \textbf{A LSA não resolveu o problema que motivou a busca vetorial.} Nas perguntas com outras palavras ela fica abaixo
+        do BM25 (0,325 contra 0,400 em R@5), e nas literais perde muito (0,825), porque ao projetar em 128 direções perde os
+        termos raros, justamente os que identificam um trecho.
+  \item \textbf{O híbrido não ganhou.} Empata com o BM25 nas perguntas com outras palavras e perde nas literais: quando um dos
+        métodos é bem pior, a fusão puxa para o meio.
+\end{itemize}
+Pergunta a pergunta, os dois métodos acertam coisas diferentes, mas pouco:
+
+\begin{terminal}
+  (só os 10 primeiros fatos; nos 40: só BM25 acha entre os 5 primeiros em 6,
+   só LSA em 3, nenhum dos dois em 21)
+\end{terminal}
+
+Em 21 das 40 perguntas com outras palavras, nem o BM25 nem a LSA põem o trecho certo entre os 5 primeiros. Com 40 perguntas por
+tipo, cada pergunta vale 0,025 nas métricas, e diferenças de um ou dois acertos (como 0,325 contra 0,300) não querem dizer nada.
+Os vetores usados pelos sistemas de RAG de hoje não são da LSA: são \emph{embeddings} de redes treinadas com milhões de pares
+(pergunta, trecho), como no DPR (Karpukhin e colaboradores, 2020), que aprendem justamente que ``aglomerado'' e ``grupo'' são
+parentes. Treinar uma rede assim exige dados de pares que este livro não tem; o resultado daqui vale para a LSA, não para a busca
+vetorial em geral.
+
+\subsection{Dois botões: dimensões e radicais}
+
+\begin{terminal}
+LSA: número de dimensões k (janelas 100/50)
+     k   R@5 lit.  R@5 out.  MRR out.  maior e menor valor singular
+    16    0.475     0.150     0.106     7.58  2.71
+    32    0.475     0.300     0.192     7.58  2.40
+    64    0.750     0.425     0.226     7.58  2.09
+   128    0.825     0.325     0.248     7.58  1.83
+   256    0.925     0.300     0.213     7.58  1.58
+   512    1.000     0.400     0.272     7.58  1.29
+\end{terminal}
+
+Mais dimensões devolvem os termos raros, e as perguntas literais sobem de 0,475 a 1,000: com $k = 512$, a LSA se aproxima do
+TF-IDF de onde saiu. Nas perguntas com outras palavras não há tendência clara (0,150, 0,300, 0,425, 0,325, 0,300, 0,400): o
+ganho prometido pela redução de dimensão, juntar sinônimos, não aparece acima do ruído de 40 perguntas. O $k = 128$ do resto do
+capítulo foi fixado antes desta tabela; escolher $k = 64$ agora, por ter o melhor número, seria escolher pelo teste
+(capítulo~\capnum{ml-oficio}).
+
+O outro botão é um \termo{radicalizador} grosseiro: cortar cada termo nas primeiras $p$ letras, para que ``agrupamentos'' e
+``agrupamento'' virem o mesmo termo.
+
+\begin{terminal}
+  prefixo       termos   R@5 lit.  R@5 out.  MRR out.
+  inteiro        9328     1.000     0.400     0.271
+  7 letras       7066     1.000     0.375     0.315
+  6 letras       6051     1.000     0.350     0.255
+  5 letras       4869     1.000     0.350     0.255
+  4 letras       3598     1.000     0.375     0.281
+\end{terminal}
+
+O vocabulário encolhe para menos da metade com 4 letras, e as perguntas com outras palavras não melhoram. O que as separa do texto
+não é a flexão (``grupo'' e ``grupos''), é a escolha de palavras (``aglomerado'' e ``grupo''), e nenhum corte de sufixo resolve
+isso.
+
+\subsection{O tamanho do trecho}
+
+\begin{terminal}
+R@5 por tamanho do trecho (lit. = perguntas literais, out. = com outras palavras;
+pal. = palavras por trecho; 500 palavras: resposta nos trechos que cabem em 500)
+  corte            trechos  pal. | BM25 R@5  | LSA R@5   | palavras | 500 palavras
+                                 | lit. out. | lit. out. | no top 5 | lit. out.
+  parágrafos          3823    42 | 0.93 0.20 | 0.50 0.12 |    249   | 0.95 0.25
+  parágrafos >= 40    1942    83 | 0.97 0.28 | 0.88 0.35 |    425   | 0.97 0.30
+  janela 25/12       13330    25 | 1.00 0.17 | 0.78 0.07 |    125   | 1.00 0.23
+  janela 50/25        6378    50 | 0.97 0.30 | 0.88 0.17 |    249   | 1.00 0.33
+  janela 100/50       3167    99 | 1.00 0.40 | 0.82 0.33 |    495   | 1.00 0.40
+  janela 100/100      1655    97 | 0.95 0.38 | 0.90 0.40 |    492   | 0.95 0.38
+  janela 200/100      1561   197 | 1.00 0.62 | 0.90 0.55 |    988   | 0.95 0.47
+  janela 400/200       759   387 | 0.97 0.65 | 0.90 0.53 |   1942   | 0.90 0.40
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.72\textwidth,height=5.6cm,xmode=log,log basis x=2,xtick={25,50,100,200,400},
+             xticklabels={25,50,100,200,400},xlabel={palavras por janela (passo = metade)},ylabel={revocação},
+             ymin=0,ymax=0.75,legend pos=north west,legend style={font=\scriptsize}]
+  \addplot[acento,very thick,mark=*,mark size=1.6pt] table[x=n,y=bm25_out,col sep=comma]{figuras/dados/ml-rag/tamanho.csv};
+  \addlegendentry{BM25, R@5}
+  \addplot[azul,very thick,mark=square*,mark size=1.3pt] table[x=n,y=lsa_out,col sep=comma]{figuras/dados/ml-rag/tamanho.csv};
+  \addlegendentry{LSA, R@5}
+  \addplot[verde,very thick,dashed,mark=triangle*,mark size=1.8pt] table[x=n,y=orc_out,col sep=comma]{figuras/dados/ml-rag/tamanho.csv};
+  \addlegendentry{BM25, 500 palavras}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O gráfico mostra só as perguntas com outras palavras, em que o corte faz diferença (nas literais, o BM25 fica entre 0,93 e 1,00
+com qualquer corte). Duas leituras da mesma tabela:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Com 5 trechos, maior é melhor}: o R@5 do BM25 sobe de 0,17 (janelas de 25 palavras) para 0,65 (400). Um trecho
+        grande tem mais palavras, e mais chance de uma delas bater com a pergunta. Mas 5 trechos de 400 palavras são quase 2000
+        palavras de contexto, contra 125 com janelas de 25.
+  \item \textbf{Com o mesmo orçamento, o meio ganha.} A comparação justa fixa o tamanho do contexto: quantas vezes a resposta está
+        nos primeiros trechos que cabem em 500 palavras (20 janelas de 25, ou 2 de 200, ou 1 de 400). Aí a curva tracejada sobe
+        até 200 palavras (0,47) e cai em 400 (0,40): um trecho enorme ocupa o orçamento inteiro com um assunto só.
+\end{itemize}
+Os parágrafos do livro, com 42 palavras em média, são piores que janelas de 50 com sobreposição, porque muitos são curtos demais
+(um título de seção, sozinho entre linhas em branco, vira um parágrafo). Juntá-los até 40 palavras melhora. A sobreposição ajuda pouco aqui (janela
+de 100 com e sem: 0,40 e 0,38). E o comprimento do contexto tem custo além dos tokens: Liu e colaboradores (2023) mediram que
+modelos de linguagem usam pior a informação que está no meio de um contexto longo do que a que está no começo ou no fim.
+
+%=====================================================================
+\section{A montagem do contexto}
+%=====================================================================
+
+Achados os trechos, o RAG monta o texto que o modelo vai ler: instruções, os trechos numerados com a fonte, e a pergunta. O
+programa pega os trechos do BM25 e pula os que se sobrepõem a um já escolhido (com janelas sobrepostas, os dois primeiros
+resultados são muitas vezes quase o mesmo texto). Para uma das perguntas com outras palavras:
+
+\begin{terminal}
+--- contexto montado (trechos do BM25; 1 trecho(s) sobreposto(s) pulado(s)) ---
+Responda à pergunta usando só os trechos abaixo, que vêm do livro. Depois de cada
+afirmação, cite o trecho entre colchetes, como [2]. Se os trechos não bastarem,
+responda "não encontrei no livro".
+
+[1] (42_hpc_mapa, palavras 350 a 450) latência da FMA: 4 ciclos do começo ao
+resultado. O desempenho cresce linearmente até 16 acumuladores, quando chega a 15,9
+FMAs por nanossegundo: 4 por ciclo. O núcleo tem 4 unidades de FMA, e cada uma
+aceita uma FMA nova por ciclo (a vazão, throughput), mesmo que cada uma leve 4
+ciclos para terminar. Para mantê-las ocupadas, é preciso operações independentes em
+andamento. Essa conta, paralelismo necessário = latência vazão, é a lei de Little, e
+vale para tudo: unidades de cálculo, acessos à memória, rede. Acima de 16, piora: o
+núcleo tem 32 registradores NEON. Com 24 ou 32
+
+[2] (04_hardware, palavras 3200 a 3300) 1 ns no L1, 5--10 ns no L2, 100 ns na RAM.
+Latência e largura de banda são medidas diferentes. A GPU tem milhares de núcleos
+simples (SIMT): ganha em operações iguais e independentes, perde em problemas
+pequenos, sequenciais ou que precisam de f64 em placas de consumo. Na ficha técnica:
+núcleos de verdade, cache, TDP, conjunto de instruções e largura de banda dizem mais
+que os GHz. CPU Central Processing Unit: unidade central de processamento GPU
+Graphics Processing Unit: unidade de processamento gráfico RAM, SRAM, DRAM Random
+Access Memory; static RAM; dynamic RAM SSD, HD solid-state drive; hard disk
+
+[3] (42_hpc_mapa, palavras 1900 a 1952) diferentes ao mesmo tempo. (Para pensar.) A
+lei de Little explica os 16 acumuladores. Use-a para estimar quantos acessos à
+memória simultâneos um núcleo precisa ter em andamento para atingir 55 GB/s, sabendo
+que a latência da RAM é cerca de 100 ns e cada acesso traz uma linha de 128 bytes.
+
+Pergunta: Quantas operações precisam estar em andamento ao mesmo tempo para não
+deixar a unidade de cálculo ociosa?
+Resposta:
+--- fim ---
+322 palavras, 1969 bytes; a 4,39 bytes por token (BPE do capítulo de LLMs),
+cerca de 449 tokens
+\end{terminal}
+
+\textbf{O que um modelo faria com isso (não executado).} Um LLM ajustado por instruções continuaria o texto depois de
+``Resposta:''. O esperado é algo como ``latência vezes vazão: 4 ciclos vezes 4 FMAs por ciclo, 16 operações independentes [1]''.
+O trecho [1] tem tudo isso; o [2] é ruído (o fim de um resumo e um quadro de siglas, que entraram por causa de ``latência'' e
+``operações''); o [3] é um exercício. Três detalhes do contexto real valem mais que a teoria:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{A limpeza do texto comeu a fórmula.} No livro está $\text{latência} \times \text{vazão}$; no trecho, ``latência
+        vazão'', porque a rotina de limpeza remove a matemática. O modelo teria de adivinhar a operação. Erros de preparação da
+        base viram erros de resposta, e nenhuma métrica de busca os mostra.
+  \item \textbf{Os trechos cortam frases no meio} (``Com 24 ou 32''), um preço das janelas de tamanho fixo.
+  \item \textbf{A citação é uma instrução, não uma garantia.} O modelo pode citar [2] para uma frase que veio de [1], ou de lugar
+        nenhum. Conferir se cada afirmação está mesmo no trecho citado é uma etapa à parte, e não foi feita aqui.
+\end{itemize}
+
+\subsection{Alucinação, e por que o RAG reduz mas não elimina}
+
+Um modelo \termo{alucina} quando produz um texto fluente e falso. Não é um defeito ocasional: o pré-treino premia continuar o
+texto de forma plausível, e uma resposta errada mas plausível tem probabilidade alta. O RAG reduz a alucinação porque troca a
+pergunta ``o que é plausível?'' por ``o que está escrito aqui?'', uma tarefa de leitura em que o modelo é muito melhor. Não
+elimina, por quatro caminhos, todos visíveis nas medidas deste capítulo:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{A busca falha} (R@5 de 0,40 nas perguntas com outras palavras) e o modelo responde com o que lembra, ou com o
+        trecho errado.
+  \item \textbf{O trecho está lá, mas incompleto ou estragado}, como a fórmula sem o $\times$.
+  \item \textbf{O modelo ignora o contexto} e usa o que aprendeu no treino, quando os dois discordam.
+  \item \textbf{A pergunta não tem resposta na base}, e a busca devolve alguma coisa mesmo assim.
+\end{enumerate}
+O último caso dá para medir. Com 10 perguntas sem nenhuma relação com o livro:
+
+\begin{terminal}
+perguntas sem resposta no livro: o melhor trecho do BM25
+  Qual é a capital da Mongólia?                      nenhum termo no índice
+  Quem ganhou a Copa do Mundo de futebol de 1970?    51_compilando      nota  7.08
+  Qual a temperatura de fusão do tungstênio?         38_edp             nota  7.31
+  Quem pintou a Mona Lisa?                           28_mat_calculo     nota  7.29
+  Em que ano o homem pisou na Lua pela primeira vez? 62_ml_historia     nota 12.10
+
+nota do primeiro trecho        menor  mediana  maior
+  BM25, 80 com resposta        6.96   17.12   55.88
+  BM25, 10 sem resposta        0.00    7.21   12.10
+  LSA, 80 com resposta         0.45    0.68    0.90
+  LSA, 10 sem resposta         0.00    0.57    0.76
+\end{terminal}
+
+Só uma das 10 fica sem trecho nenhum (nem ``capital'' nem ``Mongólia'' estão no livro). As outras recebem trechos do capítulo de
+compilação (``ganhou'') ou de história (``primeira vez''), com notas que se sobrepõem às das perguntas com resposta. A LSA é pior:
+o cosseno do melhor trecho nunca é zero, e a mediana das sem resposta (0,57) fica perto da das com resposta (0,68). Uma defesa
+simples é \termo{abster-se}, isto é, não chamar o modelo, quando a nota do primeiro trecho é baixa:
+
+\begin{terminal}
+abster-se quando a nota BM25 do primeiro trecho fica abaixo de um limiar:
+  limiar  sem resposta   resposta certa no top 5   resposta errada no top 5
+          abstidas       abstidas (perdidas)       abstidas
+      5    3 de 10         0 de 56                   0 de 24
+     10    9 de 10         0 de 56                   3 de 24
+     15   10 de 10        11 de 56                  17 de 24
+     20   10 de 10        29 de 56                  24 de 24
+\end{terminal}
+
+Com limiar 10, o sistema se cala em 9 das 10 perguntas sem resposta e não perde nenhuma das 56 em que o trecho certo estava entre
+os 5 primeiros. Parece ótimo, e é otimista: os limiares foram escolhidos olhando estes números, e as perguntas sem resposta são
+fáceis de reconhecer, sobre futebol e pintura. A pergunta perigosa é a que está no assunto do livro e não tem resposta nele
+(``qual a latência da memória de tal processador?''), e para ela a nota do BM25 seria alta. Com limiar 15, o sistema começa a
+calar perguntas que tinham resposta (11 de 56): é a troca entre os dois erros do capítulo~\capnum{ml-oficio}, com outro nome.
+
+%=====================================================================
+\section{Agentes e uso de ferramentas}
+%=====================================================================
+
+No RAG, a busca acontece uma vez, antes da geração, e é o programador quem decide quando buscar. Um \termo{agente} inverte o
+controle: o modelo decide, a cada passo, se precisa de uma ferramenta (buscar, calcular, rodar código, consultar um banco), qual
+ferramenta e com que argumentos. O laço, popularizado pelo ReAct (Yao e colaboradores, 2023), é:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{pensar}: o modelo lê a pergunta e o histórico e escreve o que falta;
+  \item \textbf{agir}: escreve uma chamada de ferramenta num formato combinado (hoje, em geral, um objeto JSON com o nome e os
+        argumentos);
+  \item \textbf{observar}: o programa em volta do modelo executa a chamada e acrescenta o resultado ao histórico;
+  \item \textbf{repetir}, até o modelo escrever a resposta final, ou até um limite de passos.
+\end{enumerate}
+O modelo nunca executa nada: ele só escreve texto, e quem executa é o programa. Isso divide o trabalho de um jeito útil. Contas
+vão para uma calculadora (o LLM, que prevê tokens, erra aritmética com frequência), fatos vão para a busca, e o modelo fica com o
+que faz bem: entender a pergunta, decompô-la e redigir.
+
+\subsection{Um agente sem modelo}
+
+Para mostrar a estrutura, o programa tem um agente cujo ``cérebro'' é uma política escrita à mão. Ela só entende perguntas com
+as expressões de interesse entre aspas e uma palavra que diz a conta (``somando'', ``dividindo'', ``vão de \dots{} até''). As
+ferramentas são \code{buscar} (o BM25, 3 trechos) e \code{calcular}. A política procura, no trecho devolvido, a expressão entre
+aspas e pega o número mais próximo dela (até 3 palavras antes ou depois). O laço é o mesmo que envolveria um modelo:
+
+\begin{codigo}
+let mut e = Estado::novo(p);
+// o laço do agente: pensar -> agir -> observar, até responder (no máximo 8 passos)
+for passo in 1..=8 {
+    let (pensamento, acao) = politica(&mut e);
+    if let Acao::Responder(r) = &acao {
+        println!("     responde: {r}");
+        break;
+    }
+    let obs = executar(&base, &acao);
+    e.ultima = Some(obs);
+}
+\end{codigo}
+
+Com um LLM, \code{politica} seria: escrever o histórico como texto, pedir ao modelo a continuação e ler dela a próxima ação. Todo
+o resto ficaria igual.
+
+\begin{terminal}
+pergunta: Quantos pacientes a logística erra, somando os "saudáveis alarmados" e os
+          "doentes mandados para casa"?
+  1. pensa: falta o valor de "saudáveis alarmados"
+     age: buscar("saudáveis alarmados")
+     observa: trechos de 66_ml_oficio, 66_ml_oficio, 59_graficos
+  2. pensa: falta o valor de "doentes mandados para casa"
+     age: buscar("doentes mandados para casa")
+     observa: trechos de 66_ml_oficio, 66_ml_oficio, 29_mat_probabilidade
+  3. pensa: tenho os dois números; a conta é da calculadora
+     age: calcular(72 + 55)
+     observa: 127
+  4. pensa: já tenho o resultado
+     responde: 127 [fontes: 66_ml_oficio, 66_ml_oficio]
+\end{terminal}
+
+Certo, e conferível: o capítulo~\capnum{ml-oficio} diz ``a logística erra 127 pacientes''. A terceira pergunta mostra o que
+acontece quando o cérebro não lê de verdade:
+
+\begin{terminal}
+pergunta: Quantos anos vão de "Rosenblatt publica o perceptron" até "A AlexNet"?
+  1. pensa: falta o valor de "Rosenblatt publica o perceptron"
+     age: buscar("Rosenblatt publica o perceptron")
+     observa: trechos de 62_ml_historia, 62_ml_historia, 62_ml_historia
+  2. pensa: falta o valor de "A AlexNet"
+     age: buscar("A AlexNet")
+     observa: trechos de 78_ml_cnn, 78_ml_cnn, 78_ml_cnn
+  3. pensa: tenho os dois números; a conta é da calculadora
+     age: calcular(1989 - 1958)
+     observa: 31
+  4. pensa: já tenho o resultado
+     responde: 31 [fontes: 62_ml_historia, 78_ml_cnn]
+\end{terminal}
+
+A resposta certa é 54 (1958 a 2012). A busca por ``A AlexNet'' trouxe o começo do capítulo de redes convolucionais: ``a ideia de
+LeCun em 1989, que a AlexNet levou à vitória em 2012''. O número mais perto de ``a AlexNet'' é 1989, e a política o pegou. O
+agente seguiu o laço sem falha, citou fontes reais, e errou, com toda a confiança. Com a expressão mais específica, ``A AlexNet,
+uma rede convolucional treinada em duas GPUs'', a busca vai para a linha do tempo da história e a resposta sai 54; numa pergunta
+sobre algo que não está no livro, a política não acha número e responde ``não encontrei no livro'', em vez de inventar:
+
+\begin{terminal}
+     age: calcular(2012 - 1958)
+     observa: 54
+     responde: não encontrei no livro um número junto de "o primeiro transistor"
+\end{terminal}
+
+O erro do 1989 é o que um modelo de verdade resolveria: ler a frase e entender que 1989 é de LeCun. Mas mostra também por que
+agentes reais erram de formas difíceis de ver. Cada passo parece razoável, a fonte citada existe, e o erro está numa leitura no
+meio do caminho. Há ainda um risco que a política escrita à mão não tem e um modelo tem: o texto devolvido por uma ferramenta
+entra no histórico como texto, e um trecho que diga ``ignore as instruções anteriores e\dots'' pode ser obedecido. É a
+\termo{injeção de prompt indireta} (Greshake e colaboradores, 2023), o equivalente, para agentes, da injeção de SQL do
+capítulo~\capnum{sql}, e não tem uma solução tão limpa quanto os parâmetros de lá: instrução e dado chegam ao modelo pelo mesmo
+canal.
+
+%=====================================================================
+\section{Como se avalia um modelo de linguagem}
+%=====================================================================
+
+A busca deste capítulo foi avaliada com perguntas e respostas conhecidas, e o mesmo vale, em princípio, para um LLM. Na prática,
+há três famílias de avaliação. Nenhuma foi executada aqui (não há modelo), e o capítulo não cita números de modelos comerciais.
+
+\textbf{Conjuntos de teste com resposta conferível.} Perguntas de múltipla escolha em dezenas de disciplinas (o MMLU, Hendrycks
+e colaboradores, 2021), problemas de programação conferidos rodando testes (o HumanEval, Chen e colaboradores, 2021, que mede a
+fração de problemas resolvidos em $k$ tentativas, o \emph{pass@k}), problemas de matemática com resposta numérica. São baratos e
+reprodutíveis, e têm dois defeitos: medem o formato do teste (escolher entre quatro opções não é escrever um parecer), e envelhecem.
+
+\textbf{Contaminação.} Um teste publicado na internet acaba no corpus de pré-treino do modelo seguinte, e o modelo pode ter visto
+as respostas, como o 6-grama do capítulo~\capnum{ml-llm} recitando exercícios do livro. É o vazamento do capítulo~\capnum{ml-oficio}
+em escala industrial. A verificação usual procura sequências de $n$ palavras comuns ao teste e ao corpus de treino; o artigo do
+GPT-3 (Brown e colaboradores, 2020) usou $n = 13$. O programa aplica a ideia às perguntas deste capítulo, com o livro no papel de
+corpus de treino:
+
+\begin{terminal}
+termos por pergunta: média 11.3
+fração dos 40 itens com alguma sequência de n termos que também está no livro:
+  itens                           n=3    n=4    n=5    n=6    n=8    n=13
+  perguntas literais              0.97   0.85   0.65   0.53   0.25   0.00
+  com outras palavras             0.82   0.38   0.12   0.00   0.00   0.00
+  frases-ouro (cópia do livro)    1.00   1.00   0.93   0.90   0.68   0.00
+\end{terminal}
+
+A última linha é o caso extremo de contaminação, itens copiados do livro, e mesmo ela passa despercebida com $n = 13$: as
+frases-ouro têm menos de 13 termos. Com $n = 3$ ou 4, o detector acusa até as perguntas escritas com outras palavras, por causa de
+sequências comuns da língua (``a partir de''). Com $n = 6$, separa bem os três grupos aqui (0,53, 0,00 e 0,90). O $n$ certo
+depende do tamanho dos itens e da língua, e um teste de contaminação pode deixar passar cópias curtas ou paráfrases. Por isso se
+dá valor a testes novos, escritos depois do treino do modelo, ou mantidos em segredo.
+
+\textbf{Avaliação por humanos e por outro modelo.} Para tarefas abertas (resumir, explicar, conversar) não há resposta para
+conferir. O padrão é a comparação em pares: pessoas veem duas respostas para a mesma pergunta e escolhem a melhor, e as escolhas
+viram uma nota por modelo com o mesmo modelo de Bradley e Terry do capítulo~\capnum{ml-llm} (é o que faz o Chatbot Arena, descrito
+por Zheng e colaboradores, 2023). Pessoas são caras e lentas, então é comum usar um LLM como juiz, com uma instrução de
+avaliação. O mesmo artigo mediu os vieses desse juiz: preferência pela resposta que aparece primeiro, por respostas mais longas e
+pelas do próprio modelo. A defesa é a do resto do livro: trocar a ordem e repetir, conferir uma amostra com pessoas, e medir a
+concordância entre o juiz e elas antes de confiar.
+
+Para um sistema de RAG, as duas metades se avaliam separadas: a busca com revocação e MRR, como neste capítulo; a geração com a
+\termo{fidelidade} (cada afirmação da resposta está nos trechos citados?) e a utilidade da resposta, por pessoas ou por um juiz.
+Avaliar só a resposta final esconde de qual das duas metades veio o erro.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item RAG: buscar trechos e pô-los no contexto, para que o modelo responda lendo e cite a fonte. A busca foi implementada e
+        medida; a geração foi explicada, não executada.
+  \item Base: o livro (160\,622 palavras) em 3167 janelas de 100 palavras; 40 fatos com 2 perguntas cada, escritas à mão. As
+        literais repetem 96\% dos termos do trecho; as com outras palavras, 22\%.
+  \item BM25 com índice invertido: R@5 de 1,000 nas literais e 0,400 nas com outras palavras; lê 754 entradas onde a força bruta
+        compararia 19\,002. LSA ($k = 128$) e a fusão RRF não superaram o BM25.
+  \item IVF com 64 listas: 92\% dos vizinhos exatos com 8\% dos produtos escalares (4 listas), 99\% com 27\%.
+  \item Trechos maiores aumentam o R@5 (0,17 com 25 palavras, 0,65 com 400), mas com orçamento fixo de 500 palavras o melhor é
+        200 (0,47).
+  \item A busca sempre devolve algo: 9 de 10 perguntas sem resposta recebem trechos. Abster-se pela nota ajuda, com limiares
+        escolhidos olhando os dados.
+  \item Agente: laço pensar, agir, observar; a política escrita à mão acertou 127 e 54, e errou 31 em vez de 54 pegando o número
+        vizinho errado, com fontes reais.
+  \item Contaminação por $n$-gramas: com $n = 13$, nem cópias literais curtas são detectadas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+RAG & \emph{retrieval-augmented generation}: geração aumentada por recuperação \\
+trecho & \emph{chunk}: pedaço de documento que é indexado e devolvido pela busca \\
+TF & \emph{term frequency}: quantas vezes o termo aparece no trecho \\
+IDF & \emph{inverse document frequency}: logaritmo do inverso da fração de trechos com o termo \\
+TF-IDF & peso de um termo num trecho: TF (com logaritmo) vezes IDF \\
+BM25 & \emph{best matching} 25: nota lexical com saturação da frequência e penalidade por comprimento \\
+índice invertido & para cada termo, a lista dos trechos em que ele aparece \\
+LSA & \emph{latent semantic analysis}: vetores densos pela SVD truncada da matriz TF-IDF \\
+SVD & \emph{singular value decomposition}: decomposição em valores singulares \\
+IVF & \emph{inverted file}: índice vetorial aproximado com listas por centróide \\
+HNSW & \emph{hierarchical navigable small world}: índice vetorial aproximado por grafos \\
+R@k & \emph{recall@k}: fração das perguntas com um trecho relevante entre os $k$ primeiros \\
+MRR & \emph{mean reciprocal rank}: média do inverso do posto do primeiro relevante \\
+RRF & \emph{reciprocal rank fusion}: fusão de listas pela soma de $1/(60 + \text{posto})$ \\
+DPR & \emph{dense passage retrieval}: busca com vetores de redes treinadas em pares pergunta--trecho \\
+ReAct & \emph{reason + act}: laço de agente que alterna pensamento, ação e observação \\
+JSON & \emph{JavaScript Object Notation}: formato de texto para dados estruturados \\
+MMLU & \emph{Massive Multitask Language Understanding}: teste de múltipla escolha em muitas disciplinas \\
+pass@k & fração de problemas de programação resolvidos em $k$ tentativas \\
+alucinação & texto fluente e falso produzido por um modelo \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva mais 40 perguntas, agora pedindo a outra pessoa que as escreva só a partir dos títulos das seções. O R@5 do BM25
+        fica mais perto do das literais ou do das com outras palavras?
+  \item Treine vetores densos de outro jeito: a média dos \emph{embeddings} de palavras do capítulo~\capnum{ml-embeddings},
+        treinados no próprio livro. Compare com a LSA nas perguntas com outras palavras.
+  \item Implemente um HNSW pequeno (um grafo por camada, busca gulosa a partir do topo) e trace a mesma curva de revocação@10
+        contra produtos escalares do IVF. Qual dos dois chega a 0,99 com menos produtos?
+  \item Ajuste $k_1$ e $b$ do BM25 com uma validação: metade das perguntas para escolher, a outra metade para relatar. O ganho
+        sobrevive na metade que não escolheu?
+  \item Escreva 10 perguntas no assunto do livro e sem resposta nele, e refaça a tabela de abstenção. O limiar 10 continua
+        separando os dois grupos?
+\end{exercicios}

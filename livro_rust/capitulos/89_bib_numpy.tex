@@ -1,0 +1,458 @@
+\chapter{NumPy por dentro: \emph{arrays}, passos e despacho}
+\label{cap:bib-numpy}
+
+Nas partes anteriores deste livro, escrevemos álgebra linear, vetorização, multiplicação de matrizes, tensores e extensões Python em Rust do zero. Nesta \parte{bibliotecas}, fazemos o movimento complementar: abrir o código-fonte das grandes bibliotecas científicas que o ecossistema usa todos os dias, medir como elas se comportam de verdade e entender as decisões de arquitetura que as tornaram rápidas e extensíveis.
+
+Começamos pelo NumPy (versão 2.5.5, em \code{codigo/bibliotecas/fontes/numpy-2.5.5}), porque quase todo o resto do ecossistema científico em Python — SciPy (capítulo~\capnum{bib-scipy}), bibliotecas de tabelas (capítulo~\capnum{bib-dataframes}), scikit-learn (capítulo~\capnum{bib-sklearn}) e boa parte das interfaces do PyTorch (capítulo~\capnum{bib-pytorch}) — conversa com a memória através dele. Antes de entrar nos arquivos do NumPy, porém, vale organizar um método para não se perder num repositório com centenas de milhares de linhas.
+
+%=====================================================================
+\section{Como ler uma biblioteca grande}
+%=====================================================================
+
+Abrir um projeto grande de cima para baixo, lendo arquivo por arquivo, quase nunca funciona: o leitor gasta horas em código de compatibilidade, testes antigos ou scripts de empacotamento sem chegar ao núcleo. Uma estratégia prática tem três passos curtos:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Fazer o mapa de diretórios.} Olhar só o topo do repositório para separar o código de produção da documentação (\code{doc/}), dos testes (\code{tests/}), das ferramentas de compilação (\code{meson.build}, \code{pyproject.toml}) e das pastas que guardam o núcleo compilado. No NumPy, quase tudo o que importa está em \code{numpy/\_core/}.
+  \item \textbf{Contar linhas por linguagem e por pasta.} Um script de cinquenta linhas revela em segundos onde mora o trabalho real, quanto do repositório é teste e quais linguagens sustentam a biblioteca.
+  \item \textbf{Seguir uma única chamada da ponta Python até o C/C++/Rust.} Em vez de tentar entender tudo de uma vez, escolha uma operação concreta — como \code{a + b} ou \code{a @ b} — e acompanhe cada salto até o laço que encosta nos bytes na memória.
+\end{enumerate}
+
+O script \code{codigo/bibliotecas/numpy/contar\_linhas.py} executa o segundo passo sobre a árvore inteira do NumPy 2.5.5, contando linhas físicas por extensão e separando o que está em pastas de teste:
+
+\begin{terminal}
+$ .venv/bin/python contar_linhas.py ../fontes/numpy-2.5.5
+linguagem                      arquivos    linhas  só testes
+C                                   410    326163        941
+Python                              494    267058     131900
+documentação (.rst, .md)            551    117979          0
+Python (stubs de tipos .pyi)        275     56670      12502
+C (moldes .src)                      35     35172          0
+C++                                  59     28800        170
+Cython                               19     15539        551
+Fortran                             128      2294       1846
+total                              1971    849675     147910
+
+C e C++ por pasta (as maiores):
+  numpy/linalg/lapack_lite              170637
+  numpy/_core/src/multiarray            108586
+  numpy/_core/src/umath                  42148
+  numpy/_core/src/common                 26970
+  numpy/_core/include/numpy               9062
+  numpy/_core/src/npysort                 6603
+  numpy/linalg                            5269
+\end{terminal}
+
+Os números desfazem dois mitos de uma vez:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{O código de produção é menor do que parece.} Das 849\,675 linhas do repositório, 117\,979 são documentação, 56\,670 são arquivos \code{.pyi} de tipos e quase metade do Python (131\,900 de 267\,058 linhas) são testes.
+  \item \textbf{A maior pasta de C não é o \code{ndarray}.} São as 170\,637 linhas de \code{numpy/linalg/lapack\_lite}: rotinas de álgebra linear originalmente em Fortran, traduzidas automaticamente para C com \code{f2c} (\code{f2c\_blas.c} e \code{f2c\_d\_lapack.c}) para servir de reserva quando o sistema não tem uma biblioteca externa instalada.
+\end{itemize}
+
+Descontando essa reserva, o coração do NumPy cabe em duas pastas: \code{numpy/\allowbreak{}\_core/\allowbreak{}src/\allowbreak{}multiarray} (108\,586 linhas), que define o tipo \code{ndarray}, indexação, conversão e protocolos de memória; e \code{numpy/\allowbreak{}\_core/\allowbreak{}src/\allowbreak{}umath} (42\,148 linhas), que implementa as funções elemento a elemento e a multiplicação de matrizes. Os 35 arquivos \code{.c.src} e \code{.h.src} (35\,172 linhas) são \termo{moldes} que um pré-processador interno expande para cada tipo numérico (\code{float32}, \code{float64}, inteiros, complexos) antes da compilação — o equivalente em C, anterior aos \emph{templates} modernos, dos genéricos que escrevemos em Rust.
+
+Com o mapa na mão, o terceiro passo é imediato. Quando escrevemos \code{a + b} em Python com dois \emph{arrays} NumPy, o interpretador consulta o campo \code{nb\_add} da tabela numérica do tipo \code{ndarray}, definido em \code{numpy/\_core/src/multiarray/number.c} (linha 744), que aponta para \code{array\_add} (linha 241):
+
+\begin{codigoc}
+// numpy/_core/src/multiarray/number.c, linhas 241-250
+static PyObject *
+array_add(PyObject *m1, PyObject *m2)
+{
+    PyObject *res;
+
+    BINOP_GIVE_UP_IF_NEEDED(m1, m2, nb_add, array_add);
+    if (try_binary_elide(m1, m2, &array_inplace_add, &res, 1)) {
+        return res;
+    }
+    return PyArray_GenericBinaryFunction(m1, m2, n_ops.add);
+}
+\end{codigoc}
+
+Em quatro linhas, três decisões importantes já aparecem: primeiro, o NumPy cede o controle se o outro operando tiver prioridade maior (\code{BINOP\_GIVE\_UP\_IF\_NEEDED}); segundo, tenta reaproveitar a memória de um \emph{array} temporário em vez de alocar outro (\code{try\_binary\_elide}); terceiro, delega a operação ao objeto \code{n\_ops.add}, que entra no mecanismo de funções universais (\code{ufunc\_generic\_fastcall}, em \code{numpy/\_core/src/umath/ufunc\_object.c}, linha 4597). O resto deste capítulo percorre cada uma das peças desse caminho: a estrutura de dados, o despacho, a aritmética, os protocolos de memória e a delegação para a álgebra linear.
+
+%=====================================================================
+\section{O \emph{ndarray}: um cabeçalho pequeno em volta de um ponteiro}
+%=====================================================================
+
+Um \code{ndarray} não guarda os números dentro do objeto Python. Ele guarda um cabeçalho pequeno com um ponteiro para um bloco contínuo de bytes e os metadados necessários para interpretar esse bloco em qualquer número de dimensões. A definição está em \code{numpy/\_core/include/numpy/ndarraytypes.h} (linhas 790--839):
+
+\begin{codigoc}
+// numpy/_core/include/numpy/ndarraytypes.h, linhas 790-839 (resumido)
+typedef struct tagPyArrayObject_fields {
+    PyObject_HEAD
+    char *data;           // ponteiro para o bloco bruto de bytes
+    int nd;               // número de dimensões (ndim)
+    npy_intp *dimensions; // tamanho em cada eixo (shape)
+    npy_intp *strides;    // quantos bytes saltar para avançar 1 posição no eixo
+    PyObject *base;       // objeto dono da memória (NULL se o array é o dono)
+    PyArray_Descr *descr; // descritor do tipo (dtype: tamanho, ordem de bytes...)
+    int flags;            // bits de estado: C_CONTIGUOUS, F_CONTIGUOUS, WRITEABLE...
+    PyObject *weakreflist;
+    void *_buffer_info;
+    PyObject *mem_handler;
+} PyArrayObject_fields;
+\end{codigoc}
+
+Toda a flexibilidade do NumPy nasce de um único cálculo de endereço. Dado um índice $(i_0, i_1, \dots, i_{d-1})$, o elemento correspondente está em
+\[
+  \text{endereço}(i_0, \dots, i_{d-1}) = \text{data} + \sum_{k=0}^{d-1} i_k \cdot \text{strides}[k].
+\]
+Os \termo{passos} (\emph{strides}) são medidos em \emph{bytes}, não em elementos. Para uma matriz \code{float64} de forma $(3, 4)$ armazenada por linhas (ordem C), cada elemento ocupa 8 bytes e cada linha completa ocupa $4 \times 8 = 32$ bytes; portanto \code{strides = (32, 8)}.
+
+Porque os passos são livres — podem ser maiores que o tamanho do elemento, trocados de ordem, negativos ou até zero —, uma fatia, uma transposição ou um espelhamento não precisam copiar os dados. Basta criar um novo cabeçalho \code{PyArrayObject\_fields} apontando para o mesmo bloco de bytes (uma \termo{visão}, \emph{view}), com \code{data}, \code{dimensions} e \code{strides} ajustados e \code{base} apontando para o dono original.
+
+O script \code{codigo/bibliotecas/numpy/ndarray.py} mede, para quinze expressões diferentes sobre uma matriz $3 \times 4$ de \code{float64}, a forma, os passos, as \emph{flags} de contiguidade (C e Fortran) e se o resultado compartilha memória com \code{x} ou aloca uma cópia:
+
+\begin{terminal}
+$ .venv/bin/python ndarray.py
+numpy 2.5.5
+[[ 0.  1.  2.  3.]
+ [ 4.  5.  6.  7.]
+ [ 8.  9. 10. 11.]]
+__array_interface__: {'shape': (3, 4), 'typestr': '<f8', 'strides': None}
+strides = (32, 8) | itemsize = 8 | C contíguo: True
+
+expressão                 forma      passos       cont.  memória
+x                         (3, 4)     (32, 8)      C-  visão: x +  0 bytes
+x[1]                      (4,)       (8,)         CF  visão: x + 32 bytes
+x[:, 1]                   (3,)       (32,)        --  visão: x +  8 bytes
+x[1:, 2:]                 (2, 2)     (32, 8)      --  visão: x + 48 bytes
+x[::2, ::3]               (2, 2)     (64, 24)     --  visão: x +  0 bytes
+x[:, ::-1]                (3, 4)     (32, -8)     --  visão: x + 24 bytes
+x.T                       (4, 3)     (8, 32)      -F  visão: x +  0 bytes
+x.reshape(4, 3)           (4, 3)     (24, 8)      C-  visão: x +  0 bytes
+x.reshape(2, 2, 3)        (2, 2, 3)  (48, 24, 8)  C-  visão: x +  0 bytes
+x.T.reshape(12)           (12,)      (8,)         CF  CÓPIA (outra memória)
+x[:, 1:3].reshape(6)      (6,)       (8,)         CF  CÓPIA (outra memória)
+x[:, :2].reshape(3, 1, 2) (3, 1, 2)  (32, 16, 8)  --  visão: x +  0 bytes
+x[[0, 2]]                 (2, 4)     (32, 8)      C-  CÓPIA (outra memória)
+x[x > 5]                  (6,)       (8,)         CF  CÓPIA (outra memória)
+broadcast_to(v, (3, 4))   (3, 4)     (0, 8)       --  visão: v +  0 bytes
+
+escrever numa visão muda o original:
+x.T[3, 0] = -1  ->  x[0, 3] = -1.0
+
+reshape sem cópia, ou erro:
+ValueError: Unable to avoid creating a copy while reshaping.
+\end{terminal}
+
+Cada linha da tabela ilustra uma regra mecânica:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Inverter uma coluna custa zero bytes.} Em \code{x[:, ::-1]}, o ponteiro \code{data} avança 24 bytes (para o quarto elemento da primeira linha) e o passo do segundo eixo vira \code{-8}. Percorrer os índices $0, 1, 2, 3$ anda para trás na memória.
+  \item \textbf{Transpor é trocar dois inteiros.} Em \code{x.T}, \code{shape} passa de \code{(3, 4)} para \code{(4, 3)} e \code{strides} de \code{(32, 8)} para \code{(8, 32)}. O bloco de dados nem se mexe; apenas a \emph{flag} muda de \code{C-} para \code{-F} (contíguo em Fortran, por colunas). Por isso, escrever em \code{x.T[3, 0]} altera \code{x[0, 3]}.
+  \item \textbf{Quando o \code{reshape} copia.} Em \code{numpy/\_core/src/multiarray/shape.c} (linha 379), a função \code{\_attempt\_nocopy\_reshape} descarta eixos de tamanho 1 e tenta decompor ou fundir os passos antigos nos novos. Quando \code{x} é contíguo, \code{x.reshape(4, 3)} e \code{x.reshape(2, 2, 3)} são visões. Em \code{x.T.reshape(12)}, porém, os elementos na ordem de leitura C não estão igualmente espaçados na memória (saltam $+8$, $+8$, $+8$, depois $-24 + 32$): nenhum passo único descreve essa sequência, então o NumPy copia. Passando \code{copy=False} (introduzido no NumPy 2), a tentativa falha explicitamente com \code{ValueError}.
+  \item \textbf{Indexação avançada sempre copia.} Passar uma lista de índices (\code{x[[0, 2]]}) ou uma máscara booleana (\code{x[x > 5]}) seleciona posições arbitrárias que não podem ser expressas por um vetor fixo de passos.
+  \item \textbf{Difusão (\emph{broadcasting}) é passo zero.} A última linha mostra \code{broadcast\_to(v, (3, 4))}: o vetor \code{v} de 4 elementos vira uma matriz $3 \times 4$ sem alocar nada, porque o primeiro passo é \code{0} (\code{strides = (0, 8)}). Em \code{numpy/lib/\_stride\_tricks\_impl.py} (linhas 447--467), \code{\_broadcast\_to} monta essa visão por meio de \code{np.nditer} em modo somente leitura — se fosse gravável, escrever na linha 0 sobrescreveria as linhas 1 e 2 ao mesmo tempo.
+\end{itemize}
+
+\begin{porque}[Por que visões não formam cadeias de \code{base}]
+Se você criar uma fatia de uma fatia de uma transposição, o campo \code{base} do último \code{ndarray} não aponta para o penúltimo: o NumPy colapsa a referência diretamente para o dono original dos dados (como explica o comentário em \code{ndarraytypes.h}, linhas 811--813). Assim, destruir visões intermediárias não cria listas ligadas de objetos vivos na memória, e o contador de referências do dono cai para zero assim que nenhuma visão restar.
+\end{porque}
+
+%=====================================================================
+\section{Funções universais (\emph{ufuncs}), despacho e custo fixo}
+%=====================================================================
+
+Operações como \code{np.add}, \code{np.sin}, \code{np.exp} e até \code{np.matmul} são instâncias de um mesmo tipo C chamado \termo{função universal} (\emph{ufunc}), definido em \code{numpy/\_core/include/numpy/ufuncobject.h} (linhas 103--171):
+
+\begin{codigoc}
+// numpy/_core/include/numpy/ufuncobject.h, linhas 103-171 (resumido)
+typedef struct _tagPyUFuncObject {
+    PyObject_HEAD
+    int nin, nout, nargs;              // entradas, saídas, total
+    int identity;                      // elemento neutro para .reduce()
+    PyUFuncGenericFunction *functions; // vetor de laços 1D (um por assinatura)
+    void *const *data;                 // dados extras para cada laço
+    int ntypes;                        // quantas combinações de dtypes existem
+    int _ufunc_flags;
+    const char *name;
+    const char *types;                 // assinaturas de tipos (nargs * ntypes)
+    // ... parâmetros de ufunc generalizada (gufunc), como matmul:
+    int core_enabled;                  // 0 = escalar; 1 = opera em blocos (ex.: matrizes)
+    char *core_signature;              // ex.: "(n?,k),(k,m?)->(n?,m?)"
+} PyUFuncObject;
+\end{codigoc}
+
+A arquitetura separa dois problemas completamente distintos:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{O despacho genérico}, escrito uma única vez em \code{numpy/\_core/src/umath/ufunc\_object.c} (\code{ufunc\_generic\_fastcall}, linha 4597). Ele recebe argumentos Python arbitrários, promove os tipos (\code{int64 + float64} $\to$ \code{float64}), calcula a forma resultante da difusão, aloca a saída (se o usuário não passou \code{out=}), libera o \sigla{GIL}{Global Interpreter Lock} e monta um iterador (\code{NpyIter}) que transforma os \emph{arrays} $N$-dimensionais numa sequência de fatias 1D.
+  \item \textbf{O laço interno 1D}, escrito em C/C++ com instruções \sigla{SIMD}{Single Instruction, Multiple Data} (capítulo~\capnum{simd}) compiladas para a arquitetura do processador (NEON no ARM, AVX2/AVX-512 no x86). O laço interno não sabe nada sobre Python, exceções ou número de dimensões: ele recebe apenas ponteiros \code{char*}, comprimentos e passos em bytes.
+\end{enumerate}
+
+Essa separação explica por que o NumPy é rápido em vetores grandes — e por que é lento em vetores minúsculos. Antes de somar o primeiro par de números, toda chamada de \emph{ufunc} paga o custo fixo de atravessar o interpretador Python, verificar \emph{flags}, resolver tipos e alocar a saída. O script \code{codigo/bibliotecas/numpy/tempo\_ufunc.py} mede \code{a + b} e \code{np.add(a, b, out=c)} de $n = 1$ até $n = 10^7$:
+
+\begin{terminal}
+$ .venv/bin/python tempo_ufunc.py
+numpy 2.5.5
+         n        a + b  ns/elemento  add(a, b, out=c)
+         1      0.28 µs       283.09           0.32 µs
+         2      0.38 µs       191.08           0.42 µs
+         5      0.29 µs        58.25           0.42 µs
+        10      0.56 µs        56.12           0.42 µs
+        50      0.37 µs         7.45           0.27 µs
+       100      0.39 µs         3.89           0.38 µs
+       500      0.79 µs         1.58           2.40 µs
+      1000      0.83 µs         0.83           0.50 µs
+      5000      1.51 µs         0.30           1.70 µs
+     10000      5.03 µs         0.50           3.28 µs
+    100000     34.46 µs         0.34          39.66 µs
+   1000000    385.50 µs         0.39         296.35 µs
+  10000000  10916.37 µs         1.09       11786.04 µs
+
+custo fixo (o menor tempo com n <= 10): 283 ns; o tempo dobra a partir de n = 500
+para comparar, x + y com dois float do Python: 45 ns
+e somar duas listas de 1000 floats num laço Python: 64.4 µs (64 ns/elemento)
+
+difusão (broadcasting), 1000 × 1000 float64:
+  A + B                    0.53 ms
+  A + 1.0                  0.71 ms
+  A + linha (1000,)        0.60 ms
+  A + coluna (1000, 1)     0.98 ms
+  A.T + B                  2.89 ms
+\end{terminal}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{loglogaxis}[
+  livro,
+  xlabel={tamanho do vetor $n$},
+  ylabel={tempo por elemento (ns)},
+  xmin=1, xmax=1e7,
+  ymin=0.2, ymax=500,
+  legend pos=north east,
+]
+\addplot[azul, mark=*, mark size=1.4pt]
+  table[col sep=comma, x=n, y=ns_por_elemento] {figuras/dados/bib-numpy/ufunc_tempo.csv};
+\addlegendentry{\code{a + b} (\code{float64})}
+\end{loglogaxis}
+\end{tikzpicture}
+\caption{Tempo por elemento de \code{a + b} em função de $n$ (\code{tempo\_ufunc.py}). Até $n \approx 500$ domina o custo fixo de despacho ($\approx 283\text{ ns}$); entre $5\,000$ e $10^6$ o laço C/SIMD opera em cerca de $0{,}3$--$0{,}5\text{ ns}$ por elemento; acima disso, os três vetores não cabem mais na cache e o custo sobe para a largura de banda da RAM.}
+\label{fig:bib-numpy-ufunc}
+\end{figure}
+
+Os três regimes da figura~\ref{fig:bib-numpy-ufunc} correspondem exatamente ao que vimos na \parte{hpc}:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Regime de despacho ($n \le 500$).} Somar dois vetores de 1 elemento leva 283 ns — seis vezes mais que somar dois \code{float} nativos do Python (45 ns). Chamar o NumPy dentro de um laço Python com \emph{arrays} minúsculos é mais lento do que não usar o NumPy.
+  \item \textbf{Regime de cache ($5\,000 \le n \le 10^6$).} Com $n = 1\,000$, o tempo por elemento cai para 0,83 ns, quase $80\times$ mais rápido que o laço Python sobre listas (64 ns/elemento). Em $n = 5\,000$, chega a 0,30 ns/elemento.
+  \item \textbf{Regime de memória principal ($n = 10^7$).} Três vetores de $10^7$ \code{float64} ocupam 240 MB, muito além da cache L3. O tempo sobe para 1,09 ns/elemento, limitado pela banda da RAM (capítulo~\capnum{hpc-memoria}).
+\end{enumerate}
+
+O segundo bloco da saída mostra o efeito dos passos no desempenho da difusão em matrizes $1000 \times 1000$. \code{A + linha} (passo 0 no eixo das linhas, passo 8 no eixo interno) leva 0,60 ms, praticamente o mesmo que \code{A + B} (0,53 ms). \code{A + coluna} (passo 0 no eixo interno) sobe para 0,98 ms. Já \code{A.T + B} salta para 2,89 ms — mais de cinco vezes mais lento que \code{A + B} — porque \code{A.T} é percorrido com passo de 8\,000 bytes no laço interno, estragando a localidade espacial e impedindo o carregamento vetorial contíguo.
+
+%=====================================================================
+\section{Soma por pares: precisão que a API não anuncia}
+%=====================================================================
+
+No capítulo~\capnum{flutuante}, somamos \code{0.1} dez milhões de vezes em ponto flutuante e vimos o erro acumular na soma sequencial ingênua, enquanto a soma compensada de Kahan devolvia o resultado exato. O que acontece quando pedimos \code{np.sum(x)} no NumPy? O script \code{codigo/bibliotecas/numpy/soma.py} compara a soma ingênua, Kahan, \code{sum()} do Python, \code{np.sum} e \code{np.cumsum}, usando \code{math.fsum} (soma exata arredondada uma única vez) como referência:
+
+\begin{terminal}
+$ .venv/bin/python soma.py
+numpy 2.5.5 | Python 3.14.5
+
+1. 0.1 somado 10 milhões de vezes (o experimento do capítulo de ponto flutuante)
+   exato (math.fsum)           1000000.0000000000
+   laço Python, ingênua         999999.9998389754   erro 1.61e-04
+   laço Python, Kahan           1000000.0000000000   erro 0.00e+00
+   sum() embutido do Python     1000000.0000000000   erro 0.00e+00
+   np.sum(x)                    1000000.0000000000   erro 0.00e+00
+   np.cumsum(x)[-1]             999999.9998389754   erro 1.61e-04
+   np.sum(x[::2]) * 2           1000000.0000000000   erro 0.00e+00
+   x.reshape(-1, 2).sum(axis=0) 999999.9999107814   erro 8.92e-05
+   x.reshape(2, -1).sum(axis=1) 1000000.0000000000   erro 0.00e+00
+   o mesmo em float32 (o 0.1 do float32 vale 0.1000000015):
+   exato (math.fsum)           1000000.0149011612
+   np.sum(x32)                  1000000.1250000000   erro 1.10e-01
+   np.sum(x32, dtype=float64)   1000000.0149011612   erro 0.00e+00
+   np.cumsum(x32)[-1]           1087937.0000000000   erro 8.79e+04
+
+2. números sorteados em [0, 1), erro relativo (semente 0)
+            n    ingênua      Kahan     np.sum
+           10    0.0e+00    0.0e+00    0.0e+00
+          100    1.3e-16    0.0e+00    0.0e+00
+         1000    2.2e-16    0.0e+00    0.0e+00
+        10000    1.3e-15    0.0e+00    0.0e+00
+       100000    3.3e-15    0.0e+00    1.5e-16
+      1000000    2.8e-14    0.0e+00    1.2e-16
+     10000000    8.3e-14    0.0e+00    0.0e+00
+   média em 10 sementes:   n = 10^7: ingênua 6.6e-14, np.sum 5.6e-17
+                           n = 10^4: ingênua 3.0e-15, np.sum 1.8e-17
+   (épsilon do f64: 2.2e-16)
+\end{terminal}
+
+O resultado chama atenção por dois motivos. Primeiro, \code{np.sum(x)} não usa soma ingênua nem Kahan: usa \termo{soma por pares} (\emph{pairwise summation}), que reduz o erro de arredondamento de $O(n)$ para $O(\log n)$ mantendo velocidade máxima de vetorização. Na média de 10 sementes com $10^7$ números aleatórios (figura~\ref{fig:bib-numpy-soma}), o erro relativo de \code{np.sum} fica em $5{,}6 \times 10^{-17}$ (menor que o épsilon do \code{float64}), mais de mil vezes menor que o da soma ingênua ($6{,}6 \times 10^{-14}$). Segundo, o último elemento de \code{np.cumsum(x)} \emph{não} bate com \code{np.sum(x)}: como \code{cumsum} precisa devolver cada soma parcial na ordem, ele soma em sequência e acumula o mesmo erro da soma ingênua — em \code{float32}, o erro salta de $0{,}11$ (\code{np.sum}) para $87\,937$ (\code{np.cumsum})!
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{loglogaxis}[
+  livro,
+  xlabel={quantidade de números $n$},
+  ylabel={erro relativo médio (10 sementes)},
+  xmin=10, xmax=1e7,
+  ymin=1e-17, ymax=1e-13,
+  legend pos=north west,
+]
+\addplot[vermelho, mark=square*, mark size=1.3pt]
+  table[col sep=comma, x=n, y=ingenua] {figuras/dados/bib-numpy/erro_soma.csv};
+\addlegendentry{soma sequencial ingênua}
+\addplot[verde, mark=*, mark size=1.3pt]
+  table[col sep=comma, x=n, y=numpy] {figuras/dados/bib-numpy/erro_soma.csv};
+\addlegendentry{\code{np.sum} (soma por pares)}
+\end{loglogaxis}
+\end{tikzpicture}
+\caption{Erro relativo médio (10 sementes, números uniformes em $[0, 1)$) da soma sequencial contra \code{np.sum} (\code{soma.py}). Enquanto o erro da soma sequencial cresce com $n$, o da soma por pares permanece próximo ao épsilon do \code{float64} ($2{,}2 \times 10^{-16}$) até $n = 10^7$.}
+\label{fig:bib-numpy-soma}
+\end{figure}
+
+No código-fonte, a implementação está em \code{numpy/\_core/src/umath/loops\_utils.h.src} (linhas 63 e 80--145), chamada pelos laços de redução em \code{loops\_arithm\_fp.dispatch.c.src} (linha 54):
+
+\begin{codigoc}
+// numpy/_core/src/umath/loops_utils.h.src, linhas 63 e 80-145 (resumido)
+#define PW_BLOCKSIZE 128
+
+static inline @type@
+@TYPE@_pairwise_sum(char *a, npy_intp n, npy_intp stride)
+{
+    if (n < 8) {
+        @type@ res = -0.0; // preserva -0.0 quando todas as entradas são -0.0
+        for (npy_intp i = 0; i < n; i++)
+            res += *((@dtype@ *)(a + i * stride));
+        return res;
+    }
+    else if (n <= PW_BLOCKSIZE) {
+        @type@ r[8];       // 8 acumuladores independentes (quebra dependência de dados)
+        // ... inicializa r[0..7] e soma blocos de 8 com prefetch ...
+        return ((r[0] + r[1]) + (r[2] + r[3])) +
+               ((r[4] + r[5]) + (r[6] + r[7]));
+    }
+    else {
+        npy_intp n2 = n / 2;
+        n2 -= n2 % 8;
+        return @TYPE@_pairwise_sum(a, n2, stride) +
+               @TYPE@_pairwise_sum(a + n2 * stride, n - n2, stride);
+    }
+}
+\end{codigoc}
+
+Vale notar a engenharia em cada linha: a recursão para em blocos de \code{PW\_BLOCKSIZE = 128} elementos; dentro de cada folha, o laço usa 8 acumuladores independentes (\code{r[0]} a \code{r[7]}) para alimentar o \emph{pipeline} do processador e permitir vetorização, somando-os ao final em árvore binária; e o valor inicial \code{-0.0} evita quebrar a regra IEEE~754 para somas de zeros negativos.
+
+\begin{atencao}[A precisão muda com o eixo da redução]
+Na saída de \code{soma.py}, \code{x.reshape(2, -1).sum(axis=1)} dá erro zero, mas \code{x.reshape(-1, 2).sum(axis=0)} dá erro \code{8.92e-05}. Quando a redução percorre o eixo interno (\code{axis=1}), o NumPy chama a soma por pares 1D; quando reduz ao longo do eixo externo (\code{axis=0}), o iterador acumula linha a linha sobre os dois elementos da saída, usando soma sequencial. Para somas críticas em \code{float32}, passar \code{dtype=np.float64} resolve o problema independentemente do eixo.
+\end{atencao}
+
+%=====================================================================
+\section{Três portas para a mesma memória: C, buffer e \emph{\_\_array\_interface\_\_}}
+%=====================================================================
+
+No capítulo~\capnum{pyo3}, passamos um \code{ndarray} para o Rust sem copiar os dados usando \code{PyReadonlyArray1}. Como o NumPy permite que código em C, C++, Rust ou Python puro acesse o mesmo bloco de bytes de forma segura? Ele expõe três portas sobre o mesmo ponteiro \code{data}:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{A C-\sigla{API}{Application Programming Interface} do NumPy.} Extensões compiladas (como SciPy e a \emph{crate} \code{numpy} do PyO3) importam uma tabela de funções C exposta pelo módulo e leem os campos de \code{PyArrayObject\_fields} (\code{ndarraytypes.h}, linha 790) por macros/funções como \code{PyArray\_DATA}, \code{PyArray\_DIMS} e \code{PyArray\_STRIDES}.
+  \item \textbf{O protocolo de buffer do Python (PEP~3118).} Qualquer objeto que implemente \code{bf\_getbuffer} entrega ao chamador uma estrutura \code{Py\_buffer} contendo ponteiro, formato, forma, passos e permissão de escrita. No NumPy, a função é \code{array\_getbuffer} em \code{numpy/\_core/src/multiarray/buffer.c} (linha 755). Quem pede o buffer informa nas \emph{flags} o que sabe lidar — por exemplo, se exige \code{PyBUF\_C\_CONTIGUOUS} (linhas 763--767), o próprio NumPy recusa fatias não contíguas com \code{ValueError}, sem deixar um ponteiro inválido escapar.
+  \item \textbf{O dicionário \code{\_\_array\_interface\_\_}.} Definido em \code{numpy/\_core/src/multiarray/getset.c} (linha 817) e lido em \code{ctors.c} (linhas 2095--2275), descreve o bloco de memória em Python puro (\code{shape}, \code{typestr}, \code{strides} e o endereço como inteiro em \code{data}). Não exige compilar nada contra os cabeçalhos do NumPy; por isso inspirou o \code{\_\_cuda\_array\_interface\_\_} usado entre bibliotecas de GPU.
+\end{enumerate}
+
+O script \code{codigo/bibliotecas/numpy/protocolo.py} abre as três portas sobre o mesmo vetor \code{x} de 6 \code{float64} e verifica que todas apontam para o exato mesmo endereço de memória:
+
+\begin{terminal}
+$ .venv/bin/python protocolo.py
+tamanho do PyObject_HEAD: 16 bytes
+struct: nd = 1 | dimensions[0] = 6 | strides[0] = 8 | data == __array_interface__['data']: True
+memoryview: format = d | shape = (6,) | strides = (8,) | readonly = False
+Py_buffer.buf == ponteiro do ndarray: True
+depois de m[2] = 99: [ 0.  1. 99.  3.  4.  5.]
+x[::2] strides: (16,) | memoryview (aceita passos): (16,)
+PyObject_GetBuffer(x[::2], PyBUF_C_CONTIGUOUS) -> ValueError: ndarray is not C-contiguous
+__array_interface__ de x[::2]: {'shape': (3,), 'typestr': '<f8', 'strides': (16,)} | data[0] == x + 0: True
+np.asarray(objeto com __array_interface__) divide a memória: True
+np.frombuffer(bytearray): o bytearray mudou: 000000000000f83f | w.base é bruto: True
+\end{terminal}
+
+Repare nos dois sentidos do compartilhamento. Lendo \code{PyArrayObject\_fields} logo após os 16 bytes de \code{PyObject\_HEAD}, o ponteiro \code{data} coincide com \code{Py\_buffer.buf} do \code{memoryview} e com \code{\_\_array\_interface\_\_['data']}. Escrever \code{m[2] = 99.0} no \code{memoryview} modifica \code{x} no lugar. No sentido inverso, tanto um objeto Python comum que exponha \code{\_\_array\_interface\_\_} (via \code{np.asarray}) quanto um \code{bytearray} padrão do Python (via \code{np.frombuffer}) viram \code{ndarray} sem cópia: os bytes \code{000000000000f83f} são exatamente \code{1.5} em \code{float64} \emph{little-endian} escritos direto no \code{bytearray}, cujo tempo de vida fica protegido por \code{w.base}.
+
+%=====================================================================
+\section{Despacho para BLAS e LAPACK: quando o NumPy não faz a conta}
+%=====================================================================
+
+No capítulo~\capnum{gemm}, escrevemos uma multiplicação de matrizes em Rust passo a passo até chegar perto da velocidade de uma \sigla{BLAS}{Basic Linear Algebra Subprograms} otimizada; no capítulo~\capnum{bibliotecas-hpc}, vimos que bibliotecas de produção delegam \sigla{GEMM}{General Matrix Multiply} para implementações afinadas para cada processador (OpenBLAS, Intel MKL ou Apple Accelerate). O NumPy faz exatamente isso — e o código-fonte mostra com clareza onde o despacho acontece e quando ele cai fora.
+
+Há dois pontos de entrada principais:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{\code{np.dot}} passa por \code{numpy/\_core/src/common/cblasfuncs.c}, cuja função auxiliar \code{gemm} (linha 32) chama \code{cblas\_dgemm} (linha 43) para \code{float64}, \code{cblas\_sgemm} para \code{float32} e as variantes complexas \code{zgemm}/\code{cgemm}.
+  \item \textbf{O operador \code{@} (\code{np.matmul})} entra por \code{array\_matrix\_multiply} (\code{number.c}, linha 291), que chama a \emph{gufunc} \code{n\_ops.matmul} definida em \code{numpy/\_core/src/umath/matmul.c.src}. Para tipos com suporte a BLAS, ela verifica se as matrizes têm passos aceitos pela CBLAS (se não tiverem, faz uma cópia temporária nas linhas 571--585) e despacha para \code{cblas\_dgemm} (linha 236).
+\end{itemize}
+
+Há ainda uma otimização escondida nas linhas 205--233 de \code{matmul.c.src} (e também em \code{cblasfuncs.c}, linha 672): quando o NumPy percebe que está multiplicando uma matriz pela própria transposta (\code{ip1 == ip2} e \code{trans1 != trans2}), ele troca \code{gemm} por \code{cblas\_dsyrk} (\sigla{SYRK}{Symmetric Rank-k Update}), que calcula apenas o triângulo superior do resultado simétrico — metade das multiplicações — e espelha o triângulo no laço seguinte.
+
+Por outro lado, para tipos sem BLAS (como inteiros \code{int64}), \code{matmul.c.src} desvia para \code{@TYPE@\_matmul\_inner\_noblas} (linha 267): três laços \code{for} simples em C, sem empacotamento nem micro-kernel.
+
+O script \code{codigo/bibliotecas/numpy/gemm.py} mede esses caminhos numa única \emph{thread} (\code{VECLIB\_MAXIMUM\_THREADS=1}, usando Apple Accelerate como BLAS):
+
+\begin{terminal}
+$ VECLIB_MAXIMUM_THREADS=1 .venv/bin/python gemm.py
+numpy 2.5.5 | BLAS: accelerate | VECLIB_MAXIMUM_THREADS = 1
+GEMM 1024 x 1024: 2.15 GFLOP por produto
+                                    tempo de parede           tempo de CPU
+  a @ b (float64)               34.78 ms     62 GFLOP/s     21.90 ms     98 GFLOP/s
+  np.dot(a, b) (float64)        23.77 ms     90 GFLOP/s     16.54 ms    130 GFLOP/s
+  a @ b.T (float64)             42.08 ms     51 GFLOP/s     20.25 ms    106 GFLOP/s
+  a @ a.T (float64)             20.59 ms    104 GFLOP/s     12.29 ms    175 GFLOP/s
+  a @ b (float32)                3.10 ms    692 GFLOP/s      3.10 ms    692 GFLOP/s
+  n = 256: a @ b (float64)       0.18 ms    189 GFLOP/s      0.18 ms    189 GFLOP/s
+  n = 256: a @ b (int64)        41.83 ms      1 GFLOP/s     24.93 ms      1 GFLOP/s
+inteiros exatos: True
+\end{terminal}
+
+Os números confirmam o código-fonte em cada detalhe:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{O atalho \code{syrk} aparece no cronômetro.} Em \code{float64} $1024 \times 1024$, \code{a @ a.T} atinge 175 GFLOP/s (tempo de CPU) contra 98 GFLOP/s de \code{a @ b} — quase $1{,}8\times$ mais rápido porque faz metade das operações e espelha o triângulo.
+  \item \textbf{Sem cópia em \code{a @ b.T}.} Como \code{b.T} é contíguo por colunas, a CBLAS aceita o indicador \code{CblasTrans} diretamente, sem copiar \code{b} (106 GFLOP/s de CPU, no mesmo patamar de \code{a @ b}).
+  \item \textbf{O abismo entre BLAS e o laço reserva.} Para $n = 256$, \code{float64} faz 189 GFLOP/s em 0,18 ms; os mesmos números em \code{int64}, caindo em \code{matmul\_inner\_noblas}, levam 24,93 ms de CPU (1 GFLOP/s) — mais de cem vezes mais lento. Em \code{float32}, o Accelerate aciona as unidades matriciais do processador e chega a 692 GFLOP/s numa única \emph{thread}.
+\end{itemize}
+
+O mesmo princípio vale para \code{np.linalg} (decomposições, inversas, autovalores): o NumPy despacha para a \sigla{LAPACK}{Linear Algebra PACKage} externa instalada no sistema e só recorre às 170 mil linhas de \code{numpy/linalg/lapack\_lite} quando nenhuma biblioteca otimizada foi encontrada na compilação.
+
+\begin{nota}[O que levar do NumPy para a sua própria biblioteca]
+O desenho do NumPy ensina quatro lições que se aplicam igualmente a uma biblioteca em Rust (e voltaremos a elas no capítulo~\capnum{bib-arquitetura}): separar metadados (\code{shape}, \code{strides}, \code{base}) do bloco de bytes para viabilizar visões sem cópia; isolar o despacho genérico de laços internos 1D simples; cuidar da estabilidade numérica nos algoritmos padrão (soma por pares); e delegar núcleos especializados como GEMM e LAPACK a bibliotecas dedicadas em vez de reescrevê-los em cada projeto.
+\end{nota}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Ler uma biblioteca grande começa por três passos: mapa de diretórios, contagem de linhas por linguagem/pasta e rastreamento de uma única chamada da ponta Python até o C. No NumPy 2.5.5 (849\,675 linhas), metade do Python é teste e a maior pasta de C é a reserva \code{lapack\_lite} (170\,637 linhas); o núcleo está em \code{multiarray} (108\,586) e \code{umath} (42\,148).
+  \item O \code{ndarray} (\code{PyArrayObject\_fields} em \code{ndarraytypes.h}) é um cabeçalho pequeno com \code{data}, \code{nd}, \code{dimensions}, \code{strides}, \code{base}, \code{descr} e \code{flags}. Fatias, transposições, inversões (passo negativo) e difusão (passo zero) são visões sem cópia; \code{reshape} só copia quando \code{\_attempt\_nocopy\_reshape} não consegue representar os novos eixos com passos constantes.
+  \item As \emph{ufuncs} (\code{PyUFuncObject} em \code{ufuncobject.h}) separam despacho genérico de laços 1D vetorizados. O custo fixo de despacho é de $\approx 283\text{ ns}$ (dobra só em $n = 500$); em $n = 1\,000$, \code{a + b} cai para 0,83 ns/elemento ($80\times$ mais rápido que listas Python), mas \code{A.T + B} é $>5\times$ mais lento que \code{A + B} por perder localidade espacial.
+  \item \code{np.sum} implementa soma por pares (\code{loops\_utils.h.src}, \code{PW\_BLOCKSIZE = 128} com 8 acumuladores), mantendo erro relativo de $5{,}6 \times 10^{-17}$ em $n = 10^7$ contra $6{,}6 \times 10^{-14}$ da soma sequencial (\code{np.cumsum}).
+  \item O compartilhamento sem cópia com o ecossistema passa por três portas para o mesmo ponteiro \code{data}: a C-API (\code{PyArrayObject\_fields}), o protocolo de buffer (\code{array\_getbuffer} em \code{buffer.c}) e o dicionário \code{\_\_array\_interface\_\_} (\code{getset.c} e \code{ctors.c}).
+  \item \code{np.dot} (\code{cblasfuncs.c}) e \code{@} (\code{matmul.c.src}) despacham para BLAS (\code{cblas\_dgemm}, e \code{cblas\_dsyrk} no caso especial \code{a @ a.T}, quase $1{,}8\times$ mais rápido). Tipos sem BLAS como \code{int64} caem em \code{matmul\_inner\_noblas}, mais de $100\times$ mais lento em $n = 256$.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{stride} & passo em bytes para avançar uma posição ao longo de um eixo do \code{ndarray} \\
+\emph{view} & visão: \code{ndarray} que compartilha o bloco \code{data} de outro objeto (\code{base}) \\
+\emph{ufunc} & \emph{universal function}: operação vetorizada com despacho genérico e laços 1D \\
+\emph{gufunc} & \emph{generalized ufunc}: \emph{ufunc} cujo núcleo opera em blocos (ex.: \code{matmul}) \\
+GIL & \emph{Global Interpreter Lock}: trava global do interpretador CPython \\
+SIMD & \emph{Single Instruction, Multiple Data}: instruções vetoriais do processador \\
+PEP~3118 & especificação do protocolo de buffer (\code{Py\_buffer}) no Python \\
+API & \emph{Application Programming Interface}: interface programática de uma biblioteca \\
+BLAS & \emph{Basic Linear Algebra Subprograms}: rotinas básicas otimizadas de álgebra linear \\
+GEMM & \emph{General Matrix Multiply}: multiplicação geral de matrizes (\code{cblas\_dgemm}) \\
+SYRK & \emph{Symmetric Rank-k Update}: produto simétrico $AA^T$ ou $A^TA$ (\code{cblas\_dsyrk}) \\
+LAPACK & \emph{Linear Algebra PACKage}: fatorações, sistemas lineares e autovalores \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode \code{contar\_linhas.py} em outro repositório de \code{codigo/bibliotecas/fontes/} (como o SciPy) e compare a proporção entre C, C++, Cython, Fortran e Python com a do NumPy.
+  \item Modifique \code{ndarray.py} para testar \code{x.T.reshape(12, order='F')} e \code{x[:, ::-1].copy()}. Qual dos dois é visão e qual é cópia? Confira os passos e as \emph{flags} \code{C}/\code{F}.
+  \item Em \code{tempo\_ufunc.py}, meça \code{np.ascontiguousarray(A.T) + B} para $1000 \times 1000$. Somando o tempo da cópia com o da soma, ainda compensa em relação a \code{A.T + B}? A partir de quantas operações repetidas sobre \code{A.T} a cópia se paga?
+  \item Em \code{soma.py}, crie um vetor \code{float64} de tamanho $10^6$ com valores grandes positivos seguidos dos mesmos valores negativos e um \code{1.0} no final. Compare \code{np.sum}, Kahan e \code{math.fsum}: a soma por pares resolve cancelamento catastrófico ou apenas crescimento do erro de arredondamento?
+  \item No código-fonte do NumPy, abra \code{numpy/\_core/src/multiarray/number.c} e procure \code{try\_binary\_elide}. Em que situação uma expressão como \code{a + b + c} evita alocar um segundo \emph{array} temporário? Teste medindo \code{(a + b) + c} contra \code{t = a + b; t + c} para $n = 10^7$.
+\end{exercicios}

@@ -1,0 +1,541 @@
+\chapter{Atenção e o Transformer}
+\label{cap:ml-transformer}
+
+Uma rede recorrente (capítulo~\capnum{ml-rnn}) lê um texto um símbolo por vez e carrega tudo o que viu num único vetor de
+estado. Para usar uma palavra de 50 posições atrás, a informação precisa ter sobrevivido a 50 atualizações desse vetor. A
+\termo{atenção} troca essa corrente por um acesso direto: cada posição olha para todas as anteriores e decide, com pesos
+calculados na hora, de quais delas tirar informação. O \termo{Transformer} (Vaswani et al., 2017, ``\emph{Attention Is All You
+Need}'') é uma rede feita só disso, mais uma pequena rede densa por posição, e é a arquitetura de todos os modelos de linguagem
+grandes do capítulo~\capnum{ml-llm}.
+
+Este capítulo constrói um Transformer inteiro com as operações da biblioteca \code{aprendiz}, sem nenhuma regra de derivada nova:
+a atenção, a máscara causal, as várias cabeças, a codificação de posição, a normalização de camada e o bloco completo. Depois
+treina um modelo de 119 mil parâmetros para prever o próximo caractere do texto deste livro, confere que ele não espia o futuro,
+olha para onde as cabeças olham, implementa a geração com \termo{KV cache} e mede, por contagem de operações, o custo quadrático
+da atenção. O código está em \code{codigo/ml-ia/transformer}.
+
+%=====================================================================
+\section{Consulta, chave e valor}
+%=====================================================================
+
+Pense num dicionário: uma \termo{consulta} é comparada com as \termo{chaves}, e a resposta é o \termo{valor} da chave que bate. A
+atenção é um dicionário ``mole'': a consulta é comparada com \emph{todas} as chaves por um produto escalar, as comparações viram
+pesos que somam 1 (com o softmax do capítulo~\capnum{neuronio}), e a resposta é a média dos valores ponderada por esses pesos.
+
+Numa sequência de $n$ posições, cada posição $i$ tem um vetor $x_i$ de dimensão $d$, e as linhas de $X$ ($n \times d$) são esses
+vetores. Três matrizes aprendidas transformam cada $x_i$ na sua consulta, na sua chave e no seu valor:
+$Q = X W_Q$, $K = X W_K$, $V = X W_V$. A atenção é
+\[
+  \operatorname{Atenção}(Q, K, V) = \operatorname{softmax}\!\left(\frac{Q K^{\mathsf T}}{\sqrt{d_k}}\right) V ,
+\]
+com o softmax aplicado em cada linha. O elemento $(i, j)$ de $QK^{\mathsf T}$ é $q_i \cdot k_j$: quanto a posição $i$ ``procura''
+o que a posição $j$ ``oferece''. A linha $i$ do softmax são os pesos $p_{ij}$, e a saída da posição $i$ é $\sum_j p_{ij} v_j$.
+Nada na fórmula depende da distância entre $i$ e $j$: a posição 60 chega à posição 1 tão diretamente quanto à 59.
+
+\subsection{Por que dividir por \texorpdfstring{$\sqrt{d_k}$}{raiz de d}}
+
+Se as $d_k$ componentes de $q$ e de $k$ são independentes, com média 0 e variância 1, o produto escalar $q \cdot k$ é uma soma de
+$d_k$ termos de variância 1, e tem variância $d_k$ (capítulo~\capnum{mat-probabilidade}). Com $d_k = 1024$, os produtos escalares
+têm desvio-padrão 32, e o softmax de números tão espalhados põe quase todo o peso num só. O programa \code{escala} mede isso:
+sorteia consultas e 64 chaves com componentes normais e compara o softmax com e sem a divisão.
+
+\begin{terminal}
+consultas e chaves com componentes normais (média 0, variância 1); 64 chaves por consulta,
+2000 consultas por linha da tabela
+
+     d   var(q·k)  var(q·k/√d)  |  maior peso       entropia (bits)   norma do jacobiano
+                                |  sem √d  com √d   sem √d  com √d    sem √d   com √d
+     4        4.1        1.017  |   0.282   0.108     4.01    5.32    0.2587   0.1816
+    16       15.9        0.991  |   0.577   0.106     2.00    5.33    0.2942   0.1822
+    64       63.5        0.993  |   0.797   0.107     0.82    5.32    0.2073   0.1831
+   256      256.7        1.003  |   0.892   0.108     0.40    5.31    0.1284   0.1839
+  1024     1017.4        0.994  |   0.947   0.106     0.19    5.32    0.0704   0.1830
+(entropia máxima, todos os pesos iguais: 6.00 bits)
+\end{terminal}
+
+A variância medida é $d$, e com a divisão, 1, em todas as linhas. Sem a divisão, o \termo{softmax satura}: com $d = 1024$, o maior
+peso é em média 0,947, e a entropia dos pesos é 0,19 bit, quase uma escolha única entre 64. Isso seria só uma questão de gosto se
+não fosse o gradiente. A última coluna é a norma do jacobiano do softmax, $\partial p_i / \partial s_j = p_i(\delta_{ij} - p_j)$:
+com um peso perto de 1 e os outros perto de 0, todos os termos ficam perto de zero, e o gradiente que chega às consultas e chaves
+quase some (0,070 com $d = 1024$, contra 0,183 com a divisão). Com a divisão, a distribuição dos pesos e o tamanho do gradiente
+não dependem mais de $d$: as cinco linhas têm entropia de 5,3 bits e norma de 0,18. O $\sqrt{d_k}$ não é um ajuste fino: é o que
+deixa a rede começar o treino num lugar onde o gradiente existe. (No começo do treino, as componentes de $q$ e $k$ não são
+exatamente normais independentes, mas a ordem de grandeza da conta vale.)
+
+\subsection{O softmax por composição e a máscara causal}
+
+A \code{aprendiz} não tem um softmax como operação (só junto com a entropia cruzada), mas ele sai de operações que ela tem, como no
+teste \code{softmax\_por\_composicao} do capítulo~\capnum{ml-cnn}: exponencial, a soma de cada linha como um produto por uma coluna
+de uns, a repetição dessa soma nas colunas como um produto por uma linha de uns, e a divisão. Antes da exponencial, subtrai-se o
+maior valor de cada linha, como constante. O softmax não muda com isso ($e^{s - m} / \sum e^{s - m} = e^{s} / \sum e^{s}$), o
+gradiente também não, e a exponencial nunca estoura.
+
+\begin{codigo}
+pub fn softmax_linhas(s: &Var) -> Var {
+    let v = s.valor();
+    let (l, c) = v.forma();
+    let mut m = Vec::with_capacity(l * c);
+    for i in 0..l {
+        let mx = v.linha(i).iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        m.extend(std::iter::repeat_n(mx, c));
+    }
+    let e = s.menos(&Var::constante(Tensor::de_vec(l, c, m))).exp();
+    let soma = mm(&mm(&e, &uns(c, 1)), &uns(1, c));
+    e.dividir(&soma)
+}
+\end{codigo}
+
+(\code{mm} é o \code{matmul} da \code{aprendiz} com um contador de operações, usado na última seção.)
+
+Para prever o próximo caractere, a posição $i$ não pode olhar para as posições $j > i$: no treino, o caractere seguinte é a
+resposta. A \termo{atenção causal} zera esses pesos. Há dois jeitos de fazer isso com a \code{aprendiz}. Um é \code{coletar} só
+as colunas $j \le i$ de cada linha, com \code{SEM\_INDICE} no resto, mas os zeros entrariam na exponencial como $e^0 = 1$. O outro,
+usado aqui, é somar uma \termo{máscara} antes do softmax: 0 onde $j \le i$ e $-10^9$ onde $j > i$. Depois de subtrair o máximo
+da linha, $e^{-10^9}$ é exatamente zero em \code{f32}, e o gradiente que volta por essas posições também é zero, porque a
+derivada do softmax nelas é proporcional ao peso $p_{ij} = 0$.
+
+\begin{codigo}
+pub fn cabeca(&self, q: &Var, k: &Var, v: &Var, mascara: Option<&Var>) -> Var {
+    let mut s = mm(q, &k.transposta()).escala(1.0 / (self.dh as f32).sqrt());
+    if let Some(m) = mascara {
+        s = s.mais(m); // 0 no passado, -1e9 no futuro
+    }
+    let p = softmax_linhas(&s);
+    mm(&p, v)
+}
+\end{codigo}
+
+%=====================================================================
+\section{O bloco Transformer}
+%=====================================================================
+
+\subsection{Várias cabeças}
+
+Uma única atenção produz, para cada posição, uma única média ponderada: ela pode olhar para o caractere anterior \emph{ou} para o
+começo da palavra, não para os dois. A \termo{atenção com várias cabeças} roda $H$ atenções em paralelo, cada uma com as suas
+matrizes $W_Q^{(h)}, W_K^{(h)}, W_V^{(h)}$ de $d \times d_h$, com $d_h = d / H$, e junta as saídas. O artigo original
+concatena as $H$ saídas ($n \times d_h$ cada) numa matriz $n \times d$ e multiplica por uma matriz de saída $W_O$ ($d \times d$).
+A \code{aprendiz} não tem concatenação, mas não precisa: dividindo $W_O$ em $H$ faixas de $d_h$ linhas,
+$[O_1\ O_2\ \cdots\ O_H]\, W_O = \sum_h O_h W_O^{(h)}$. Cada cabeça multiplica a sua saída pela sua faixa, e as cabeças se somam:
+
+\begin{codigo}
+impl Modulo for Atencao {
+    fn frente(&self, x: &Var) -> Var {
+        let t = linhas(x);
+        let mascara = Var::constante(mascara_causal(t));
+        let mut saida: Option<Var> = None;
+        for h in 0..self.wq.len() {
+            let (q, k, v) = (mm(x, &self.wq[h]), mm(x, &self.wk[h]), mm(x, &self.wv[h]));
+            let o = self.cabeca(&q, &k, &v, self.causal.get().then_some(&mascara));
+            let o = mm(&o, &self.wo[h]);
+            saida = Some(match saida { None => o, Some(a) => a.mais(&o) });
+        }
+        saida.unwrap()
+    }
+    fn parametros(&self) -> Vec<Var> { /* wq, wk, wv e wo de todas as cabeças */ }
+}
+\end{codigo}
+
+As contas são as mesmas da versão com matrizes $d \times d$ cortadas em fatias; só a organização muda. O modelo deste capítulo
+tem $d = 64$ e 4 cabeças de $d_h = 16$.
+
+\subsection{Onde está cada caractere: a codificação de posição}
+
+A atenção não sabe a ordem das posições. Se as linhas de $X$ forem permutadas, as linhas da saída saem permutadas do mesmo jeito,
+e nada mais muda: para ela, a entrada é um conjunto. ``a rede'' e ``e reda'' teriam as mesmas letras com os mesmos pesos
+possíveis. (A máscara causal quebra um pouco essa simetria, porque a posição 0 só vê a si mesma; não é com isso que se conta.) A
+ordem entra somando a cada $x_i$ um vetor que depende só da posição $i$. Há duas escolhas clássicas:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Senoidal} (a do artigo original): a componente $2k$ do vetor da posição $i$ é $\sin(i / 10000^{2k/d})$, e a
+        $2k + 1$, o cosseno do mesmo ângulo. São senos de frequências diferentes, como os ponteiros de um relógio que andam em
+        velocidades diferentes. Não tem parâmetros e existe para qualquer posição, mesmo maior que as do treino.
+  \item \textbf{Aprendida} (a do GPT-2, Radford et al., 2019): uma tabela de $n_{\max} \times d$ parâmetros, uma linha por
+        posição, treinada como os \emph{embeddings} dos caracteres. O artigo original relata que as duas deram resultados quase
+        iguais nos testes deles.
+\end{itemize}
+Este capítulo usa a \textbf{aprendida}, por ser a mais simples de montar na \code{aprendiz}: a tabela é um parâmetro, e pegar as
+linhas das posições $0, \dots, n - 1$ é um \code{coletar}, exatamente como pegar as linhas dos caracteres. O preço é que o modelo
+não existe além de 64 posições: não há linha 64 na tabela. Os LLMs atuais usam, em geral, outras variantes, como a RoPE (Su et
+al., 2021), que gira as consultas e as chaves por um ângulo proporcional à posição, de modo que $q_i \cdot k_j$ dependa só de
+$i - j$.
+
+\subsection{Normalização, resíduo e a rede de cada posição}
+
+O bloco Transformer tem duas partes, cada uma somada de volta à entrada por uma \termo{conexão residual} (a da ResNet, capítulo~\capnum{ml-profundas}):
+\[
+  x \leftarrow x + \operatorname{Atenção}(\operatorname{LN}(x)), \qquad x \leftarrow x + \operatorname{MLP}(\operatorname{LN}(x)).
+\]
+A atenção é a única parte em que as posições conversam. O MLP (\emph{multilayer perceptron}, a rede densa do
+capítulo~\capnum{camadas}) é aplicado a cada posição separadamente: $d \to 4d \to d$, com ReLU (o GPT-2 usa a GELU, uma versão
+suave da ReLU; a ReLU é a que a \code{aprendiz} tem). LN é a \termo{normalização de camada} (\emph{layer normalization}, Ba, Kiros
+e Hinton, 2016): cada linha é centrada e dividida pelo próprio desvio-padrão, e depois multiplicada por um ganho $g$ e somada a um
+deslocamento $b$, ambos aprendidos. Composta com as operações da biblioteca, com as médias por linha feitas por produtos com uns:
+
+\begin{codigo}
+fn frente(&self, x: &Var) -> Var {
+    let (t, d) = (linhas(x), self.d);
+    let media = mm(&mm(x, &uns(d, 1)).escala(1.0 / d as f32), &uns(1, d));
+    let xc = x.menos(&media);
+    let var = mm(&xc.quadrado(), &uns(d, 1)).escala(1.0 / d as f32);
+    let desvio = var.mais(&Var::constante(Tensor::cheio(t, 1, 1e-5))).raiz();
+    let xn = xc.dividir(&mm(&desvio, &uns(1, d)));
+    xn.vezes(&mm(&uns(t, 1), &self.g)).mais_linha(&self.b)
+}
+\end{codigo}
+
+A posição da normalização importa. O artigo original normalizava \emph{depois} da soma residual (``pós-norma''). O GPT-2 passou a
+normalizar a entrada de cada parte, como nas fórmulas acima (``pré-norma''), e Xiong et al. (2020) mostraram por que isso treina
+com mais facilidade: na pré-norma, a soma residual é um caminho direto da saída até a entrada da rede, sem nenhuma normalização no
+meio, e o gradiente chega às primeiras camadas sem ser reescalado a cada bloco. A pré-norma dispensa, na prática, o aquecimento
+longo da taxa de aprendizado que a pós-norma exige. O bloco, implementando \code{Modulo}:
+
+\begin{codigo}
+impl Modulo for Bloco {
+    fn frente(&self, x: &Var) -> Var {
+        let x = x.mais(&self.atn.frente(&self.ln1.frente(x)));
+        x.mais(&self.mlp.frente(&self.ln2.frente(&x)))
+    }
+    fn parametros(&self) -> Vec<Var> { /* os de ln1, atn, ln2 e mlp */ }
+}
+\end{codigo}
+
+O modelo completo é: \emph{embedding} do caractere mais \emph{embedding} da posição, dois blocos, uma normalização final e uma
+camada linear de $d$ para os 122 caracteres do alfabeto, que dá os \termo{logits} (os números antes do softmax) do próximo
+caractere em cada posição. Os parâmetros, contados um a um:
+\begin{center}
+\small
+\begin{tabular}{l r}
+\toprule
+parte & parâmetros \\
+\midrule
+\emph{embeddings} dos caracteres ($122 \times 64$) & 7\,808 \\
+\emph{embeddings} das posições ($64 \times 64$) & 4\,096 \\
+por bloco: atenção ($4 \times 64 \times 64$) & 16\,384 \\
+por bloco: MLP ($64 \times 256 + 256 + 256 \times 64 + 64$) & 33\,088 \\
+por bloco: duas normalizações ($2 \times 128$) & 256 \\
+normalização final & 128 \\
+saída ($64 \times 122 + 122$) & 7\,930 \\
+\midrule
+total, com 2 blocos & 119\,418 \\
+\bottomrule
+\end{tabular}
+\end{center}
+A inicialização é a do GPT-2: pesos normais com desvio 0,02, e as duas matrizes que devolvem cada bloco ao resíduo ($W_O$ e a
+segunda do MLP) com o desvio dividido por $\sqrt{2 \times \text{camadas}}$, para que a soma dos blocos não cresça com a
+profundidade.
+
+\begin{nota}[Um lote, vários grafos]
+A \code{aprendiz} só tem tensores de duas dimensões, e a atenção de um lote de sequências precisaria de três (sequência, posição,
+dimensão). A saída usada aqui é tratar cada sequência como uma matriz $64 \times 64$ com o seu próprio grafo, e somar as 32 perdas
+de um lote numa só antes da retropropagação. Os parâmetros são os mesmos nós em todos os grafos, então os gradientes das 32
+sequências se somam neles pela regra do nó usado várias vezes (capítulo~\capnum{autograd}). Bibliotecas de verdade fazem a mesma
+conta com tensores de três ou quatro dimensões e produtos de matrizes em lote.
+\end{nota}
+
+%=====================================================================
+\section{A máscara funciona? Conferindo bit a bit}
+%=====================================================================
+
+Um erro na máscara não dá erro nenhum: o modelo treina, a perda cai, e cai \emph{mais} do que deveria, porque ele está lendo a
+resposta. A única defesa é testar a propriedade diretamente. Se a posição $i$ não vê o futuro, trocar o caractere da posição 40
+não pode mudar nenhum número das saídas das posições 0 a 39. E não ``quase não mudar'': as contas dessas posições não usam o
+caractere trocado, então os resultados têm de ser idênticos, bit a bit. O programa \code{causal} faz isso com o modelo treinado
+e compara os \code{f32} pelos seus bits (\code{to\_bits}):
+
+\begin{terminal}
+frase original: "A atenção causal só pode olhar para trás, nunca para a frente."
+frase trocada:  "A atenção causal só pode olhar para trásx nunca para a frente."
+(posição 40: ',' virou 'x'; 62 posições, 122 logits por posição)
+
+com a máscara causal:
+  posições 0 a 39: 4880 de 4880 logits iguais bit a bit, maior diferença 0.00e0
+  posições 40 a 61: 0 de 2684 logits iguais bit a bit, maior diferença 8.98e0
+
+sem a máscara (cada posição vê a frase inteira):
+  posições 0 a 39: 0 de 4880 logits iguais bit a bit, maior diferença 1.13e-1
+  posições 40 a 61: 0 de 2684 logits iguais bit a bit, maior diferença 5.87e0
+\end{terminal}
+
+Com a máscara, as 4880 saídas anteriores à troca (40 posições $\times$ 122 logits) são idênticas, e todas as seguintes mudam.
+Desligando a máscara, quase nenhuma das anteriores sobrevive: a informação do caractere trocado chega a todas as posições. A
+igualdade exata depende de um detalhe da \code{aprendiz}: o produto de matrizes calcula cada linha do resultado só com a linha
+correspondente da entrada, sempre na mesma ordem. Com uma biblioteca que reorganizasse as somas conforme o tamanho da matriz, a
+comparação teria de ser feita com uma tolerância, e um vazamento pequeno ficaria escondido nela.
+
+%=====================================================================
+\section{Treinando no texto do livro}
+%=====================================================================
+
+O corpus é o do capítulo~\capnum{ml-llm}, para que os números dos dois capítulos sejam comparáveis: a cópia congelada de 94
+capítulos do livro em \code{codigo/ml-ia/llm/corpus}, com o LaTeX removido pelo mesmo código, e a mesma divisão por capítulos
+inteiros, um a cada oito para o teste. A diferença é a unidade: aqui o modelo prevê caracteres, não tokens.
+
+O programa \code{treino} primeiro calcula duas referências sem rede neural (frequências de um caractere e de pares de caracteres)
+e depois treina o Transformer por 2\,500 passos de Adam com lotes de 32 janelas de 64 caracteres (5,12 milhões de caracteres vistos),
+aquecimento linear nos 100 primeiros passos e decaimento por cosseno até 10\% da taxa máxima:
+
+\begin{terminal}
+texto do livro: 808253 caracteres de treino, 124530 de teste, alfabeto de 122
+
+base contada (bits por caractere):
+  modelo                        treino   teste
+  unigrama (frequências)         4.620   4.617
+  bigrama (D = 0,75)             3.586   3.586
+  (ao acaso entre 122 caracteres: 6.931)
+
+Transformer: d = 64, 2 camadas, 4 cabeças, contexto 64: 119418 parâmetros
+lotes de 32 janelas de 64 caracteres; Adam, taxa até 0.002 (100 passos de aquecimento, cosseno até 10%)
+  passo   caracteres vistos   bits/car. treino   teste
+      0                   0              6.963   6.964
+    100              204800              3.801   3.858
+    500             1024000              2.962   2.988
+   1000             2048000              2.511   2.572
+   1500             3072000              2.329   2.421
+   2000             4096000              2.205   2.322
+   2500             5120000              2.150   2.272
+
+teste inteiro (1945 janelas, 124480 caracteres previstos):
+  Transformer   2.258 bits por caractere, 2.192 bits por byte
+  bigrama       3.586 bits por caractere (os mesmos caracteres)
+  treino (1024 janelas sorteadas): Transformer 2.179
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,xlabel={passo de treino},ylabel={bits por caractere},xmin=0,xmax=2500,ymin=2.0,ymax=7.2,legend pos=north east]
+  \addplot[azul,thick] table[col sep=comma,x=passo,y=treino]{figuras/dados/ml-transformer/curva.csv};
+  \addlegendentry{treino}
+  \addplot[acento,thick,dashed] table[col sep=comma,x=passo,y=teste]{figuras/dados/ml-transformer/curva.csv};
+  \addlegendentry{teste}
+  \addplot[comentario,dotted,domain=0:2500]{3.586};
+  \addlegendentry{bigrama (3,586)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Em 200 passos o modelo já alcança o bigrama; no teste inteiro, fecha em 2,258 bits por caractere (2,192 bits por byte),
+bem abaixo dos 2,595 da RNN e dos 2,615 da LSTM do capítulo~\capnum{ml-rnn}, e ainda com margem pequena entre treino (2,179) e
+teste (2,258): o modelo está longe de decorar os 808 mil caracteres do livro. A amostra gerada com o programa \code{gerar},
+variando a temperatura do softmax:
+
+\begin{terminal}
+temperatura 0.5:
+  A rede de o que não valor numa reposição do capítulo . A coluna do passo da não 
+  muda a exigine como o programa de uma com conta de cada capítulo : para uma regr
+  a que a função fica com contador de nada matriz de escrever linhas de foram de p
+
+temperatura 0.8:
+  A rede de notalhe, com nada linha, o traitstem) no bool da 1 é sexpless/lib floc
+  ks ; &[T_ter(), mas perda de 4, que spara contra as está dos números dos modelos
+   estáveis de contagem a estrutura dislade do mais alteragem do laço erro Boole g
+
+temperatura 1:
+  A rede de lista, e até mantinua, sem traitstes = 0, o enten" é uma razão da outr
+  a. A 20,85 milhão para aento algumento tem os sejatamentes. Inversão convergênci
+  a usada erro de senhece contra a entrada linha com diagonal dominal forma reede 
+
+temperatura 1.5:
+  A rede a $f6:D2:.0, work%shalneg sepesta 7{} geXSE: o RMI21 Aª,80], 1;8(5, ), te
+  ste " acur.2, nadar(anice: faer"."grupUs], oubre 4] dopugaçõess. Que converdos c
+  ompy: "AIO4, CNdoLB) f31(aorma] 1. Pacientes i3,4 -24 bp.clarssecenporit( o b.),
+\end{terminal}
+
+Com 119 mil parâmetros não há gramática longa nem sentido global, mas o salto de temperatura é visível: em 0,5 saem palavras e
+sintaxe próximas do livro (``A coluna do passo'', ``para uma regra que a função fica''); em 0,8 e 1 aparecem trechos de Rust
+misturados com português; em 1,5 o softmax achata e o texto vira ruído de símbolos.
+
+\subsection{Para onde as cabeças olham}
+
+Como cada cabeça produz uma matriz de pesos $p_{ij}$, dá para inspecionar o que elas aprenderam. O programa \code{mapas} passa
+a frase ``\code{a rede prevê o próximo caractere}'' pelo modelo treinado e resume a distância média para trás que cada cabeça
+consulta, além dos três caracteres de maior peso em quatro posições da frase:
+
+\begin{terminal}
+frase: "a rede prevê o próximo caractere" (32 caracteres)
+peso médio que cada consulta dá a cada distância para trás (média nas 32 posições):
+  camada cabeça   ela mesma   1 atrás   2 atrás   3 ou mais   distância média
+     1      1        0.22      0.38      0.19        0.21           1.64
+     1      2        0.22      0.31      0.21        0.26           1.85
+     1      3        0.17      0.48      0.19        0.17           1.49
+     1      4        0.18      0.37      0.19        0.26           1.92
+     2      1        0.21      0.18      0.14        0.46           3.87
+     2      2        0.17      0.14      0.14        0.55           4.38
+     2      3        0.15      0.25      0.15        0.45           3.65
+     2      4        0.16      0.09      0.09        0.66           5.87
+
+camada 2: os três caracteres que mais recebem peso (posição: caractere, peso):
+  consulta 6 (' '):
+    cabeça 1: 6:' ' 0.50   5:'e' 0.27   3:'e' 0.08
+    cabeça 2: 4:'d' 0.40   5:'e' 0.25   3:'e' 0.18
+    cabeça 3: 2:'r' 0.34   3:'e' 0.26   0:'a' 0.12
+    cabeça 4: 6:' ' 0.56   1:' ' 0.25   5:'e' 0.07
+  consulta 14 (' '):
+    cabeça 1: 13:'o' 0.93   11:'ê' 0.05   14:' ' 0.01
+    cabeça 2: 12:' ' 0.14   5:'e' 0.14   9:'e' 0.12
+    cabeça 3: 14:' ' 0.23   13:'o' 0.21   8:'r' 0.15
+    cabeça 4: 14:' ' 0.61   12:' ' 0.14   6:' ' 0.06
+  consulta 20 ('m'):
+    cabeça 1: 19:'i' 0.30   14:' ' 0.12   12:' ' 0.09
+    cabeça 2: 19:'i' 0.30   16:'r' 0.16   14:' ' 0.11
+    cabeça 3: 19:'i' 0.19   13:'o' 0.15   9:'e' 0.13
+    cabeça 4: 14:' ' 0.84   12:' ' 0.06   6:' ' 0.03
+  consulta 31 ('e'):
+    cabeça 1: 25:'r' 0.78   28:'t' 0.06   14:' ' 0.04
+    cabeça 2: 25:'r' 0.89   28:'t' 0.08   30:'r' 0.01
+    cabeça 3: 25:'r' 0.99   28:'t' 0.01   30:'r' 0.00
+    cabeça 4: 14:' ' 0.48   22:' ' 0.41   25:'r' 0.03
+\end{terminal}
+
+A divisão de trabalho aparece sozinha, sem ninguém programar. As quatro cabeças da camada 1 são locais (distância média de
+1,49 a 1,92 caractere: juntam letras vizinhas em sílabas e raízes). Na camada 2 o alcance dobra ou triplica (3,65 a 5,87
+caracteres), e as cabeças se especializam: a cabeça 4 quase só olha para espaços anteriores (em ``m'' de ``próximo'', põe 0,84
+no espaço que abriu a palavra; em ``e'' de ``caractere'', põe 0,89 nos dois espaços anteriores), enquanto as cabeças 1, 2 e 3
+se fixam nas letras que identificam a palavra em curso.
+
+%=====================================================================
+\section{Gerar com KV cache}
+%=====================================================================
+
+Para gerar texto, o modelo prevê o próximo caractere, sorteia um, acrescenta-o à sequência e repete. O jeito ingênuo passa a
+sequência inteira pela rede a cada caractere novo. Mas, com a máscara causal, as chaves e os valores das posições antigas não
+dependem do que veio depois delas: são os mesmos números a cada passo, recalculados à toa. O \termo{KV cache} (de \emph{keys} e
+\emph{values}) guarda, em cada camada e cada cabeça, as linhas de $K$ e $V$ já calculadas. Um passo de geração processa só o
+caractere novo: calcula a consulta, a chave e o valor \emph{dele}, acrescenta a chave e o valor ao cache e faz a atenção dessa
+única consulta sobre todas as chaves guardadas. Como o cache só tem o passado, a máscara nem é necessária.
+
+\begin{codigo}
+for hh in 0..b.atn.wq.len() {
+    let q = mm(&a, &b.atn.wq[hh]); // a: a linha do caractere novo, já normalizada
+    cache.k[c][hh].extend(mm(&a, &b.atn.wk[hh]).valor().dados());
+    cache.v[c][hh].extend(mm(&a, &b.atn.wv[hh]).valor().dados());
+    let n = cache.n + 1;
+    let k = Var::constante(Tensor::de_vec(n, b.atn.dh, cache.k[c][hh].clone()));
+    let v = Var::constante(Tensor::de_vec(n, b.atn.dh, cache.v[c][hh].clone()));
+    let o = mm(&b.atn.cabeca(&q, &k, &v, None), &b.atn.wo[hh]);
+    saida = Some(match saida { None => o, Some(x) => x.mais(&o) });
+}
+\end{codigo}
+
+O programa \code{kvcache} gera 63 caracteres pelos dois caminhos, sempre escolhendo o caractere mais provável (geração
+\emph{gulosa}, para que os dois caminhos possam ser comparados passo a passo), e conta as multiplicações-somas de todos os produtos
+de matrizes:
+
+\begin{terminal}
+geração gulosa de 63 caracteres a partir de "A":
+  recalculando: "A de cada para o mesmo de um programa de um programa de um para "
+  com o cache:  "A de cada para o mesmo de um programa de um programa de um para "
+  logits iguais bit a bit: 7808 de 7808
+
+multiplicações-somas (contadas em cada produto de matrizes) para gerar o caractere n:
+     n   recalculando     com o cache   razão
+     1         107984          107984     1.0
+     2         216512          108256     2.0
+     4         435200          108800     4.0
+     8         879104          109888     8.0
+    16        1793024          112064    16.0
+    32        3725312          116416    32.0
+    64        8007680          125120    64.0
+  total dos 64 passos: 248368640 recalculando, 7459328 com o cache (33.3 vezes menos)
+\end{terminal}
+
+Os dois caminhos dão os mesmos logits, bit a bit, pela mesma razão do teste da máscara: cada conta do caminho com cache é a mesma
+conta, na mesma ordem, que o caminho completo faz para aquela linha. (O texto em si mostra o que a geração gulosa faz com um
+modelo pequeno: cai numa repetição. A seção anterior usa sorteio, e é por isso.) O custo é outra história. Recalculando, gerar o
+caractere $n$ custa $n$ vezes o custo de uma posição, e o total dos 64 passos cresce com o quadrado do comprimento; com o cache, cada
+passo custa quase o mesmo (a atenção sobre $n$ chaves cresce devagar: de 107\,984 para 125\,120), e o total cresce linearmente.
+Nos 64 passos, 33,3 vezes menos operações. O preço é memória: o cache guarda $2 \times \text{camadas} \times d$ números por
+posição. Aqui, 256 números; num modelo de 7 bilhões de parâmetros, meio megabyte por token, que é a conta do
+capítulo~\capnum{ml-llm} e o motivo da atenção com consultas agrupadas descrita lá.
+
+%=====================================================================
+\section{O custo quadrático}
+%=====================================================================
+
+Numa passada pela sequência inteira (o que o treino faz), cada posição compara a sua consulta com as chaves de todas as outras:
+$Q K^{\mathsf T}$ tem $n^2$ elementos, e $P V$ também custa $n^2 d$. O resto do bloco (as quatro projeções e o MLP) custa
+$12 d^2$ multiplicações-somas por posição, linear em $n$. A razão entre as duas partes é $2 n^2 d / (12 n d^2) = n / (6d)$: a
+atenção passa a dominar quando o contexto passa de $6d$ posições, 384 no modelo daqui. O programa conta, num modelo com as mesmas
+dimensões e uma tabela de posições maior:
+
+\begin{terminal}
+uma passada inteira pela sequência de n posições (o treino; o recálculo):
+       n   total (milhões)   dentro da atenção   fração
+      64               8.0                 1.1    13.9%
+     128              18.2                 4.5    24.4%
+     256              45.4                17.8    39.3%
+     512             126.5                71.3    56.4%
+    1024             395.5               285.2    72.1%
+\end{terminal}
+
+(A contagem da atenção inclui as somas do softmax por produto com uns, $2n^2$ por cabeça, que uma implementação direta não faria;
+por isso a fração é um pouco maior que a da fórmula.) De 64 para 1024 posições, o comprimento cresce 16 vezes, e a atenção, 256
+vezes: de 14\% para 72\% do total. Com $d = 4096$, como no Llama~2 7B, o ponto de equilíbrio fica em 24\,576 tokens, e a memória
+das matrizes $n \times n$ de pesos (uma por cabeça) é o que aperta primeiro: com 32 cabeças e $n = 32\,768$, são 32 matrizes de
+1,07 bilhão de números cada, por camada. O que se faz a respeito, em resumo:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Não guardar a matriz.} A FlashAttention (Dao et al., 2022) calcula a atenção exata em blocos, com um softmax
+        ``em linha'' que vai corrigindo a soma das exponenciais conforme novos blocos de chaves chegam, sem nunca montar a matriz
+        $n \times n$ inteira na memória. As operações continuam $O(n^2)$, mas a memória fica $O(n)$, e o ganho de velocidade vem
+        de ler e escrever muito menos na memória da GPU (o modelo \emph{roofline} do capítulo~\capnum{hpc-mapa}).
+  \item \textbf{Olhar só para parte.} Cada posição atende só a uma janela de vizinhos, e algumas posições especiais atendem a
+        tudo (Sparse Transformer, Child et al., 2019; Longformer, Beltagy et al., 2020). O custo cai para $O(n \cdot w)$, com $w$
+        a largura da janela, e as camadas empilhadas ainda deixam a informação viajar longe.
+  \item \textbf{Trocar o softmax.} Na atenção linear (Katharopoulos et al., 2020), $\operatorname{softmax}(q \cdot k)$ é trocado
+        por $\phi(q) \cdot \phi(k)$, e a associatividade permite calcular $\phi(K)^{\mathsf T} V$ uma vez ($d \times d$) em vez de
+        $Q K^{\mathsf T}$ ($n \times n$). O custo vira $O(n d^2)$, com alguma perda de qualidade.
+  \item \textbf{Encolher o cache.} Na geração, o problema é a memória do KV cache, não as operações: consultas agrupadas
+        (capítulo~\capnum{ml-llm}) dividem chaves e valores entre várias cabeças.
+\end{itemize}
+
+\begin{porque}[Por que o Transformer venceu as redes recorrentes, se custa $n^2$?]
+Uma rede recorrente custa $O(n)$, mas o passo $t$ depende do passo $t - 1$: as $n$ posições são processadas uma depois da outra.
+No Transformer, todas as posições do treino são calculadas ao mesmo tempo, em produtos de matrizes grandes, exatamente o que as GPUs
+fazem melhor (capítulo~\capnum{gpu}). Com contextos de alguns milhares de posições, fazer mais operações em paralelo saiu mais
+barato que fazer menos operações em fila. E o caminho entre duas posições quaisquer tem comprimento 1, em vez de $n$, o que
+facilita aprender dependências longas.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item A \textbf{atenção por produto escalar escalado}, $\operatorname{softmax}(QK^{\mathsf T}/\sqrt{d_k})V$, conecta qualquer
+        par de posições em um passo; dividir por $\sqrt{d_k}$ mantém a variância dos produtos em 1 e impede o softmax de saturar.
+  \item A \textbf{máscara causal} soma $-10^9$ onde $j > i$ antes do softmax, zerando o peso e o gradiente vindos do futuro; o
+        teste bit a bit garante que nenhuma informação futura vaza.
+  \item O \textbf{bloco Transformer} junta atenção com várias cabeças, MLP por posição, conexões residuais e normalização de
+        camada (pré-norma), somados a uma codificação de posição. No texto do livro, o modelo de 119\,418 parâmetros atingiu
+        2,258 bits/caractere (contra 3,586 do bigrama e 2,595 da RNN).
+  \item Na geração, o \textbf{KV cache} reaproveita as chaves e valores antigos, dando os mesmos logits bit a bit com 33,3 vezes
+        menos operações em 64 passos. No treino, a atenção cresce com $O(n^2)$ (de 13,9\% em $n = 64$ para 72,1\% em $n = 1024$).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+$Q, K, V$ & \emph{query, key, value}: consulta, chave e valor da atenção \\
+atenção causal & atenção mascarada para que a posição $i$ só veja $j \le i$ \\
+cabeça de atenção & uma projeção $(W_Q^{(h)}, W_K^{(h)}, W_V^{(h)})$ em paralelo de dimensão $d_h = d/H$ \\
+codificação de posição & vetor somado ao \emph{embedding} para informar a ordem (senoidal, aprendida ou RoPE) \\
+LN & \emph{layer normalization}: normalização de camada, por posição ao longo das $d$ dimensões \\
+pré-norma & aplicar LN na entrada da atenção e do MLP, deixando o caminho residual limpo \\
+MLP & \emph{multilayer perceptron}: rede densa aplicada separadamente a cada posição ($d \to 4d \to d$) \\
+KV cache & cache das chaves e valores já calculados durante a geração autorregressiva \\
+FlashAttention & algoritmo exato em blocos que evita materializar a matriz $n \times n$ na memória da GPU \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Troque a codificação de posição aprendida pela senoidal do artigo original ($\sin/\cos$) em \code{codigo/ml-ia/transformer}
+        e compare a perda de teste em 2\,500 passos. Quantos parâmetros somem?
+  \item Mude o bloco para \textbf{pós-norma} ($\operatorname{LN}(x + \operatorname{Atenção}(x))$) e repita o treino com a mesma
+        taxa e o mesmo aquecimento. A curva muda?
+  \item Desligue a divisão por $\sqrt{d_k}$ em \code{cabeca} e rode o treino por 500 passos. Compare a perda com a versão normal.
+  \item Implemente amostragem \emph{top-k} (zerar os logits fora dos $k$ maiores antes do softmax) em \code{gerar} e compare com
+        a temperatura pura em $k = 5$ e $k = 20$.
+  \item No programa \code{mapas}, passe uma frase com código Rust (como uma função pequena com chaves e parênteses) e verifique se
+        alguma cabeça aprende a casar delimitadores ou palavras-chave.
+\end{exercicios}

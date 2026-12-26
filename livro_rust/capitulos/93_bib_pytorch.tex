@@ -1,0 +1,418 @@
+\chapter{Por dentro do PyTorch}
+\label{cap:bib-pytorch}
+
+Na \parte{dados}, construímos a biblioteca \code{aprendiz} em 1\,028 linhas de Rust: tensores (capítulo~\capnum{tensor}), diferenciação automática com \code{Rc<RefCell<No>>} (capítulo~\capnum{autograd}), camadas, otimizadores e laço de treino (capítulo~\capnum{ml-rapido}). O PyTorch resolve o mesmo problema em outra escala: o código-fonte do PyTorch~2.16.0 tem pouco mais de 5,1~milhões de linhas.
+
+Cinco mil vezes mais código não significa cinco mil vezes mais matemática. O núcleo do grafo de cálculo e da regra da cadeia continua sendo a mesma ideia que já implementamos. A diferença está no que uma biblioteca de produção precisa sustentar ao mesmo tempo: visões sem cópia sobre memória compartilhada, proteção contra mutações no lugar, dezenas de dispositivos e tipos de tensor despachados por uma única tabela, geração automática de código para milhares de operações e \emph{kernels} nativos capazes de saturar o \emph{hardware}. Neste capítulo, abrimos o código-fonte real do PyTorch~2.16.0, comparamos cada peça com a \code{aprendiz} e conferimos os gradientes e os tempos lado a lado.
+
+%=====================================================================
+\section{O mapa de cinco milhões de linhas}
+%=====================================================================
+
+Antes de ler qualquer arquivo específico, vale medir onde o código realmente mora. Contando as linhas do código-fonte do PyTorch~2.16.0 por pasta e por linguagem (\code{contar\_linhas.py}):
+
+\begin{terminal}
+pasta           Python      C/C++       CUDA ObjC/Metal       YAML      total
+torch        1.411.456     38.075          0          0        569  1.450.100
+torch/csrc         293    528.366     10.834        528          0    540.021
+aten             1.550    618.353    108.663     67.718     16.771    813.055
+c10                  0     90.660        701          0          0     91.361
+torchgen        26.991          0          0          0          0     26.991
+tools           78.331      2.866          0          0      3.464     84.661
+test         1.504.676     99.367      1.362         97          0  1.605.502
+outras         134.490    346.592          0          0     35.454    516.536
+total        3.157.787  1.724.279    121.560     68.343     56.258  5.128.227
+native_functions.yaml: 16309 linhas, 2597 operações
+derivatives.yaml:      3330 linhas, 691 fórmulas de derivada
+maiores subpastas Python de torch/:
+  torch/_inductor                334.521
+  torch/distributed              157.173
+  torch/_dynamo                  149.147
+  torch/testing                  110.508
+  torch/*.py (soltos)             67.017
+para comparar, aprendiz/src: 1028 linhas de Rust
+\end{terminal}
+
+Três números chamam atenção de imediato:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Quase um terço do repositório são testes}: \code{test/} sozinha passa de 1,6~milhão de linhas. Em uma biblioteca usada como base de pesquisa e produção, regressões numéricas ou de memória são caras demais para confiar em inspeção manual.
+  \item \textbf{O motor numérico é uma pilha de quatro camadas em C++}: \code{c10/} (91\,361 linhas) define os tipos fundamentais de tensor, armazenamento e despacho; \code{aten/} (813\,055 linhas, incluindo \sigla{CUDA}{Compute Unified Device Architecture} e Metal/Objective-C) é a \sigla{ATen}{A Tensor Library}, com os \emph{kernels} das operações; \code{torch/csrc/} (540\,021 linhas) concentra o motor de diferenciação automática e a ponte com o Python; \code{torchgen/} e \code{tools/} leem arquivos \sigla{YAML}{YAML Ain't Markup Language} para gerar boa parte do C++ repetitivo na hora da compilação.
+  \item \textbf{O compilador já domina o Python}: dentro de \code{torch/}, as maiores subpastas não são mais \code{torch/nn}, e sim \code{torch/\_inductor} (334\,521 linhas) e \code{torch/\_dynamo} (149\,147 linhas), responsáveis pelo \code{torch.compile}, seguidos por \code{torch/distributed} (157\,173 linhas) para treino distribuído.
+\end{itemize}
+
+%=====================================================================
+\section{Tensor por dentro: Storage, visões e passos}
+%=====================================================================
+
+Na \code{aprendiz}, um \code{Tensor} guarda diretamente a forma 2D e um \code{Vec<f32>} próprio (capítulo~\capnum{tensor}): transpor ou recortar sempre aloca outro vetor e copia os números. O PyTorch, assim como o NumPy (capítulo~\capnum{bib-numpy}), separa o \termo{bloco bruto de memória} da \termo{forma de olhar para ele}:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{StorageImpl}} (\code{c10/core/StorageImpl.h}, linha~62): representa uma região contígua de bytes em algum dispositivo, sem forma, sem passos e sem tipo de dado. Seus campos essenciais são um ponteiro inteligente para os bytes (\code{DataPtr data\_ptr\_}, linha~422), o tamanho em bytes (\code{SymInt size\_bytes\_}, linha~423) e o alocador (\code{Allocator* allocator\_}, linha~440).
+  \item \textbf{\code{TensorImpl}} (\code{c10/core/TensorImpl.h}, linha~550): é a visão sobre um \code{Storage}. Guarda a referência ao armazenamento (\code{Storage storage\_}, linha~3016), a forma e os passos (\code{sizes\_and\_strides\_}, linha~3051), o deslocamento inicial em elementos (\code{storage\_offset\_}, linha~3053), o tipo do elemento (\code{data\_type\_}, linha~3062), o dispositivo (\code{device\_opt\_}, linha~3076), o contador de versões (\code{version\_counter\_}, linha~3047), os metadados de \emph{autograd} (\code{autograd\_meta\_}, linha~3042 — mantido como \code{nullptr} quando o tensor não exige gradiente) e o conjunto de chaves de despacho (\code{key\_set\_}).
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=azul!70!corpotexto, fill=azul!5!fundopagina, minimum width=3.9cm, align=left, font=\footnotesize\ttfamily, inner sep=5pt},
+  store/.style={draw=acento!80!corpotexto, fill=acento!6!fundopagina, minimum width=12.4cm, align=center, font=\footnotesize\ttfamily, inner sep=6pt},
+  seta/.style={-{Stealth[length=2.4mm]}, thick, color=corpotexto!75}
+]
+  \node[box] (t1) {\textbf{TensorImpl (a)}\\forma: (3, 4)\\passos: (4, 1)\\desloc: 0 \quad ver: 1};
+  \node[box, right=0.35cm of t1] (t2) {\textbf{TensorImpl (a.t())}\\forma: (4, 3)\\passos: (1, 4)\\desloc: 0 \quad ver: 1};
+  \node[box, right=0.35cm of t2] (t3) {\textbf{TensorImpl (a[1:, ::2])}\\forma: (2, 2)\\passos: (4, 2)\\desloc: 4 \quad ver: 1};
+  \node[store, below=1.0cm of t2] (st) {\textbf{StorageImpl} (48 bytes em f32): \ [0, 1, 2, 3, \textbf{100}, 5, 6, 7, 8, 9, 10, 11]};
+  \draw[seta] (t1.south) -- (t1.south |- st.north);
+  \draw[seta] (t2.south) -- (st.north);
+  \draw[seta] (t3.south) -- (t3.south |- st.north);
+\end{tikzpicture}
+\caption{Três \code{TensorImpl} diferentes compartilhando o mesmo \code{StorageImpl} de 48~bytes e o mesmo contador de versões. Alterar um elemento pela visão \code{a[1:, ::2]} modifica os bytes vistos por \code{a} e por \code{a.t()}.}
+\label{fig:bib-pytorch-storage}
+\end{figure}
+
+Podemos observar exatamente essa separação rodando \code{tensor.py} sobre uma matriz $3 \times 4$ de \code{float32} (48~bytes):
+
+\begin{terminal}
+                   forma   passos   desloc   storage  bytes   contíguo
+a                  (3, 4)  (4, 1)        0   o de a      48   sim
+a.t()              (4, 3)  (1, 4)        0   o de a      48   não
+a[1:, ::2]         (2, 2)  (4, 2)        4   o de a      48   não
+a[0:1].expand      (3, 4)  (0, 1)        0   o de a      48   não
+a.t().contiguous() (4, 3)  (3, 1)        0   outro       48   sim
+depois de v[0, 0] = 100: [100.0, 5.0, 6.0, 7.0]
+versão de a: 1 (a base e as visões compartilham o contador)
+a.t().view(12) -> RuntimeError: view size is not compatible with input tensor's si...
+a.t().reshape(12) copia: True
+\end{terminal}
+
+Repare em quatro consequências práticas dessa tabela:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Transpor, fatiar e expandir não copiam nada}: \code{a.t()} só troca os passos de \code{(4, 1)} para \code{(1, 4)}; \code{a[1:, ::2]} soma 4 ao deslocamento e dobra o passo das colunas para~2; \code{a[0:1].expand(3, 4)} põe passo \code{0} na primeira dimensão, repetindo a mesma linha três vezes sem gastar um byte a mais.
+  \item \textbf{Escrever em uma visão altera o original}: atribuir \code{v[0, 0] = 100.0} muda a posição~4 do \code{Storage} compartilhado, e \code{a[1]} passa imediatamente a começar com \code{100.0}.
+  \item \textbf{\code{.view()} exige compatibilidade de passos; \code{.reshape()} decide por você}: achatar \code{a.t()} para 12 elementos sem copiar é impossível porque os elementos consecutivos da transposta não estão contíguos na memória. Por isso \code{a.t().view(12)} falha explicitamente, enquanto \code{a.t().reshape(12)} aloca outro \code{Storage} e copia os dados — igual a chamar \code{a.t().contiguous()}.
+  \item \textbf{O contador de versões também é compartilhado}: a alteração em \code{v} incrementou \code{a.\_version} de 0 para~1. Esse detalhe será decisivo para o \emph{autograd}.
+\end{enumerate}
+
+\begin{porque}[Por que \code{intrusive\_ptr} em vez de \code{shared\_ptr}?]
+Tanto \code{TensorImpl} quanto \code{StorageImpl} herdam de \code{c10::intrusive\_ptr\_target} (\code{c10/core/TensorImpl.h}, linha~550; \code{c10/core/StorageImpl.h}, linha~62). Em vez de alocar um bloco de controle separado para a contagem de referências (como ocorre em \code{std::shared\_ptr} quando não se usa \code{make\_shared}), os contadores forte e fraco vivem dentro do próprio objeto. Um \code{at::Tensor} em C++ ocupa apenas um ponteiro de 8~bytes, o que reduz alocações no \emph{heap} e falhas de \emph{cache} em programas que criam milhões de tensores por segundo. É a mesma motivação de \code{Rc} em Rust (capítulo~\capnum{ponteiros}), só que com contagem atômica para permitir uso concorrente entre \emph{threads}.
+\end{porque}
+
+%=====================================================================
+\section{O contador de versões: proteção contra mutação no lugar}
+%=====================================================================
+
+Quando uma operação diferencia em modo reverso, a volta frequentemente precisa do \emph{valor} de entrada da ida. Para $y = \sum w^2$, a derivada é $\partial y / \partial w = 2w$: se $w$ for alterado entre a ida e a volta, o gradiente calculado já não corresponde à função que foi avaliada.
+
+Na \code{aprendiz}, esse erro passa completamente em silêncio. Em \code{src/bin/versoes.rs}, \code{Op::Vezes} guarda um \code{Rc} para o mesmo nó \code{w}, não uma cópia dos números. Se um otimizador (ou um \emph{bug} do usuário) alterar \code{w} no lugar antes de chamar \code{retropropagar()}, a conta termina sem nenhum aviso:
+
+\begin{codigo}
+let w = Var::parametro(Tensor::de_linhas(&[&[1.0, 2.0, 3.0]]));
+let y = w.vezes(&w).soma(); // Op::Vezes guarda w (o Rc), não uma cópia do valor
+w.atualizar(|valor, _| valor.dados_mut().iter_mut().for_each(|v| *v *= 10.0));
+y.retropropagar();
+\end{codigo}
+
+\begin{terminal}
+gradiente depois de alterar w no lugar: [20.0, 40.0, 60.0]
+(o correto, para o w da ida, é [2.0, 4.0, 6.0])
+\end{terminal}
+
+O gradiente saiu dez vezes maior do que o verdadeiro, e o programa não reclamou. No PyTorch, o mesmo código em \code{versoes.py} é barrado na hora:
+
+\begin{codigopy}
+w = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
+y = (w * w).sum()                      # MulBackward0 guarda w para a volta
+with torch.no_grad():
+    w.mul_(10)                         # alteração no lugar antes da volta
+y.backward()
+\end{codigopy}
+
+\begin{terminal}
+versão de w depois da ida: 0
+versão de w depois de w.mul_(10): 1
+RuntimeError: one of the variables needed for gradient computation has been modified by an inplace operation: [torch.FloatTensor [3]] is at version 1; expected version 0 instead. Hint:
+gradiente correto: [2.0, 4.0, 6.0]
+\end{terminal}
+
+O mecanismo no código-fonte é surpreendentemente simples e elegante:
+\begin{enumerate}[leftmargin=1.5em]
+  \item Cada \code{TensorImpl} possui um campo \code{version\_counter\_} do tipo \code{c10::VariableVersion} (\code{c10/core/TensorImpl.h}, linhas~368--407 e~3047), que aponta para um \code{std::atomic<uint32\_t>} compartilhado entre o tensor e todas as suas visões. Toda operação no lugar (como \code{mul\_} ou escrita por fatia) incrementa esse inteiro.
+  \item Quando um nó de \emph{autograd} precisa guardar um tensor para a volta, ele o embrulha em um \code{SavedVariable}, gravando a versão atual em \code{saved\_version\_}.
+  \item Na volta, \code{SavedVariable::unpack()} (\code{torch/csrc/autograd/saved\_variable.cpp}, linhas~128--185) lê \code{current\_version} (linha~166) e compara com \code{saved\_version\_} (linha~168). Se forem diferentes, constrói exatamente a mensagem de \code{RuntimeError} vista acima (linhas~169--184) e aborta a retropropagação antes que um gradiente silenciosamente corrompido contamine o treino.
+\end{enumerate}
+
+\begin{atencao}[Por que o PyTorch não copia tudo na ida?]
+Copiar cada tensor usado na ida evitaria o problema, mas dobraria ou triplicaria o consumo de memória da \sigla{GPU}{Graphics Processing Unit} durante o treino de redes profundas. Guardar a referência mais um inteiro de 32~bits tem custo quase zero em memória e tempo, e ainda pega o erro quando ele acontece.
+\end{atencao}
+
+%=====================================================================
+\section{O despachante: uma tabela para backends e aspectos}
+%=====================================================================
+
+Na \code{aprendiz}, chamar \code{a.matmul(\&b)} invoca uma única função Rust escrita para matrizes densas de \code{f32} na \sigla{CPU}{Central Processing Unit}. No PyTorch, a mesma chamada \code{torch.add(a, b)} precisa lidar com uma matriz combinatória de possibilidades:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Onde estão os dados (\emph{backends})}? CPU, CUDA, HIP, \sigla{MPS}{Metal Performance Shaders} (GPU da Apple), XPU, Meta (tensor sem dados, só para inferir formas)... A lista completa está na macro \code{C10\_FORALL\_BACKEND\_COMPONENTS} em \code{c10/core/DispatchKey.h} (linhas~36--52).
+  \item \textbf{Como os dados estão armazenados}? Densos, esparsos, quantizados, aninhados (\emph{NestedTensor}).
+  \item \textbf{Que aspectos transversais estão ativos}? Diferenciação automática (\code{AutogradCPU}, \code{AutogradCUDA}...), rastreamento de visões e mutações no lugar (\code{ADInplaceOrView}), precisão mista (\code{AutocastCPU}...), funcionalização, modo de compilação.
+\end{itemize}
+
+Se cada operação tivesse uma cascata de \code{if/else} misturando todos esses eixos, adicionar um novo acelerador ou um novo modo de execução obrigaria a editar milhares de funções. A arquitetura do PyTorch resolve isso com o \termo{despachante} (\code{Dispatcher}, definido em \code{aten/src/ATen/\allowbreak core/dispatch/\allowbreak Dispatcher.h}, linha~72).
+
+Cada aspecto ou \emph{backend} é um valor no \code{enum class DispatchKey : uint16\_t} (\code{c10/\allowbreak{}core/\allowbreak{}DispatchKey.h}, linha~136), representado como um bit dentro de um conjunto compacto de 64~bits (\code{DispatchKeySet}). Na entrada de toda operação, \code{Dispatcher::call} (em \code{aten/\allowbreak{}src/\allowbreak{}ATen/\allowbreak{}core/\allowbreak{}dispatch/\allowbreak{}Dispatcher.h}, linhas~780--793) executa três passos:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Coleta os bits}: faz o OU bit a bit das chaves de todos os tensores de entrada, soma as chaves incluídas no \sigla{TLS}{Thread-Local Storage} (estado local da \emph{thread}) e remove as chaves excluídas pelo TLS (como \code{no\_grad()}, \code{inference\_mode()} ou \code{autocast()} desligado).
+  \item \textbf{Escolhe o bit de maior prioridade}: a ordem dos bits em \code{DispatchKey} define a ordem das camadas (por exemplo, \code{Autocast} antes de \code{Autograd}, que vem antes de \code{ADInplaceOrView}, que vem antes do \emph{kernel} de \code{CPU} ou \code{CUDA}).
+  \item \textbf{Consulta a tabela do operador}: \code{op.operatorDef\_->op.lookup(dispatchKeySet)} (linha~793) devolve o ponteiro de função registrado para aquela chave. A camada faz o seu trabalho e \emph{re-despacha} a mesma operação removendo a própria chave do conjunto, até chegar ao \emph{kernel} numérico final.
+\end{enumerate}
+
+O script \code{despacho.py} inspeciona diretamente as chaves de três tensores e a tabela real de \code{aten::add.Tensor} em execução:
+
+\begin{terminal}
+chaves de a (sem gradiente): CPU, ADInplaceOrView, AutogradCPU, AutocastCPU
+chaves de g (com gradiente): CPU, ADInplaceOrView, AutogradCPU, AutocastCPU
+chaves de um tensor de inference_mode: CPU, AutocastCPU
+excluídas pela thread: 10 chaves, todas Autocast*: True
+
+tabela de aten::add.Tensor: 97 entradas; as das chaves de a:
+  CPU             kernel  build/aten/src/ATen/RegisterCPU_0.cpp:1312
+  ADInplaceOrView adiante aten/src/ATen/core/VariableFallbackKernel.cpp:103
+  AutogradCPU     kernel  torch/csrc/autograd/generated/VariableType_2.cpp:11000
+  AutocastCPU     adiante aten/src/ATen/autocast_mode.cpp:334
+\end{terminal}
+
+Três detalhes reveladores saem diretamente dessa inspeção:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\code{a} (sem gradiente) e \code{g} (com gradiente) têm as mesmas chaves}: ambos carregam \code{AutogradCPU}. Por quê? Porque em \code{a + g}, o despachante só olha os bits dos argumentos; se \code{a} não tivesse a chave, a soma ainda precisa passar por \code{AutogradCPU} para perguntar se \emph{algum} argumento exige gradiente.
+  \item \textbf{\code{inference\_mode()} corta pela raiz}: um tensor criado dentro de \code{torch.inference\_mode()} nasce sem \code{AutogradCPU} nem \code{ADInplaceOrView} — e com o contador de versões desativado (\code{VariableVersion::DISABLED}, \code{c10/core/TensorImpl.h}, linhas~384--389). Ele pula toda a maquinaria de diferenciação.
+  \item \textbf{A pilha de \code{aten::add.Tensor} em ação}: a tabela completa tem 97~entradas (uma para cada combinação de \emph{backend} e aspecto). Para dois tensores densos em CPU, \code{AutocastCPU} está excluída pela \emph{thread} (passa adiante); o controle entra no \emph{kernel} \code{AutogradCPU} em \code{torch/csrc/autograd/generated/VariableType\_2.cpp:11000} (código gerado!), que monta o nó de volta se algum argumento exigir gradiente e re-despacha; \code{ADInplaceOrView} passa adiante (pois \code{add.Tensor} não é \emph{in-place} nem visão); por fim, executa o \emph{kernel} \code{CPU} em \code{build/aten/src/ATen/RegisterCPU\_0.cpp:1312}.
+\end{itemize}
+
+%=====================================================================
+\section{O motor de autograd: código gerado contra enum à mão}
+%=====================================================================
+
+No capítulo~\capnum{autograd}, escrevemos um \code{enum Op} fechado com 13~variantes em Rust e um \code{match} central em \code{propagar\_para\_entradas()}. Funciona muito bem para 13~operações. Para 2\,597 operações em múltiplos dispositivos, manter \emph{wrappers} de despacho e nós de derivada na mão seria inviável e fonte constante de divergência.
+
+O PyTorch substitui o \code{enum} manual por uma linha de montagem guiada por dois arquivos YAML que o gerador \code{torchgen} lê durante o \emph{build}:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{\code{aten/src/ATen/native/native\_functions.yaml}} (16\,309 linhas, 2\,597 operações): declara a assinatura de cada operador ATen, seus delegados e seus \emph{kernels} por \emph{backend}. Por exemplo, \code{add.Tensor} (linha~540) delega para \code{add.out}, e \code{mm} (linha~4139) delega para \code{mm.out} (linha~4147), que lista explicitamente \code{CPU: mm\_out\_cpu}, \code{CUDA: mm\_out\_cuda}, \code{MPS: mm\_out\_mps}, entre outros.
+  \item \textbf{\code{tools/autograd/derivatives.yaml}} (3\,330 linhas, 691 fórmulas): declara a regra da cadeia de cada operação diferenciável em termos de outras operações ATen. Eis cinco fórmulas reais copiadas do arquivo (linhas~229, 1239, 1252, 1806 e~2150):
+\end{enumerate}
+
+\begin{codigotoml}
+- name: add.Tensor(Tensor self, Tensor other, *, Scalar alpha=1) -> Tensor
+  self: handle_r_to_c(self.scalar_type(), grad)
+  other: handle_r_to_c(other.scalar_type(), maybe_multiply(grad, alpha.conj()))
+
+- name: mm(Tensor self, Tensor mat2) -> Tensor
+  self: mm_mat1_backward(grad, mat2, self.sym_sizes(), self.sym_strides(), self.layout(), 1)
+  mat2: mm_mat2_backward(grad, self, mat2.sym_sizes(), mat2.sym_strides(), mat2.layout(), 1)
+
+- name: mul.Tensor(Tensor self, Tensor other) -> Tensor
+  self: mul_tensor_backward(grad, other, self.scalar_type())
+  other: mul_tensor_backward(grad, self, other.scalar_type())
+
+- name: tanh(Tensor self) -> Tensor
+  self: tanh_backward(grad, result)
+
+- name: relu(Tensor self) -> Tensor
+  self: threshold_backward(grad, result, 0)
+\end{codigotoml}
+
+A partir dessas declarações, o \code{torchgen} gera dois grupos de arquivos C++: os \emph{wrappers} \code{VariableType\_*.cpp} (que interceptam a ida pela chave \code{Autograd*}) e as subclasses concretas de \code{Node} (\code{AddBackward0}, \code{MmBackward0}, \code{MulBackward0}, \code{TanhBackward0}...).
+
+A classe base \code{Node} vive em \code{torch/csrc/autograd/node.h} (linha~130). Cada nó guarda a lista de arestas para os pais (\code{next\_edges\_}, linha~134), um número de sequência que preserva a ordem da ida e o método virtual puro \code{apply(variable\_list\&\& inputs)} (linha~644), que recebe o gradiente da saída e devolve os gradientes das entradas. Repare na diferença estrutural em relação à \code{aprendiz}: na \code{aprendiz}, o grafo aponta de \emph{tensor para tensor} (\code{Var} contém \code{valor}, \code{grad} e \code{op}); no PyTorch, o grafo de volta é formado apenas pelos objetos \code{Node} ligados por \code{next\_edges\_}, e cada tensor aponta para o seu nó criador pelo ponteiro \code{grad\_fn}.
+
+Quando o usuário chama \code{L.backward()}, entra em cena o motor em \code{torch/\allowbreak{}csrc/\allowbreak{}autograd/\allowbreak{}engine.cpp}:
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{Engine::execute()} (linha~1472) inicia uma \code{GraphTask} e chama \code{compute\_\allowbreak dependencies()} (linha~1404) para contar quantas arestas chegam a cada nó (\code{dependencies\_}, em \code{torch/csrc/\allowbreak autograd/graph\_task.h}, linha~31).
+  \item Em vez de uma única lista topológica sequencial como na \code{aprendiz}, o motor mantém filas de prioridade \code{ReadyQueue} (\code{torch/csrc/autograd/engine.h}, linha~87) — uma por dispositivo. Sempre que um nó tem todas as suas dependências satisfeitas, entra na fila do seu dispositivo e é avaliado por \code{Engine::evaluate\_function()} (\code{engine.cpp}, linha~1205). Isso permite que ramos independentes em CPU e GPU executem a retropropagação em paralelo.
+  \item Folhas com \code{requires\_grad=True} não têm um nó de operação; sua aresta aponta para um nó especial \code{AccumulateGrad}, que soma o gradiente recebido em \code{param.grad}.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Aspecto} & \textbf{\code{aprendiz} (1\,028 linhas)} & \textbf{PyTorch 2.16.0 (5,1~M linhas)} \\
+\midrule
+Tensor & \code{(linhas, colunas, Vec<f32>)}, sempre 2D e contíguo & \code{TensorImpl} (forma, passos, deslocamento) + \code{StorageImpl} compartilhado \\
+Nó do grafo & \code{Rc<RefCell<No>>} com valor, gradiente e \code{enum Op} & Subclasses de \code{Node} geradas em C++, ligadas por \code{next\_edges\_}; tensor guarda \code{grad\_fn} \\
+Regras de derivada & \code{match} escrito à mão para 13~operações & 691 fórmulas em \code{derivatives.yaml} compiladas em C++ pelo \code{torchgen} \\
+Mutação no lugar & Silenciosa (pode corromper o gradiente) & \code{VariableVersion} checado em \code{SavedVariable::unpack()} \\
+Execução da volta & Ordem topológica em 1~\emph{thread} & \code{Engine::execute()} com \code{dependencies\_} e \code{ReadyQueue} por dispositivo \\
+Backends & CPU (\code{f32}) direto & \code{Dispatcher} com \code{DispatchKeySet} de 64~bits e tabelas por operador \\
+\bottomrule
+\end{tabularx}
+\caption{Comparação arquitetural entre a \code{aprendiz} e o PyTorch~2.16.0.}
+\label{tab:bib-pytorch-comp}
+\end{table}
+
+%=====================================================================
+\section{A prova dos nove: conferindo os gradientes}
+%=====================================================================
+
+Arquitetura à parte, a pergunta que importa em computação científica é numérica: a nossa \code{aprendiz} e o PyTorch calculam o \emph{mesmo} gradiente?
+
+Para testar com rigor, montamos uma pequena rede de duas camadas com regularização $L_2$ sobre o primeiro peso:
+\[
+  L(W_1, b_1, W_2) = \text{entropia\_cruzada}\!\bigl(\tanh(x\,W_1 + b_1)\,W_2,\, y\bigr) + 0{,}1\sum_{i,j} (W_1)_{ij}^2,
+\]
+com $x \in \mathbb{R}^{8 \times 5}$, $W_1 \in \mathbb{R}^{5 \times 4}$, $b_1 \in \mathbb{R}^{1 \times 4}$ e $W_2 \in \mathbb{R}^{4 \times 3}$ — ao todo 36 parâmetros diferenciáveis. O termo $0{,}1\sum W_1^2$ foi escolhido de propósito para que $W_1$ participe de \emph{dois ramos} do grafo (a camada oculta e a penalidade quadrática), testando o acúmulo de gradientes em múltiplos caminhos.
+
+O programa \code{src/bin/gradiente.rs} sorteia os tensores com semente fixa, grava os bytes exatos em \code{gerado/grad\_entrada.bin}, calcula $L$ e os 36 gradientes na \code{aprendiz} e salva o resultado em \code{gerado/grad\_aprendiz.bin}. Em seguida, \code{gradiente.py} lê os mesmos bytes sem nenhuma conversão de texto, executa a mesma fórmula em \code{float32} e em \code{float64} (como referência exata) e imprime a árvore de nós que o \emph{autograd} do PyTorch montou:
+
+\begin{terminal}
+aprendiz: L = 1.628328323
+dL/dW1[0][0..4] = [-0.06357263, 0.11507711, -0.015248032, -0.020418385]
+PyTorch:  L = 1.628328204
+dL/dW1[0][0..4] = [-0.06357263, 0.1150771, -0.01524803, -0.02041839]
+#1 AddBackward0
+  #2 NllLossBackward0
+    #3 LogSoftmaxBackward0
+      #4 MmBackward0
+        #5 TanhBackward0
+          #6 AddBackward0
+            #7 MmBackward0
+              #8 AccumulateGrad  -> W1
+            #9 AccumulateGrad  -> b1
+        #10 AccumulateGrad  -> W2
+  #11 MulBackward0
+    #12 SumBackward0
+      #13 MulBackward0
+        AccumulateGrad  (o mesmo nó #8)
+        AccumulateGrad  (o mesmo nó #8)
+36 derivadas:
+  máx |aprendiz - PyTorch| (f32)    = 1.49e-08
+  máx |aprendiz - exato (f64)|      = 1.65e-08
+  máx |PyTorch f32 - exato (f64)|   = 1.93e-08
+  maior derivada em módulo          = 2.36e-01
+\end{terminal}
+
+Observe o grafo impresso pelo PyTorch:
+\begin{itemize}[leftmargin=1.5em]
+  \item A entropia cruzada foi decomposta em \code{LogSoftmaxBackward0} seguido de \code{NllLossBackward0}, exatamente a mesma combinação estável do capítulo~\capnum{autograd}.
+  \item O nó \code{\#8 AccumulateGrad -> W1} aparece três vezes nas folhas: uma vez vindo da multiplicação matricial \code{\#7 MmBackward0} e duas vezes vindo de \code{\#13 MulBackward0} (pois calculamos \code{w1t * w1t}). Como é o mesmo ponteiro de nó, o motor soma as três contribuições em \code{W1.grad} — o mesmo princípio do nosso \code{acumula()} em Rust.
+  \item Nas 36 derivadas, a diferença máxima entre \code{aprendiz} e PyTorch em \code{f32} é $1{,}49 \times 10^{-8}$, menor que um único dígito de arredondamento da precisão simples ($\epsilon_{\text{f32}} \approx 1{,}19 \times 10^{-7}$ sobre valores de até $2{,}36 \times 10^{-1}$). Contra a referência em \code{f64}, a \code{aprendiz} ($1{,}65 \times 10^{-8}$) e o PyTorch em \code{f32} ($1{,}93 \times 10^{-8}$) têm exatamente a mesma precisão.
+\end{itemize}
+
+%=====================================================================
+\section{O preço da abstração — e onde ela se paga}
+%=====================================================================
+
+Se os dois motores calculam os mesmos números, qual é o custo de atravessar toda a pilha do PyTorch (Python $\to$ C++ $\to$ \code{Dispatcher} $\to$ \code{Autograd} $\to$ \emph{kernel} ATen) em comparação com uma chamada direta em Rust? E quando o custo dos \emph{kernels} nativos supera essa sobrecarga?
+
+Rodamos \code{tempo.rs} (com \code{RAYON\_NUM\_THREADS=1}) e \code{tempo.py} (com \code{torch.set\_num\_threads(1)}) na mesma máquina, medindo o mínimo de 7~repetições para duas extremidades: uma soma minúscula $2 \times 2$ e uma multiplicação de matrizes (\sigla{GEMM}{General Matrix Multiply}) $1024 \times 1024$:
+
+\begin{terminal}
+aprendiz, soma 2×2:
+  Tensor (sem grafo)                 28 ns
+  Var::parametro (cria nó)           67 ns
+aprendiz, GEMM 1024 × 1024:       125.2 ms, 17.1 GFLOP/s
+matmul n × n:      chamado da main     de dentro do pool
+  n =  4                  0.1 µs              0.2 µs
+  n =  8                 11.2 µs              0.7 µs
+  n = 64                 57.0 µs             51.7 µs
+PyTorch, soma 2×2 (chamada do Python):
+  função Python vazia                        74 ns
+  NumPy: na + nb                            438 ns
+  torch.add(a, b)                          1402 ns
+  a + b                                    1175 ns
+  torch.add, requires_grad (nó)            2491 ns
+  torch.add dentro de inference_mode       2960 ns
+  torch.ops.aten.add.Tensor(a, b)          2399 ns
+PyTorch, GEMM 1024 × 1024:        4.69 ms, 458 GFLOP/s
+\end{terminal}
+
+Os números contam duas histórias complementares — ambas fundamentais para quem projeta bibliotecas científicas:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Em operações pequenas, o despacho domina}: somar duas matrizes $2 \times 2$ custa 28~ns na \code{aprendiz} (67~ns criando nó no grafo). No PyTorch, \code{a + b} leva 1\,175~ns — mais de 40 vezes mais — e \code{torch.add} com \code{requires\_grad=True} chega a 2\,491~ns. Até o \code{with torch.inference\_mode():} sai mais caro (2\,960~ns) quando aberto e fechado ao redor de uma única soma $2 \times 2$: o custo de entrar e sair do gerenciador de contexto em Python é maior do que o trabalho economizado dentro dele.
+  \item \textbf{Em operações grandes, os \emph{kernels} vencem por larga margem}: na GEMM $1024 \times 1024$ (mais de $2{,}1 \times 10^9$ operações de ponto flutuante), o custo fixo de $\sim 1{,}5\,\mu\text{s}$ do despachante desaparece. A \code{aprendiz} faz 125,2~ms (17,1~GFLOP/s); o PyTorch faz 4,69~ms (458~GFLOP/s) na mesma única \emph{thread} — quase 27 vezes mais rápido, porque despacha direto para rotinas de álgebra linear altamente otimizadas para o processador (capítulos~\capnum{gemm} e~\capnum{ml-rapido}).
+  \item \textbf{Até na \code{aprendiz} existe custo de fronteira}: repare nas linhas de \code{matmul n × n}. Para $n = 8$, chamar \code{matmul} da \emph{thread} principal custa $11{,}2\,\mu\text{s}$, contra $0{,}7\,\mu\text{s}$ quando já estamos dentro do \emph{pool} do Rayon — o preço de entregar uma tarefa minúscula para outra \emph{thread} acordar e devolver o resultado.
+\end{enumerate}
+
+A figura~\ref{fig:bib-pytorch-escala} traça essa curva de $n = 1$ até $n = 1024$ em escala logarítmica, usando os dados gravados pelos dois programas. Na soma elemento a elemento (curvas tracejadas), o patamar plano do PyTorch perto de $1\text{--}2\,\mu\text{s}$ mostra o custo fixo do despacho até $n \approx 64$, ponto em que o acesso à memória passa a dominar e as duas bibliotecas se encontram perto de $220\text{--}265\,\mu\text{s}$ em $n = 1024$. Na multiplicação de matrizes (curvas cheias), a \code{aprendiz} ganha enquanto $n \le 8$, mas acima de $n = 32$ a diferença de desempenho do \emph{kernel} abre quase duas ordens de grandeza a favor do PyTorch.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{loglogaxis}[
+  livro,
+  width=0.92\textwidth,
+  height=6.8cm,
+  xlabel={Dimensão $n$ (matrizes $n \times n$)},
+  ylabel={Tempo por chamada ($\mu$s)},
+  xmin=1, xmax=1200,
+  legend pos=north west,
+]
+  \addplot[color=acento, thick, mark=*, mark size=1.6pt]
+    table[col sep=comma, x=n, y expr=\thisrow{matmul_ns}/1000]
+    {figuras/dados/bib-pytorch/aprendiz_escala.csv};
+  \addlegendentry{\code{aprendiz} matmul}
+
+  \addplot[color=azul, thick, mark=square*, mark size=1.6pt]
+    table[col sep=comma, x=n, y expr=\thisrow{matmul_ns}/1000]
+    {figuras/dados/bib-pytorch/torch_escala.csv};
+  \addlegendentry{PyTorch \code{mm}}
+
+  \addplot[color=acento, thick, dashed, mark=o, mark size=1.6pt]
+    table[col sep=comma, x=n, y expr=\thisrow{soma_ns}/1000]
+    {figuras/dados/bib-pytorch/aprendiz_escala.csv};
+  \addlegendentry{\code{aprendiz} soma}
+
+  \addplot[color=azul, thick, dashed, mark=square, mark size=1.6pt]
+    table[col sep=comma, x=n, y expr=\thisrow{soma_ns}/1000]
+    {figuras/dados/bib-pytorch/torch_escala.csv};
+  \addlegendentry{PyTorch \code{add}}
+\end{loglogaxis}
+\end{tikzpicture}
+\caption{Escala de tempo por operação (1~\emph{thread}) entre \code{aprendiz} e PyTorch, de $n = 1$ a $n = 1024$. Em matrizes pequenas domina o custo fixo do despacho; em matrizes grandes domina o \emph{kernel} numérico.}
+\label{fig:bib-pytorch-escala}
+\end{figure}
+
+Essa figura também explica o que vimos no primeiro bloco do capítulo: por que \code{torch/\_dynamo} e \code{torch/\_inductor} já somam quase meio milhão de linhas no PyTorch~2.16.0. Em redes reais compostas de dezenas de operações elemento a elemento (normalizações, ativações, máscaras, adições residuais), pagar $1\text{--}2\,\mu\text{s}$ de despacho e uma leitura/escrita de memória para cada operação pequena desperdiça a maior parte do tempo. Compilar o grafo e fundir várias operações em um único \emph{kernel} elimina exatamente esse pedágio — uma lição arquitetural que retomaremos na síntese do capítulo~\capnum{bib-arquitetura}.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O PyTorch~2.16.0 soma 5,1~milhões de linhas divididas em camadas claras: núcleo \code{c10}, \emph{kernels} \code{aten}, motor de \emph{autograd} e ponte Python em \code{torch/csrc}, geração de código (\code{torchgen}) e compilador/distribuído em \code{torch/}.
+  \item \code{TensorImpl} (forma, passos, deslocamento, contador de versões, chaves de despacho) é separado de \code{StorageImpl} (bytes brutos), permitindo transpostas, fatias e expansões sem cópia.
+  \item O contador de versões \code{VariableVersion}, verificado em \code{SavedVariable::unpack()}, impede que mutações no lugar corrompam gradientes em silêncio — uma falha real que reproduzimos na \code{aprendiz}.
+  \item O \code{Dispatcher} resolve \emph{backends} e aspectos (\code{Autocast}, \code{Autograd}, \code{ADInplaceOrView}, \code{CPU}/\code{CUDA}/\code{MPS}) por uma tabela indexada por bits (\code{DispatchKeySet}).
+  \item As 691 regras de derivada de \code{derivatives.yaml} viram subclasses de \code{Node} geradas em C++, executadas por \code{Engine::execute()} com filas por dispositivo.
+  \item Na conferência numérica sobre 36 parâmetros com reuso de nó, \code{aprendiz} e PyTorch concordam até $1{,}49 \times 10^{-8}$ em \code{f32}; no desempenho, a \code{aprendiz} vence em operações minúsculas (sem pedágio de despacho), enquanto o PyTorch vence por $27\times$ na GEMM $1024 \times 1024$.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\textbf{ATen} & \emph{A Tensor Library}: camada C++ de tensores e \emph{kernels} do PyTorch \\
+\textbf{c10} & núcleo mínimo do PyTorch (\code{TensorImpl}, \code{StorageImpl}, \code{DispatchKey}) \\
+\textbf{CPU} & \emph{Central Processing Unit}, unidade central de processamento \\
+\textbf{CUDA} & \emph{Compute Unified Device Architecture}, plataforma de computação em GPU da NVIDIA \\
+\textbf{GEMM} & \emph{General Matrix Multiply}, multiplicação geral de matrizes \\
+\textbf{GPU} & \emph{Graphics Processing Unit}, unidade de processamento gráfico \\
+\textbf{MPS} & \emph{Metal Performance Shaders}, \emph{backend} de GPU da Apple \\
+\textbf{TLS} & \emph{Thread-Local Storage}, armazenamento local a cada \emph{thread} \\
+\textbf{YAML} & \emph{YAML Ain't Markup Language}, formato declarativo usado por \code{native\_functions.yaml} e \code{derivatives.yaml} \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Acrescente um contador de versões simples (\code{versao: u64}) ao \code{No} da \code{aprendiz}, salve a versão esperada dentro de \code{Op::Vezes} e faça \code{propagar\_para\_entradas} entrar em pânico quando a versão tiver mudado. Rode \code{versoes.rs} de novo e confirme que o erro silencioso foi eliminado.
+  \item Usando \code{torch.\_C.\_dispatch\_dump\_table}, inspecione as tabelas das operações \code{aten::mm} e \code{aten::add\_.Tensor} (com sublinhado, no lugar). Por que \code{ADInplaceOrView} deixa de ser \code{fallthrough} na versão no lugar?
+  \item No exemplo de \code{tensor.py}, crie \code{b = a[0:1].expand(3, 4)} e tente executar \code{b[0, 0] = 99}. Por que o resultado afeta todas as linhas de \code{b}, e qual é o perigo de operações no lugar sobre tensores com passo~0?
+  \item Estenda \code{gradiente.rs} e \code{gradiente.py} trocando \code{tanh} por \code{relu} e incluindo um termo \code{b1} usado em dois caminhos. Confira se o erro máximo entre \code{aprendiz} e PyTorch continua na ordem de $10^{-8}$ em \code{f32}.
+  \item \emph{(Para pensar.)} Por que o PyTorch coloca \code{Autocast} \emph{acima} de \code{Autograd} na prioridade de \code{DispatchKey}, e não abaixo? O que aconteceria com a precisão dos gradientes na ordem inversa?
+\end{exercicios}

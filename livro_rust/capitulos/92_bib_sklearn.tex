@@ -1,0 +1,423 @@
+\chapter{Por dentro do scikit-learn}
+\label{cap:bib-sklearn}
+
+O scikit-learn não ficou famoso por ter inventado um algoritmo mais rápido que todos os outros. A maior parte da matemática que
+ele executa — regressão logística, \sigla{SVM}{support vector machine}, árvores de decisão, florestas aleatórias, \emph{k}-vizinhos
+mais próximos — já existia em artigos e bibliotecas anteriores, e você acabou de implementá-la em Rust na \parte{dados}. O que
+fez do scikit-learn o padrão da indústria foi uma decisão de arquitetura: \textbf{um contrato de \sigla{API}{application
+programming interface} pequeno, uniforme e testável automaticamente}, que transformou dezenas de algoritmos sem relação entre si
+em peças intercambiáveis.
+
+Hoje, bibliotecas escritas em outras linguagens e mantidas por outras equipes — como XGBoost, LightGBM, CatBoost e dezenas de
+pacotes do ecossistema Python — imitam exatamente os mesmos métodos (\code{fit}, \code{predict}, \code{transform},
+\code{get\_params}, \code{set\_params}) para que seus modelos encaixem sem atrito num \code{Pipeline} ou num \code{GridSearchCV}
+do scikit-learn. Na \parte{bibliotecas}, entender como esse contrato funciona por dentro é tão importante quanto saber otimizar
+um laço: no capítulo~\capnum{bib-arquitetura}, vamos usar essas lições para desenhar bibliotecas científicas em Rust.
+
+Neste capítulo, abrimos o código-fonte real do scikit-learn 1.10.0 (em \code{codigo/\allowbreak{}bibliotecas/\allowbreak{}fontes/\allowbreak{}}\allowbreak\code{scikit-learn-1.10.0}) para
+ver onde vivem o contrato, a composição, a validação de entrada, os testes de conformidade e o código compilado em Cython e C++.
+Depois, colocamos nossos programas em Rust frente a frente com o scikit-learn no \code{heart.csv}, nas \emph{mesmas cinco dobras}
+dos capítulos~\capnum{ml-oficio}, \capnum{ml-bayes-svm} e \capnum{ml-arvores}, comparando as previsões paciente por paciente.
+
+%=====================================================================
+\section{O contrato de API: \code{BaseEstimator}, \code{fit}, \code{predict} e \code{transform}}
+%=====================================================================
+
+A arquitetura do scikit-learn apoia-se em três papéis simples, inspirados num artigo de projeto da própria equipe (Buitinck et al.,
+2013):
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Estimador} (\emph{estimator}): qualquer objeto que aprende algo a partir de dados por meio de \code{fit(X, y)}
+        (ou \code{fit(X)}, nos métodos não supervisionados) e devolve \code{self}.
+  \item \textbf{Preditor} (\emph{predictor}): um estimador capaz de fazer previsões em dados novos com \code{predict(X)} — e,
+        quando faz sentido, \code{predict\_proba(X)}, \code{decision\_function(X)} e \code{score(X, y)}.
+  \item \textbf{Transformador} (\emph{transformer}): um estimador que converte dados de entrada em outra representação via
+        \code{transform(X)} e o atalho \code{fit\_transform(X, y)}, como um padronizador ou um codificador de categorias.
+\end{itemize}
+
+Em Python, não há um compilador exigindo \emph{traits} como no capítulo~\capnum{traits}. O contrato é mantido por uma classe base
+enxuta, \code{BaseEstimator} (\code{sklearn/base.py}, linha 165), combinada com \emph{mixins} pequenos — \code{ClassifierMixin}
+(linha 561), \code{RegressorMixin} (linha 631), \code{ClusterMixin} (linha 719) e \code{TransformerMixin} (linha 875). A regra
+mais famosa da biblioteca é a separação visual entre \textbf{hiperparâmetros} (escolhidos antes do treino) e \textbf{estado
+aprendido} (estimado durante o \code{fit}):
+\begin{itemize}[leftmargin=1.2em]
+  \item Todo hiperparâmetro aparece na assinatura explícita de \code{\_\_init\_\_}, com valor padrão, e é salvo como atributo de
+        mesmo nome \emph{sem ser modificado}.
+  \item Todo atributo aprendido durante o \code{fit} termina com um sublinhado (\emph{trailing underscore}): \code{coef\_},
+        \code{intercept\_}, \code{classes\_}, \code{mean\_}, \code{scale\_}, \code{n\_features\_in\_}.
+\end{itemize}
+
+\subsection{Introspecção de parâmetros e \code{clone}}
+
+Por que o construtor \code{\_\_init\_\_} não pode receber \code{*args}, não pode validar os dados e não pode alterar o valor
+passado pelo usuário? A resposta está em três funções de \code{sklearn/base.py}: \code{\_get\_param\_names} (linha 219),
+\code{get\_params} (linha 248) e \code{clone} (linha 46).
+
+Para descobrir quais são os hiperparâmetros de um estimador sem obrigar cada classe a escrever uma lista manual,
+\code{BaseEstimator.\_get\_param\_names} inspeciona a assinatura do próprio \code{\_\_init\_\_} em tempo de execução usando
+\code{inspect.signature(cls.\_\_init\_\_)} (linhas 229--246). Se encontrar argumentos posicionais variáveis (\code{*args}),
+dispara \code{RuntimeError} imediatamente. Em seguida, \code{get\_params(deep=True)} percorre esses nomes com \code{getattr} e,
+quando um parâmetro é ele próprio um estimador (por exemplo, um passo dentro de um \code{Pipeline}), desce recursivamente
+prefixando as chaves com duplo sublinhado (\code{key + "\_\_" + k}, linha 268).
+
+O método simétrico, \code{set\_params(**params)} (linha 400), divide cada chave no primeiro \code{"\_\_"} com
+\code{key.partition("\_\_")} (linha 425): se há subchave, repassa a atualização ao estimador interno; caso contrário, grava o
+atributo diretamente. É essa única convenção que permite a uma busca em grade escrever \code{"svc\_\_C": [0.1, 1.0, 10.0, 100.0]}
+e ajustar o parâmetro \code{C} de uma \code{SVC} escondida dentro de um \code{Pipeline}, sem que o \code{GridSearchCV} precise
+saber nada sobre \code{Pipeline} nem sobre \code{SVC}.
+
+Já a validação cruzada precisa treinar uma cópia \emph{zerada} do estimador em cada dobra — com os mesmos hiperparâmetros, mas
+sem nenhum peso aprendido na dobra anterior. É isso que \code{clone(estimator)} (\code{sklearn/base.py}, linhas 46--160) faz:
+\begin{enumerate}[leftmargin=1.5em]
+  \item Lê apenas os hiperparâmetros rasos via \code{estimator.get\_params(deep=False)} (linha 127) — atributos aprendidos como
+        \code{coef\_} ficam de fora.
+  \item Clona recursivamente cada parâmetro (para copiar subestimadores sem vazar estado) e instancia um objeto novo com
+        \code{klass(**new\_object\_params)} (linha 131).
+  \item Faz uma verificação de sanidade implacável (linhas 147--154): compara a identidade (\code{param1 is not param2}) entre o
+        que passou ao construtor e o que \code{new\_object.get\_params(deep=False)} devolve. Se o \code{\_\_init\_\_} converteu
+        uma lista em vetor ou modificou o argumento, \code{clone} falha com \code{RuntimeError}.
+\end{enumerate}
+
+\subsection{Validação adiada para o \code{fit} e \emph{tags}}
+
+Como o \code{\_\_init\_\_} não deve alterar nem rejeitar hiperparâmetros (para que \code{clone} e \code{set\_params} funcionem
+mesmo em estados intermediários), onde os hiperparâmetros são conferidos? Na entrada do \code{fit}. Em \code{sklearn/base.py}, o
+decorador \code{\_fit\_context} (linha 1356) envolve o \code{fit} dos estimadores e chama \code{estimator.\_validate\_params()}
+(linha 546), que confronta \code{get\_params(deep=False)} com o dicionário declarativo \code{\_parameter\_constraints} de cada
+classe. Além disso, os \emph{mixins} declaram capacidades por meio de \code{\_\_sklearn\_tags\_\_} (linha 537): se o estimador é
+classificador ou regressor, se exige \code{y}, se aceita matrizes esparsas ou valores ausentes (\code{NaN}).
+
+\begin{porque}[Python por convenção, Rust por tipos]
+No scikit-learn, um objeto \code{LogisticRegression()} existe no mesmo tipo antes e depois do \code{fit}. Chamar \code{predict}
+cedo demais só é descoberto em tempo de execução, quando o código procura \code{coef\_} e levanta \code{NotFittedError}. Em Rust
+(capítulos~\capnum{api} e \capnum{bib-arquitetura}), podemos dividir esse ciclo de vida em dois tipos: uma estrutura de
+configuração (\code{LogisticaConfig}) cujo método \code{treinar} devolve um \code{LogisticaTreinada}. Nesse desenho, chamar
+\code{prever} antes de treinar nem sequer compila — e \code{clone} sobre a configuração é trivial, sem precisar de introspecção.
+A força do scikit-learn foi obter garantias quase tão fortes em Python disciplinando o contrato e cobrando-o em testes automáticos.
+\end{porque}
+
+%=====================================================================
+\section{Composição sem vazamento: \code{Pipeline} e \code{ColumnTransformer}}
+%=====================================================================
+
+No capítulo~\capnum{ml-oficio}, vimos um dos erros mais comuns em aprendizado de máquina: calcular a média e o desvio-padrão na
+base inteira antes de separar treino e teste. Essa padronização vaza informação do teste para o treino e infla artificialmente a
+acurácia. A solução do livro foi encapsular o preparo dentro do laço de cada dobra (e salvá-lo junto com os pesos no
+capítulo~\capnum{ml-producao}).
+
+No scikit-learn, essa disciplina vira uma estrutura de dados de primeira classe: \code{Pipeline} (\code{sklearn/pipeline.py},
+linha 93), ou seu atalho \code{make\_pipeline} (linha 1566), que nomeia cada etapa automaticamente pelo nome da classe em
+minúsculas. Um \code{Pipeline} recebe uma lista de pares \code{(nome, estimador)} onde todas as etapas intermediárias precisam ser
+transformadores e apenas a última pode ser um preditor.
+
+O método interno \code{Pipeline.\_fit} (\code{sklearn/pipeline.py}, linhas 521--597) percorre as etapas intermediárias em ordem:
+em cada uma, chama \code{\_fit\_transform\_one\_with\_callbacks} (linha 1689), que ajusta o transformador \emph{somente} no
+\code{X} atual e passa o \code{X} transformado para a etapa seguinte. Por fim, \code{Pipeline.fit} (linha 603) ajusta o estimador
+final no \code{X} já transformado. Na hora de prever, \code{Pipeline.predict} (linha 836) chama \code{transform} (nunca
+\code{fit}) em cada transformador e entrega o resultado ao \code{predict} do estimador final. Note um detalhe elegante na linha
+835: \code{predict} é decorado com \code{@available\_if(\_final\_estimator\_has("predict"))}, de modo que um \code{Pipeline} só
+expõe \code{predict} se a última etapa tiver \code{predict} — preservando o comportamento esperado por \code{hasattr}.
+
+O ganho real aparece quando um \code{Pipeline} entra na validação cruzada aninhada. Veja como \code{reproduzir.py} reproduz a
+busca de hiperparâmetros da \code{SVC} do capítulo~\capnum{ml-bayes-svm} em cinco linhas:
+
+\begin{codigopy}
+def svm(kernel):
+    def fazer(xtr, ytr, extra):
+        grade = {"svc__C": CS} if kernel == "linear" else {"svc__C": CS, "svc__gamma": GAMAS}
+        busca = GridSearchCV(make_pipeline(StandardScaler(), SVC(kernel=kernel)), grade,
+                             cv=PredefinedSplit(extra["interna_svm"]))
+        return busca.fit(xtr, ytr)
+    return fazer
+\end{codigopy}
+
+Para cada dobra interna de \code{PredefinedSplit}, o \code{GridSearchCV} clona o \code{Pipeline} inteiro, ajusta o
+\code{StandardScaler} apenas nos 3/4 de treino interno, transforma o 1/4 de validação interno e avalia a \code{SVC}. Ao final,
+reajusta o melhor \code{Pipeline} nos dados completos da dobra externa. O vazamento de dados torna-se estruturalmente impossível,
+e a sintaxe \code{"svc\_\_C"} só funciona porque tanto \code{Pipeline} quanto \code{SVC} obedecem ao contrato de
+\code{BaseEstimator}.
+
+\subsection{Tabelas heterogêneas e \code{ColumnTransformer}}
+
+Um \code{Pipeline} aplica cada transformação à matriz inteira. Em tabelas reais, porém, colunas numéricas e categóricas precisam
+de tratamentos diferentes: imputar mediana e padronizar nas numéricas, codificar em indicadores binários (\emph{one-hot}) nas
+categóricas, e talvez descartar colunas de identificador. Fazer isso fora do \code{Pipeline} reabriria a porta para vazamento de
+dados.
+
+O \code{ColumnTransformer} (\code{sklearn/compose/\_column\_transformer.py}, linha 64, com o atalho
+\code{make\_column\_transformer} na linha 1308) resolve esse problema mantendo exatamente a mesma interface de transformador. Ele
+recebe uma lista de triplas \code{(nome, transformador, colunas)}, aplica cada transformador apenas ao subconjunto de colunas
+indicado (por índice, nome de coluna ou predicado via \code{make\_column\_selector}, linha 1423) e concatena as saídas
+horizontalmente — escolhendo automaticamente entre matriz densa e esparsa conforme o parâmetro \code{sparse\_threshold} (linha
+117). Como o próprio \code{ColumnTransformer} herda de \code{TransformerMixin} e \code{\_BaseComposition}, ele entra como primeira
+etapa de um \code{Pipeline} qualquer e aceita parâmetros aninhados na busca em grade, como
+\code{"preprocessamento\_\_numericas\_\_imputer\_\_strategy"}.
+
+%=====================================================================
+\section{Validação de entrada e a suíte \code{check\_estimator}}
+%=====================================================================
+
+Quem abre o código-fonte de uma biblioteca científica madura costuma se surpreender com uma proporção: a matemática ocupa uma
+fração pequena do código; a maior parte existe para defender a fronteira contra entradas malformadas. O usuário pode passar uma
+lista de listas Python, um \code{DataFrame} do pandas ou do Polars, uma matriz esparsa do SciPy, um vetor 1D onde se espera uma
+matriz 2D, um \code{NaN} perdido na linha 800, um \code{float32} ou uma matriz de teste com 18 colunas quando o treino tinha 19.
+
+No scikit-learn, essa defesa é centralizada em \code{sklearn/utils/validation.py}. Duas funções fazem o trabalho pesado:
+\begin{itemize}[leftmargin=1.2em]
+  \item \code{validate\_data} (linha 2932): chamada no início de \code{fit} com \code{reset=True} e no início de \code{predict} ou
+        \code{transform} com \code{reset=False}. Internamente, invoca \code{check\_array} (linha 728) ou \code{check\_X\_y} (linha
+        1166) para converter entradas em vetores NumPy (ou matrizes esparsas aceitas), rejeitar números complexos, \code{NaN} e
+        infinitos (salvo quando o estimador declara suporte), conferir consistência de comprimentos entre \code{X} e \code{y}, e
+        gravar ou conferir \code{n\_features\_in\_} (\code{\_check\_n\_features}, linha 2871) e \code{feature\_names\_in\_}
+        (\code{\_check\_feature\_names}, linha 2772).
+  \item \code{check\_is\_fitted} (linha 1615): verifica por meio de \code{\_is\_fitted} (linha 1577) se o estimador possui pelo
+        menos um atributo terminado em \code{\_} (ou se implementa \code{\_\_sklearn\_is\_fitted\_\_}). Caso contrário, levanta
+        \code{NotFittedError} com uma mensagem clara em vez de deixar escapar um \code{AttributeError} obscuro no meio de uma conta.
+\end{itemize}
+
+\subsection{Um contrato executável: \code{check\_estimator}}
+
+Documentar regras de API ajuda pouco se ninguém confere se elas são cumpridas. O grande diferencial do scikit-learn está em
+\code{sklearn/utils/estimator\_checks.py} (mais de 5\,600 linhas): a função \code{check\_estimator} (linha 757) e o decorador
+\code{parametrize\_with\_checks} (linha 644) para \code{pytest}.
+
+Passar uma instância de qualquer estimador para \code{check\_estimator(meu\_estimador)} dispara dezenas de testes automáticos
+gerados por \code{\_yield\_api\_checks} (linha 130), \code{\_yield\_checks} (linha 162) e geradores específicos por papel
+(\code{\_yield\_classifier\_checks}, linha 220; \code{\_yield\_regressor\_checks}, linha 264; \code{\_yield\_transformer\_checks},
+linha 288). Entre outras propriedades, a suíte verifica automaticamente se:
+\begin{itemize}[leftmargin=1.2em]
+  \item o estimador é clonável e seu \code{\_\_init\_\_} não modifica os parâmetros recebidos nem grava atributos extras;
+  \item \code{fit} devolve \code{self}, define \code{n\_features\_in\_} e não sobrescreve os hiperparâmetros;
+  \item chamar \code{predict} ou \code{transform} antes de \code{fit} levanta \code{NotFittedError};
+  \item entradas com \code{NaN}, \code{inf}, números complexos, tabelas vazias ou vetores 1D produzem erros informativos;
+  \item o estimador funciona com matrizes em ordem Fortran, fatias somente leitura (\emph{read-only memmap}) e serialização com
+        \code{pickle}, devolvendo as mesmas previsões após recarregado;
+  \item pesos por amostra (\code{sample\_weight}), quando aceitos, são equivalentes a repetir linhas inteiras e não são
+        sobrescritos no local.
+\end{itemize}
+
+É essa suíte — e não apenas um documento de estilo — que transformou a API do scikit-learn num padrão da indústria. Qualquer
+biblioteca externa que implemente \code{BaseEstimator} e passe em \code{check\_estimator} herda compatibilidade imediata com todo
+o ecossistema de validação cruzada, \emph{pipelines}, calibração e explicabilidade.
+
+%=====================================================================
+\section{Onde vive a velocidade: Python, Cython, C++ e OpenMP}
+%=====================================================================
+
+Uma ideia comum é que o scikit-learn seria ``um invólucro Python em volta de uma grande biblioteca em C++''. Olhar a árvore de
+arquivos de \code{scikit-learn-1.10.0/sklearn/} (excluindo os diretórios de testes) mostra uma arquitetura muito diferente:
+
+\begin{center}
+\small
+\begin{tabular}{l r r l}
+\toprule
+\textbf{Camada} & \textbf{Arquivos} & \textbf{Linhas} & \textbf{Papel principal} \\
+\midrule
+Python (\code{.py}) & 355 & 219\,315 & API, validação, meta-estimadores, orquestração \\
+Cython (\code{.pyx}, \code{.pxd}, \code{.tp}) & 99 & 36\,496 & Laços quentes compilados para C/C++, sem GIL \\
+C e C++ (\code{.c}, \code{.cpp}, \code{.h}) & 15 & 8\,408 & LIBSVM, LIBLINEAR e MurmurHash3 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Mais de 80\% do código-fonte é Python puro. E, no código C/C++ puro, há apenas oito arquivos de implementação em toda a biblioteca:
+a \textbf{LIBSVM} incorporada em \code{sklearn/svm/src/libsvm/} (\code{svm.cpp} e auxiliares), a \textbf{LIBLINEAR} em
+\code{sklearn/svm/src/liblinear/} (\code{linear.cpp}, \code{tron.cpp} e auxiliar) e o \emph{hash} rápido
+\code{sklearn/utils/src/MurmurHash3.cpp}. Toda a álgebra linear densa e parte da otimização contínua — como o otimizador
+\sigla{L-BFGS}{Limited-memory Broyden--Fletcher--Goldfarb--Shanno} usado por padrão na \code{LogisticRegression} — são delegadas
+ao NumPy e ao SciPy (que, por sua vez, chamam \sigla{BLAS}{Basic Linear Algebra Subprograms} e \sigla{LAPACK}{Linear Algebra
+Package}).
+
+O verdadeiro motor nativo escrito pela equipe do scikit-learn está em \textbf{Cython}: arquivos \code{.pyx} (e moldes \code{.tp} que
+geram variações tipadas) compilados para extensões C/C++ onde os laços internos rodam sobre ponteiros brutos, fora do
+\sigla{GIL}{Global Interpreter Lock} do Python.
+
+\subsection{Um exemplo concreto: a árvore de decisão em \code{sklearn/tree/}}
+
+No capítulo~\capnum{ml-arvores}, nossa árvore em Rust guardava os nós como uma árvore recursiva na memória. Se o scikit-learn
+fizesse isso com objetos Python, cada nó seria um dicionário alocado separadamente no \emph{heap}, e percorrer 500 árvores de uma
+floresta seria dezenas de vezes mais lento.
+
+Veja como o scikit-learn resolve isso em \code{sklearn/\allowbreak{}tree/\allowbreak{}\_utils.pxd} (linha 28) e \code{sklearn/\allowbreak{}tree/\allowbreak{}\_tree.pxd} (linha 28):
+cada nó é uma \code{struct} C compacta (\code{cdef struct Node}), com os índices inteiros \code{left\_child},
+\code{right\_child}, \code{feature}, o limiar \code{threshold}, a impureza e a contagem de amostras. A classe \code{Tree} mantém
+\emph{um único vetor contíguo} \code{cdef Node* nodes} (linha 46 de \code{\_tree.pxd}) e um vetor separado
+\code{cdef float64\_t* value} para as contagens das folhas.
+
+Na hora de construir a árvore (\code{sklearn/tree/\_tree.pyx}, linha 224), \code{DepthFirstTreeBuilder.\allowbreak build} abre um bloco
+\code{with nogil:} e usa uma pilha da biblioteca padrão de C++ (\code{cdef stack[StackRecord] builder\_stack}, linha 218) — sem
+recursão Python e sem segurar o GIL. Na hora de prever (\code{\_apply\_dense}, linhas 1040--1077), a entrada \code{X} é convertida
+para \code{np.float32} e percorrida dentro de \code{with nogil:} saltando por índices no vetor contíguo \code{self.nodes}:
+
+\begin{codigopy}
+with nogil:
+    for i in range(n_samples):
+        node = self.nodes
+        while node.left_child != _TREE_LEAF:
+            X_i_node_feature = X_ndarray[i, node.feature]
+            go_left = goes_left(
+                node.threshold, node.left_cat_bitset,
+                node.missing_go_to_left, node.split_kind, X_i_node_feature,
+            )
+            if go_left:
+                node = &self.nodes[node.left_child]
+            else:
+                node = &self.nodes[node.right_child]
+        out[i] = <intp_t>(node - self.nodes)
+\end{codigopy}
+
+É o mesmo princípio de localidade de \emph{cache} visto na \parte{hpc}: nós contíguos num vetor, sem ponteiros Python, sem
+alocações por amostra e sem disputa pelo GIL. Já nos algoritmos mais recentes, como o \code{HistGradientBoostingClassifier}
+(inspirado no LightGBM), os arquivos Cython \code{sklearn/ensemble/\_hist\_gradient\_boosting/histogram.pyx} (linha 165) e
+\code{splitting.pyx} (linha 412) acrescentam paralelismo multinúcleo direto via \sigla{OpenMP}{Open Multi-Processing} com
+\code{prange(..., nogil=True)}.
+
+\begin{atencao}[O detalhe silencioso do \code{float32} nas árvores]
+Repare na linha 1040 de \code{sklearn/tree/\_tree.pyx}: a árvore do scikit-learn converte internamente os atributos de \code{X}
+para \code{float32} para reduzir pela metade o tráfego de memória durante a busca de cortes. Em atributos contínuos com valores
+muito próximos, um limiar calculado em \code{f64} pode diferir na casa do $10^{-7}$ do mesmo limiar em \code{f32} — o suficiente
+para trocar o lado de um ou dois pacientes num conjunto pequeno. Vamos ver esse efeito acontecendo já já.
+\end{atencao}
+
+%=====================================================================
+\section{Reproduzindo o livro no \code{heart.csv}: Rust do zero contra scikit-learn}
+%=====================================================================
+
+A melhor forma de conferir se entendemos tanto nossos modelos em Rust quanto o scikit-learn é colocá-los sobre os \emph{mesmos
+dados} e as \emph{mesmas dobras}. Como vimos no capítulo~\capnum{ml-producao}, só trocar a semente das cinco dobras do
+\code{heart.csv} move a acurácia da regressão logística de 0,862 a 0,871 — quase um ponto inteiro. Comparar bibliotecas em dobras
+diferentes seria comparar sorteios.
+
+Por isso, o diretório \code{codigo/bibliotecas/sklearn/} separa a comparação em duas etapas:
+\begin{enumerate}[leftmargin=1.5em]
+  \item O programa Rust \code{exportar/src/main.rs} carrega o \code{heart.csv} com a biblioteca comum \code{coracao} do livro,
+        gera exatamente as cinco dobras estratificadas (semente 7), aplica a imputação por mediana dentro de cada dobra e grava as
+        tabelas brutas e padronizadas em \code{dados/} (usando \code{\{\}} do Rust para preservar os \code{f64} bit a bit), além
+        das dobras internas da SVM (semente 13) e do \emph{boosting} (semente 17) e das 918 previsões fora da dobra de cada modelo
+        do livro em \code{previsoes\_livro.csv}.
+  \item O programa Python \code{reproduzir.py} (auxiliado por \code{comum.py}) lê esses exatos arquivos CSV e treina os modelos
+        correspondentes no scikit-learn 1.10.0, medindo não só a acurácia média nas cinco dobras, mas também \textbf{em quantos dos
+        918 pacientes o scikit-learn e o nosso código Rust dão exatamente a mesma classificação}.
+\end{enumerate}
+
+A exportação produz os cinco pares treino/teste:
+
+\begin{terminal}
+exportadas 5 dobras: 918 pacientes, 19 atributos, treino 734 / teste 184 na dobra 1
+\end{terminal}
+
+Rodando \code{reproduzir.py} sobre esses arquivos, obtemos o placar lado a lado:
+
+\begin{terminal}
+scikit-learn 1.10.0, numpy 2.5.5
+StandardScaler x padronização do livro: maior diferença 0.0e+00
+
+modelo                          livro  sklearn ± dobras  iguais  detalhe
+logística, padrão (alpha=1)     0.862    0.861    0.033  917/918
+logística, alpha=0              0.862    0.862    0.033  918/918
+SVC linear, C aninhado          0.872    0.870    0.030  917/918  10 10 1 0.1 1
+SVC RBF, C e gamma aninhados    0.860    0.860    0.047  918/918  1,0.1 10,0.01 10,0.01 1,0.1 10,0.003
+árvore, max_depth=4             0.836    0.833    0.039  916/918
+floresta, padrão (100)          0.868    0.864    0.042  900/918
+floresta, 500, max_features=4   0.868    0.870    0.044  908/918
+GradientBoosting, padrão        0.872    0.864    0.048  889/918  100 100 100 100 100
+GradientBoosting, aninhado      0.872    0.872    0.038  918/918  54 52 58 50 46
+HistGradientBoosting, padrão    0.872    0.858    0.039  870/918  100 100 100 100 100
+k-NN, k=15                      0.863    0.863    0.036  918/918
+\end{terminal}
+
+Essa tabela merece ser lida linha por linha — cada número ensina algo concreto sobre como as bibliotecas se comportam na prática:
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Padronização idêntica (\code{0.0e+00}).} O \code{StandardScaler} divide pelo desvio-padrão populacional
+        ($\text{ddof}=0$), exatamente como a função \code{padronizar} do livro. A maior diferença nas cinco dobras inteiras é
+        literalmente zero.
+  \item \textbf{Quatro modelos empatam em 918/918 pacientes.} Quando colocamos a mesma especificação matemática, nossas
+        implementações em Rust do zero e o scikit-learn 1.10.0 concordam em \emph{todos} os 918 pacientes na regressão logística
+        sem penalidade (\code{alpha=0}, 0,862), na \code{SVC} com \emph{kernel} \sigla{RBF}{radial basis function} e validação
+        aninhada (0,860), no \code{GradientBoostingClassifier} com número de árvores escolhido nas 4 dobras internas (54, 52, 58,
+        50 e 46 árvores; 0,872) e no \emph{k}-NN com $k=15$ (0,863). Apesar de algoritmos de otimização distintos (gradiente em
+        lote contra L-BFGS; nosso \sigla{SMO}{sequential minimal optimization} contra a LIBSVM em C++), o problema convexo tem o
+        mesmo mínimo e as previsões batem uma a uma.
+  \item \textbf{O padrão da \code{LogisticRegression} regulariza.} Na versão 1.10.0 (\code{sklearn/linear\_model/}\allowbreak\code{\_logistic.py},
+        linhas 1152--1175), o antigo parâmetro \code{C} foi depreciado em favor de \code{alpha = 1/C}, com padrão \code{alpha=1.0}
+        (regularização $L_2$ ligada por padrão). Só essa penalidade padrão muda 1 paciente (\code{917/918}, acurácia 0,861). Com
+        \code{alpha=0.0}, o acordo volta a 918/918.
+  \item \textbf{Diferenças de 1 ou 2 pacientes.} Na \code{SVC} linear, apenas 1 paciente diverge (\code{917/918}), por
+        tolerância de parada e desempates numéricos entre nosso SMO e a LIBSVM. Na árvore de profundidade 4, divergem 2 pacientes
+        (\code{916/918}), combinação de ordem aleatória de colunas nos empates e da conversão para \code{float32} dentro de
+        \code{\_tree.pyx}.
+  \item \textbf{Onde a aleatoriedade domina: floresta aleatória.} Com o padrão (100 árvores), a floresta concorda em 900/918
+        pacientes (0,864). Com os mesmos hiperparâmetros do livro (500 árvores, \code{max\_features=4}), sobe para 0,870 (dois
+        milésimos acima dos 0,868 do livro, concordando em 908/918). Os 10 pacientes diferentes são ruído puro de reamostragem
+        (\emph{bootstrap}) entre geradores de números aleatórios distintos.
+  \item \textbf{Os padrões do \emph{boosting} não são grátis.} O \code{GradientBoostingClassifier} padrão fixa 100 árvores e
+        cai para 0,864 (\code{889/918}): com 734 pacientes de treino por dobra, 100 árvores já começam a sobreajustar (o ótimo
+        aninhado fica entre 46 e 58). Já o \code{HistGradientBoostingClassifier} padrão cai para 0,858 (\code{870/918}): projetado
+        para tabelas grandes, ele discretiza atributos em faixas (\emph{bins}), exige \code{min\_samples\_leaf=20} e cresce até 31
+        folhas por árvore — ótimo em cem mil linhas, áspero demais em 734.
+\end{itemize}
+
+\begin{raciociniocerto}{Entender o algoritmo permite auditar a biblioteca}
+Se tivéssemos rodado o scikit-learn ``no piloto automático'', veríamos o \code{HistGradientBoostingClassifier} fazer 0,858 e o
+\code{GradientBoostingClassifier} padrão fazer 0,864, abaixo da regressão logística. Sabendo como o algoritmo funciona por dentro,
+entendemos imediatamente por quê (regularização padrão na logística, 100 árvores sobreajustando no \emph{boosting}, \emph{bins} e
+folha mínima grande no \emph{histogram boosting}) — e conseguimos alinhar os hiperparâmetros até bater 918/918 pacientes.
+\end{raciociniocerto}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O poder do scikit-learn vem do contrato uniforme de \code{BaseEstimator} (\code{sklearn/base.py}): \code{fit},
+        \code{predict} e \code{transform}, hiperparâmetros explícitos e intactos no \code{\_\_init\_\_}, atributos aprendidos com
+        sublinhado final (\code{coef\_}, \code{n\_features\_in\_}), e introspecção via \code{get\_params}, \code{set\_params} (com
+        notação \code{etapa\_\_parametro}) e \code{clone}.
+  \item \code{Pipeline} (\code{sklearn/pipeline.py}) e \code{ColumnTransformer} (\code{sklearn/compose/\_column\_transformer.py})
+        encadeiam pré-processamento e modelo sob o mesmo contrato, eliminando o vazamento de dados na validação cruzada e na busca
+        em grade.
+  \item A fronteira de entrada é protegida por \code{validate\_data} e \code{check\_is\_fitted}
+        (\code{sklearn/utils/validation.py}), e o contrato inteiro é cobrado como código executável por \code{check\_estimator}
+        (\code{sklearn/utils/estimator\_checks.py}).
+  \item Na versão 1.10.0, mais de 80\% do código-fonte (sem testes) é Python (219\,315 linhas); os laços quentes vivem em Cython
+        (36\,496 linhas, com blocos \code{with nogil:} e \code{prange} OpenMP), enquanto apenas 8 arquivos C/C++ (LIBSVM, LIBLINEAR
+        e MurmurHash3) existem no repositório.
+  \item Nas mesmas cinco dobras do \code{heart.csv}, o \code{StandardScaler} bate com nossa padronização até \code{0.0e+00}, e
+        quatro modelos — logística (\code{alpha=0}), SVC RBF aninhada, \emph{GradientBoosting} aninhado e \emph{k}-NN ($k=15$) —
+        reproduzem exatamente \textbf{918/918} previsões das nossas implementações em Rust do zero.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+API & \emph{application programming interface}: conjunto de métodos e contratos expostos por uma biblioteca \\
+SVM & \emph{support vector machine}: máquina de vetores de suporte \\
+L-BFGS & \emph{Limited-memory Broyden--Fletcher--Goldfarb--Shanno}: método quase-Newton de memória limitada \\
+BLAS / LAPACK & bibliotecas padrão de álgebra linear básica e avançada \\
+GIL & \emph{Global Interpreter Lock}: trava global do interpretador CPython liberada em blocos \code{nogil} \\
+OpenMP & \emph{Open Multi-Processing}: diretivas de paralelismo em memória compartilhada usadas via \code{prange} \\
+RBF & \emph{radial basis function}: núcleo gaussiano da SVM \\
+SMO & \emph{sequential minimal optimization}: algoritmo de otimização par a par usado no treino da SVM \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Escreva em Python um estimador mínimo herdando de \code{BaseEstimator} e \code{ClassifierMixin} que implemente um
+        classificador por centroide (calcula a média de cada classe no \code{fit} e prevê a classe mais próxima no \code{predict}).
+        Rode \code{check\_estimator} sobre ele e liste quais verificações falharam na primeira tentativa e o que foi preciso ajustar
+        (\code{validate\_data}, \code{check\_is\_fitted}, \code{classes\_}).
+  \item Quebre propositalmente o contrato de \code{BaseEstimator} num estimador de teste: converta um argumento lista em tupla
+        dentro do \code{\_\_init\_\_} e chame \code{clone}. Confira a mensagem de \code{RuntimeError} gerada na linha 151 de
+        \code{sklearn/base.py}.
+  \item Em \code{reproduzir.py}, adicione um \code{ColumnTransformer} que aplique \code{StandardScaler} apenas às colunas numéricas
+        contínuas do \code{heart.csv} e deixe as colunas binárias passarem intactas (\code{"passthrough"}). A acurácia da regressão
+        logística com \code{alpha=1.0} muda? E com \code{alpha=0.0}? Explique o motivo.
+  \item Ajuste \code{HistGradientBoostingClassifier} no \code{reproduzir.py} reduzindo \code{min\_samples\_leaf} para 5,
+        \code{max\_depth} para 3 e escolhendo \code{max\_iter} por validação interna, como no \code{GradientBoostingClassifier}. Ele
+        se aproxima dos 0,872?
+  \item Compare o desenho do \code{BaseEstimator} em Python com um desenho idiomático em Rust usando dois tipos (\code{Config} e
+        \code{Treinado}) e uma \emph{trait} \code{Estimador}. Quais verificações de \code{check\_estimator} passariam a ser garantidas
+        em tempo de compilação e quais continuariam precisando de testes em tempo de execução?
+\end{exercicios}

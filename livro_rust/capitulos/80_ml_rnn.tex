@@ -1,0 +1,521 @@
+\chapter{Redes recorrentes: memória ao longo de uma sequência}
+\label{cap:ml-rnn}
+
+As redes dos capítulos anteriores recebem uma entrada de tamanho fixo: 784 pixels, 19 atributos de um paciente. Um texto, uma
+série de medidas de um sensor ou um sinal de áudio não têm tamanho fixo, e o que importa neles está na \emph{ordem}. Este capítulo
+constrói, sobre a \code{aprendiz}, a rede que lê uma sequência um elemento por vez e carrega um resumo do que já leu: a
+\termo{rede neural recorrente} (RNN, \emph{recurrent neural network}). Depois mede o defeito central dela, o gradiente que some
+(ou explode) ao atravessar muitos passos, relaciona a taxa medida com os autovalores da matriz recorrente, monta a LSTM com as
+operações que a biblioteca já tem e termina com um modelo de linguagem que lê o próprio livro, caractere por caractere.
+
+%=====================================================================
+\section{Sequências e o estado escondido}
+%=====================================================================
+
+Uma rede densa poderia ler uma frase se cada frase tivesse, digamos, exatamente 50 caracteres: 50 entradas, uma por posição. Há
+dois problemas. O primeiro é o tamanho: frases de 49 ou de 51 caracteres não cabem, e preencher com zeros até um máximo só
+adia a questão. O segundo é pior: a rede teria pesos diferentes para cada posição, e o que ela aprendesse sobre a palavra
+``rede'' na posição 3 não valeria na posição 30. É o mesmo defeito que o capítulo~\capnum{ml-cnn} mediu nas imagens (a rede densa
+aprendia ``pixel 300 aceso'', não ``traço vertical''), agora no tempo.
+
+A solução também é a mesma ideia de lá: \emph{pesos compartilhados}. A rede recorrente aplica o mesmo cálculo em todos os passos
+e guarda, entre um passo e outro, um vetor $h_t$, o \termo{estado escondido}:
+\[
+  h_t = \tanh\left(x_t W + h_{t-1} U + b\right), \qquad h_0 = 0 .
+\]
+$x_t$ é a entrada do passo $t$ (aqui, um vetor ``um-quente'': zeros com um 1 na posição do símbolo), $W$ leva a entrada ao
+estado, $U$ leva o estado anterior ao novo, e $b$ é o viés. As mesmas $W$, $U$ e $b$ servem para todos os passos, de modo que a
+sequência pode ter qualquer tamanho. Tudo o que a rede sabe do passado precisa caber em $h_t$: é a memória dela. A forma acima é a
+de Elman (1990), e por isso a RNN simples também é chamada de \emph{rede de Elman}. Em Rust, com a \code{aprendiz}, é uma linha:
+
+\begin{codigo}
+impl Celula for Rnn {
+    fn passo(&self, x: &Var, e: &Estado) -> Estado {
+        let h = x.matmul(&self.w).mais(&e.h.matmul(&self.u)).mais_linha(&self.b).tanh();
+        Estado { h, c: None }
+    }
+    // ...
+}
+\end{codigo}
+
+A \code{Celula} é um \emph{trait} do crate deste capítulo (\code{codigo/ml-ia/rnn}): um passo recebe a entrada e o estado e
+devolve o estado novo. O campo \code{c} fica para a LSTM, mais adiante. Cada linha do lote é uma sequência diferente, todas
+lidas em paralelo, passo a passo.
+
+\subsection{Desenrolar no tempo}
+
+Para treinar, a rede lê a sequência inteira, e a perda olha o último estado (ou todos). O grafo de cálculo dessa leitura é a
+mesma célula repetida $T$ vezes, cada cópia ligada à anterior por $h$: a rede \termo{desenrolada no tempo}. Ela é uma rede densa
+de $T$ camadas, com a particularidade de que todas as camadas têm os mesmos pesos. A retropropagação nesse grafo desenrolado tem
+nome próprio, \termo{retropropagação através do tempo} (BPTT, \emph{backpropagation through time}, nome popularizado por Werbos
+em 1990), mas não tem nada de novo: é a regra da cadeia do capítulo~\capnum{autograd}. Como $U$ é usada nos $T$ passos, o
+gradiente dela é a soma das $T$ contribuições, a regra de um nó usado várias vezes.
+
+Com a \code{aprendiz}, desenrolar não exige código especial. O grafo é montado à medida que o laço roda, e
+\code{retropropagar} percorre o que foi montado:
+
+\begin{codigo}
+fn ler(celula: &dyn Celula, s: &[Vec<usize>]) -> Vec<Estado> {
+    let mut e = celula.inicial(s.len());
+    let mut v = Vec::new();
+    for t in 0..s[0].len() {
+        e = celula.passo(&um_quente(&s.iter().map(|x| x[t]).collect::<Vec<_>>(), ENTRADAS), &e);
+        v.push(e.clone());
+    }
+    v
+}
+\end{codigo}
+
+Os estados de cada passo ficam guardados em \code{v}, o que permite, depois da retropropagação, perguntar a cada $h_t$ quanto
+gradiente chegou até ele. Essa pergunta é o assunto das próximas seções. Antes, a conferência de sempre: o gradiente do grafo
+desenrolado, comparado com diferenças finitas, em 5 passos, para cada matriz da RNN e das quatro portas da LSTM:
+
+\begin{terminal}
+test bptt_rnn ... ok
+test bptt_lstm ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+\end{terminal}
+
+%=====================================================================
+\section{Um problema de memória controlada}
+%=====================================================================
+
+Para medir até onde a memória da rede vai, o problema tem de ser simples em tudo, menos na distância. A tarefa: a sequência
+começa com um de 4 símbolos (A, B, C ou D); seguem-se $T - 1$ símbolos de distração, sorteados de outros 4; no fim, a rede tem de
+dizer qual foi o primeiro. Chutar acerta 25\%. Nada no meio da sequência ajuda: a informação está toda no passo 1, e a rede tem
+de levá-la, intacta, por $T - 1$ passos. A perda é a entropia cruzada de uma camada linear aplicada ao último estado.
+
+As duas redes têm estado de tamanho 32 e são treinadas do mesmo jeito: 3000 passos de Adam com taxa 0,005, lotes de 32
+sequências novas a cada passo, e o recorte de gradiente da seção~\ref{sec:rnn-recorte} (limite 1) nas duas, para que a
+comparação meça a memória e não a estabilidade. A acurácia é medida em 2000 sequências novas. Cada configuração é treinada com 3
+sementes. A coluna ``taxa'' é explicada na próxima seção.
+
+\begin{terminal}
+lembrar o 1º de T símbolos (4 possíveis; chutar acerta 0,25; os outros T-1 são distrações)
+H = 32, lote 32, 3000 passos de Adam (taxa 0,005, recorte 1), 3 sementes
+         ------- RNN simples --------      ----------- LSTM -----------
+     T   acurácia (3 sementes)  taxa       acurácia (3 sementes)  taxa
+     5   1.000 1.000 1.000    0.761      1.000 1.000 1.000    0.677
+    10   1.000 1.000 1.000    1.023      1.000 1.000 1.000    0.718
+    20   1.000 1.000 1.000    0.468      1.000 1.000 1.000    0.766
+    40   0.252 0.499 1.000    0.619      1.000 1.000 0.507    0.959
+    80   0.252 0.257 1.000    0.724      0.251 0.253 0.245    0.686
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=5.5cm,xmode=log,log basis x=2,xtick={5,10,20,40,80},
+             xticklabels={5,10,20,40,80},xlabel={$T$ (passos entre o símbolo e a pergunta)},
+             ylabel={acurácia (média de 3)},ymin=0,ymax=1.05,legend pos=south west]
+  \addplot[azul,very thick,mark=square*,mark size=1.3pt] table[x=T,y=rnn,col sep=comma]{figuras/dados/ml-rnn/memoria.csv};
+  \addlegendentry{RNN simples}
+  \addplot[acento,very thick,mark=*,mark size=1.6pt] table[x=T,y=lstm,col sep=comma]{figuras/dados/ml-rnn/memoria.csv};
+  \addlegendentry{LSTM}
+  \addplot[gray,dashed,domain=5:80] {0.25};
+  \addlegendentry{chute}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Até $T = 20$, as duas redes acertam tudo, nas 3 sementes. Em $T = 40$ começa a loteria: a RNN simples aprende numa semente,
+fica em 50\% noutra (acertou parte dos símbolos, o que quer dizer que guardou 1 dos 2 bits necessários) e no chute na terceira; a
+LSTM aprende em duas e fica em 50\% na terceira. Em $T = 80$, o resultado é o contrário do que a fama das duas faria esperar: a
+LSTM fica no chute nas 3 sementes, e a RNN simples também, \emph{exceto} na semente 3, que acerta tudo. Com o mesmo orçamento de
+3000 passos, a LSTM, como foi montada aqui, \textbf{não} foi mais longe que a RNN simples nesta tarefa.
+
+Dois fatos ajudam a ler a tabela. O primeiro: a mesma semente 3 é a que deu certo para a RNN em $T = 40$ e em $T = 80$; o que
+mudou foi o sorteio dos pesos iniciais, não o dos dados, o que sugere que algumas matrizes $U$ iniciais estão perto de guardar
+a informação e outras não. O segundo é a coluna ``taxa'': depois do treino, o programa mede o gradiente que chega ao passo 1
+em relação ao que chega ao último, e tira a raiz $(T-1)$-ésima, o fator médio por passo. Nas redes que ficaram no chute, ele
+está entre 0,62 e 0,72: em 40 passos, $0{,}62^{39} \approx 10^{-8}$; o sinal para aprender não chega ao passo 1. Na LSTM que
+aprendeu em $T = 40$ (semente 1), ele é 0,959 ($0{,}959^{39} \approx 0{,}2$). A relação não é perfeita (a RNN de $T = 20$ aprendeu
+e mostra 0,468, mas depois que a perda chegou a zero o gradiente já não tem o que levar), e a próxima seção mede o mecanismo
+diretamente, sem treino no meio.
+
+%=====================================================================
+\section{O gradiente que some}
+%=====================================================================
+
+Para a rede aprender a guardar o símbolo do passo 1, o gradiente da perda tem de chegar até lá: é ele que diz a $W$ e a $U$ ``o
+que você fez no passo 1 importou''. A regra da cadeia, aplicada ao grafo desenrolado, mostra o caminho. Com $a_t = x_t W +
+h_{t-1}U + b$ e $h_t = \tanh(a_t)$, a derivada de um estado em relação ao anterior é a matriz jacobiana (capítulo~\capnum{mat-calculo})
+\[
+  \frac{\partial h_t}{\partial h_{t-1}} = \operatorname{diag}\!\left(1 - h_t^2\right) U^{\mathsf T},
+\]
+e o gradiente que chega ao passo $t - k$ é o do passo $t$ multiplicado por $k$ dessas matrizes, uma por passo. Um produto de $k$
+matrizes parecidas se comporta como uma potência: cresce ou encolhe exponencialmente em $k$. Se a matriz encolhe os vetores, o
+gradiente some; se estica, explode. Quanto ela estica é uma questão de autovalores e valores singulares (capítulo~\capnum{mat-algebra}):
+o \termo{raio espectral} $\rho(U)$, o maior módulo de autovalor, governa as potências $U^k$, que crescem como $\rho^k$; o
+\termo{maior valor singular} $\sigma_{\max}(U)$ é o quanto $U$ pode esticar um vetor num passo só, e dá o limite
+$\|\partial h_t / \partial h_{t-k}\| \le \left(\sigma_{\max} \cdot \max(1-h^2)\right)^k$.
+
+O programa mede isso diretamente. Uma RNN com estado de 32 e $U$ sorteada com entradas normais de desvio $g/\sqrt{32}$ lê 64
+sequências de 100 símbolos, a perda olha o último estado, e depois da retropropagação o programa lê
+$\|\partial L/\partial h_t\|$ em cada passo. A ``taxa'' é o fator médio por passo, medido entre 10 e 60 passos do fim. O raio
+espectral é calculado pela fórmula de Gelfand, $\rho(U) = \lim_k \|U^k\|^{1/k}$, com $k = 4096$ (elevando ao quadrado 12 vezes e
+renormalizando para não estourar o \code{f64}); ela funciona com autovalores complexos, que uma matriz não simétrica como $U$ tem
+de sobra e que fazem o método da potência oscilar. O maior valor singular sai do método da potência aplicado a $U^{\mathsf T}U$,
+que é simétrica.
+
+\begin{terminal}
+RNN simples, H = 32, T = 100: norma de dL/dh_t, a k passos do fim
+    g    ρ(U)   σmax(U)  média 1-h²  ρ·média   ||g||: k=0     k=50      k=99   taxa
+  0.5   0.521   1.013     0.824     0.429     1.60e-1  4.86e-20  8.15e-38  0.431
+  1.0   1.043   2.025     0.745     0.777     1.61e-1   5.38e-7  3.47e-12  0.785
+  1.5   1.564   3.038     0.602     0.941     1.63e-1   4.07e-2   1.91e-2  0.979
+  2.0   2.085   4.051     0.467     0.973     1.67e-1    6.24e0    2.52e2  1.072
+  3.0   3.128   6.076     0.314     0.982     1.86e-1    4.86e4    7.09e9  1.267
+  LSTM no início (viés de esquecer 1)         1.62e-1   9.68e-5   4.61e-7  0.897
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=6.5cm,xlabel={$k$ (passos antes do fim)},
+             ylabel={$\log_{10} \|\partial L / \partial h_{T-k}\|$},xmin=0,xmax=99,ymin=-40,ymax=12,legend pos=south west,
+             legend columns=2]
+  \addplot[azul!50!fundopagina,very thick] table[x=k,y=g05,col sep=comma]{figuras/dados/ml-rnn/gradiente.csv};
+  \addlegendentry{$g = 0{,}5$}
+  \addplot[azul,very thick] table[x=k,y=g10,col sep=comma]{figuras/dados/ml-rnn/gradiente.csv};
+  \addlegendentry{$g = 1$}
+  \addplot[verde,very thick] table[x=k,y=g15,col sep=comma]{figuras/dados/ml-rnn/gradiente.csv};
+  \addlegendentry{$g = 1{,}5$}
+  \addplot[amarelo,very thick] table[x=k,y=g20,col sep=comma]{figuras/dados/ml-rnn/gradiente.csv};
+  \addlegendentry{$g = 2$}
+  \addplot[vermelho,very thick] table[x=k,y=g30,col sep=comma]{figuras/dados/ml-rnn/gradiente.csv};
+  \addlegendentry{$g = 3$}
+  \addplot[acento,very thick,dashed] table[x=k,y=lstm,col sep=comma]{figuras/dados/ml-rnn/gradiente.csv};
+  \addlegendentry{LSTM (início)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+No gráfico, em escala logarítmica, cada curva é quase uma reta: o decaimento é exponencial, como a conta previu. O que a tabela
+mostra:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{O raio espectral sai perto de $g$} (0,521; 1,043; 1,564\ldots) e o maior valor singular, perto de $2g$. É o que
+        a teoria de matrizes aleatórias prevê para uma matriz quadrada de entradas normais independentes: os autovalores se
+        espalham num disco de raio $g$, e os valores singulares vão até $2g$. A diferença entre os dois é grande: $U$ estica
+        alguns vetores por um fator 2 num passo, mas, repetida, cresce só como $\rho^k$.
+  \item \textbf{Na região que encolhe, a taxa medida é $\rho(U)$ vezes a derivada média da tanh.} Com $g = 0{,}5$: $0{,}521
+        \times 0{,}824 = 0{,}429$, medido 0,431. Com $g = 1$: 0,777 contra 0,785. Com $g = 1$, que é a escolha ``natural'', o
+        gradiente que chega ao passo 1 de 100 é $3{,}5 \times 10^{-12}$ do que chega ao último: a rede não tem como saber o que
+        o passo 1 fez. Com $g = 0{,}5$, chega a $8 \times 10^{-38}$, perto do menor número normal de um \code{f32}
+        (capítulo~\capnum{flutuante}).
+  \item \textbf{A previsão falha quando o gradiente cresce.} Com $g = 2$ e $g = 3$, $\rho \times$ média dá 0,97 e 0,98, abaixo de
+        1, mas o gradiente medido \emph{cresce}: 1,072 e 1,267 por passo, e com $g = 3$ ele é $7 \times 10^9$ no passo 1. A conta
+        simples multiplica médias, mas o gradiente é um produto de matrizes que mudam a cada passo; quando a tanh satura em
+        quase todas as coordenadas e não em algumas, as poucas coordenadas fora da saturação levam o gradiente, e a média não
+        representa o produto. (O expoente certo é o \emph{expoente de Lyapunov} do produto, que este capítulo não calcula.)
+        A regra que fica: $\rho(U)$ grande demais explode o gradiente; pequeno demais, ele some.
+  \item \textbf{Não há um $g$ que sirva.} Com $g = 1{,}5$, o gradiente quase se mantém (0,979 por passo) e ainda assim perde
+        um fator 8 em 100 passos. Ajustar $g$ a mão para ficar na beira entre sumir e explodir é frágil: o treino muda $U$, e
+        com ela a taxa.
+\end{itemize}
+
+A última linha da tabela é a LSTM da seção~\ref{sec:rnn-lstm}, no início do treino: ela também perde gradiente (0,897 por
+passo). A diferença, como a coluna ``taxa'' da tabela anterior mostra, está no que acontece \emph{depois} do treino.
+
+O fenômeno foi analisado por Hochreiter (1991, no trabalho de diploma dele, em alemão) e por Bengio, Simard e Frasconi (1994), que
+mostraram que, para uma RNN guardar uma informação de forma robusta a pequenas perturbações, ela precisa operar justamente na
+região em que o gradiente some. Não é um defeito de inicialização: é uma tensão da própria arquitetura.
+
+%=====================================================================
+\section{Gradiente explodindo e o recorte}
+\label{sec:rnn-recorte}
+%=====================================================================
+
+O lado oposto também aparece no treino de verdade. A RNN simples ($g = 1$, estado 32) é treinada na tarefa de memória com
+$T = 20$ por 2000 passos de gradiente descendente simples (SGD), taxa 0,5, duas vezes com os mesmos dados: uma sem nada, outra
+com o \termo{recorte de gradiente} (\emph{gradient clipping}, proposto nesta forma por Pascanu, Mikolov e Bengio em 2013):
+\[
+  g \leftarrow g \cdot \min\!\left(1, \frac{\tau}{\|g\|}\right),
+\]
+em que $\|g\|$ é a norma de \emph{todos} os gradientes juntos. Se ela passa do limite $\tau$ (aqui, 1), o gradiente é encolhido
+até ter norma $\tau$, sem mudar de direção. O passo continua apontando para a descida; só fica limitado em tamanho. A taxa 0,5 e o
+$T = 20$ foram escolhidos depois de experimentar três combinações, para mostrar um caso claro; nas outras duas, a diferença foi
+na mesma direção.
+
+\begin{codigo}
+fn fator_recorte(params: &[Var], recorte: Option<f32>) -> (f64, f32) {
+    let n = norma_gradiente(params);
+    let k = match recorte {
+        Some(lim) if n > lim as f64 => (lim as f64 / n) as f32,
+        _ => 1.0,
+    };
+    (n, k)
+}
+\end{codigo}
+
+A \code{aprendiz} não deixa mudar o gradiente guardado num parâmetro, só lê-lo; por isso o crate deste capítulo tem o próprio
+SGD e o próprio Adam (cópia do da biblioteca), que multiplicam o gradiente por \code{k} na hora de usá-lo.
+
+\begin{terminal}
+RNN simples, T = 20, g = 1, SGD com taxa 0.5, 2000 passos
+  sem recorte    mediana ||g||    2.503   maior   59246.5 (passo  873)   picos > 10x:   1
+                 perda média nos últimos 100 passos: 2.158
+  recorte em 1   mediana ||g||    0.471   maior      92.9 (passo 1070)   picos > 10x:  49
+                 perda média nos últimos 100 passos: 0.358
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.48\textwidth,height=5.2cm,ymode=log,xlabel={passo},ylabel={$\|g\|$ (máximo a cada 5)},
+             legend pos=north west,xmin=0,xmax=2000]
+  \addplot[vermelho,thin] table[x=passo,y=norma_sem,col sep=comma]{figuras/dados/ml-rnn/explosao.csv};
+  \addlegendentry{sem recorte}
+  \addplot[azul,thin] table[x=passo,y=norma_com,col sep=comma]{figuras/dados/ml-rnn/explosao.csv};
+  \addlegendentry{com recorte}
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.48\textwidth,height=5.2cm,xlabel={passo},ylabel={perda (média a cada 5)},
+             legend pos=north east,xmin=0,xmax=2000,ymin=0,ymax=6]
+  \addplot[vermelho,thin] table[x=passo,y=perda_sem,col sep=comma]{figuras/dados/ml-rnn/explosao.csv};
+  \addlegendentry{sem recorte}
+  \addplot[azul,thin] table[x=passo,y=perda_com,col sep=comma]{figuras/dados/ml-rnn/explosao.csv};
+  \addlegendentry{com recorte}
+  \addplot[gray,dashed,domain=0:2000] {1.386};
+  \addlegendentry{chute ($\ln 4$)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Sem recorte, o treino nunca funciona: a perda, em média a cada 5 passos, fica acima de $\ln 4 = 1{,}386$ (o valor de chutar
+as 4 classes por igual) em todos os 400 trechos do gráfico, e termina em 2,158, pior que o chute. Sem recorte, cada passo é a taxa vezes o
+gradiente inteiro, e a mediana da norma é 2,5; no passo 873 ela chega a 59\,246, um deslocamento de $0{,}5 \times 59\,246$ nos
+pesos. O estrago desse passo isolado mal aparece na perda, que já estava acima do chute: o que impede o treino é a sequência de
+passos grandes demais, nas regiões íngremes, desde o começo. Com o recorte,
+a mesma rede, com a mesma taxa e os mesmos dados, desce até 0,358. Repare em duas coisas. Os picos não somem com o recorte: há 49
+passos com gradiente mais de 10 vezes maior que a mediana, e o maior chega a 92,9. O recorte não impede o gradiente de explodir;
+impede que a explosão vire um passo enorme. E a norma típica fica bem abaixo de 1 (mediana 0,47), ou seja, o recorte quase nunca
+age nos passos normais: ele é um seguro para os raros, não uma mudança no treino.
+
+\begin{porque}[Por que o gradiente explode em degraus, e não aos poucos?]
+A perda de uma RNN, vista como função dos pesos, tem ``paredes'': regiões estreitas em que um pequeno movimento de $U$ faz o
+estado mudar de comportamento (por exemplo, um atrator do estado que aparece ou some) e a perda salta. Ali o gradiente é enorme e
+aponta perpendicular à parede. Fora delas, a superfície é suave. Foi essa a imagem de Pascanu, Mikolov e Bengio, e ela explica o
+gráfico: a norma fica em torno de 1 quase o tempo todo e, de repente, salta duas ou quatro ordens de grandeza num passo só.
+\end{porque}
+
+%=====================================================================
+\section{A LSTM: uma memória com portas}
+\label{sec:rnn-lstm}
+%=====================================================================
+
+A LSTM (\emph{long short-term memory}, de Hochreiter e Schmidhuber, 1997) ataca o problema pela raiz. Na RNN simples, o estado é
+reescrito inteiro a cada passo, passando por $U$ e pela tanh, e é esse produto repetido que faz o gradiente sumir. A LSTM tem uma
+segunda memória, a \termo{célula} $c_t$, que passa de um passo para o outro por uma \emph{soma}, controlada por portas:
+\begin{align*}
+  f_t &= \sigma(x_t W_f + h_{t-1} U_f + b_f) & &\text{esquecer: quanto de } c_{t-1} \text{ fica}\\
+  i_t &= \sigma(x_t W_i + h_{t-1} U_i + b_i) & &\text{entrada: quanto do candidato entra}\\
+  o_t &= \sigma(x_t W_o + h_{t-1} U_o + b_o) & &\text{saída: quanto de } c_t \text{ aparece em } h_t\\
+  g_t &= \tanh(x_t W_g + h_{t-1} U_g + b_g) & &\text{candidato a entrar na memória}\\
+  c_t &= f_t \odot c_{t-1} + i_t \odot g_t, \qquad h_t = o_t \odot \tanh(c_t).
+\end{align*}
+$\sigma$ é a sigmoide (valores entre 0 e 1, como uma torneira) e $\odot$ é o produto elemento a elemento. Cada porta é uma camada
+linear com a sua sigmoide, e a composição na \code{aprendiz} é a tradução direta das equações:
+
+\begin{codigo}
+impl Celula for Lstm {
+    fn passo(&self, x: &Var, e: &Estado) -> Estado {
+        let h = &e.h;
+        let c = e.c.as_ref().expect("a LSTM guarda c");
+        let f = self.f.pre(x, h).sigmoide(); // quanto da memória fica
+        let i = self.i.pre(x, h).sigmoide(); // quanto do candidato entra
+        let o = self.o.pre(x, h).sigmoide(); // quanto da memória sai em h
+        let g = self.g.pre(x, h).tanh(); // o candidato
+        let c_novo = f.vezes(c).mais(&i.vezes(&g));
+        let h_novo = o.vezes(&c_novo.tanh());
+        Estado { h: h_novo, c: Some(c_novo) }
+    }
+    // ...
+}
+\end{codigo}
+
+em que \code{pre} é $x W + h U + b$. Nenhuma operação nova: \code{sigmoide}, \code{tanh}, \code{vezes}, \code{mais}, e o
+\emph{autograd} faz o resto (o teste \code{bptt\_lstm} confere os 12 parâmetros).
+
+O ponto está na derivada de $c_t$ em relação a $c_{t-1}$ pelo caminho direto: é $\operatorname{diag}(f_t)$. Não há matriz nem
+tanh no meio. Se a rede aprende a manter $f_t \approx 1$ e $i_t \approx 0$ enquanto não chega nada que mereça ser lembrado, o
+gradiente atravessa centenas de passos sem encolher: é o ``carrossel de erro constante'' do artigo original. Duas observações
+honestas:
+\begin{itemize}[leftmargin=1.2em]
+  \item A porta de esquecer não estava no artigo de 1997; ela foi acrescentada por Gers, Schmidhuber e Cummins (2000), e é a
+        LSTM com ela que todo mundo usa hoje. Aqui, o viés dela começa em 1, de modo que $f \approx \sigma(1) = 0{,}73$ no início:
+        a célula começa lembrando parcialmente, um truque comum. Mesmo assim, no início a LSTM perde gradiente (0,897 por passo, na
+        tabela da seção anterior): a vantagem não vem de graça na inicialização, vem do que o treino consegue fazer com as portas.
+  \item O preço é a conta: quatro camadas lineares por passo em vez de uma, quatro vezes os parâmetros e as operações.
+\end{itemize}
+
+Na tabela de memória da seção anterior, com $b_f = 1$, a LSTM acertou duas de três sementes em $T = 40$ e falhou nas três em
+$T = 80$: $0{,}73^{80} \approx 10^{-11}$, ainda pequeno demais para o sinal de erro chegar ao passo 0 no começo do treino.
+Subindo só o viés inicial da porta de esquecer de 1 para 3 ($\sigma(3) = 0{,}953$, e $0{,}953^{80} \approx 0{,}021$), o
+comportamento muda por completo:
+
+\begin{terminal}
+LSTM com viés de esquecer 3 (sigmoide = 0.953), T = 40: 1.000 1.000 1.000
+LSTM com viés de esquecer 3 (sigmoide = 0.953), T = 80: 1.000 1.000 1.000
+\end{terminal}
+
+As três sementes fecham em 100\% até $T = 80$, sem mudar a arquitetura, a taxa de aprendizado nem o número de passos. A lição
+é a mesma do capítulo~\capnum{ml-profundas}: o mecanismo da porta abre o caminho para o gradiente atravessar o tempo, mas a
+inicialização precisa deixar a porta aberta o suficiente para o primeiro passo do gradiente conseguir passar.
+
+\begin{nota}[A GRU]
+A GRU (\emph{gated recurrent unit}, de Cho e colaboradores, 2014) simplifica a LSTM: não tem célula separada, só $h$, e usa duas
+portas. A de atualização $z_t$ faz o papel de esquecer e de entrada ao mesmo tempo, $h_t = (1 - z_t) \odot h_{t-1} + z_t \odot
+\tilde h_t$, e a de \emph{reset} $r_t$ decide quanto de $h_{t-1}$ entra no candidato $\tilde h_t = \tanh(x_t W + (r_t \odot
+h_{t-1})U + b)$. São três camadas lineares por passo em vez de quatro. O mecanismo que preserva o gradiente é o mesmo: uma soma
+ponderada por uma porta, em vez de uma reescrita completa. Montá-la é o exercício~\ref{ex:rnn-gru}.
+\end{nota}
+
+%=====================================================================
+\section{Um modelo de linguagem de caracteres}
+%=====================================================================
+
+O teste de verdade para uma rede recorrente é texto. O \termo{modelo de linguagem de caracteres} lê um caractere por passo e, em
+cada passo, prevê o próximo: a saída é uma camada linear de $h_t$ para as 122 letras e símbolos do alfabeto, e a perda é a
+entropia cruzada média de todos os passos. O texto é o mesmo do capítulo~\capnum{ml-llm}: os 94 capítulos congelados em
+\code{codigo/ml-ia/llm/corpus}, sem LaTeX, com a mesma limpeza, a mesma divisão (um capítulo a cada oito no teste) e os mesmos
+espaços normalizados, copiados daquele crate. São as mesmas 124\,530 letras de teste que o modelo nunca vê.
+
+O treino sorteia 32 janelas de 64 caracteres do texto de treino a cada passo, começando cada uma do estado zero; o Adam usa taxa
+0,003 e recorte 1, e o estado tem 128 números. Para medir, o texto de teste é cortado em 32 trechos contíguos, lidos do começo
+ao fim, com o estado levado de uma janela para a outra (sem gradiente): cada caractere é previsto com todo o contexto anterior
+do seu trecho. A medida é a do capítulo~\capnum{ml-llm}, a entropia cruzada em bits por caractere,
+$-\frac{1}{N}\sum_t \log_2 P(x_{t+1} \mid x_1, \ldots, x_t)$, sobre todos os caracteres menos o primeiro. Para o treino, a mesma
+medida numa amostra fixa de 32 trechos espalhados, com o tamanho do teste.
+
+Abaixo, os resultados da RNN simples e da LSTM no mesmo corpus, com o mesmo tamanho de estado ($H = 128$) e 2\,000 passos de
+treino (4,1 milhões de caracteres vistos):
+
+\begin{terminal}
+corpus: 808253 caracteres de treino, 124530 de teste (128294 bytes), alfabeto de 122
+rnn, H = 128: 47866 parâmetros; lotes de 32 janelas de 64 caracteres, Adam 0,003, recorte 1
+   passo   caracteres vistos   bits/caractere: treino   teste
+     500             1024000                  3.058   3.081
+    1000             2048000                  2.768   2.808
+    1500             3072000                  2.627   2.688
+    2000             4096000                  2.524   2.595
+teste: 2.595 bits/caractere = 2.519 bits/byte, perplexidade por caractere 6.04
+texto gerado (rnn, temperatura 1), a partir de "A rede":
+  A redef é a perceinações sobrepp, que ordemação, se é "os por) (rados, e o que
+  sam a podentros estão. Embreses. A dovo, a-NNESra é ardor só o valor (valiem
+  duas lipórivo bamepa ficar sem valoras acutado não: o módolo, passo, uscrevens
+  sobre norfer ses posita), só um mais que dinturas de presistâncio com e
+texto gerado (rnn, temperatura 0.5), a partir de "A rede":
+  A rede de a processação de de um velo de matriz de código de de um treino de a
+  perches, e que escreve de uma regra de compilador viria de vez se um atrabela
+  vezes método de fora de uma mesma mesma regra de vez de de mas por isso mais com
+  mais o de uma programa mudados de por compilador de atrizis (o isso 
+\end{terminal}
+
+E a LSTM, nas mesmas condições:
+
+\begin{terminal}
+corpus: 808253 caracteres de treino, 124530 de teste (128294 bytes), alfabeto de 122
+lstm, H = 128: 144250 parâmetros; lotes de 32 janelas de 64 caracteres, Adam 0,003, recorte 1
+   passo   caracteres vistos   bits/caractere: treino   teste
+     500             1024000                  3.204   3.200
+    1000             2048000                  2.915   2.931
+    1500             3072000                  2.710   2.746
+    2000             4096000                  2.566   2.615
+teste: 2.615 bits/caractere = 2.538 bits/byte, perplexidade por caractere 6.13
+texto gerado (lstm, temperatura 1), a partir de "A rede":
+  A redepação nom adeeza destonhos são os difização. Cão tonos em velsão de
+  extentam capítulos); moutes desumpira; desvio as enturavo uma asático puss é
+  legenduiom não tâmelhos. Ade as tipot do problovas de 3omingular: Ruetos,
+  váridores que errondadar, compore letâneino as que distro-se a quasro::ta-ular a
+  
+texto gerado (lstm, temperatura 0.5), a partir de "A rede":
+  A rede com a meimo dua entre não transerde só um tempo por por atrassoreste redo
+  o deste: os termos para o que o capítulo ), estas do segura do programa de
+  mudanos semprescenta o dessochas de sindo. Em condoce do capítulo para o mesmo
+  tempo de mais escrever de usar de compilador que de condiguas a valor d
+\end{terminal}
+
+Dois resultados chamam atenção. Primeiro: nos mesmos 2\,000 passos, a RNN simples (2,595 bits/caractere) empatou e até ficou um
+pouco à frente da LSTM (2,615 bits/caractere), mesmo com um terço dos parâmetros (47\,866 contra 144\,250). Em 500 passos a LSTM
+ainda estava 0,12 bit atrás, e só no fim encostou: com três vezes mais pesos e quatro portas para calibrar, ela precisa de mais
+passos para decolar, e grande parte da previsão de caracteres em português depende dos últimos 3 a 6 símbolos, onde a RNN já
+enxerga bem. Segundo: compare a temperatura 1 com a 0,5. A temperatura 1 arrisca mais e inventa palavras com cara de português
+(``perceinações'', ``ordenação'', ``compore''); a temperatura 0,5 acerta palavras reais do livro (``matriz'', ``código'',
+``treino'', ``capítulo'', ``compilador''), mas cai em repetições (``de de'', ``mesma mesma'', ``por por''). Em ambos os casos,
+as duas redes ainda ficam bem acima do Transformer do capítulo~\capnum{ml-transformer} no mesmo texto (2,258 bits/caractere).
+
+%=====================================================================
+\section{Por que o Transformer as substituiu}
+%=====================================================================
+
+Até por volta de 2017, as LSTMs eram o modelo padrão para texto, tradução e fala. O Transformer (Vaswani e colaboradores,
+2017; capítulo~\capnum{ml-transformer}) as substituiu, e o motivo está à vista no laço deste capítulo:
+
+\begin{codigo}
+for t in 0..JANELA {
+    // ...
+    e = celula.passo(&x, &e);
+\end{codigo}
+
+O passo $t$ precisa do estado do passo $t - 1$. Numa janela de 64 caracteres, são 64 multiplicações de matrizes \emph{em
+sequência}, cada uma pequena (32 linhas, uma por sequência do lote, por 128 colunas). A GPU (capítulo~\capnum{gpu}) e a GEMM
+(capítulo~\capnum{gemm}) rendem com matrizes grandes; aqui, o tamanho do lote é o único paralelismo disponível, e o tempo não
+pode ser paralelizado. Dobrar o tamanho da janela dobra o número de passos sequenciais, no treino e na leitura.
+
+A atenção troca esse encadeamento por uma comparação de cada posição com todas as anteriores, feita para todas as posições de
+uma vez, com multiplicações de matrizes de $T$ linhas. O custo total cresce com $T^2$, em vez de $T$, mas não há nenhuma
+dependência entre os passos: as 64 posições são calculadas juntas. E há um segundo ganho, relacionado com a primeira metade deste
+capítulo: na atenção, o caminho entre o passo 1 e o passo $T$ tem comprimento 1, uma comparação direta, em vez de $T - 1$
+multiplicações pela jacobiana. Não há produto longo para fazer o gradiente sumir ou explodir no tempo.
+
+As redes recorrentes não desapareceram. Na geração, um Transformer precisa olhar todo o contexto a cada token novo (o cache do
+capítulo~\capnum{ml-llm}), enquanto a RNN carrega só o estado, de tamanho fixo. Por isso há pesquisa ativa em modelos que treinam
+em paralelo como a atenção e geram como uma recorrência, com um estado de tamanho fixo.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Uma \textbf{RNN} processa uma sequência um passo por vez com os mesmos pesos $(W, U, b)$, carregando um vetor de estado
+        $h_t$; a retropropagação através do tempo (BPTT) desenrola o grafo e soma os gradientes de todos os passos nos mesmos
+        parâmetros.
+  \item O gradiente atravessa $k$ passos multiplicado pela mesma matriz $U$ (e pelas derivadas da tanh): se o raio espectral
+        $\rho(U)$ é pequeno, o gradiente some; se é grande, explode. O \textbf{recorte de gradiente} segura as explosões sem
+        impedir o treino.
+  \item A \textbf{LSTM} acrescenta uma célula $c_t$ atualizada por soma ($c_t = f_t \odot c_{t-1} + i_t \odot g_t$), criando um
+        atalho para o gradiente; o viés inicial da porta de esquecer decide se esse atalho começa aberto ($b_f = 3$ resolveu
+        $T = 80$ nas três sementes).
+  \item Em texto de caracteres do livro (2\,000 passos), RNN e LSTM chegaram a $\approx 2{,}60$ bits/caractere; o limite prático
+        das recorrentes é o laço sequencial no tempo, que impede paralelizar os $T$ passos na GPU — razão pela qual o Transformer
+        as substituiu.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+RNN & \emph{recurrent neural network}: rede neural recorrente \\
+estado escondido & $h_t$, o vetor que a rede leva de um passo ao seguinte \\
+BPTT & \emph{backpropagation through time}: retropropagação através do tempo, no grafo desenrolado \\
+raio espectral & $\rho(U)$, o maior módulo de autovalor; governa o crescimento de $U^k$ \\
+recorte de gradiente & \emph{gradient clipping}: encolher o gradiente quando a norma passa de um limite \\
+LSTM & \emph{long short-term memory}: rede recorrente com célula de memória e portas \\
+porta & sigmoide que multiplica um sinal, entre 0 (fecha) e 1 (deixa passar) \\
+GRU & \emph{gated recurrent unit}: variante da LSTM com duas portas e sem célula separada \\
+bits por caractere & entropia cruzada em base 2 por caractere; $2^{\text{bits}}$ é a perplexidade \\
+temperatura & divisor dos \emph{logits} antes do softmax, na geração: abaixo de 1, escolhas mais conservadoras \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Na tarefa de memória, troque as distrações por símbolos sorteados dos mesmos 4 do início (A, B, C, D). A tarefa fica
+        mais difícil para a LSTM? Meça para $T = 20$ e $T = 40$, e explique o que a porta de entrada precisa ``saber'' agora.
+  \item Repita a medida do gradiente com uma RNN \emph{linear} (sem a tanh). A taxa medida bate com $\rho(U)$? E para $g = 3$?
+  \item No caso do gradiente explodindo, varie o limite do recorte (0,1; 1; 10). O que acontece com a perda final e com a
+        fração de passos recortados?
+  \item\label{ex:rnn-gru} Implemente a GRU como uma \code{Celula}, com um teste de gradiente, e ponha-a na tabela da memória e no
+        modelo de linguagem.
+  \item No modelo de linguagem, meça a perda do teste separando os caracteres pela posição na palavra (primeira letra, segunda,
+        \ldots). Onde a rede erra mais? Compare com a sua intuição de leitor.
+\end{exercicios}

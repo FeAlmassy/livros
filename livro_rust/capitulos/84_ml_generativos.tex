@@ -1,0 +1,798 @@
+\chapter{Modelos generativos: autoencoders, GANs e difusão}
+\label{cap:ml-generativos}
+
+Todos os modelos do livro até aqui respondem a uma pergunta sobre um exemplo dado: que dígito é este, este paciente está doente,
+qual o próximo valor da série. Este capítulo troca a pergunta. Em vez de classificar imagens de dígitos, queremos \emph{produzir}
+imagens novas que pareçam dígitos; em vez de dizer de qual grupo um ponto veio, queremos sortear pontos que se distribuam como os
+dados. É o que se chama de \termo{modelo generativo}.
+
+O capítulo constrói, todos sobre a biblioteca \code{aprendiz} e todos medidos, os quatro modelos que marcaram a área: o
+\termo{autoencoder} (que comprime e reconstrói), o \termo{autoencoder variacional} (VAE, que transforma a compressão num gerador),
+a \termo{rede adversária generativa} (GAN, em que duas redes disputam) e o \termo{modelo de difusão} (que aprende a tirar ruído).
+Os dois primeiros trabalham com o MNIST (capítulo~\capnum{mnist}); os dois últimos, com uma distribuição de duas dimensões em que
+dá para ver tudo o que acontece, inclusive o defeito mais famoso das GANs. O código está em \code{codigo/ml-ia/generativos}.
+
+%=====================================================================
+\section{Discriminar e gerar}
+%=====================================================================
+
+Um classificador aprende $p(y \mid x)$: a probabilidade de cada rótulo $y$ dado o exemplo $x$. É um modelo
+\termo{discriminativo}: só precisa achar a fronteira entre as classes, e pode ignorar tudo o que não ajuda a separá-las. A rede
+do capítulo~\capnum{mnist} não sabe dizer como é um ``3''; sabe só em que lado da fronteira ele cai.
+
+Um modelo generativo aprende a própria distribuição dos dados, $p(x)$ (ou $p(x \mid y)$, se for condicionado a um rótulo). Com
+ela, dá para sortear exemplos novos, completar partes que faltam, ou dizer o quão típico um exemplo é. A tarefa é muito mais
+difícil: uma imagem de $28 \times 28$ tem 784 números, e a distribuição dos dígitos ocupa uma parte minúscula, de forma
+complicada, desse espaço de 784 dimensões. Sortear cada pixel ao acaso nunca dá um dígito.
+
+\subsection{Por que é difícil avaliar um gerador}
+
+Com um classificador, a avaliação é simples: compara-se a resposta com o rótulo (capítulo~\capnum{ml-oficio}). Um gerador não
+tem rótulo. Que nota dar a uma imagem inventada? As saídas usuais, todas imperfeitas:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{A verossimilhança}: a probabilidade que o modelo dá às imagens de teste. É a medida certa, mas alguns modelos não
+        sabem calculá-la (a GAN não sabe; o VAE só dá um limite inferior), e uma verossimilhança alta não garante amostras bonitas.
+  \item \textbf{Qualidade das amostras}: as imagens geradas parecem dígitos? Aqui se usa um \emph{juiz}: um classificador
+        treinado nos dados reais. Se ele reconhece a amostra com confiança alta, a amostra é nítida. As medidas usadas na prática
+        para imagens são versões sofisticadas desta ideia.
+  \item \textbf{Diversidade}: o gerador produz todos os tipos de dígito, nas proporções certas? Um gerador que só faz ``1''
+        perfeitos tem qualidade máxima e é inútil. Para medir, conta-se a distribuição das classes que o juiz vê nas amostras.
+  \item \textbf{Memorização}: um ``gerador'' que devolve imagens do treino sorteadas ganha em qualidade \emph{e} em diversidade,
+        e não aprendeu nada. Qualidade e diversidade não bastam: é preciso também conferir que as amostras não são cópias.
+\end{itemize}
+Neste capítulo, o juiz é uma rede densa $784 \to 256 \to 10$ treinada por 3 épocas. Ela acerta 97,4\% do teste, e nas imagens
+reais de teste dá esta nota:
+
+\begin{terminal}
+juiz (classificador 784 → 256 → 10, 3 épocas): acerto no teste 0.9740
+  imagens reais de teste: confiança 0.973, 92.6% acima de 0,9, entropia 3.32 bits
+\end{terminal}
+
+A \termo{entropia} da distribuição das classes previstas (capítulo~\capnum{mat-probabilidade}) mede a diversidade: com as 10
+classes em proporções iguais, é $\log_2 10 = 3{,}32$ bits; com uma classe só, zero. Os números das imagens reais são o teto: um
+gerador perfeito daria confiança 0,97, 93\% de amostras acima de 0,9 e 3,32 bits. E o caso do copiador mostra o limite da
+medida: ele daria exatamente esses números.
+
+%=====================================================================
+\section{O autoencoder: comprimir para reconstruir}
+%=====================================================================
+
+Um \termo{autoencoder} são duas redes em série. O \termo{codificador} leva a imagem (784 números) a um \termo{código} de poucas
+dimensões, o \termo{gargalo}; o \termo{decodificador} leva o código de volta a uma imagem. O treino pede só que a saída seja igual à
+entrada. Não há rótulo: os dados são o próprio alvo. Como o gargalo é estreito, a rede não pode copiar os pixels; precisa
+descobrir uma descrição curta do que importa numa imagem de dígito.
+
+\begin{center}
+\small
+$x\ (784) \xrightarrow{\text{codificador}} 256 \xrightarrow{} z\ (k) \xrightarrow{\text{decodificador}} 256 \xrightarrow{} \hat{x}\ (784)$
+\end{center}
+
+As camadas ocultas usam ReLU; a saída do decodificador passa por uma sigmoide, para dar valores entre 0 e 1 como os pixels.
+A perda é a entropia cruzada binária, pixel a pixel, entre a imagem e a reconstrução, somada nos 784 pixels: cada pixel é tratado
+como a probabilidade de estar aceso. A \code{aprendiz} não tem essa perda pronta, mas ela sai de operações que existem. Com
+$\ell$ o valor antes da sigmoide (o \emph{logit}) e $y$ o pixel verdadeiro,
+\[
+  -\bigl[y \ln \sigma(\ell) + (1 - y) \ln(1 - \sigma(\ell))\bigr] = \operatorname{softplus}(\ell) - y\,\ell,
+  \qquad \operatorname{softplus}(\ell) = \ln(1 + e^{\ell}).
+\]
+Calcular $e^{\ell}$ direto estoura para $\ell$ grande. A forma estável é
+$\operatorname{softplus}(\ell) = \max(\ell, 0) + \ln(1 + e^{-|\ell|})$, e $|\ell| = \max(\ell,0) + \max(-\ell,0)$, que são duas
+ReLUs:
+
+\begin{codigo}
+/// softplus(x) = ln(1 + e^x), na forma estável relu(x) + ln(1 + e^(-|x|)).
+pub fn softplus(x: &Var) -> Var {
+    let (l, c) = x.valor().forma();
+    let abs = x.relu().mais(&x.escala(-1.0).relu());
+    x.relu().mais(&abs.escala(-1.0).exp().mais(&uns(l, c)).ln())
+}
+
+/// Entropia cruzada binária a partir dos logits, somada em tudo.
+pub fn bce_logits_soma(logits: &Var, alvo: &Var) -> Var {
+    softplus(logits).menos(&logits.vezes(alvo)).soma()
+}
+\end{codigo}
+
+O treino é o de sempre: Adam com taxa 0,001, lotes de 128, 5 épocas, para gargalos de 2, 4, 8, 16 e 32 dimensões. Para ter com
+o que comparar, o programa calcula também a PCA (capítulo~\capnum{ml-visualizar}) das imagens de treino, por iteração de
+subespaço: as $k$ direções de maior variância. Projetar nelas e voltar é o melhor que um codificador e um decodificador
+\emph{lineares} conseguem fazer com $k$ números, no sentido do erro quadrático.
+
+\begin{terminal}
+PCA: variância explicada por 2, 8, 32 componentes: 0.168, 0.437, 0.744
+erro quadrático médio por pixel no teste (10000 imagens):
+  gargalo  autoencoder     PCA     PCA/AE
+   2         0.0456       0.0557       1.22
+   4         0.0333       0.0479       1.44
+   8         0.0214       0.0374       1.75
+  16         0.0130       0.0269       2.07
+  32         0.0074       0.0168       2.26
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=5.5cm,xmode=log,log basis x=2,ymode=log,xtick={2,4,8,16,32},
+             xticklabels={2,4,8,16,32},xlabel={dimensões do gargalo},ylabel={erro quadrático por pixel},legend pos=north east]
+  \addplot[azul,very thick,mark=square*,mark size=1.3pt] table[x=k,y=pca,col sep=comma]{figuras/dados/ml-generativos/erro_gargalo.csv};
+  \addlegendentry{PCA}
+  \addplot[acento,very thick,mark=*,mark size=1.6pt] table[x=k,y=ae,col sep=comma]{figuras/dados/ml-generativos/erro_gargalo.csv};
+  \addlegendentry{autoencoder}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O autoencoder ganha em todos os tamanhos, e a vantagem \emph{cresce} com o gargalo: com 2 dimensões, a PCA erra 22\% mais; com 32,
+erra 2,3 vezes mais. O esperado seria o contrário (com 32 dimensões, a PCA já explica 74\% da variância, e haveria pouco a
+ganhar). Com 2 dimensões, porém, nenhuma das duas consegue guardar muito de uma imagem, e o que sobra é parecido; com mais
+dimensões, a não linearidade deixa o decodificador usar cada coordenada de um jeito que a projeção linear não pode. Veja o que
+isso significa nas imagens (as 8 primeiras do teste):
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[x=0.55mm,y=0.55mm,hide axis,y dir=reverse,xmin=-1,xmax=240,ymin=-1,ymax=120,
+             colormap={cinza}{color=(fundopagina) color=(corpotexto)},point meta min=0,point meta max=1,clip=false]
+  \addplot graphics[xmin=0,xmax=240,ymin=0,ymax=120]{figuras/ml_gen_reconstrucoes.png};
+  \node[anchor=east,font=\footnotesize,text=corpotexto] at (axis cs:-3,14) {original};
+  \node[anchor=east,font=\footnotesize,text=corpotexto] at (axis cs:-3,44) {$k = 2$};
+  \node[anchor=east,font=\footnotesize,text=corpotexto] at (axis cs:-3,74) {$k = 8$};
+  \node[anchor=east,font=\footnotesize,text=corpotexto] at (axis cs:-3,104) {$k = 32$};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Com 2 números por imagem, o autoencoder acerta os dígitos fáceis (o 7, os 1, o 0) e transforma os outros em borrões: o 2, os
+dois 4 e o 9 viram manchas sem forma. Com 8, a forma geral volta, mas os dois 4 saem parecidos com 9. Com 32, os 4 voltam a ser 4
+e aparecem os detalhes do traço. (A figura desenha só os pixels
+com valor a partir de 0,1, arredondados a décimos; a \TeX{} não aguenta desenhar a grade inteira de pixels.)
+
+\subsection{O espaço latente}
+
+Com $k = 2$, cada imagem vira um ponto do plano, e dá para ver como o codificador organizou os dígitos sem nunca ter visto um
+rótulo. A figura da esquerda mostra os códigos de 1500 imagens de teste (uma a cada duas das 3000 primeiras), coloridos pelo dígito verdadeiro (a da direita é o VAE da próxima seção):
+
+\begin{center}
+\pgfplotsset{digitos/.style={livro,width=0.44\textwidth,height=0.44\textwidth,xlabel={$z_1$},ylabel={$z_2$},
+  scatter/classes={0={mark=*,azul},1={mark=*,acento},2={mark=*,verde},3={mark=*,vermelho},4={mark=*,amarelo},5={mark=*,corpotexto},6={mark=*,azul!45!verde},7={mark=*,corpotexto!40!fundopagina},8={mark=*,acento!45!azul},9={mark=*,vermelho!35!fundopagina}}}}
+\begin{tikzpicture}
+\begin{axis}[digitos,title={\small autoencoder ($k = 2$)}]
+  \addplot[scatter,only marks,mark size=0.7pt,scatter src=explicit symbolic]
+    table[x=z1,y=z2,meta=digito,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/latente_ae.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[digitos,title={\small VAE ($k = 2$), médias $\mu$},legend pos=outer north east,
+             legend style={font=\footnotesize,row sep=-2pt}]
+  \addplot[scatter,only marks,mark size=0.7pt,scatter src=explicit symbolic]
+    table[x=z1,y=z2,meta=digito,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/latente_vae.csv};
+  \legend{0,1,2,3,4,5,6,7,8,9}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+No autoencoder (esquerda), alguns dígitos ganham regiões próprias: os 0 à esquerda, os 2 numa ponta para cima, os 6 numa faixa
+para baixo, e os 1 numa faixa longa que vai até $z_1 = 15$. Outros se amontoam e se misturam: 4, 7 e 9 dividem a mesma região, e
+3, 5 e 8 também, justamente os dígitos de formas parecidas. O codificador aprendeu, sozinho, parte do que o classificador aprende
+com rótulos. Mas repare na escala e na forma: os códigos vão de $-8$ a $15$, numa figura irregular, com um vazio grande entre os 1
+e o resto. Nada no treino diz como devem ser os códigos, só que o decodificador consiga voltar deles. À direita, o VAE (próxima
+seção) põe tudo entre $-4$ e $4$, em volta da origem, com os mesmos grupos.
+
+Isso é o que impede o autoencoder de ser um bom gerador. Para gerar, é preciso sortear um código e decodificá-lo, e não se sabe de
+que distribuição sortear. O programa tenta o mais razoável: sortear cada coordenada de uma normal com a média e o desvio dos
+códigos do treino. O juiz avalia 2000 imagens geradas assim:
+
+\begin{terminal}
+gargalo 2:
+  códigos sorteados: confiança 0.854, 54.3% acima de 0,9, entropia 2.86 bits
+gargalo 8:
+  códigos sorteados: confiança 0.737, 37.2% acima de 0,9, entropia 3.26 bits
+gargalo 32:
+  códigos sorteados: confiança 0.728, 28.2% acima de 0,9, entropia 3.07 bits
+\end{terminal}
+
+Quanto melhor o autoencoder reconstrói, \emph{pior} ele gera: com 32 dimensões, só 28\% das amostras convencem o juiz (contra 93\%
+das imagens reais). Com mais dimensões, há mais espaço vazio entre os códigos de verdade, e um código sorteado cai com frequência
+num lugar onde o decodificador nunca foi treinado. (A normal ajustada coordenada a coordenada é uma escolha do programa; ela
+ignora as correlações entre as coordenadas, e com 32 delas isso pesa mais.) O VAE ataca exatamente esse problema: em vez de
+ajustar uma distribuição aos códigos depois do treino, ele obriga os códigos, durante o treino, a seguir uma distribuição
+conhecida.
+
+%=====================================================================
+\section{O autoencoder variacional}
+%=====================================================================
+
+O VAE (\emph{variational autoencoder}) foi proposto por Kingma e Welling, num artigo que circulou no fim de 2013 e foi publicado
+na conferência ICLR de 2014. Ele muda duas coisas no autoencoder.
+
+\textbf{O codificador dá uma distribuição, não um ponto.} Para cada imagem, ele produz uma média $\mu$ e uma variância
+$\sigma^2$ em cada dimensão do código (na prática, $\ln \sigma^2$, que pode ser qualquer número real, enquanto $\sigma^2$ precisa
+ser positivo). O código é sorteado de $\mathcal{N}(\mu, \sigma^2)$. O decodificador, então, não pode depender de um ponto exato: a
+mesma imagem gera códigos um pouco diferentes a cada vez, e todos têm de decodificar para ela. A vizinhança de cada código passa a
+ter significado.
+
+\textbf{A perda puxa os códigos para uma normal padrão.} Além da reconstrução, a perda ganha um termo que mede a distância entre a
+distribuição $\mathcal{N}(\mu, \sigma^2)$ de cada imagem e a normal padrão $\mathcal{N}(0, 1)$: a divergência de
+Kullback--Leibler (KL). Com isso, os códigos de todas as imagens, juntos, preenchem a região da $\mathcal{N}(0, 1)$, sem buracos
+grandes, e para gerar basta sortear $z \sim \mathcal{N}(0, I)$ e decodificar.
+\[
+  L = \underbrace{-\textstyle\sum_{\text{pixels}} \ln p(x \mid z)}_{\text{reconstrução}} \;+\;
+      \underbrace{\mathrm{KL}\bigl(\mathcal{N}(\mu, \sigma^2) \,\|\, \mathcal{N}(0, 1)\bigr)}_{\text{regularização}} .
+\]
+Essa perda não é inventada: é o negativo de um limite inferior para $\ln p(x)$, a verossimilhança da imagem, chamado
+ELBO (\emph{evidence lower bound}). Minimizar $L$ é empurrar para cima um piso da verossimilhança. A dedução está no artigo
+original; aqui fica a parte que se usa.
+
+\subsection{A KL entre duas normais}
+
+A divergência de Kullback--Leibler entre duas distribuições $q$ e $p$ é a média, sob $q$, do logaritmo da razão das densidades:
+$\mathrm{KL}(q \,\|\, p) = \mathbb{E}_{x \sim q}[\ln q(x) - \ln p(x)]$. É zero só se $q = p$, e positiva em qualquer outro caso.
+Para $q = \mathcal{N}(\mu_1, \sigma_1^2)$ e $p = \mathcal{N}(\mu_2, \sigma_2^2)$, o logaritmo da densidade normal é
+\[
+  \ln \mathcal{N}(x; \mu, \sigma^2) = -\ln \sigma - \tfrac{1}{2}\ln(2\pi) - \frac{(x - \mu)^2}{2\sigma^2},
+\]
+e a diferença dos dois logaritmos é
+\[
+  \ln q(x) - \ln p(x) = \ln\frac{\sigma_2}{\sigma_1} - \frac{(x - \mu_1)^2}{2\sigma_1^2} + \frac{(x - \mu_2)^2}{2\sigma_2^2}.
+\]
+Falta tirar a média com $x \sim q$. O primeiro termo é constante. No segundo, $\mathbb{E}[(x - \mu_1)^2] = \sigma_1^2$ (é a
+definição de variância), e o termo vale $-\tfrac{1}{2}$. No terceiro, escreve-se $x - \mu_2 = (x - \mu_1) + (\mu_1 - \mu_2)$;
+o termo cruzado tem média zero, e sobra $\mathbb{E}[(x - \mu_2)^2] = \sigma_1^2 + (\mu_1 - \mu_2)^2$. Juntando:
+\[
+  \mathrm{KL}\bigl(\mathcal{N}(\mu_1, \sigma_1^2) \,\|\, \mathcal{N}(\mu_2, \sigma_2^2)\bigr)
+  = \ln\frac{\sigma_2}{\sigma_1} + \frac{\sigma_1^2 + (\mu_1 - \mu_2)^2}{2\sigma_2^2} - \frac{1}{2}.
+\]
+Com $\mu_2 = 0$ e $\sigma_2 = 1$, e somando nas $k$ dimensões do código (independentes),
+\[
+  \mathrm{KL} = \frac{1}{2}\sum_{j=1}^{k} \bigl(\mu_j^2 + \sigma_j^2 - 1 - \ln \sigma_j^2\bigr),
+\]
+que é a linha do programa \code{-0,5 · Σ (1 + ln σ² - μ² - σ²)}. Antes de confiar na fórmula, o programa a compara com uma
+estimativa de Monte Carlo (capítulo~\capnum{probabilidade}): sorteia um milhão de pontos de $q$ e tira a média de
+$\ln q - \ln p$.
+
+\begin{terminal}
+1. KL(N(m1, s1²) || N(m2, s2²)): fórmula × Monte Carlo (10^6 sorteios)
+   m1  0.0 s1 1.0 m2 0.0 s2 1.0:  fórmula 0.0000  Monte Carlo 0.0000
+   m1  1.0 s1 0.5 m2 0.0 s2 1.0:  fórmula 0.8181  Monte Carlo 0.8171
+   m1 -0.3 s1 2.0 m2 0.0 s2 1.0:  fórmula 0.8519  Monte Carlo 0.8506
+   m1  2.0 s1 0.3 m2 1.0 s2 0.7:  fórmula 1.4595  Monte Carlo 1.4596
+\end{terminal}
+
+As diferenças estão na terceira casa, do tamanho do erro de um Monte Carlo com $10^6$ sorteios.
+
+\subsection{O truque da reparametrização}
+
+Falta um problema. A perda depende de um sorteio, $z \sim \mathcal{N}(\mu, \sigma^2)$, e o gradiente precisa passar por ele até
+$\mu$ e $\sigma$, que saem do codificador. Como derivar um sorteio? O truque de Kingma e Welling é escrever o mesmo sorteio de
+outro jeito:
+\[
+  z = \mu + \sigma \cdot \varepsilon, \qquad \varepsilon \sim \mathcal{N}(0, 1).
+\]
+O acaso fica todo em $\varepsilon$, que não depende de nenhum parâmetro, e $z$ vira uma função comum de $\mu$ e $\sigma$:
+$\partial z / \partial \mu = 1$, $\partial z / \partial \sigma = \varepsilon$. Para o autograd, $\varepsilon$ é uma constante,
+como os pixels de entrada. No código, o VAE inteiro cabe em poucas linhas:
+
+\begin{codigo}
+let (mu, logvar) = self.codificar(x);
+// reparametrização: z = mu + exp(ln sigma2 / 2) * eps; o sorteio fica fora do gradiente
+let z = mu.mais(&logvar.escala(0.5).exp().vezes(&Var::constante(eps.clone())));
+let rec = bce_logits_soma(&self.dec.frente(&z), x);
+// KL = -1/2 * soma(1 + ln sigma2 - mu2 - sigma2)
+let kl = uns(n, self.k).mais(&logvar).menos(&mu.quadrado()).menos(&logvar.exp())
+    .soma().escala(-0.5);
+\end{codigo}
+
+O programa confere o gradiente de duas formas. A primeira usa um caso com resposta exata: para $z \sim \mathcal{N}(\mu, \sigma^2)$,
+$\mathbb{E}[z^2] = \mu^2 + \sigma^2$, cujo gradiente é $(2\mu, 2\sigma)$. A média de $z^2$ em 100 sorteios, retropropagada pela
+\code{aprendiz}, dá uma estimativa desse gradiente; repetida 1000 vezes, mostra a média e a variação da estimativa. Ao lado,
+o estimador que se usaria \emph{sem} a reparametrização, o da \termo{função escore}:
+$\partial_\mu \mathbb{E}[f(z)] = \mathbb{E}\bigl[f(z)\,\partial_\mu \ln q(z)\bigr] = \mathbb{E}\bigl[f(z)(z - \mu)/\sigma^2\bigr]$,
+que só precisa avaliar $f$, não derivá-la. É a mesma ideia do REINFORCE (capítulo~\capnum{ml-reforco}).
+
+\begin{terminal}
+2. gradiente de E[z²], z ~ N(μ, σ²), em μ = 0,8, σ = 0,6 (exato: 2μ = 1,6 e 2σ = 1,2)
+   1000 estimativas, cada uma com 100 sorteios: média ± desvio-padrão
+   reparametrização  d/dμ 1.603 ± 0.115   d/dσ 1.200 ± 0.229
+   função escore     d/dμ 1.607 ± 0.385
+   variância do escore / da reparametrização: 11.1
+\end{terminal}
+
+As duas estimativas acertam em média (1,603 e 1,607 contra 1,6 exato; 1,200 contra 1,2): as duas são não viesadas. Mas a da
+função escore varia 11 vezes mais. A reparametrização usa a derivada de $f$, que diz em que direção mexer $z$; a função escore só
+sabe se o sorteio foi bom ou ruim, e precisa de muito mais sorteios para a mesma precisão. Num VAE com milhares de parâmetros,
+essa diferença decide se o treino funciona.
+
+A segunda conferência é a de sempre (capítulo~\capnum{autograd}): com $\varepsilon$ fixo, a perda do VAE é uma função comum dos
+parâmetros, e o gradiente automático tem de bater com diferenças finitas. Num VAE pequeno e 4 imagens:
+
+\begin{terminal}
+3. VAE pequeno (784 → 16 → 2 → 16 → 784), 4 imagens, ε fixo: autograd × diferenças finitas
+   viés de μ       [0]: autograd  -76.4680   numérico  -76.3824
+   viés de ln σ²   [0]: autograd   48.2092   numérico   48.1934
+   pesos de ln σ²  [0]: autograd   13.2749   numérico   13.2721
+   12 derivadas conferidas; maior diferença relativa 2.8e-2
+\end{terminal}
+
+A diferença relativa máxima, 2,8\%, é a esperada de uma diferença central em \code{f32} com $h = 0{,}01$ sobre uma perda da ordem
+de 2000 (a mesma tolerância dos testes da \code{aprendiz}): o arredondamento da perda, dividido por $2h$, já dá esse tamanho.
+
+\subsection{O VAE treinado}
+
+Mesma arquitetura do autoencoder (camada oculta de 256, ReLU), mesmo otimizador e mesmas 5 épocas, com latente de 2 e de 16
+dimensões. O programa mostra os dois termos da perda separados:
+
+\begin{terminal}
+VAE 784 → 256 → (μ, ln σ²) de 2 → 256 → 784:
+    época 1: reconstrução 193.48 + KL 5.45 = 198.93 por imagem
+    época 5: reconstrução 157.11 + KL 5.55 = 162.66 por imagem
+  erro quadrático por pixel no teste (z = μ): 0.0463
+  z ~ N(0, I): confiança 0.839, 51.6% acima de 0,9, entropia 2.71 bits
+    dígitos previstos pelo juiz: [663, 42, 52, 210, 104, 26, 282, 18, 342, 261]
+VAE 784 → 256 → (μ, ln σ²) de 16 → 256 → 784:
+    época 1: reconstrução 148.95 + KL 19.22 = 168.17 por imagem
+    época 5: reconstrução 90.49 + KL 22.90 = 113.39 por imagem
+  erro quadrático por pixel no teste (z = μ): 0.0136
+  z ~ N(0, I): confiança 0.766, 36.8% acima de 0,9, entropia 3.20 bits
+    dígitos previstos pelo juiz: [98, 88, 274, 342, 192, 231, 93, 249, 207, 226]
+\end{terminal}
+
+(O bloco mostra só a primeira e a última época de cada treino; a saída completa está em \code{saida\_vae.txt}.) A KL custa pouco
+na reconstrução: com 2 dimensões, o erro por pixel é 0,0463, contra 0,0456 do autoencoder; com 16, 0,0136 contra 0,0130. E com 16
+dimensões a KL é maior (22,9 contra 5,6): cada dimensão a mais carrega informação sobre a imagem, e carregar informação, aqui, é
+afastar $\mu$ e $\sigma$ da normal padrão.
+
+A geração é o resultado que mais pede honestidade. Pelo juiz, o VAE \emph{não} gera muito melhor que o autoencoder com a normal
+ajustada: com 2 dimensões, 51,6\% de amostras convincentes contra 54,3\%; com 16, 36,8\% contra 32,2\% (o autoencoder de 16
+dimensões, na saída completa de \code{saida\_autoencoder.txt}). E a diversidade com 2 dimensões é ruim: o juiz vê 663 zeros e só
+18 setes em 2000 amostras. A figura do espaço latente ajuda a entender: os 0 ocupam uma região grande à esquerda, e os 1 ficam
+longe do centro, onde a $\mathcal{N}(0, 1)$ quase não sorteia. Com 16 dimensões a distribuição das classes fica bem mais
+equilibrada (3,20 bits). O que o VAE garante não é nitidez: é que sortear $z \sim \mathcal{N}(0, I)$ é a coisa certa a fazer, sem
+ajuste depois do treino, e que a perda é um limite da verossimilhança, que dá para comparar entre modelos. As amostras saem
+borradas porque, para um código incerto, a reconstrução que minimiza a perda é a média de muitas imagens parecidas.
+
+Com $k = 2$, dá para varrer o latente numa grade, de $-1{,}8$ a $1{,}8$ em cada eixo, e ver o que o decodificador produz em cada
+ponto ($z_1$ cresce para a direita, $z_2$ cresce para cima):
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[x=0.45mm,y=0.45mm,hide axis,y dir=reverse,xmin=-1,xmax=180,ymin=-1,ymax=180,
+             colormap={cinza}{color=(fundopagina) color=(corpotexto)},point meta min=0,point meta max=1,clip=false]
+  \addplot graphics[xmin=0,xmax=180,ymin=0,ymax=180]{figuras/ml_gen_vae_grade.png};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Os zeros ocupam a coluna da esquerda inteira; o 1 aparece no canto superior direito; no meio da direita há uma forma entre 3 e 8;
+embaixo à direita, 7 e 9. As formas mudam aos poucos de uma célula para a vizinha, e não há buracos: todo ponto dá alguma coisa
+com cara de dígito. Mas faltam dígitos: nenhum 2, 4, 5 ou 6 nítido aparece. Com dois números só, o VAE junta vários dígitos na
+mesma região, e o que fica no meio dela é uma média borrada; é o mesmo problema que o juiz acusou com os 663 zeros.A seguir, 16 amostras do VAE de 16 dimensões, com $z \sim \mathcal{N}(0, I)$:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[x=0.5mm,y=0.5mm,hide axis,y dir=reverse,xmin=-1,xmax=240,ymin=-1,ymax=60,
+             colormap={cinza}{color=(fundopagina) color=(corpotexto)},point meta min=0,point meta max=1,clip=false]
+  \addplot graphics[xmin=0,xmax=240,ymin=0,ymax=60]{figuras/ml_gen_vae_amostras.png};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Algumas são dígitos claros (um 6, um 5, um 9, um 0); várias são borrões que nenhum leitor classificaria, o que bate com os
+36,8\% de amostras que convencem o juiz.
+
+\subsection{Interpolação}
+
+Uma propriedade útil do latente: andar em linha reta entre os códigos de duas imagens dá uma passagem gradual de uma para a outra.
+O programa compara duas passagens do primeiro 0 ao primeiro 1 do teste, em 8 passos: misturando os pixels (linha de cima) e
+misturando as médias $\mu$ no VAE de 16 dimensões e decodificando (linha de baixo).
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[x=0.5mm,y=0.5mm,hide axis,y dir=reverse,xmin=-1,xmax=240,ymin=-1,ymax=60,
+             colormap={cinza}{color=(fundopagina) color=(corpotexto)},point meta min=0,point meta max=1,clip=false]
+  \addplot graphics[xmin=0,xmax=240,ymin=0,ymax=60]{figuras/ml_gen_interpolacao.png};
+  \node[anchor=east,font=\footnotesize,text=corpotexto] at (axis cs:-3,14) {pixels};
+  \node[anchor=east,font=\footnotesize,text=corpotexto] at (axis cs:-3,44) {latente};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{terminal}
+  interpolação do primeiro 0 ao primeiro 1 do teste (dígito:confiança do juiz):
+  0 → 1 nos pixels 0:1.00 0:1.00 0:0.99 0:0.87 0:0.34 2:0.38 1:0.65 1:0.99
+  0 → 1 no latente 0:1.00 0:1.00 0:0.99 3:0.55 3:0.40 1:0.95 1:0.99 1:0.99
+\end{terminal}
+
+Nos pixels, o meio do caminho é uma sobreposição: um 0 desbotando com um 1 aparecendo dentro dele, que o juiz não sabe
+classificar (0,34 e 0,38). No latente, cada passo é uma imagem de um traço só: o 0 se fecha numa bolha, que ganha uma haste e
+vira 1. O meio também não é um dígito limpo: o juiz vê ``3'' com confiança de 0,55 e 0,40. A reta entre dois códigos atravessa
+regiões de outros dígitos, e a passagem é contínua, mas não necessariamente bonita.
+
+
+%=====================================================================
+\section{A GAN: duas redes em disputa}
+%=====================================================================
+
+Em 2014, Goodfellow e colaboradores propuseram uma forma de treinar um gerador sem escrever a verossimilhança: a
+\termo{rede adversária generativa} (GAN, \emph{generative adversarial network}). São duas redes. O \termo{gerador} $G$ recebe
+ruído $z$ e devolve uma amostra $G(z)$. O \termo{discriminador} $D$ recebe uma amostra e devolve a probabilidade de ela ser real.
+O discriminador é treinado para separar as reais das falsas, como um classificador comum; o gerador é treinado para enganar o
+discriminador. O jogo, no artigo, é
+\[
+  \min_G \max_D \; \mathbb{E}_{x \sim \text{dados}}[\ln D(x)] + \mathbb{E}_{z}[\ln(1 - D(G(z)))].
+\]
+O mesmo artigo mostra que, se as duas redes forem flexíveis o bastante e o jogo chegar ao equilíbrio, a distribuição de $G(z)$ é
+a dos dados, e $D$ responde $1/2$ para tudo. E recomenda, na prática, que o gerador maximize $\ln D(G(z))$ em vez de minimizar
+$\ln(1 - D(G(z)))$: no começo, quando o discriminador rejeita tudo com facilidade, o segundo tem gradiente quase nulo. Essa é a
+versão ``não saturante'', usada aqui.
+
+\subsection{Um problema em que dá para ver tudo}
+
+Imagens não deixam ver o que a GAN erra. Por isso o teste clássico é em duas dimensões: uma mistura de 8 gaussianas, com
+centros igualmente espaçados num círculo de raio 2 e desvio 0,05 cada. Cada gaussiana é um \termo{modo} da distribuição. Para
+medir, o programa sorteia 2000 amostras do gerador e conta, em cada modo, as que caem a menos de 3 desvios (0,15) do centro; essas
+são as amostras ``boas''. Um modo está \emph{coberto} se recebe pelo menos 1\% das amostras (o ideal é 12,5\% em cada). As
+redes são pequenas: o gerador é $2 \to 64 \to 64 \to 2$ (o ruído tem 2 dimensões), o discriminador $2 \to 64 \to 64 \to 1$,
+ambos com ReLU, Adam com taxa 0,001, lotes de 128, 10\,000 passos. Na \code{aprendiz}, o $D(\cdot)$ é um logit, e as perdas são
+softplus (a mesma função do autoencoder), porque $-\ln \sigma(\ell) = \operatorname{softplus}(-\ell)$ e
+$-\ln(1 - \sigma(\ell)) = \operatorname{softplus}(\ell)$:
+
+\begin{codigo}
+// discriminador: real -> 1, falso -> 0. As amostras falsas entram como constante,
+// para que este passo não calcule gradiente para o gerador.
+let real = Var::constante(oito_gaussianas(LOTE, &mut rng));
+let falso = Var::constante(g.frente(&Var::constante(tensor_normal(LOTE, RUIDO, &mut rng))).valor());
+otim_d.zerar();
+let perda_d = softplus(&d.frente(&real).escala(-1.0)).soma()
+    .mais(&softplus(&d.frente(&falso)).soma()).escala(k);
+perda_d.retropropagar();
+otim_d.passo();
+// gerador (não saturante): quer D(G(z)) -> 1. O gradiente atravessa D até G;
+// D também recebe gradiente, mas o otim_d.zerar() do próximo passo o descarta.
+otim_g.zerar();
+let z = Var::constante(tensor_normal(LOTE, RUIDO, &mut rng));
+let perda_g = softplus(&d.frente(&g.frente(&z)).escala(-1.0)).soma().escala(k);
+perda_g.retropropagar();
+otim_g.passo();
+\end{codigo}
+
+\begin{terminal}
+GAN: gerador 2 → 64 → 64 → 2, discriminador 2 → 64 → 64 → 1, Adam taxa 0.001, lotes de 128
+modos cobertos (de 8) e % de amostras boas, a cada 1000 passos, em 2000 amostras:
+  semente 0: 0 5 7 7 7 7 7 7 7 7  | boas no fim 78%
+      amostras por modo no fim: [270, 307, 235, 205, 269, 192, 0, 83]
+  semente 1: 0 6 7 7 7 7 7 7 7 7  | boas no fim 87%
+      amostras por modo no fim: [312, 7, 219, 256, 277, 202, 220, 255]
+  semente 2: 0 7 8 8 8 8 8 8 8 8  | boas no fim 92%
+  semente 3: 3 6 8 8 8 8 8 8 8 8  | boas no fim 92%
+  semente 4: 2 6 6 6 6 6 6 6 6 6  | boas no fim 89%
+      amostras por modo no fim: [0, 320, 293, 271, 5, 286, 335, 279]
+  semente 5: 2 7 6 7 7 7 7 7 7 7  | boas no fim 76%
+      amostras por modo no fim: [2, 263, 261, 299, 196, 47, 163, 282]
+  semente 6: 2 5 8 8 8 8 8 8 8 8  | boas no fim 88%
+  semente 7: 1 4 8 8 8 8 8 8 8 8  | boas no fim 91%
+\end{terminal}
+
+Oito treinos idênticos, que só diferem na semente, e quatro desfechos diferentes: quatro sementes cobrem os 8 modos, três ficam
+com 7, uma com 6. Na semente 4, os modos 0 e 4 recebem 0 e 5 amostras das 2000; na semente 0, o modo 6 fica vazio e o 7 recebe
+83, um terço do que deveria. Isso é o \termo{colapso de modos} (\emph{mode collapse}) na sua forma parcial: o gerador produz
+amostras ótimas (76\% a 92\% delas a menos de 3 desvios de um centro), só que não de todos os centros. E o modo perdido não volta:
+nas sementes 0, 1 e 4, a cobertura para no mesmo número desde o passo 3000 até o fim.
+
+Por que o gerador abandona um modo? Ele é recompensado por enganar o discriminador \emph{agora}, amostra por amostra; nada na
+perda dele pede que as amostras se espalhem por todos os modos. Se mandar mais amostras para um modo em que o discriminador está
+fraco rende mais que explorar um modo esquecido, o gerador faz isso. Para voltar a um modo vazio, o gerador teria de levar
+amostras por uma região sem dados, que o discriminador aprendeu a rejeitar.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small dados},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/dados_8g.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small passo 500},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/gan_amostras_500.csv};
+\end{axis}
+\end{tikzpicture}
+
+\medskip
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small passo 2000},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/gan_amostras_2000.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small passo 10\,000},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/gan_amostras_10000.csv};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Os quatro painéis são da semente 0: os dados e as amostras do gerador (1000 das 2000 de cada medição) aos 500, 2000 e
+10\,000 passos. Aos 500, o gerador ainda produz um arco contínuo, que passa perto de vários centros sem acertar nenhum; aos 2000,
+as amostras já se concentram em grupos; no fim, há 7 grupos bem definidos e um centro sem nada.
+
+\subsection{O instável}
+
+O número de modos cobertos esconde o que acontece dentro deles. O programa registra, a cada 250 passos, qual modo recebe mais
+amostras, e conta quantas vezes esse modo muda:
+
+\begin{terminal}
+      modo mais populoso trocou 8 vezes em 40 medições; perdas no fim: D 1.256, G 0.848
+      modo mais populoso trocou 19 vezes em 40 medições; perdas no fim: D 1.249, G 0.975
+      modo mais populoso trocou 21 vezes em 40 medições; perdas no fim: D 1.364, G 0.716
+      modo mais populoso trocou 11 vezes em 40 medições; perdas no fim: D 1.391, G 0.804
+      modo mais populoso trocou 17 vezes em 40 medições; perdas no fim: D 1.203, G 0.962
+      modo mais populoso trocou 14 vezes em 40 medições; perdas no fim: D 1.254, G 0.886
+      modo mais populoso trocou 19 vezes em 40 medições; perdas no fim: D 1.327, G 0.767
+      modo mais populoso trocou 17 vezes em 40 medições; perdas no fim: D 1.357, G 0.684
+\end{terminal}
+
+(Uma linha por semente, de 0 a 7, na ordem.) O modo favorito troca de 8 a 21 vezes em 40 medições: o gerador está sempre
+empurrando massa de um modo para outro, e o discriminador correndo atrás. Não há uma perda que desça e se estabilize, como em todo
+treino anterior do livro: as perdas são de um jogo, e ficam oscilando em volta do valor de equilíbrio. Se $D = 1/2$ em toda parte,
+a perda do discriminador é $2 \ln 2 \approx 1{,}386$ e a do gerador é $\ln 2 \approx 0{,}693$; os valores do fim (D de 1,20 a
+1,39, G de 0,68 a 0,98) estão perto disso em todas as sementes, inclusive nas que perderam modos. A perda de uma GAN não diz se o
+treino deu certo, e por isso as sementes 0 e 7, com perdas parecidas, terminam uma sem um modo e outra com os oito equilibrados.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=5cm,xmin=0,xmax=10000,ymin=-0.3,ymax=8.6,ytick={0,2,4,6,8},
+             xlabel={passo de treino},ylabel={modos cobertos},legend pos=south east,
+             scaled x ticks=false,xticklabel style={/pgf/number format/1000 sep={\,}}]
+  \addplot[azul,thick,const plot] table[x=passo,y=s0,col sep=comma]{figuras/dados/ml-generativos/gan_cobertura.csv};
+  \addlegendentry{semente 0}
+  \addplot[vermelho,thick,const plot,dashed] table[x=passo,y=s4,col sep=comma]{figuras/dados/ml-generativos/gan_cobertura.csv};
+  \addlegendentry{semente 4}
+  \addplot[verde,thick,const plot,densely dotted] table[x=passo,y=s5,col sep=comma]{figuras/dados/ml-generativos/gan_cobertura.csv};
+  \addlegendentry{semente 5}
+  \addplot[acento,thick,const plot] table[x=passo,y=s7,col sep=comma]{figuras/dados/ml-generativos/gan_cobertura.csv};
+  \addlegendentry{semente 7}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+GANCURVAS
+
+
+%=====================================================================
+\section{Difusão: aprender a tirar ruído}
+%=====================================================================
+
+Os modelos de difusão vêm de um trabalho de Sohl-Dickstein e colaboradores (2015), mas a versão que os popularizou é o
+DDPM (\emph{denoising diffusion probabilistic models}), de Ho, Jain e Abbeel, em 2020. A ideia é trocar um problema difícil
+(gerar uma amostra de uma vez) por muitos problemas fáceis (tirar um pouco de ruído).
+
+\textbf{O processo direto} destrói os dados aos poucos. Em $T$ passos, cada um mistura um pouco de ruído gaussiano:
+$x_t = \sqrt{1 - \beta_t}\, x_{t-1} + \sqrt{\beta_t}\, \varepsilon$, com uma \termo{agenda de ruído} $\beta_1, \ldots, \beta_T$
+pequena e crescente. Como somar normais dá normal, dá para pular direto do dado $x_0$ para qualquer passo:
+\[
+  x_t = \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1 - \bar\alpha_t}\, \varepsilon, \qquad
+  \bar\alpha_t = \prod_{s=1}^{t} (1 - \beta_s), \qquad \varepsilon \sim \mathcal{N}(0, I).
+\]
+No fim, $\bar\alpha_T$ é quase zero e $x_T$ é ruído puro. Nada aqui é aprendido.
+
+\textbf{A rede aprende a prever o ruído.} Dado $x_t$ e o passo $t$, uma rede $\varepsilon_\theta(x_t, t)$ tenta adivinhar qual
+$\varepsilon$ foi misturado. O treino é um problema de regressão comum, com o erro quadrático (o artigo mostra que esta perda
+simples é uma versão, com pesos trocados, do limite da verossimilhança, como a do VAE):
+\[
+  L = \mathbb{E}_{x_0,\, t,\, \varepsilon}\bigl\| \varepsilon - \varepsilon_\theta(\sqrt{\bar\alpha_t}\, x_0 + \sqrt{1 - \bar\alpha_t}\,
+  \varepsilon,\ t) \bigr\|^2 .
+\]
+A cada lote, sorteiam-se dados, passos $t$ e ruídos, e se monta $x_t$ em uma linha.
+
+\textbf{A amostragem anda para trás.} Começa-se de $x_T \sim \mathcal{N}(0, I)$ e, de $t = T$ até 1, tira-se o ruído previsto e
+põe-se um pouco de ruído novo:
+\[
+  x_{t-1} = \frac{1}{\sqrt{1 - \beta_t}} \Bigl( x_t - \frac{\beta_t}{\sqrt{1 - \bar\alpha_t}}\, \varepsilon_\theta(x_t, t) \Bigr)
+  + \sqrt{\beta_t}\, z, \qquad z \sim \mathcal{N}(0, I)
+\]
+(sem o $z$ no último passo). O ruído novo parece estranho, mas é o que faz cada passo ser um sorteio da distribuição certa, e
+não uma descida até o ponto mais provável.
+
+\subsection{Na \texttt{aprendiz}}
+
+O artigo usa $T = 1000$ e $\beta$ crescendo linearmente de $10^{-4}$ a $0{,}02$. Para pontos no plano, isso é mais do que o
+necessário, e cada passo a mais é uma avaliação da rede na amostragem. O programa usa $T = 200$ e $\beta$ de $10^{-4}$ a $0{,}06$,
+escolhidos para que sobre pouco sinal no fim:
+
+\begin{terminal}
+DDPM: T = 200 passos, β de 1e-4 a 0,06; ᾱ_T = 0.0022 (sobra 0.047 do sinal, sqrt(ᾱ_T))
+rede que prevê o ruído: 18 → 128 → 128 → 2, 19202 parâmetros
+\end{terminal}
+
+A rede recebe 18 números: o ponto $x_t$ (2) e o passo $t$ codificado como senos e cossenos de $t/T$ em 8 frequências
+($\sin(2^f t/T)$, $\cos(2^f t/T)$, $f = 0, \ldots, 7$), para que valores próximos de $t$ tenham entradas parecidas e a rede
+consiga distinguir passos vizinhos. Como a entrada inteira é dado, ela é uma \code{Var::constante}, e o treino é o mais simples
+do capítulo:
+
+\begin{codigo}
+let x0 = oito_gaussianas(LOTE, &mut rng);
+let ts: Vec<usize> = (0..LOTE).map(|_| rng.random_range(1..=T)).collect();
+let eps = tensor_normal(LOTE, 2, &mut rng);
+// processo direto em um passo: x_t = sqrt(ab_t) * x0 + sqrt(1 - ab_t) * eps
+let d: Vec<f32> = (0..LOTE * 2).map(|k| {
+    let ab = ag.alfa_barra[ts[k / 2]];
+    ab.sqrt() * x0.dados()[k] + (1.0 - ab).sqrt() * eps.dados()[k]
+}).collect();
+let xt = Tensor::de_vec(LOTE, 2, d);
+otim.zerar();
+let perda = rede.frente(&entrada(&xt, &ts)).eqm(&Var::constante(eps));
+perda.retropropagar();
+otim.passo();
+\end{codigo}
+
+Mesmos dados, mesmo otimizador (Adam, 0,001) e a mesma medida de cobertura da GAN, com 15\,000 passos de treino e lotes de 256;
+a cada 2500 passos, o programa sorteia 2000 amostras pelo processo reverso completo:
+
+\begin{terminal}
+  passo  2500: perda média 0.3530; 8 modos, 27% boas, por modo [55, 55, 45, 79, 97, 80, 53, 71]
+  passo  5000: perda média 0.2912; 8 modos, 64% boas, por modo [150, 161, 143, 151, 232, 158, 146, 140]
+  passo  7500: perda média 0.2741; 8 modos, 77% boas, por modo [213, 254, 181, 150, 223, 165, 165, 186]
+  passo 10000: perda média 0.2697; 8 modos, 77% boas, por modo [148, 205, 220, 232, 211, 163, 138, 219]
+  passo 12500: perda média 0.2682; 8 modos, 87% boas, por modo [176, 216, 197, 220, 271, 187, 227, 241]
+  passo 15000: perda média 0.2651; 8 modos, 89% boas, por modo [188, 305, 244, 229, 254, 187, 160, 205]
+5 sorteios novos de 2000 amostras: média de 8.0 modos cobertos
+\end{terminal}
+
+O contraste com a GAN é o resultado do capítulo. A difusão cobre os 8 modos \emph{desde a primeira medição}, quando as amostras
+ainda são ruins (27\% boas): o que melhora com o treino é a precisão, não a cobertura. A perda desce como a de uma regressão, sem
+oscilar, e diz alguma coisa: quanto menor, melhores as amostras. No fim, 89\% de amostras boas, na faixa das melhores sementes da
+GAN, e todos os modos com 160 a 305 amostras (o ideal é 250). Os 5 sorteios novos, com outras sementes, cobrem sempre os 8.
+(Foi um treino só, com uma semente; a GAN teve 8. A comparação justa exigiria várias sementes também aqui, e fica como
+exercício.)
+
+Por que a difusão não perde modos? A perda dela é uma regressão sobre \emph{todos} os dados: cada ponto de cada modo aparece no
+treino e puxa a rede para prever corretamente o ruído em volta dele. Não há um adversário a enganar, e nenhum modo pode ser
+abandonado sem aumentar a perda. É a mesma razão pela qual o VAE, com seus defeitos, não sofre colapso de modos.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small $t = 200$},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/difusao_t200.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small $t = 50$},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/difusao_t50.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small $t = 20$},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/difusao_t20.csv};
+\end{axis}
+\end{tikzpicture}
+
+\medskip
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small $t = 5$},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/difusao_t5.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small $t = 0$},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/difusao_t0.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.36\textwidth,height=0.36\textwidth,xmin=-2.8,xmax=2.8,ymin=-2.8,ymax=2.8,title={\small dados},
+             xtick={-2,0,2},ytick={-2,0,2}]
+  \addplot[only marks,mark=*,mark size=0.45pt,acento] table[x=x,y=y,col sep=comma,each nth point=2]{figuras/dados/ml-generativos/dados_8g.csv};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{terminal}
+  reverso, t = 200: 0 modos,   1% boas
+  reverso, t = 100: 0 modos,   1% boas
+  reverso, t =  50: 0 modos,   3% boas
+  reverso, t =  20: 8 modos,  14% boas
+  reverso, t =   5: 8 modos,  69% boas
+  reverso, t =   0: 8 modos,  89% boas
+\end{terminal}
+
+DIFDESC
+
+\subsection{O preço}
+
+A difusão paga a estabilidade em contas. Uma amostra da GAN é uma passada pelo gerador:
+$2 \cdot 64 + 64 \cdot 64 + 64 \cdot 2 = 4352$ multiplicações e somas. Uma amostra da difusão é uma passada pela rede de ruído em
+cada um dos 200 passos: $200 \times (18 \cdot 128 + 128 \cdot 128 + 128 \cdot 2) = 200 \times 18\,944 \approx 3{,}8$ milhões, umas
+870 vezes mais. Parte da diferença vem da rede maior, que foi escolha deste capítulo; a maior parte vem dos 200 passos, que são
+da natureza do método. Boa parte da pesquisa em difusão desde 2020 trata de gerar com menos passos.
+
+
+%=====================================================================
+\section{De pontos no plano a imagens e texto}
+%=====================================================================
+
+Tudo neste capítulo foi pequeno de propósito: dígitos de $28 \times 28$ e pontos no plano. As ideias são as mesmas nos
+modelos que geram fotos e texto; o que muda é a arquitetura das redes e a escala, e a parte do que muda que dá para dizer com
+segurança é esta:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Imagens com difusão.} No DDPM, a rede que prevê o ruído é uma rede convolucional (capítulo~\capnum{ml-cnn}) com
+        formato de U, que reduz a imagem e volta a ampliá-la, e recebe o passo $t$ como aqui. Para imagens grandes, a difusão
+        costuma ser feita no espaço latente de um autoencoder (a \emph{difusão latente} de Rombach e colaboradores): o
+        autoencoder comprime a imagem, a difusão gera códigos, e o decodificador os transforma em pixels. As duas metades deste
+        capítulo, juntas. Para gerar ``a imagem descrita por este texto'', a rede de ruído recebe também uma representação do
+        texto, como recebe o $t$.
+  \item \textbf{Imagens com GANs.} As GANs dominaram a geração de imagens antes da difusão, com geradores convolucionais e muitos
+        truques para estabilizar o jogo. São rápidas para amostrar (uma passada só), e o colapso de modos medido aqui é um dos
+        motivos pelos quais a difusão as substituiu na maior parte das aplicações.
+  \item \textbf{Texto.} O modelo de linguagem do capítulo~\capnum{ml-llm} também é um modelo generativo. Ele fatora a
+        probabilidade de uma sequência de tokens pela regra da cadeia,
+        $p(x_1, \ldots, x_n) = \prod_{i} p(x_i \mid x_1, \ldots, x_{i-1})$, e aprende cada fator como um classificador do próximo
+        token. É o modelo \termo{autorregressivo}. Gerar é sortear um token de cada vez e realimentar a sequência, e a
+        verossimilhança é exata, o que resolve, para texto, o problema de avaliação do começo do capítulo: a perplexidade é uma
+        medida direta da qualidade do modelo, coisa que a GAN não tem. O preço, como na difusão, é sequencial: um token por
+        passada da rede.
+\end{itemize}
+Cada família faz uma troca diferente entre os critérios do início: a autorregressiva tem verossimilhança exata e geração
+sequencial; o VAE tem um limite da verossimilhança e amostras borradas; a GAN tem amostras nítidas e rápidas, sem
+verossimilhança e com colapso de modos; a difusão tem cobertura e estabilidade, ao custo de muitos passos.
+
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Um modelo generativo aprende $p(x)$, não $p(y \mid x)$. Avaliá-lo é difícil: qualidade, diversidade e memorização são
+        coisas diferentes, e um copiador do treino passaria nas duas primeiras. Aqui o juiz foi um classificador (93\% de
+        confiança alta nas imagens reais).
+  \item O autoencoder reconstrói melhor que a PCA, com vantagem crescente (de 1,2 a 2,3 vezes menos erro de 2 a 32 dimensões),
+        mas o espaço latente dele é irregular, e quanto melhor reconstrói, pior gera (28\% de amostras convincentes com 32
+        dimensões).
+  \item O VAE dá média e variância, sorteia $z = \mu + \sigma \varepsilon$ e soma à perda a KL até $\mathcal{N}(0, 1)$
+        ($\tfrac12 \sum (\mu^2 + \sigma^2 - 1 - \ln \sigma^2)$, conferida por Monte Carlo). A reparametrização dá um gradiente
+        com 11 vezes menos variância que o da função escore. As amostras, porém, não convenceram o juiz muito mais que as do
+        autoencoder.
+  \item A GAN nas 8 gaussianas: 4 de 8 sementes cobrem todos os modos; as outras perdem 1 ou 2, para sempre. O modo favorito
+        troca de 8 a 21 vezes em 40 medições, e as perdas ficam perto do equilíbrio ($2\ln 2$ e $\ln 2$) mesmo quando o treino
+        falhou.
+  \item A difusão cobre os 8 modos desde o começo, com perda que desce como uma regressão, e chega a 89\% de amostras boas, ao
+        preço de 200 passadas pela rede por amostra (umas 870 vezes as contas da GAN).
+  \item Um LLM é um modelo generativo autorregressivo: verossimilhança exata, geração um token por vez.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+modelo generativo & modelo que aprende a distribuição dos dados, $p(x)$, e permite sortear exemplos novos \\
+autoencoder & codificador + decodificador treinados para reconstruir a entrada passando por um gargalo \\
+latente & o espaço dos códigos $z$ (do inglês \emph{latent}, escondido) \\
+VAE & \emph{variational autoencoder}: autoencoder variacional \\
+KL & divergência de Kullback--Leibler entre duas distribuições \\
+ELBO & \emph{evidence lower bound}: limite inferior da log-verossimilhança, cujo negativo é a perda do VAE \\
+reparametrização & escrever $z = \mu + \sigma\varepsilon$ para derivar através de um sorteio \\
+função escore & estimador do gradiente de uma média que usa $\nabla \ln q$ (o do REINFORCE) \\
+GAN & \emph{generative adversarial network}: rede adversária generativa \\
+modo & cada pico de uma distribuição (aqui, cada uma das 8 gaussianas) \\
+colapso de modos & \emph{mode collapse}: o gerador deixa de produzir parte dos modos \\
+DDPM & \emph{denoising diffusion probabilistic models}: modelos de difusão probabilísticos com remoção de ruído \\
+agenda de ruído & a sequência $\beta_1, \ldots, \beta_T$ do processo direto \\
+autorregressivo & que gera um elemento de cada vez, condicionado aos anteriores \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Treine o juiz no conjunto de treino e avalie com ele 2000 imagens de treino sorteadas (o ``copiador''). Depois, para cada
+        amostra do VAE, calcule a distância à imagem de treino mais próxima. Que número separaria um gerador de um copiador?
+  \item No VAE, multiplique o termo de KL por $\beta = 0{,}5$ e por $\beta = 4$ (é o $\beta$-VAE). Como mudam o erro de
+        reconstrução, a KL e a nota do juiz para as amostras?
+  \item Rode a difusão com 8 sementes, como a GAN. A cobertura dos 8 modos se mantém em todas? E a fração de amostras boas?
+  \item Reduza o número de passos da difusão para $T = 50$ e $T = 20$, ajustando a agenda para que $\bar\alpha_T$ continue perto
+        de 0,002. A partir de quando as amostras pioram?
+  \item Na GAN, troque a perda não saturante do gerador pela original, $\ln(1 - D(G(z)))$, e compare a cobertura de modos e a
+        velocidade com que as amostras chegam aos centros.
+\end{exercicios}
+

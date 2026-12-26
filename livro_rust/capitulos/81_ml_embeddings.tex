@@ -1,0 +1,565 @@
+\chapter{Embeddings: transformar símbolos em vetores}
+\label{cap:ml-embeddings}
+
+Redes neurais fazem contas com números, e quase tudo o que interessa é feito de símbolos: palavras, tokens, códigos de produto,
+o tipo de dor no peito de um paciente. A rede recorrente do capítulo~\capnum{ml-rnn} já precisou resolver isso, e o
+Transformer do capítulo~\capnum{ml-transformer} começa exatamente aqui: cada símbolo vira um vetor, tirado de uma tabela que a
+rede aprende. Esse vetor é o \termo{embedding} (``incorporação'', em tradução literal; a área usa o termo em inglês).
+
+Este capítulo constrói embeddings de três jeitos e mede o que cada um consegue. Primeiro mostra que consultar a tabela é a mesma
+conta que multiplicar um vetor \emph{one-hot} por uma matriz. Depois tira vetores de palavras do próprio texto deste livro de
+dois modos: contando quem aparece perto de quem e fatorando essa contagem com a SVD (capítulo~\capnum{autovalores}), e com o
+word2vec, escrito à mão em Rust. A avaliação é honesta: o corpus é pequeno, e algumas coisas funcionam e outras não. Por fim, o
+embedding vai para uma tabela de pacientes, e o capítulo termina com os vieses que esses vetores carregam e com a ponte para os
+tokens do Transformer. O código está em \code{codigo/ml-ia/embeddings}.
+
+%=====================================================================
+\section{One-hot, e por que não basta}
+%=====================================================================
+
+O jeito mais direto de dar um número a uma palavra é o índice dela no vocabulário. Só que índices têm uma ordem que não quer
+dizer nada: se ``matriz'' é a palavra 74 e ``esparsa'' a 1329, uma rede que recebe 74 e 1329 vai tratar a segunda como ``maior''.
+A solução clássica é o \termo{one-hot} (capítulo~\capnum{ml-oficio}, nas colunas categóricas do \code{heart.csv}): a palavra $i$
+vira um vetor de tamanho $V$, o vocabulário, com 1 na posição $i$ e 0 no resto. Com o vocabulário deste capítulo:
+
+\begin{terminal}
+$ cargo run --release --example onehot
+frase: a matriz esparsa guarda só os elementos não nulos (9 palavras)
+vocabulário: 3227 palavras
+índices: [2, 74, 1329, 228, 24, 12, 192, 13, 2227]
+one-hot: 9 × 3227 = 29043 números, 9 deles iguais a 1
+cosseno one-hot entre 'matriz' e 'esparsa': 0
+\end{terminal}
+
+Dois defeitos aparecem. O primeiro é o tamanho: 3227 números por palavra, todos zero menos um; com o vocabulário de 16\,384
+tokens do capítulo~\capnum{ml-llm}, seriam 16\,384. O segundo é pior: dois vetores one-hot distintos são sempre ortogonais. O
+cosseno entre ``matriz'' e ``esparsa'' é 0, o mesmo que entre ``matriz'' e qualquer outra palavra. A representação não diz nada sobre
+semelhança, e tudo o que o modelo souber sobre ``vetor'' ele precisa reaprender, do zero, para ``vetores''.
+
+\subsection{A tabela de embeddings}
+
+Um embedding troca o one-hot por um vetor curto e denso, de dimensão $d$ (100, aqui), guardado na linha $i$ de uma tabela
+$E$ de $V \times d$ números. A tabela é um parâmetro como outro qualquer: começa com números sorteados e o treino a ajusta. Repare
+na conta: multiplicar o one-hot $e_i$ (uma linha $1 \times V$) pela tabela dá
+\[
+  e_i E = \sum_{j} (e_i)_j\, E_{j,:} = E_{i,:},
+\]
+a linha $i$ de $E$. Consultar a tabela \emph{é} multiplicar pelo one-hot. Na \code{aprendiz}, a consulta é a operação
+\code{coletar} do capítulo~\capnum{ml-cnn}, com os índices dos elementos das linhas pedidas; o programa faz as duas contas, com a
+mesma tabela sorteada, e compara as saídas e os gradientes:
+
+\begin{terminal}
+maior diferença entre as saídas:      0e0
+maior diferença entre os gradientes:  0e0
+linhas da tabela com gradiente não nulo: 9 de 3227
+custo: one-hot × tabela = 9·3227·100 = 2904300 multiplicações
+       coletar = 900 cópias
+\end{terminal}
+
+Iguais bit a bit: os produtos por zero não mudam a soma, e o produto por 1 é exato. O gradiente também é o mesmo, e só as 9 linhas
+das palavras da frase o recebem; as outras 3218 não mudam nesse passo. O que muda é o custo: 2,9 milhões de multiplicações, quase
+todas por zero, contra 900 cópias. Por isso nenhuma biblioteca multiplica pelo one-hot. A camada de embedding do crate é só isto:
+
+\begin{codigo}
+impl Modulo for Embedding {
+    /// x: n x 1 com o índice da categoria de cada linha (como número). Saída: n x dim.
+    fn frente(&self, x: &Var) -> Var {
+        let idx = x.valor();
+        let n = idx.forma().0;
+        let d = self.dim;
+        let indices: Vec<u32> = idx.dados().iter()
+            .flat_map(|&i| (0..d).map(move |k| (i as usize * d + k) as u32)).collect();
+        self.tabela.coletar(Rc::new(indices), n, d)
+    }
+    fn parametros(&self) -> Vec<Var> { vec![self.tabela.clone()] }
+}
+\end{codigo}
+
+A pergunta deste capítulo é de onde vêm bons valores para a tabela. Dentro de uma rede treinada para uma tarefa, eles vêm do
+gradiente da tarefa (a seção do coração faz isso). Para palavras, há um jeito de aprendê-los só com texto, sem rótulo nenhum.
+
+%=====================================================================
+\section{A hipótese distribucional e a contagem}
+%=====================================================================
+
+``Conhecerás uma palavra pela companhia que ela mantém'': a frase do linguista J. R. Firth (1957) resume a \termo{hipótese
+distribucional}, formulada também por Zellig Harris (1954). Palavras que aparecem em contextos parecidos têm significados
+parecidos. Ninguém precisa dizer ao programa que ``matriz'' e ``vetor'' são parentes: os dois aparecem perto de ``elementos'',
+``linha'', ``multiplicar''.
+
+\subsection{O corpus}
+
+O texto é o do próprio livro: a cópia congelada de 94 capítulos usada no capítulo~\capnum{ml-llm}, com a mesma limpeza do LaTeX (sai
+o código, os terminais e a matemática; fica a prosa). Aqui o texto é quebrado em \emph{palavras}, não em tokens BPE: sequências
+de letras, dígitos e \code{\_} que começam por letra, em minúsculas.
+
+\begin{terminal}
+$ cargo run --release --example corpus
+corpus: 94 capítulos, 155264 palavras, 9265 distintas
+com pelo menos 5 ocorrências: 3227 palavras, 92.9% do texto
+palavras que aparecem uma vez só: 3169 (34% das distintas)
+mais frequentes: o 6970, de 6195, a 6007, e 4349, que 3211, é 2789
+\end{terminal}
+
+São 155 mil palavras. Para comparar: os vetores públicos do word2vec treinados no Google News usaram cerca de 100 bilhões de
+palavras, centenas de milhares de vezes mais. Como no word2vec original, as palavras com menos de 5 ocorrências saem (um terço
+das palavras distintas aparece uma vez só, e não há o que aprender sobre elas); ficam 3227, que cobrem 92,9\% do texto.
+
+\subsection{Coocorrência e PPMI}
+
+A \termo{matriz de coocorrência} $C$ tem uma linha e uma coluna por palavra; $C_{wc}$ conta quantas vezes $c$ apareceu a até 5
+palavras de $w$, sem atravessar capítulos. Um vizinho a distância $\delta$ pesa $(6 - \delta)/5$, o peso médio que o word2vec da
+próxima seção dá a ele (lá o tamanho da janela é sorteado entre 1 e 5 a cada palavra). A linha de $w$ já é um vetor para $w$,
+mas um vetor ruim:
+
+\begin{terminal}
+$ cargo run --release --example vetores
+vocabulário: 3227 palavras (pelo menos 5 ocorrências), 144286 palavras no texto
+coocorrência (janela ±5): 3227 × 3227, 450980 pares não nulos (4.3%)
+PPMI: 363834 positivos (3.5%)
+vizinhos de 'matriz' (na PPMI, só pares com contagem >= 3):
+  por contagem: a 94.4, de 74.2, uma 73.2, o 30.4, com 29.2
+  por PPMI:     esparsa 4.0, confusão 3.7, hessiana 3.6, singular 3.4, combinações 3.1
+\end{terminal}
+
+Pela contagem, a companhia de ``matriz'' é ``a'', ``de'', ``uma'': as palavras mais frequentes da língua, que andam com todo
+mundo. O remédio é perguntar não ``quantas vezes $c$ apareceu perto de $w$'', mas ``quantas vezes \emph{a mais do que o acaso}''.
+É a \termo{informação mútua pontual} (PMI, \emph{pointwise mutual information}):
+\[
+  \text{PMI}(w, c) = \ln \frac{P(w, c)}{P(w)\, P(c)},
+\]
+que é zero quando $w$ e $c$ são independentes e positiva quando aparecem juntas mais do que o esperado. Pares nunca vistos têm
+$\text{PMI} = -\infty$, e por isso se usa a \termo{PPMI} (\emph{positive} PMI): $\max(0, \text{PMI})$. Um detalhe que melhora
+muito o resultado, estudado por Levy, Goldberg e Dagan (2015): elevar as frequências dos contextos a $\alpha = 0{,}75$ antes de
+normalizar, $P_\alpha(c) \propto \#(c)^{0,75}$, o que reduz o PMI exagerado de contextos raros. Com a PPMI, a companhia de
+``matriz'' vira ``esparsa'', ``confusão'' (a matriz de confusão do capítulo~\capnum{ml-oficio}), ``hessiana'', ``singular'': o
+vocabulário de quem fala de matrizes. Para não deixar pares vistos uma ou duas vezes no topo (eles têm PMI alto por acaso), a
+lista de cima só considera pares com contagem pelo menos 3; essa restrição vale só para esta lista.
+
+\subsection{SVD: de 3227 dimensões para 100}
+
+As linhas da PPMI ainda têm 3227 números, 96,5\% deles zero. A \termo{SVD truncada} (capítulo~\capnum{autovalores}) acha a
+melhor aproximação de posto $k$ de uma matriz, $M \approx U_k \Sigma_k V_k^\top$. A linha $i$ de $U_k \Sigma_k^{1/2}$ é um vetor de
+$k = 100$ números para a palavra $i$ (o expoente $1/2$ em $\Sigma$ é uma das escolhas estudadas por Levy, Goldberg e Dagan; com
+expoente 1, as primeiras dimensões dominariam). Palavras com linhas da PPMI parecidas ganham vetores parecidos, e palavras que
+nunca apareceram com os \emph{mesmos} contextos, mas com contextos que por sua vez se parecem, também se aproximam.
+
+Para uma matriz de $3227 \times 3227$, não é preciso calcular a SVD inteira. O programa usa a \termo{iteração em subespaço}: o
+método da potência do capítulo~\capnum{autovalores} aplicado a $p = 120$ vetores de uma vez, multiplicados por $MM^\top$ e
+reortonormalizados (Gram--Schmidt) a cada passo, para que não convirjam todos para o mesmo autovetor. Depois de 40 passos, o
+problema pequeno $p \times p$ é resolvido com o Jacobi daquele capítulo (Rayleigh--Ritz), e ficam os 100 maiores. As
+multiplicações pulam os zeros da PPMI.
+
+\begin{terminal}
+SVD truncada da PPMI (100 valores, iteração em subespaço, 40 passos):
+  σ1 = 306.25, σ2 = 116.09, σ10 = 75.37, σ50 = 57.03, σ100 = 49.57
+  maior resíduo relativo ‖AAᵀu - σ²u‖/σ²: 3.0e-3
+  os 100 valores guardam 25.4% de ‖PPMI‖² (norma de Frobenius ao quadrado)
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=5cm,xlabel={$k$},ylabel={$\sigma_k$},ymode=log,xmin=0,xmax=101]
+  \addplot[acento,very thick] table[x=k,y=sigma,col sep=comma]{figuras/dados/ml-embeddings/espectro.csv};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O resíduo de $3 \times 10^{-3}$ diz que os vetores estão convergidos o bastante para o uso (os vetores de palavras não precisam de
+mais casas). O primeiro valor singular é quase três vezes o segundo, e depois a queda é lenta: de $\sigma_{10} = 75$ para
+$\sigma_{100} = 50$. Os 100 valores guardam só 25\% da ``energia'' da matriz. A PPMI não tem posto baixo; a aposta é que os 75\%
+descartados são, em boa parte, o ruído de contagens pequenas.
+
+%=====================================================================
+\section{word2vec: prever a vizinhança}
+%=====================================================================
+
+Em 2013, Mikolov e colaboradores, no Google, publicaram o \termo{word2vec}, que trocou a contagem por uma tarefa de previsão
+treinada com gradiente. Na versão \termo{skip-gram}, cada palavra $w$ do texto tenta prever as palavras $c$ da sua janela. Cada
+palavra tem \emph{dois} vetores: $v_w$, quando ela é o centro (a tabela de entrada, o embedding que se guarda no fim), e $u_c$,
+quando ela é o contexto (a tabela de saída). A nota de um par é o produto escalar $u_c \cdot v_w$.
+
+Prever $c$ entre 3227 palavras exigiria um \emph{softmax} sobre o vocabulário inteiro a cada par. A \termo{amostragem negativa}
+(SGNS, \emph{skip-gram with negative sampling}) troca isso por uma pergunta de sim ou não: o par $(w, c)$ que de fato aconteceu
+deve ter nota alta, e $k = 5$ pares $(w, n_j)$ com palavras $n_j$ sorteadas ao acaso (as ``negativas'', sorteadas com
+probabilidade proporcional a $\#(n)^{0,75}$) devem ter nota baixa. Com a sigmoide $\sigma$, a perda de um par é
+\[
+  L = -\ln \sigma(u_c \cdot v_w) - \sum_{j=1}^{k} \ln \sigma(-u_{n_j} \cdot v_w).
+\]
+É a entropia cruzada de $k + 1$ regressões logísticas (capítulo~\capnum{neuronio}), cada uma com rótulo 1 (o par verdadeiro) ou 0
+(as negativas). A derivada de $-\ln\sigma(s)$ em relação a $s$ é $\sigma(s) - 1$, e a de $-\ln\sigma(-s)$ é $\sigma(s)$; então,
+chamando de $g = \sigma(s) - y$ o erro de cada uma das $k + 1$ previsões ($y = 1$ ou $0$),
+\[
+  \frac{\partial L}{\partial u} = g\, v_w \quad \text{(para } u = u_c \text{ e cada } u_{n_j}\text{)}, \qquad
+  \frac{\partial L}{\partial v_w} = \sum g\, u .
+\]
+Cada passo mexe em $k + 2 = 7$ vetores de 100 números, nada mais. É tão pouco trabalho por passo que o grafo da \code{aprendiz},
+que aloca um tensor por operação, custaria muito mais do que a conta. O treino é escrito à mão, em Rust puro:
+
+\begin{codigo}
+/// Um par (centro, contexto) com k negativas. alvos = [(c, 1), (n1, 0), ...].
+pub fn passo_par(v: &mut [f32], saida: &mut [f32], d: usize, alvos: &[(usize, f32)],
+                 taxa: f32, dv: &mut [f32]) -> f32 {
+    dv.iter_mut().for_each(|x| *x = 0.0);
+    let mut perda = 0.0;
+    for &(alvo, rotulo) in alvos {
+        let u = &mut saida[alvo * d..(alvo + 1) * d];
+        let s: f32 = u.iter().zip(v.iter()).map(|(a, b)| a * b).sum();
+        let p = sigmoide(s);
+        perda -= if rotulo == 1.0 { p.max(1e-7).ln() } else { (1.0 - p).max(1e-7).ln() };
+        let g = p - rotulo; // derivada da perda em relação a s
+        for k in 0..d {
+            dv[k] += g * u[k];         // usa u antes de atualizá-lo
+            u[k] -= taxa * g * v[k];
+        }
+    }
+    v.iter_mut().zip(dv.iter()).for_each(|(a, b)| *a -= taxa * b);
+    perda
+}
+\end{codigo}
+
+Gradiente escrito à mão é gradiente que pode estar errado. O exemplo \code{gradiente\_sgns} monta a mesma perda com a
+\code{aprendiz} (dois \code{coletar}, um \code{matmul}, \code{sigmoide}, \code{ln}) e compara:
+
+\begin{terminal}
+$ cargo run --release --example gradiente_sgns
+perda: autograd 3.041019, à mão 3.041019
+maior diferença no gradiente de v_w: 1.5e-8
+maior diferença no gradiente da tabela de saída: 1.5e-8
+\end{terminal}
+
+Faltam três detalhes do artigo, todos no código:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Janela sorteada.} Para cada centro, o tamanho da janela é sorteado entre 1 e 5; vizinhos próximos entram mais vezes.
+  \item \textbf{Subamostragem.} Cada ocorrência de uma palavra de frequência $f$ é descartada com probabilidade
+        $1 - \sqrt{t/f}$, com $t = 10^{-3}$. ``o'', com $f = 4{,}8\%$, sobrevive em 14\% das vezes; palavras com $f < t$ ficam
+        todas. Os pares ``matriz''--``a'' não ensinam quase nada, e são muitíssimos.
+  \item \textbf{Taxa decrescente.} A taxa começa em 0,025 e cai linearmente até perto de zero ao longo do treino.
+\end{itemize}
+Dimensão 100, janela 5, 5 negativas, $t = 10^{-3}$ e taxa 0,025 são os valores padrão do código original do word2vec para o
+skip-gram, e foram fixados antes de rodar, assim como as 20 épocas (escolha minha: o corpus é pequeno, e o padrão do original
+é 5). Uma thread, sementes fixas: o resultado é o mesmo a cada execução.
+
+\begin{terminal}
+word2vec SGNS: dim 100, janela 5, 5 negativas, 20 épocas, taxa 0.025 → 0, t = 0.001
+  época  1: perda média por par 2.8892 (574686 pares)
+  época  2: perda média por par 2.5563 (573554 pares)
+  época  5: perda média por par 2.4596 (574894 pares)
+  época 10: perda média por par 2.3033 (577020 pares)
+  época 20: perda média por par 2.2207 (574756 pares)
+\end{terminal}
+
+A perda começa em 2,89 e termina em 2,22. Para referência, com todos os vetores de saída zerados (como no início), cada uma das
+6 previsões vale $\ln 2$, e a perda é cerca de $6 \ln 2 = 4{,}16$ (um pouco menos quando uma negativa sorteada coincide com o contexto e é descartada). Não há como chegar a zero: o mesmo centro tem dezenas de contextos
+diferentes, e as negativas às vezes são palavras que de fato poderiam estar ali.
+
+\subsection{word2vec fatora a PMI}
+
+Levy e Goldberg (2014) mostraram uma ligação entre os dois métodos: se os vetores pudessem ser qualquer coisa (dimensão
+ilimitada), o mínimo da perda do SGNS seria atingido com $u_c \cdot v_w = \text{PMI}(w, c) - \ln k$, com a PMI calculada com a
+mesma suavização $0{,}75$ das negativas. O word2vec seria uma fatoração implícita da PMI deslocada, e a SVD da PPMI, uma
+fatoração explícita de uma matriz parecida. O programa confere nos 4247 pares com coocorrência de pelo menos 20:
+
+\begin{terminal}
+word2vec × PMI: 4247 pares com coocorrência >= 20
+  média de PMI - ln 5: -0.673; média de u_c·v_w: -1.262; correlação 0.707
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.62\textwidth,height=6cm,xlabel={$\text{PMI}(w,c) - \ln 5$},ylabel={$u_c \cdot v_w$},
+             xmin=-3,xmax=7,ymin=-3,ymax=7,axis equal image,legend pos=north west]
+  \addplot[only marks,mark=*,mark size=0.6pt,azul,opacity=0.6] table[x=pmi,y=produto,col sep=comma]{figuras/dados/ml-embeddings/pmi_produto.csv};
+  \addlegendentry{pares (1 em cada 7)}
+  \addplot[gray,dashed,domain=-3:7] {x};
+  \addlegendentry{$u \cdot v = \text{PMI} - \ln 5$}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Correlação 0,71: os produtos acompanham a PMI deslocada, mas não a reproduzem. A nuvem fica, em média, abaixo da diagonal (média
+$-1{,}26$ contra $-0{,}67$). A teoria vale para dimensão ilimitada e para a distribuição de pares que o treino vê; aqui a dimensão
+é 100, e a subamostragem e a janela sorteada mudam quais pares são vistos e quantas vezes. A ligação é real, mas aproximada.
+
+%=====================================================================
+\section{Avaliação: o que os vetores aprenderam}
+%=====================================================================
+
+\subsection{Vizinhos}
+
+A primeira avaliação é olhar. Para algumas palavras técnicas, as 6 mais próximas pelo cosseno, nos dois métodos:
+
+\begin{terminal}
+vizinhos mais próximos (cosseno), PPMI+SVD e word2vec:
+  matriz
+    svd: esparsa dominante sparse spmv nulos guardada
+    w2v: esparsa determinante fatoração achata singular lu
+  gradiente
+    svd: descendente sgd conjugado gradient momento adam
+    w2v: descendente conjugado sgd perpendicular minilotes resíduo
+  thread
+    svd: scope spawn trava threads join entrou
+    w2v: scope spawn join entrou trava rayon
+  ponteiro
+    svd: pointer comprimento largo fat capacidade realocar
+    w2v: pointer copia fat realocar alocação heap
+  compilador
+    svd: não recusa percebe mas deixa precisa
+    w2v: percebe recusa insere avisar avisa analisa
+  python
+    svd: pacote import pypi name wheel java
+    w2v: java rust import py pyo3 equivalente
+  dois
+    svd: os dos são nos lados primeiros
+    w2v: intervalos primeiros lados conferem últimos velhos
+  erro
+    svd: médio quadrático trapézio cai error grau
+    w2v: digitação relativo tentativa critério hilbert metodo
+\end{terminal}
+
+O que funciona, e é muito, para 155 mil palavras:
+\begin{itemize}[leftmargin=1.2em]
+  \item Os vizinhos são do \emph{assunto}. ``gradiente'' traz ``descendente'', ``sgd'', ``conjugado'', ``momento'', ``adam'': os
+        capítulos de otimização inteiros. ``thread'' traz \code{scope}, \code{spawn}, \code{join}, \code{rayon}, ``trava'': o
+        capítulo de concorrência. ``ponteiro'' traz ``\emph{fat} pointer'', ``realocar'', ``heap''.
+  \item Traduções aparecem sozinhas: ``ponteiro'' tem ``pointer'' como vizinho mais próximo nos dois métodos, e, na PPMI+SVD,
+        ``gradiente'' tem ``gradient'' e ``erro'' tem ``error''. O livro costuma dar o termo em inglês ao lado do português, e a hipótese
+        distribucional pega isso.
+  \item ``compilador'' tem vizinhos que são \emph{verbos} (``recusa'', ``percebe'', ``avisa''): no livro, o compilador é
+        quem age. É o papel da palavra nas frases, não a definição dela.
+\end{itemize}
+E o que não funciona: ``dois'' tem como vizinhos ``os'', ``dos'', ``nos'' (SVD) ou ``intervalos'', ``lados'' (word2vec), não
+``três'' ou ``quatro''. ``dois'' aparece no mesmo lugar sintático que um artigo no plural (``os dois lados'', ``dois
+intervalos''), e com uma janela de 5 palavras é isso que conta. ``erro'' se mistura com ``médio quadrático'' e ``trapézio'' (o
+erro da regra do trapézio): a palavra tem muitos sentidos no livro, e um vetor por palavra precisa ser uma média deles todos.
+
+\subsection{Grupos}
+
+Para ter um número, defini três grupos de palavras \emph{antes} de treinar (a única exigência foi ter pelo menos 5
+ocorrências): numerais (dois a dez, sem ``nove'', que aparece 3 vezes), os tipos numéricos do Rust e nomes de linguagens. Para
+cada palavra de um grupo $G$, a medida é a fração dos seus $|G| - 1$ vizinhos mais próximos que são do mesmo grupo. ``Contagens''
+e ``PPMI'' usam as linhas inteiras das matrizes (3227 dimensões) como vetores.
+
+\begin{terminal}
+pureza dos grupos (fração dos vizinhos que são do mesmo grupo):
+  grupo            contagens    PPMI  PPMI+SVD  word2vec   acaso
+  numerais             0.179   0.143     0.143     0.161  0.0022
+  tipos do Rust        0.153   0.431     0.500     0.375  0.0025
+  linguagens           0.500   0.267     0.167     0.300  0.0015
+\end{terminal}
+
+Todos os métodos estão muito acima do acaso (de 65 a 330 vezes), e nenhum ganha sempre. Nos tipos do Rust, na PPMI+SVD, metade dos
+vizinhos de cada tipo, em média, são outros tipos. Nas linguagens, a surpresa é que as contagens brutas ganham (0,500): os nomes de
+linguagem aparecem em listas (``Rust, Python e C''), e as próprias contagens de coocorrência entre eles pesam no cosseno. Os
+numerais ficam perto de 0,15 em todos, pelo motivo que os vizinhos de ``dois'' já mostraram. Com grupos de 6 a 9 palavras,
+essas frações são instáveis; a conclusão a tirar é só a ordem de grandeza.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=6.5cm,xlabel={componente principal 1},ylabel={componente principal 2},
+             xmin=-0.8,xmax=0.65,ymin=-0.55,ymax=0.7,
+             scatter/classes={0={mark=*,azul},1={mark=square*,vermelho},2={mark=triangle*,verde}}]
+  \addplot[scatter,only marks,mark size=1.8pt,scatter src=explicit symbolic,
+           nodes near coords*={\rotulo},every node near coord/.append style={font=\tiny,text=corpotexto},
+           visualization depends on={value \thisrow{palavra}\as\rotulo}]
+    table[x=x,y=y,meta=grupo,col sep=comma]{figuras/dados/ml-embeddings/pca_grupos.csv};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+A figura projeta os vetores do word2vec dessas 23 palavras nas duas primeiras componentes principais (a PCA do
+capítulo~\capnum{autovalores}), e os três grupos aparecem bem separados. Cuidado com a leitura: a PCA foi calculada \emph{só com
+essas 23 palavras}, e por isso escolhe justamente as direções que mais as separam. No vocabulário inteiro, como a tabela mostrou,
+outras palavras se metem entre elas. Figuras assim, comuns em artigos e tutoriais, sempre parecem mais limpas que o espaço de
+verdade.
+
+\subsection{Analogias}
+
+O resultado que tornou o word2vec famoso foi a aritmética de vetores: $\text{rei} - \text{homem} + \text{mulher} \approx
+\text{rainha}$ (Mikolov, Yih e Zweig, 2013). A pergunta ``$a$ está para $b$ assim como $c$ está para ?'' é respondida com a
+palavra mais próxima de $b - a + c$, excluindo $a$, $b$ e $c$. Escolhi, antes de treinar, 20 pares singular--plural (matriz,
+matrizes; vetor, vetores; \ldots) e 14 pares infinitivo--presente (calcular, calcula; medir, mede; \ldots). Cada par ordenado de
+pares distintos é uma pergunta:
+
+\begin{terminal}
+analogias a:b :: c:? (3CosAdd, acerto da primeira resposta):
+                       perguntas contagens    PPMI  PPMI+SVD  word2vec
+  singular:plural            380     0.058   0.097     0.047     0.024
+  infinitivo:presente        182     0.115   0.088     0.066     0.027
+  matriz:matrizes :: vetor:?   svd → elemento     w2v → matmul
+  linha:linhas :: coluna:?   svd → colunas      w2v → colunas
+  usar:usa :: medir:?   svd → profiler     w2v → taylor
+  rust:cargo :: python:?   svd → pacote       w2v → run
+  f32:f64 :: u32:?   svd → u16          w2v → i32
+\end{terminal}
+
+\textbf{Não funciona.} De 2\% a 12\% de acerto, e o word2vec é o pior (2,4\% e 2,7\%). ``linha:linhas :: coluna:?'' acerta
+``colunas'' nos dois, mas ``matriz:matrizes :: vetor:?'' responde ``elemento'' e ``matmul''. Algumas respostas erradas fazem
+sentido: ``rust:cargo :: python:?'' dá ``pacote'' (o pip, que seria a resposta, não chega a 5 ocorrências), e ``f32:f64 ::
+u32:?'' dá ``u16'' e ``i32'', outros tipos. As analogias exigem que a diferença ``plural menos singular'' seja \emph{o mesmo
+vetor} para todas as palavras, uma regularidade fina que precisa de muitas ocorrências de cada palavra para aparecer; aqui, 9 dos 20
+plurais aparecem menos de 100 vezes. Não testei corpora maiores, então não posso afirmar a partir destes números que elas
+funcionariam com mais texto; os artigos que as relatam usam corpora de centenas de milhões a bilhões de palavras.
+
+\begin{raciocinioerrado}{``O word2vec perdeu nas analogias, então é pior que a contagem''}
+Três métodos com dois conjuntos de perguntas, num corpus, com um ajuste de hiperparâmetros só: as diferenças entre 2\% e 10\% são
+de poucas dezenas de perguntas, e as perguntas não são independentes (cada palavra aparece em 38 delas). E nos vizinhos e nos
+grupos o word2vec empata.
+\end{raciocinioerrado}
+\begin{raciociniocerto}{O que os números sustentam}
+Com 155 mil palavras, os dois métodos aprendem bem \emph{de que assunto} uma palavra é, e mal as regularidades finas, como o
+plural. Comparações entre métodos de embedding precisam de vários corpora e de vários ajustes; Levy, Goldberg e Dagan (2015)
+mostraram que, com os hiperparâmetros equalizados, a SVD da PPMI e o SGNS ficam muito mais próximos do que os artigos originais
+sugeriam.
+\end{raciociniocerto}
+
+%=====================================================================
+\section{Embeddings de categorias numa tabela}
+%=====================================================================
+
+A mesma tabela serve para qualquer coluna categórica. No \code{heart.csv}, a dor no peito tem 4 categorias (ATA, NAP, ASY, TA),
+codificadas até aqui em one-hot. O programa troca o one-hot por uma tabela $4 \times d$ aprendida junto com uma rede pequena da
+\code{aprendiz} ($\to 16 \to 2$, ReLU, Adam com taxa 0,01, lote inteiro, 300 épocas, como no capítulo~\capnum{treino}), nas mesmas
+5 dobras da biblioteca \code{coracao}. A camada escondida soma duas partes, $h = \text{ReLU}(x_{\text{num}} W_a + E[\text{dor}]\,
+W_b + b)$, que é uma camada linear aplicada à concatenação dos atributos numéricos com o embedding. Cada variante roda com 5
+sementes de inicialização, e a tabela mostra a média:
+
+\begin{terminal}
+$ cargo run --release --example coracao_emb
+heart.csv, 5 dobras, Adam 0,01, lote inteiro, 300 épocas; média de 5 sementes
+  variante                    parâm.  treino  teste ± dobras   por semente
+  one-hot (19 → 16 → 2)          354   0.957   0.844 ± 0.032   0.827 a 0.854
+  dor: embedding 2 → 16          346   0.955   0.830 ± 0.036   0.822 a 0.840
+    tabela da dobra 1: ATA(+2.2,-0.3) NAP(-0.6,-0.5) ASY(+0.1,+1.3) TA(-1.0,-0.6)
+  dor: embedding 1 → 16          326   0.944   0.843 ± 0.029   0.833 a 0.857
+    tabela da dobra 1: ATA(+1.7) NAP(+0.3) ASY(-0.9) TA(+0.5)
+  dor: embedding 16, direto      354   0.951   0.839 ± 0.035   0.819 a 0.853
+  3 categóricas: embedding 2     358   0.934   0.853 ± 0.039   0.839 a 0.872
+fração de doentes por tipo de dor:
+  ATA 0.14 (n=173), NAP 0.35 (n=203), ASY 0.79 (n=496), TA 0.43 (n=46)
+\end{terminal}
+
+\textbf{Empate.} Todas as variantes ficam entre 0,830 e 0,853, e a variação entre sementes de uma mesma variante (de 0,82 a 0,87)
+é maior que as diferenças entre elas. A variante ``embedding 16, direto'' explica por quê: ela soma a linha da tabela direto na
+camada escondida, sem $W_b$, e isso é \emph{a mesma função} que o one-hot seguido da camada linear, porque one-hot vezes $W$ é uma
+linha de $W$ (a primeira seção). Uma rede com one-hot na entrada já tem uma tabela de embeddings, de dimensão igual à da camada
+seguinte. As variantes com $d = 1$ ou $2$ só restringem essa tabela a posto baixo, e com 4 categorias não há o que economizar: são
+8 a 28 parâmetros a menos num total de 350.
+
+A tabela de dimensão 1 tem uma leitura bonita: ATA $+1{,}7$, TA $+0{,}5$, NAP $+0{,}3$, ASY $-0{,}9$. A rede pôs as categorias
+numa reta, quase na ordem da fração de doentes (0,14; 0,43; 0,35; 0,79). Só TA e NAP trocam de lugar, e TA tem 46 pacientes. Ela
+redescobriu, sem que ninguém dissesse, que a dor ``assintomática'' é a mais associada à doença nessa base. (Os valores exatos
+dependem da semente e da dobra; o sinal geral e a ordem é que importam.)
+
+Os embeddings de categorias valem a pena quando as categorias são \emph{muitas}: CEPs, códigos de produto, identificadores de
+usuário, com milhares ou milhões de valores. Aí o one-hot seria enorme, e a tabela de dimensão pequena força categorias que se
+comportam parecido a ficar perto, compartilhando o que se aprendeu de uma com as outras, como as palavras. Com 4 categorias, não há
+nada a compartilhar.
+
+%=====================================================================
+\section{Vieses, e a ponte para o Transformer}
+%=====================================================================
+
+Um embedding aprende as regularidades do texto, e o texto não escolhe quais regularidades ensina. Bolukbasi e colaboradores
+(2016) mostraram que, nos vetores do Google News, a direção $\text{ela} - \text{ele}$ (em inglês, \emph{she} $-$ \emph{he})
+separava profissões segundo estereótipos, e que as analogias completavam ``homem está para programador assim como mulher está para
+\ldots'' com profissões estereotipadas. Caliskan, Bryson e Narayanan (2017) mediram associações parecidas com as que os testes de
+associação implícita medem em pessoas. Um sistema que usa esses vetores para ordenar currículos herda a associação.
+
+Este corpus é técnico e quase não fala de pessoas, então não há como medir esse viés social aqui sem forçar. Mas a mesma
+\emph{mecânica} pode ser medida. Em português, os substantivos têm gênero gramatical, e o texto marca o gênero nas palavras
+vizinhas (``a matriz'', ``o vetor''). O programa define uma direção de gênero como a média das diferenças de seis pares
+($\text{ela} - \text{ele}$, $\text{a} - \text{o}$, $\text{uma} - \text{um}$, $\text{esta} - \text{este}$, $\text{dela} -
+\text{dele}$, $\text{sua} - \text{seu}$; ``a'' e ``o'' também são preposição e pronome, o que suja um pouco a direção) e pergunta se
+ela adivinha o gênero de 15 substantivos femininos e 15 masculinos que ficaram fora dos pares:
+
+\begin{terminal}
+gênero: direção = média de (ela-ele, a-o, uma-um, esta-este, dela-dele, sua-seu)
+  acerto em 15 substantivos femininos e 15 masculinos (fora dos pares):
+  sinal = pelo sinal da projeção; voto = pelos 5 vizinhos entre os 30
+  PPMI+SVD   sinal 0.933   voto 0.733   voto sem a direção 0.533
+  word2vec   sinal 0.733   voto 0.800   voto sem a direção 0.733
+  word2vec, as 5 maiores e as 5 menores projeções:
+    imagem +0.25, função +0.10, camada +0.08, rede +0.08, coluna +0.07
+    memória -0.09, valor -0.09, número -0.10, tipo -0.11, laço -0.14
+\end{terminal}
+
+Na PPMI+SVD, o sinal da projeção acerta o gênero de 28 dos 30 substantivos (0,933); no word2vec, de 22 (0,733). Ninguém disse
+ao programa o que é gênero: ele saiu da companhia das palavras. O erro também é instrutivo: ``memória'', feminina, está na ponta
+masculina do word2vec. A segunda coluna é outro teste: o gênero de cada substantivo pelo voto dos seus 5 vizinhos mais próximos
+entre os outros 29 (0,733 e 0,800).
+
+A terceira coluna repete o voto depois de \emph{remover} a direção de gênero de todos os vetores (projetar cada um no espaço
+perpendicular a ela), que é o ``desenviesamento'' proposto por Bolukbasi e colaboradores. Na PPMI+SVD, o voto cai para 0,533,
+perto do acaso. No word2vec, fica em 0,733: a informação de gênero continua espalhada em outras direções, e os vizinhos ainda a
+revelam. Gonen e Goldberg (2019) encontraram exatamente isso nos vetores de inglês: tirar uma direção esconde o viés da medida que
+usa aquela direção, mas não o remove. Aqui o ``viés'' é gramática, e removê-lo seria até um prejuízo; num corpus sobre pessoas, a
+mesma mecânica carrega estereótipos, e a mesma dificuldade de removê-los.
+
+\subsection{Dos vetores de palavras aos tokens do Transformer}
+
+O Transformer do capítulo~\capnum{ml-transformer} começa com a camada deste capítulo: uma tabela de $V \times d$, com uma linha por
+token do vocabulário BPE (16\,384 tokens no capítulo~\capnum{ml-llm}), consultada com um \code{coletar}. A diferença está no que
+vem depois. No word2vec, cada palavra tem \emph{um} vetor, e ``erro'' precisa ser a média do erro de digitação, do erro
+quadrático e do erro do trapézio. No Transformer, o vetor da tabela é só o ponto de partida: as camadas de atenção misturam a ele
+informação das outras posições, e o vetor de ``erro'' na saída da décima camada já depende da frase. Os vetores que o Transformer
+produz são \termo{contextuais}; os deste capítulo são \termo{estáticos}.
+
+Duas ideias deste capítulo continuam valendo lá. A tabela é aprendida pelo gradiente da tarefa, e só as linhas dos tokens do lote
+recebem gradiente, como medido na primeira seção. E a tabela de saída do word2vec ($u_c$, os ``contextos'') tem um papel parecido
+com o da última camada de um modelo de linguagem, que dá uma nota a cada token do vocabulário pelo produto escalar com o estado
+da rede; muitos modelos usam a mesma matriz para as duas coisas (\emph{weight tying}, Press e Wolf, 2017), economizando $V \times
+d$ parâmetros. Com $V = 16\,384$ e $d = 512$, seriam 8,4 milhões.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item One-hot é grande (3227 números por palavra) e não diz nada sobre semelhança (cosseno 0 entre quaisquer duas palavras).
+        Um embedding é uma tabela $V \times d$ aprendida; consultá-la (\code{coletar}) dá exatamente o mesmo valor e o mesmo
+        gradiente que one-hot vezes tabela, com 900 cópias em vez de 2,9 milhões de multiplicações.
+  \item Hipótese distribucional: no corpus do livro (155 mil palavras, 3227 com pelo menos 5 ocorrências), a PPMI troca a
+        companhia ``a, de, uma'' de ``matriz'' por ``esparsa, confusão, hessiana''; a SVD truncada (iteração em subespaço) leva
+        a 100 dimensões.
+  \item word2vec SGNS com o gradiente à mão, conferido com a \code{aprendiz} (diferença $1{,}5 \times 10^{-8}$). Os produtos
+        $u_c \cdot v_w$ acompanham $\text{PMI} - \ln 5$ com correlação 0,71: a fatoração implícita de Levy e Goldberg, aproximada.
+  \item Os vizinhos acertam o assunto (``gradiente'': descendente, sgd, conjugado) e as traduções (ponteiro, pointer); os grupos
+        ficam 65 a 330 vezes acima do acaso; as analogias falham (2\% a 12\%).
+  \item No coração, embedding e one-hot empatam (0,830 a 0,853, dentro da variação entre sementes): one-hot seguido de camada
+        linear já é uma tabela de embeddings. A tabela de dimensão 1 ordena as dores quase como a fração de doentes.
+  \item A direção de gênero adivinha o gênero gramatical de 28 de 30 substantivos (PPMI+SVD); removê-la não apaga a informação
+        dos vizinhos no word2vec (0,733). No Transformer, a tabela é a mesma, mas os vetores ficam contextuais.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+embedding & vetor denso aprendido que representa um símbolo; a tabela $V \times d$ desses vetores \\
+one-hot & vetor de tamanho $V$ com um único 1, na posição do símbolo \\
+PMI & \emph{pointwise mutual information}: informação mútua pontual, $\ln P(w,c)/(P(w)P(c))$ \\
+PPMI & \emph{positive} PMI: $\max(0, \text{PMI})$ \\
+SVD & \emph{singular value decomposition}: decomposição em valores singulares \\
+PCA & \emph{principal component analysis}: análise de componentes principais \\
+word2vec & família de métodos de Mikolov e outros (2013) para aprender vetores de palavras \\
+skip-gram & variante do word2vec em que a palavra central prevê as vizinhas \\
+SGNS & \emph{skip-gram with negative sampling}: skip-gram com amostragem negativa \\
+3CosAdd & resposta de analogia pela palavra mais próxima de $b - a + c$ \\
+\emph{weight tying} & usar a mesma matriz na tabela de entrada e na camada de saída \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode o word2vec com 5, 20 e 50 épocas e com dimensões 50 e 200. A pureza dos grupos e as analogias mudam? Lembre que
+        escolher a melhor configuração olhando essas mesmas medidas é otimista (capítulo~\capnum{ml-oficio}).
+  \item Troque o expoente de $\Sigma$ na PPMI+SVD por 0 e por 1 (vetores $U_k$ e $U_k \Sigma_k$). Qual dá vizinhos melhores
+        para ``gradiente'' e ``thread''?
+  \item Treine o word2vec sobre os tokens BPE do capítulo~\capnum{ml-llm} em vez de palavras. Os vizinhos dos tokens de ``matriz'' e
+        de ``matrizes'' ficam mais parecidos? E os pedaços de palavras, como ``ção'', têm vizinhos que façam sentido?
+  \item Na avaliação de gênero, troque a direção média por só $\text{ela} - \text{ele}$. O acerto pelo sinal muda? Por que os
+        pares com ``a'' e ``o'' podem atrapalhar?
+  \item No coração, crie uma coluna categórica artificial com 200 valores (por exemplo, o paciente sorteado em 200 ``hospitais''
+        com taxas de doença diferentes) e compare one-hot e embedding de dimensão 2. Agora o embedding ajuda?
+\end{exercicios}

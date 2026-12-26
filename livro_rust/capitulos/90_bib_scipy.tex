@@ -1,0 +1,382 @@
+\chapter{Por dentro do SciPy: o que existe por trás de uma chamada}
+\label{cap:bib-scipy}
+
+No capítulo~\capnum{bib-numpy}, abrimos o NumPy e vimos como um objeto pequeno em C — ponteiro para os dados, forma, passos (\emph{strides}) e tipo — sustenta quase toda a aritmética de vetores e matrizes em Python. O NumPy, porém, para propositalmente antes dos algoritmos clássicos da computação científica: ele não resolve equações diferenciais ordinárias (EDOs), não fatora matrizes esparsas, não integra funções por quadratura adaptativa nem minimiza funções não lineares. Esse é o território do SciPy.
+
+Na Parte~\parte{modelagem}, construímos do zero versões didáticas em Rust desses mesmos algoritmos: eliminação de Gauss com pivoteamento parcial (capítulo~\capnum{algebra}), integrador adaptativo de Dormand--Prince (capítulo~\capnum{edo}), formato esparso por linhas e gradiente conjugado (capítulo~\capnum{esparsos}) e busca direta de Nelder--Mead (capítulo~\capnum{otimizacao}). Neste capítulo, abrimos o código-fonte do SciPy 1.18.1 (\code{codigo/bibliotecas/fontes/scipy-1.18.1}) para responder a duas perguntas concretas: como uma biblioteca científica de mais de meio milhão de linhas é organizada em seis linguagens diferentes, e o que realmente muda — em precisão, custo e comportamento numérico — quando trocamos nossas implementações da Parte~\parte{modelagem} pelas chamadas equivalentes do SciPy. Os scripts de medição e comparação estão em \code{codigo/bibliotecas/scipy/}, acompanhados dos programas em Rust em \code{codigo/bibliotecas/scipy/comparar/}.
+
+%=====================================================================
+\section{Anatomia multilíngue: Python, C, C++, Cython, Fortran e Meson}
+%=====================================================================
+
+Quem instala o SciPy com um único \code{pip install scipy} raramente imagina a variedade de código que desce no pacote. O script \code{contar.py} percorre a árvore do SciPy 1.18.1, classifica cada arquivo por extensão (distinguindo cabeçalhos \code{.h} de C e C++ pela presença de \code{template}, \code{namespace} ou \code{class}) e conta as linhas não vazias, separando os testes e os submódulos externos em \code{subprojects/}:
+
+\begin{terminal}
+SciPy 1.18.1, pasta scipy/ (sem testes), linhas não vazias:
+mil linhas        Python  Cython       C     C++ Fortran    f2py    total
+sparse              24.4     5.1    71.5     4.1     0.0     0.0    105.1
+stats               67.0     5.3     1.2     5.2     0.0     0.0     78.8
+optimize            37.9     1.0    19.2     0.4     0.0     0.0     58.6
+special             19.3     5.7     5.6    12.8     0.0     0.0     43.5
+integrate           16.3     0.0    17.9     0.0     0.0     0.0     34.2
+linalg              13.5     4.1     4.1     5.5     0.0     6.0     33.2
+interpolate         15.8     2.0    10.9     3.3     0.0     0.0     32.0
+signal              26.1     0.8     0.0     3.0     0.0     0.0     30.0
+io                   8.2     1.1     7.1     7.5     0.0     0.0     24.0
+spatial             10.3     5.5     2.0     3.3     0.0     0.0     21.1
+ndimage              8.0     0.5     7.2     0.4     0.0     0.0     16.0
+odr                  1.4     0.0     1.2     0.0    13.0     0.0     15.7
+_lib                 5.7     0.3     0.7     1.8     0.0     0.0      8.4
+cluster              4.3     1.8     0.0     0.0     0.0     0.0      6.1
+(outros)            12.2     0.2     0.7     0.6     0.0     0.0     13.6
+TOTAL              270.4    33.4   149.5    47.9    13.0     6.0    520.2
+testes             193.6     0.3     0.2     0.0     0.0     0.0    194.1
+
+subprojects/ (código de terceiros, submódulos git):
+boost_math           0.2     0.0     1.0   416.1     0.0     0.0    417.3
+highs                5.1     0.0    22.6   176.8     1.4     0.0    205.9
+unuran               0.2     0.0   103.7     0.0     0.0     0.0    103.9
+xsf                  0.5     0.0     0.0    45.8     0.0     0.0     46.3
+qhull_r              0.0     0.0    28.5     0.1     0.0     0.0     28.6
+duccfft              0.0     0.0     0.1    10.7     0.0     0.0     10.8
+cobyqa               7.3     0.0     0.0     0.0     0.0     0.0      7.3
+array_api_compat     5.6     0.0     0.0     0.0     0.0     0.0      5.6
+pyprima              4.2     0.0     0.0     0.0     0.0     0.0      4.2
+array_api_extra      4.0     0.0     0.0     0.0     0.0     0.0      4.0
+TOTAL               27.1     0.0   155.9   649.5     1.4     0.0    833.9
+\end{terminal}
+
+Três números chamam atenção logo de saída. Primeiro, o código próprio em \code{scipy/} soma 520,2 mil linhas sem testes (mais 194,1 mil linhas de testes — mais de um terço da base), mas a pasta \code{subprojects/} contém \textbf{833,9 mil linhas} de bibliotecas de terceiros compiladas junto: mais código do que o próprio SciPy. Segundo, Python responde por pouco mais da metade de \code{scipy/} (270,4 mil linhas, 52\%), enquanto C (149,5 mil), C++ (47,9 mil) e Cython (33,4 mil) carregam os laços quentes e as pontes numéricas. Terceiro, o perfil muda drasticamente de subpacote para subpacote, como resume o gráfico a seguir:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+  livro,
+  xbar stacked,
+  width=0.84\textwidth,
+  height=7.6cm,
+  bar width=6.5pt,
+  xlabel={milhares de linhas não vazias (sem testes)},
+  symbolic y coords={cluster,_lib,ndimage,odr,spatial,io,signal,interpolate,linalg,integrate,special,optimize,stats,sparse},
+  ytick=data,
+  yticklabels={cluster,\_lib,ndimage,odr,spatial,io,signal,interpolate,linalg,integrate,special,optimize,stats,sparse},
+  yticklabel style={font=\ttfamily\scriptsize},
+  xmin=0,
+  xmax=115,
+  legend style={at={(0.98,0.04)},anchor=south east,font=\scriptsize,cells={anchor=west}},
+  enlarge y limits=0.06,
+]
+  \addplot+[fill=azul,draw=azul] table[x=Python,y=sub,col sep=comma]{figuras/dados/bib-scipy/linguagens.csv};
+  \addlegendentry{Python}
+  \addplot+[fill=acento,draw=acento] table[x=C,y=sub,col sep=comma]{figuras/dados/bib-scipy/linguagens.csv};
+  \addlegendentry{C}
+  \addplot+[fill=verde,draw=verde] table[x=Cpp,y=sub,col sep=comma]{figuras/dados/bib-scipy/linguagens.csv};
+  \addlegendentry{C++}
+  \addplot+[fill=amarelo,draw=amarelo] table[x=Cython,y=sub,col sep=comma]{figuras/dados/bib-scipy/linguagens.csv};
+  \addlegendentry{Cython}
+  \addplot+[fill=vermelho,draw=vermelho] table[x=Fortran,y=sub,col sep=comma]{figuras/dados/bib-scipy/linguagens.csv};
+  \addlegendentry{Fortran}
+  \addplot+[fill=gray,draw=gray] table[x=f2py,y=sub,col sep=comma]{figuras/dados/bib-scipy/linguagens.csv};
+  \addlegendentry{f2py}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\subsection{O quase desaparecimento do Fortran e a construção com Meson}
+
+Durante duas décadas, o SciPy teve a fama de ser uma casca em Python sobre bibliotecas clássicas em Fortran~77: QUADPACK para quadratura, ODEPACK para EDOs, ARPACK para autovalores esparsos, MINPACK para mínimos quadrados, FITPACK para \emph{splines}. A tabela acima revela uma virada silenciosa que se completou nas versões recentes: no SciPy 1.18.1, \textbf{só restam 13,0 mil linhas de Fortran em todo o \code{scipy/}}, e todas pertencem a um único subpacote — \code{scipy/odr/odrpack/}, de regressão ortogonal de distância.
+
+Os demais legados foram reescritos em C ou C++ diretamente dentro da árvore do projeto:
+\begin{itemize}[leftmargin=1.2em]
+  \item Em \code{scipy/integrate/}, QUADPACK (\code{\_\_quadpack.c}), ODEPACK (\code{\_odepackmodule.c}) e Dormand--Prince de ordem 8 (\code{\_dopmodule.c}) agora vivem em 17,9 mil linhas de C, com zero linhas de Fortran.
+  \item Em \code{scipy/sparse/linalg/\_eigen/arpack/}, o antigo ARPACK em Fortran deu lugar à biblioteca \code{arnaud} em C (\code{arnaud/} e o módulo \code{\_arpackmodule.c}), somando-se às dezenas de milhares de linhas em C do SuperLU em \code{scipy/sparse/linalg/\_dsolve/SuperLU/}.
+  \item Em \code{scipy/linalg/}, o Fortran que ainda é chamado não mora no repositório: é a biblioteca externa de BLAS (\emph{Basic Linear Algebra Subprograms}, subprogramas básicos de álgebra linear) e LAPACK (\emph{Linear Algebra Package}, pacote de álgebra linear), vinculada em tempo de compilação. As 6,0 mil linhas de \code{f2py} (\emph{Fortran to Python interface generator}, gerador de interfaces Fortran--Python) em \code{scipy/linalg/fblas*.pyf.src} e \code{flapack*.pyf.src} descrevem as assinaturas dessas rotinas externas.
+\end{itemize}
+
+Essa arquitetura fica explícita logo nas primeiras quinze linhas do arquivo \code{meson.build} na raiz do repositório, que substituiu o antigo \code{distutils}/\code{setuptools} pelo sistema de compilação Meson:
+
+\begin{codigotoml}
+project(
+  'scipy',
+  'c', 'cpp', 'cython',
+  version: run_command(['tools/gitversion.py'], check: true).stdout().strip(),
+  license: 'BSD-3',
+  meson_version: '>= 1.5.0',
+  default_options: [
+    'buildtype=debugoptimized',
+    'b_ndebug=if-release',
+    'c_std=c17',
+    'cpp_std=c++17',
+    'blas=openblas',
+    'lapack=openblas'
+  ],
+)
+\end{codigotoml}
+
+Repare no detalhe da linha 3: o projeto declara apenas \code{'c'}, \code{'cpp'} e \code{'cython'}. Fortran só é ativado condicionalmente na linha 89 (\code{if not get\_option('\_without-fortran')}), para evitar arrastar \code{-lgfortran} para módulos que não precisam dele. E a pasta \code{subprojects/} mostra o outro lado da estratégia: em vez de manter implementações próprias de funções especiais, programação linear inteira mista ou geração de variáveis aleatórias, o SciPy incorpora submódulos especializados — \code{boost\_math} (417,3 mil linhas de C++), \code{highs} (205,9 mil linhas), \code{unuran} (103,9 mil linhas de C), \code{xsf} (46,3 mil linhas de C++), \code{qhull\_r} (28,6 mil linhas de C) e \code{duccfft} (10,8 mil linhas de C++ para transformadas rápidas de Fourier).
+
+\begin{porque}[Por que manter seis linguagens no mesmo pacote?]
+Cada camada paga um custo diferente. Python oferece ergonomia, validação de argumentos, suporte à API de \emph{arrays} (\code{array\_api\_compat}) e composição rápida de algoritmos cujo gargalo já está em operações vetorizadas (como o gradiente conjugado e o \code{RK45}, que veremos adiante). C e C++ entregam controle de memória, \emph{templates} sobre tipos numéricos (\code{float32}, \code{float64}, complexos) e interoperabilidade direta com a C-API do Python e do NumPy. Cython reduz o trabalho repetitivo de escrever extensões em C e expõe ponteiros C de BLAS/LAPACK (\code{cython\_blas}, \code{cython\_lapack}) sem custo de chamada Python. A alternativa — reescrever tudo numa única linguagem — custaria décadas de validação numérica já acumuladas em LAPACK, SuperLU, HiGHS e Boost.Math.
+\end{porque}
+
+%=====================================================================
+\section{Álgebra linear densa: o despacho por trás de \code{solve}}
+%=====================================================================
+
+Quando escrevemos \code{scipy.linalg.solve(a, b)}, parece que estamos chamando um único algoritmo, análogo à nossa \code{Lu::new(\&a).resolver(\&b)} do capítulo~\capnum{algebra}. Na prática, o SciPy 1.18.1 combina duas vias para chegar ao LAPACK. A primeira é direta: o módulo \code{scipy.linalg.lapack}, gerado a partir dos arquivos \code{flapack*.pyf.src} via \code{f2py}, expõe as rotinas individuais (\code{dgetrf} para fatoração LU, \code{dgetrs} para substituição triangular, \code{dpotrf} para Cholesky, \code{dsytrf} para fatoração simétrica indefinida, \code{dgecon} para estimar o número de condição). A segunda é a interface de alto nível em \code{scipy/linalg/\_basic.py} (linha 57), que valida formas e tipos em Python e delega o trabalho pesado (linhas 257--259) a uma extensão em C++ escrita com \emph{templates}: \code{scipy/linalg/src/\_batched\_linalg\_module.cc} e \code{\_linalg\_solve.hh}.
+
+Se o usuário não fixa \code{assume\_a}, o código em \code{\_linalg\_solve.hh} (linhas 589--620) inspeciona a matriz \emph{antes} de escolher a fatoração:
+\begin{enumerate}[leftmargin=1.5em]
+  \item Mede as larguras de banda inferior e superior (\code{bandwidth}, linha 591). Se a matriz for diagonal, tridiagonal ou triangular, desvia imediatamente para o solucionador específico ($O(n)$ ou $O(n^2)$).
+  \item Caso contrário, testa se a matriz é simétrica ou hermitiana (\code{is\_sym\_or\_herm}, linha 607). Se for real simétrica, marca \code{St::POS\_DEF} (linha 611) e tenta primeiro \textbf{Cholesky} (\code{solve\_slice\_cholesky}, via \code{dpotrf} + \code{dpocon} + \code{dpotrs}, linhas 79--109), que custa metade das operações de uma LU geral.
+  \item Se \code{dpotrf} falhar com \code{info > 0} (pivô não positivo, indicando que a matriz não é definida positiva naquela precisão), o código restaura a cópia original de $A$ e \textbf{cai sem \code{break}} (linhas 665--684) para o caso \code{St::SYM}: a fatoração simétrica indefinida de Bunch--Kaufman (\code{dsytrf} + \code{dsycon} + \code{dsytrs}).
+  \item Só quando a matriz não tem nenhuma dessas estruturas é que o caminho geral \code{solve\_slice\_general} (linhas 17--48) chama \code{dgetrf}, \code{dgecon} e \code{dgetrs}.
+\end{enumerate}
+
+Há ainda uma proteção ausente na nossa LU da Parte~\parte{modelagem}: em \emph{todos} os caminhos, depois de fatorar, o SciPy estima o recíproco do número de condição \code{rcond} $\approx 1/\kappa_1(A)$ com \code{dgecon}, \code{dpocon} ou \code{dsycon}. Quando \code{rcond < eps} (ou \code{NaN}, linhas 37, 98 e 142 de \code{\_linalg\_solve.hh}), ele sinaliza \code{is\_ill\_conditioned} e \code{\_basic.py} (linha 262) emite um \code{LinAlgWarning}.
+
+\subsection{A matriz de Hilbert: LU do livro contra LAPACK e \code{solve()}}
+
+Para ver cada peça desse mecanismo em ação, o script \code{linalg\_solve.py} compara a solução da matriz de Hilbert $H_n$ ($H_{ij} = 1/(i+j+1)$, com $b = H_n \mathbf{1}$ e solução exata $x = \mathbf{1}$) obtida por três caminhos: a LU em Rust do capítulo~\capnum{algebra} (gravada por \code{comparar/examples/hilbert.rs}), o caminho geral \code{solve(h, b, assume\_a="general")} (que confere ser bit a bit igual a \code{dgetrf} + \code{dgetrs}) e o \code{solve(h, b)} padrão. Na coluna \code{aviso}, \code{g} indica \code{LinAlgWarning} no caminho geral e \code{c} no caminho padrão:
+
+\begin{terminal}
+SciPy 1.18.1, NumPy 2.5.5
+  n   LU livro      getrf    solve()   aviso  pivôs  x(getrf)   solve() usou
+  4   6.11e-13   5.30e-13   3.45e-13      --  sim  dif. 8e-14 Cholesky
+  6   5.26e-10   4.99e-10   3.00e-10      --  sim  dif. 3e-11 Cholesky
+  8   4.19e-07   9.97e-07   3.66e-07      --  sim  dif. 6e-07 Cholesky
+ 10   3.18e-04   9.02e-04   3.32e-04      --  sim  dif. 6e-04 Cholesky
+ 12   3.56e-01   6.11e-01   6.80e-01      gc  sim  dif. 2e-01 Cholesky
+ 14   9.08e+01   1.97e+01   1.07e+01      gc  sim  dif. 8e-01 dsytrf (Cholesky falhou)
+\end{terminal}
+
+Cada coluna desta tabela ensina algo diferente:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Pivôs idênticos, resultados diferentes.} A coluna \code{pivôs} é \code{sim} em todos os $n$ de 4 a 14: a nossa LU em Rust e o \code{dgetrf} do LAPACK escolhem exatamente a mesma permutação de linhas. Ainda assim, as duas soluções diferem de $8 \times 10^{-14}$ em $n=4$ até uma diferença relativa de 80\% (\code{8e-01}) em $n=14$. O motivo não é um erro de implementação: o \code{dgetrf} usa fatoração em blocos apoiada em BLAS nível~3 (multiplicação de submatrizes) e acumula os produtos internos em outra ordem, alterando os últimos bits de arredondamento. Como o número de condição de $H_n$ cresce exponencialmente ($\kappa(H_{12}) \approx 10^{16}$, $\kappa(H_{14}) > 10^{17}$), uma perturbação de $10^{-16}$ nos dados intermediários se amplifica em erro de ordem~1 na resposta.
+  \item \textbf{Cholesky falha em $n=14$ numa matriz definida positiva.} Matematicamente, $H_n$ é simétrica definida positiva para todo $n$. Até $n=12$, o \code{solve()} detecta a simetria, aplica \code{dpotrf} e entrega erros ligeiramente menores que a LU geral. Em $n=14$, o menor autovalor de $H_{14}$ fica abaixo da precisão relativa de \code{f64}, os erros de arredondamento tornam o complemento de Schur não positivo, \code{dpotrf} retorna \code{info > 0} e o \code{\_linalg\_solve.hh} cai automaticamente para \code{dsytrf} — tudo de forma transparente para quem chamou \code{solve(h, b)}.
+  \item \textbf{O valor do aviso automático.} Em $n=12$, todos os três métodos já têm erro entre 36\% e 68\% na solução, mas a nossa LU retorna o vetor em silêncio. O \code{solve()} do SciPy emite \code{LinAlgWarning} (\code{gc}) exatamente a partir de $n=12$, porque a estimativa \code{rcond} cai abaixo de $\varepsilon_{\text{máq}} \approx 2{,}2 \times 10^{-16}$. Pagar por uma chamada extra a \code{dgecon} ($O(n^2)$, desprezível perto do $O(n^3)$ da fatoração) é o preço de não entregar lixo numérico sem aviso.
+\end{itemize}
+
+\begin{atencao}[Mesmo algoritmo, bits diferentes]
+Em sistemas bem-condicionados, a LU do livro e o \code{dgetrf} concordam até a penúltima casa decimal. Em sistemas mal-condicionados como $H_{12}$ ou $H_{14}$, nenhum solucionador em \code{f64} consegue recuperar os dígitos perdidos — e divergir do LAPACK por 20\% ou 80\% significa apenas que os dois estão amplificando ruído de arredondamento diferente. Quem precisa de diagnóstico confiável deve olhar para \code{rcond}, não para a concordância entre implementações.
+\end{atencao}
+
+%=====================================================================
+\section{Matrizes esparsas: CSR, gradiente conjugado e SuperLU}
+%=====================================================================
+
+O maior subpacote do SciPy em linhas de código é \code{scipy/sparse} (105,1 mil linhas, das quais 71,5 mil em C). No capítulo~\capnum{esparsos}, representamos uma matriz esparsa no formato CSR (\emph{Compressed Sparse Row}, linhas esparsas comprimidas) com três vetores: \code{inicio}, \code{colunas} e \code{valores}. No SciPy, um \code{csr\_array} guarda exatamente os mesmos três vetores, com os nomes \code{indptr}, \code{indices} e \code{data}.
+
+Mais surpreendente ainda é abrir o núcleo C++ que calcula o produto matriz-vetor em \code{scipy/sparse/sparsetools/csr.h} (linhas 1131--1146):
+
+\begin{codigocpp}
+template <class I, class T>
+void csr_matvec(const I n_row,
+                const I n_col,
+                const I Ap[],
+                const I Aj[],
+                const T Ax[],
+                const T Xx[],
+                      T Yx[])
+{
+    for(I i = 0; i < n_row; i++){
+        T sum = Yx[i];
+        for(I jj = Ap[i]; jj < Ap[i+1]; jj++){
+            sum += Ax[jj] * Xx[Aj[jj]];
+        }
+        Yx[i] = sum;
+    }
+}
+\end{codigocpp}
+
+É linha por linha o mesmo laço duplo que escrevemos em Rust no capítulo~\capnum{esparsos}. Não há truque escondido no produto CSR básico: o ganho do SciPy vem de instanciar esse \emph{template} para combinações de tipos de índice (\code{int32}, \code{int64}) e de valor (\code{float32}, \code{float64}, complexos), e de construir sobre essa estrutura três camadas de solucionadores em \code{scipy/sparse/linalg/}:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Métodos iterativos em Python puro} (\code{\_isolve/iterative.py}): o gradiente conjugado \code{cg} (linhas 311--430) roda um laço \code{for} em Python; o trabalho pesado de cada iteração cai em \code{A.matvec(p)} (C++, \code{csr\_matvec}) e \code{np.dot} (BLAS). Por receber um \code{LinearOperator}, o mesmo \code{cg} funciona sem sequer montar a matriz em memória.
+  \item \textbf{Solucionador direto esparso via SuperLU} (\code{\_dsolve/linsolve.py}, linhas 280--290): \code{spsolve} passa os vetores \code{data}, \code{indices} e \code{indptr} diretamente para \code{\_superlu.gssv} (\code{\_superlumodule.c}), que chama a biblioteca SuperLU em C. Antes de fatorar $A = LU$, o SuperLU permuta as colunas com o algoritmo COLAMD (\emph{Column Approximate Minimum Degree}, grau mínimo aproximado por coluna) para conter o preenchimento (\emph{fill-in}) dos fatores triangulares.
+  \item \textbf{Autovalores esparsos} (\code{\_eigen/arpack/}): \code{eigsh} e \code{eigs} usam o método de Arnoldi com reinício implícito, originalmente do ARPACK em Fortran~77 e agora implementado na biblioteca C \code{arnaud} embutida no SciPy 1.18.1.
+\end{itemize}
+
+\subsection{Poisson 2D: CSR do livro, \code{cg} e \code{spsolve}}
+
+O script \code{esparso.py} monta a mesma matriz do operador $-\Delta$ em malha $m \times m$ com solução fabricada $u(x,y) = e^x \operatorname{sen}(\pi x)\, e^y \operatorname{sen}(\pi y)$ do capítulo~\capnum{esparsos}, comparando a montagem via produto de Kronecker (\code{sp.kron}) com a nossa montagem linha a linha, e resolve o sistema com \code{cg(rtol=1e-8)} e \code{spsolve}:
+
+\begin{terminal}
+CSR do SciPy igual ao do livro (m = 31): True | tipos: indptr int32, indices int32, data float64
+SciPy, cg(rtol=1e-8):
+     m        n   iterações   erro vs exata
+    63     3969         179        4.38e-04
+   127    16129         360        1.10e-04
+   255    65025         730        2.74e-05
+   511   261121        1477        6.85e-06
+spsolve (SuperLU), m = 127: erro vs exata 1.10e-04
+spsolve (SuperLU), m = 511: erro vs exata 6.85e-06
+\end{terminal}
+
+Os três vetores do CSR do SciPy batem exatamente com os do livro (\code{True}); a diferença de representação está nos tipos de índice: enquanto o Rust usa \code{usize} (64 bits), o SciPy escolhe \code{int32} sempre que o número de não zeros cabe em 32 bits, reduzindo pela metade o tráfego de memória dos índices (que em matrizes muito esparsas é o verdadeiro gargalo de banda).
+
+No \code{cg}, dobrar $m$ dobra o número de iterações (179, 360, 730, 1477), confirmando a teoria do capítulo~\capnum{esparsos}: para o laplaciano 2D, $\kappa(A) = O(m^2)$ e o gradiente conjugado sem pré-condicionador precisa de $O(\sqrt{\kappa}) = O(m)$ iterações. E repare nas duas últimas linhas: o erro frente à solução analítica exata é \textbf{idêntico} no \code{cg} e no \code{spsolve} ($1{,}10 \times 10^{-4}$ em $m=127$ e $6{,}85 \times 10^{-6}$ em $m=511$), caindo por um fator de 4 cada vez que o espaçamento $h = 1/(m+1)$ cai pela metade. Quando o resíduo relativo do método iterativo já está em $10^{-8}$, o erro que sobra é puramente o erro de discretização $O(h^2)$ das diferenças finitas — resolver o sistema linear até $10^{-15}$ com fatoração direta não melhora um único dígito da solução da equação diferencial parcial (EDP).
+
+%=====================================================================
+\section{Equações diferenciais ordinárias: \code{solve\_ivp} e Dormand--Prince}
+%=====================================================================
+
+No subpacote \code{scipy/integrate/}, duas gerações convivem lado a lado. Os solucionadores históricos — quadratura adaptativa \code{quad} (\code{\_\_quadpack.c}) e o integrador rígido/não rígido \code{LSODA} (\code{\_odepackmodule.c}) — são extensões em C. Já a interface moderna \code{solve\_ivp}, em \code{scipy/integrate/\_ivp/}, implementa os métodos explícitos de Runge--Kutta (\code{RK23}, \code{RK45} e \code{DOP853}) em \textbf{Python puro} (\code{scipy/integrate/\_ivp/rk.py}).
+
+Isso não é descuido: em Python, a função do lado direito $f(t, y)$ passada pelo usuário é quase sempre uma função Python, e o custo dominante em sistemas pequenos está em chamá-la — não nas poucas combinações lineares de estágios feitas com \code{np.dot}. O método padrão \code{RK45} (\code{rk.py}, linha 374) é o mesmo par embarcado de Dormand--Prince de ordem 5(4) que implementamos no capítulo~\capnum{edo}, mas três detalhes de engenharia em \code{rk.py} fazem diferença mensurável:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Propriedade FSAL (\emph{First Same As Last}, o primeiro igual ao último).} Na função \code{rk\_step} (\code{rk.py}, linhas 61--71), o primeiro estágio \code{K[0]} reaproveita a derivada \code{f} já calculada no fim do passo anterior; o laço avalia apenas 5 estágios intermediários e calcula \code{f\_new = fun(t + h, y\_new)} como 7º estágio, devolvendo-o para o passo seguinte. Cada tentativa de passo custa \textbf{6 avaliações de $f$}, e não 7.
+  \item \textbf{Controle de passo defensivo.} Em \code{\_step\_impl} (\code{rk.py}, linhas 146--166), o erro local é normalizado por \code{atol + np.maximum(np.abs(y), np.abs(y\_new)) * rtol}, com fator de segurança \code{SAFETY = 0.9} e limites \code{MIN\_FACTOR = 0.2} e \code{MAX\_FACTOR = 10}. Se o passo atual só foi aceito depois de uma rejeição, as linhas 156--157 impõem \code{factor = min(1, factor)}: o passo não pode crescer imediatamente após uma falha, o que evita oscilações de aceita--rejeita em regiões de curvatura forte.
+  \item \textbf{Saída densa (\emph{dense output}) gratuita.} As linhas 178--180 montam um polinômio interpolador quártico \code{RkDenseOutput} a partir da mesma matriz de estágios \code{K}, permitindo avaliar $y(t)$ em qualquer instante intermediário sem encurtar o passo nem fazer novas chamadas a $f$.
+\end{itemize}
+
+\subsection{Órbita excêntrica: FSAL na prática e o salto para \code{DOP853}}
+
+O script \code{ivp.py} integra uma volta completa da órbita kepleriana excêntrica ($e = 0{,}9$) do capítulo~\capnum{edo} com \code{solve\_ivp(method="RK45")}, variando \code{rtol = atol = tol} de $10^{-4}$ a $10^{-12}$, e compara também com o método de ordem 8 \code{DOP853} em \code{tol = 1e-9}:
+
+\begin{terminal}
+solve_ivp(método RK45), rtol = atol = tol, órbita e = 0,9, uma volta:
+     tol   aceitos  rejeitados  avaliações   erro na volta
+   1e-04        23           5         170        7.07e-02
+   1e-06        48          21         416        1.54e-03
+   1e-08       113          23         818        1.10e-05
+   1e-09       175           1        1058        8.45e-07
+   1e-10       278           1        1676        6.47e-08
+   1e-12       698           1        4196        4.11e-10
+DOP853, tol 1e-9: 54 passos, 926 avaliações, erro 9.21e-08
+\end{terminal}
+
+Observe a aritmética das avaliações no \code{RK45}: em \code{tol = 1e-9}, houve 175 passos aceitos e 1 rejeitado (176 tentativas); $176 \times 6 + 2 = 1058$ avaliações (as 2 extras são a derivada inicial e a sondagem de \code{select\_initial\_step} em \code{common.py}). Comparando com o Dormand--Prince em Rust do livro (\code{comparar/examples/orbita.rs}, gravado em \code{dp\_livro.csv}), o gráfico log--log abaixo coloca as duas curvas de eficiência lado a lado:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{loglogaxis}[
+  livro,
+  width=0.74\textwidth,
+  height=5.8cm,
+  xlabel={avaliações de $f(t, y)$},
+  ylabel={erro de posição ao fim de uma volta},
+  legend pos=south west,
+]
+  \addplot[acento,very thick,mark=*,mark size=1.5pt] table[x=avaliacoes,y=erro,col sep=comma]{figuras/dados/bib-scipy/dp_livro.csv};
+  \addlegendentry{Dormand--Prince do livro (7 aval./passo)}
+  \addplot[azul,very thick,mark=square*,mark size=1.4pt] table[x=avaliacoes,y=erro,col sep=comma]{figuras/dados/bib-scipy/dp_scipy.csv};
+  \addlegendentry{SciPy \code{RK45} (6 aval./passo, FSAL)}
+\end{loglogaxis}
+\end{tikzpicture}
+\end{center}
+
+As duas curvas são paralelas — mesma ordem~5, mesma inclinação no gráfico log--log, e praticamente o mesmo erro na volta para cada tolerância (em $10^{-9}$, $8{,}45 \times 10^{-7}$ no SciPy contra $8{,}46 \times 10^{-7}$ no livro; em $10^{-12}$, $4{,}11 \times 10^{-10}$ contra $4{,}10 \times 10^{-10}$). A curva do SciPy fica deslocada à esquerda por um fator quase constante de $6/7 \approx 0{,}857$: 1058 avaliações contra 1246 em $10^{-9}$, e 4196 contra 4914 em $10^{-12}$. Esse deslocamento é o preço exato de não reaproveitar o 7º estágio FSAL. Já a última linha da saída mostra quando vale trocar de método: com \code{DOP853} (Dormand--Prince de ordem~8, 12 estágios), a mesma tolerância $10^{-9}$ cai de 175 para 54 passos e alcança erro quase dez vezes menor ($9{,}21 \times 10^{-8}$) gastando \emph{menos} avaliações (926 contra 1058). Para tolerâncias apertadas em problemas suaves, ordem mais alta vence força bruta.
+
+%=====================================================================
+\section{Otimização: Nelder--Mead, BFGS e o custo de não usar derivadas}
+%=====================================================================
+
+O subpacote \code{scipy/optimize/} (58,6 mil linhas em \code{scipy/}, além dos submódulos \code{highs}, \code{cobyqa} e \code{pyprima} em \code{subprojects/}) concentra algoritmos sob uma fachada única: \code{minimize(fun, x0, method=...)}. Olhar o código de dois métodos dentro de \code{scipy/optimize/\_optimize.py} esclarece tanto as sutilezas de um método sem derivadas quanto o salto obtido quando o gradiente está disponível:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{\code{\_minimize\_neldermead} (\code{\_optimize.py}, linhas 701--900):} usa por padrão os mesmos quatro coeficientes clássicos do capítulo~\capnum{otimizacao} ($\rho=1$, $\chi=2$, $\psi=0{,}5$, $\sigma=0{,}5$, linhas 770--773), com a opção \code{adaptive=True} para ajustá-los à dimensão $N$ (esquema de Gao--Han). Duas escolhas padrão diferem da nossa versão em Rust: o simplex inicial perturba cada coordenada não nula em 5\% (\code{nonzdelt = 0.05}, ou \code{zdelt = 0.00025} se for zero, linhas 775--802), em vez de somar passo fixo $0{,}5$; e a parada padrão exige simultaneamente variação máxima abaixo de \code{xatol = 1e-4} nas coordenadas e \code{fatol = 1e-4} no valor da função (linhas 704 e 869--871).
+  \item \textbf{\code{\_minimize\_bfgs} (\code{\_optimize.py}, linhas 1345--1465):} implementa o método quase-Newton BFGS (\emph{Broyden--Fletcher--Goldfarb--Shanno}). Em vez de montar e inverter a matriz Hessiana a cada passo, mantém uma aproximação $H_k$ da \emph{inversa} da Hessiana, toma a direção de descida $p_k = -H_k \nabla f(x_k)$ (linha 1440), escolhe o tamanho de passo $\alpha_k$ por busca linear com condições de Wolfe (\code{\_line\_search\_wolfe12}, linhas 1442--1445) e atualiza $H_k$ usando apenas a diferença de posição $s_k = x_{k+1} - x_k$ e a diferença de gradientes $y_k = \nabla f(x_{k+1}) - \nabla f(x_k)$. Quando o usuário não passa \code{jac}, o SciPy estima o gradiente por diferenças finitas.
+\end{itemize}
+
+\subsection{Rosenbrock e Rastrigin: livro contra SciPy}
+
+Primeiro, o programa em Rust \code{comparar/examples/rosenbrock.rs} executa o Nelder--Mead do capítulo~\capnum{otimizacao} na função de Rosenbrock a partir de $(-1{,}2, 1)$ (com tolerância $10^{-14}$ e simplex de aresta $0{,}5$) e nas 10 partidas da função de Rastrigin:
+
+\begin{terminal}
+Rosenbrock, Nelder–Mead do livro: x = (1.000000, 1.000000), f = 1.26e-28, 294 avaliações
+Rastrigin, 10 partidas, Nelder–Mead do livro: global em 1/10, 1007 avaliações no total
+\end{terminal}
+
+Em seguida, \code{otim.py} roda os mesmos problemas no SciPy, testando o Nelder--Mead padrão, o Nelder--Mead com o simplex do livro, o Nelder--Mead com o simplex e as tolerâncias equivalentes às do livro (\code{xatol=1e-14, fatol=1e-28}), e o BFGS com gradiente exato e por diferenças finitas:
+
+\begin{terminal}
+Rosenbrock a partir de (-1.2, 1):
+  Nelder-Mead, padrão                        f =  8.2e-10, 159 aval.
+  Nelder-Mead, simplex do livro              f =  1.4e-10, 156 aval.
+  Nelder-Mead, simplex do livro, tol. 1e-14  f =  4.9e-30, 302 aval.
+    comparado ao livro: 1ª avaliação diferente: 15; 1ª com diferença > 1e-6: 181
+  BFGS, gradiente exato                      f =  2.5e-15,  39 aval., 39 grad.
+  BFGS, gradiente por diferenças             f =  2.0e-11, 117 aval.
+
+Rastrigin, as 10 partidas do capítulo:
+  Nelder-Mead, padrão    global em 1/10, 571 avaliações, pior valor 40.79
+  BFGS, gradiente exato  global em 1/10, 113 avaliações, pior valor 40.79
+\end{terminal}
+
+A evolução do melhor valor de $f$ ao longo das avaliações na Rosenbrock resume visualmente as quatro curvas:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{semilogyaxis}[
+  livro,
+  width=0.78\textwidth,
+  height=6.0cm,
+  xlabel={avaliações de $f$},
+  ylabel={melhor $f(x)$ encontrado},
+  xmin=0,
+  xmax=310,
+  ymin=1e-30,
+  ymax=1e2,
+  legend pos=south west,
+  legend style={font=\scriptsize},
+]
+  \addplot[acento,very thick] table[x=aval,y=melhor,col sep=comma]{figuras/dados/bib-scipy/nm_livro.csv};
+  \addlegendentry{Nelder--Mead do livro (tol. $10^{-14}$)}
+  \addplot[azul,thick,dashed] table[x=aval,y=melhor,col sep=comma]{figuras/dados/bib-scipy/nm_scipy_justo.csv};
+  \addlegendentry{SciPy Nelder--Mead (mesmo simplex e tol.)}
+  \addplot[amarelo,thick,dotted] table[x=aval,y=melhor,col sep=comma]{figuras/dados/bib-scipy/nm_scipy.csv};
+  \addlegendentry{SciPy Nelder--Mead (padrão)}
+  \addplot[verde,very thick] table[x=aval,y=melhor,col sep=comma]{figuras/dados/bib-scipy/bfgs.csv};
+  \addlegendentry{SciPy BFGS (gradiente exato)}
+\end{semilogyaxis}
+\end{tikzpicture}
+\end{center}
+
+Três conclusões saem diretamente desses números:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Mesmos coeficientes, mesma convergência — até os arredondamentos separarem o caminho.} Quando damos ao SciPy exatamente o mesmo simplex inicial e as mesmas tolerâncias do livro, as duas curvas de Nelder--Mead ficam praticamente coladas (294 avaliações para $f = 1{,}26 \times 10^{-28}$ no livro; 302 avaliações para $f = 4{,}9 \times 10^{-30}$ no SciPy). Mesmo assim, a 1ª diferença de bit aparece já na avaliação 15, e a partir da avaliação 181 as trajetórias no fundo do vale parabólico já divergem por mais de $10^{-6}$, porque a ordem exata das operações em \code{f64} e o tratamento de contração alteram pequenas decisões de ramo. Já o Nelder--Mead padrão para em 159 avaliações ($f = 8{,}2 \times 10^{-10}$) simplesmente porque \code{xatol = 1e-4} e \code{fatol = 1e-4} são frouxos de propósito.
+  \item \textbf{Usar o gradiente muda a ordem de grandeza do custo.} No vale estreito e curvo da Rosenbrock, o BFGS com gradiente exato converge em \textbf{39 avaliações} (e 39 gradientes) para $f = 2{,}5 \times 10^{-15}$ — quase oito vezes menos avaliações que o Nelder--Mead na mesma precisão. Mesmo quando não escrevemos o gradiente e o BFGS o aproxima por diferenças finitas (3 avaliações de $f$ por passo em $\mathbb{R}^2$), ele ainda vence o Nelder--Mead padrão: 117 avaliações para $f = 2{,}0 \times 10^{-11}$ contra 159 avaliações para $8{,}2 \times 10^{-10}$.
+  \item \textbf{Um otimizador melhor não transforma busca local em global.} Na função de Rastrigin, cheia de mínimos locais em grade, o BFGS com gradiente exato gasta cinco vezes menos avaliações que o Nelder--Mead padrão (113 contra 571) e quase nove vezes menos que o Nelder--Mead do livro (1007), mas \textbf{acerta o mínimo global exatamente na mesma única partida de 10}, com exatamente o mesmo pior valor (40,79). A velocidade de descida local só faz o algoritmo cair mais depressa na bacia em que começou.
+\end{enumerate}
+
+\begin{raciociniocerto}{Saber o que a biblioteca faz por dentro evita dois erros opostos}
+O primeiro erro é tratar o SciPy como caixa-preta mágica: achar que \code{solve()} vence mal-condicionamento em \code{f64}, que \code{spsolve} melhora o erro de discretização de uma EDP ou que \code{BFGS} encontra mínimos globais. O segundo erro é subestimar o valor da engenharia acumulada ali: o despacho automático de \code{solve()} com estimativa de \code{rcond}, o reaproveitamento FSAL no \code{RK45}, o pré-ordenamento COLAMD do SuperLU e a busca linear de Wolfe no BFGS são exatamente o que separa um protótipo didático de uma ferramenta de uso diário.
+\end{raciociniocerto}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O SciPy 1.18.1 soma 520,2 mil linhas não vazias em \code{scipy/} (52\% Python, 29\% C, 9\% C++, 6\% Cython, 2,5\% Fortran e 1,2\% \code{f2py}), mais 194,1 mil linhas de testes e 833,9 mil linhas de bibliotecas de terceiros em \code{subprojects/} (\code{boost\_math}, \code{highs}, \code{unuran}, \code{xsf}, \code{qhull\_r}, \code{duccfft}).
+  \item O sistema de compilação Meson declara C17, C++17 e Cython, vinculando BLAS/LAPACK (OpenBLAS por padrão). Quase todo o Fortran histórico foi reescrito em C (QUADPACK, ODEPACK, ARPACK via \code{arnaud}); em \code{scipy/}, só sobraram 13,0 mil linhas de Fortran em \code{scipy/odr/odrpack/}.
+  \item \code{scipy.linalg.solve} inspeciona largura de banda e simetria em C++ (\code{\_linalg\_solve.hh}), tenta Cholesky (\code{dpotrf}) em matrizes simétricas, cai automaticamente para \code{dsytrf} quando Cholesky falha (como na matriz de Hilbert $H_{14}$) e estima \code{rcond} para emitir \code{LinAlgWarning} a partir de $H_{12}$.
+  \item O formato CSR do SciPy usa os mesmos três vetores do livro (\code{indptr}, \code{indices}, \code{data}, com índices \code{int32}) e o mesmo laço \code{csr\_matvec} em C++. No Poisson 2D, \code{cg(rtol=1e-8)} (em Python sobre \code{csr\_matvec}) e \code{spsolve} (SuperLU em C) dão o mesmo erro frente à solução exata ($1{,}10 \times 10^{-4}$ em $m=127$; $6{,}85 \times 10^{-6}$ em $m=511$), limitado pela discretização $O(h^2)$.
+  \item \code{solve\_ivp(method="RK45")} é escrito em Python puro (\code{\_ivp/rk.py}), entrega o mesmo erro do Dormand--Prince do livro na órbita $e=0{,}9$, mas gasta cerca de 15\% menos avaliações (razão $6/7$) graças ao reaproveitamento FSAL; trocar para \code{DOP853} (ordem 8) reduz 175 para 54 passos em \code{tol = 1e-9} com erro quase dez vezes menor.
+  \item Na Rosenbrock, o Nelder--Mead do SciPy com o mesmo simplex e tolerância iguala o do livro ($f \approx 10^{-29}$ em ~300 avaliações), enquanto o BFGS com gradiente exato converge em 39 avaliações ($f = 2{,}5 \times 10^{-15}$). Na Rastrigin, porém, ambos acertam o mínimo global em apenas 1 de 10 partidas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+BLAS & \emph{Basic Linear Algebra Subprograms}: operações básicas de vetores e matrizes \\
+LAPACK & \emph{Linear Algebra Package}: fatorações e sistemas lineares densos sobre BLAS \\
+\code{f2py} & \emph{Fortran to Python interface generator}: gera extensões Python a partir de assinaturas \code{.pyf} \\
+CSR & \emph{Compressed Sparse Row}: formato esparso por linhas (\code{indptr}, \code{indices}, \code{data}) \\
+SuperLU & biblioteca em C de fatoração LU direta para matrizes esparsas \\
+COLAMD & \emph{Column Approximate Minimum Degree}: pré-ordenação de colunas para reduzir preenchimento \\
+ARPACK & biblioteca de autovalores esparsos por Arnoldi com reinício implícito (reescrita em C como \code{arnaud} no SciPy 1.18) \\
+EDO, EDP & equação diferencial ordinária; equação diferencial parcial \\
+FSAL & \emph{First Same As Last}: o último estágio de um passo de Runge--Kutta serve de primeiro estágio do próximo \\
+BFGS & método quase-Newton de Broyden--Fletcher--Goldfarb--Shanno \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Rode \code{linalg\_solve.py tempo} e \code{cargo run --release --example hilbert -- tempo} (em \code{codigo/bibliotecas/scipy/comparar}) para $n = 1000$ com uma \emph{thread}. Quanto do tempo de \code{scipy.linalg.solve(a, b)} vai para \code{dgetrf}, quanto vai para \code{dgecon} e quanto é a checagem de simetria comparada a \code{assume\_a="general"}?
+  \item Rode \code{esparso.py tempo} e \code{cargo run --release --example poisson -- tempo}. Compare o tempo do produto \code{A @ x} e do \code{cg} em Python com os da nossa implementação em Rust para $m = 511$ ($n = 261\,121$). Onde aparece o custo do laço de \code{cg} estar em Python, e quando o \code{spsolve} (SuperLU) fica mais lento ou mais rápido que o \code{cg}?
+  \item Implemente a propriedade FSAL no integrador \code{integrar\_adaptativo} do capítulo~\capnum{edo}, guardando \code{k7} de cada passo aceito para reutilizá-lo como \code{k1} no passo seguinte. Refaça a curva da órbita $e = 0{,}9$ e confira se o número de avaliações encosta no do \code{RK45} do SciPy.
+  \item Em \code{otim.py}, ative \code{adaptive=True} no Nelder--Mead e aumente a dimensão da função de Rosenbrock de $N = 2$ para $N = 6$ e $N = 10$ (a \code{scipy.optimize.rosen} já aceita qualquer dimensão). Compare o número de avaliações do Nelder--Mead padrão, do Nelder--Mead adaptativo e do BFGS.
+  \item Inspecione \code{scipy/optimize/\_optimize.py} ao redor da linha 1465 para ver a fórmula exata de atualização da matriz \code{Hk} no BFGS, incluindo a salvaguarda quando \code{rhok = 1 / dot(yk, sk)} fica mal-condicionado ou negativo. Por que a busca linear de Wolfe é essencial para garantir que \code{Hk} permaneça definida positiva?
+\end{exercicios}

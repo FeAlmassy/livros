@@ -1,0 +1,700 @@
+\chapter{Redes profundas: como treinar muitas camadas}
+\label{cap:ml-profundas}
+
+A rede convolucional do capítulo~\capnum{ml-cnn} tem quatro camadas com pesos. As redes que dominam a área desde meados da década
+de 2010 têm dezenas ou centenas. Empilhar camadas parece fácil (é um laço a mais na construção da rede), mas, feito sem cuidado,
+o resultado não treina. Este capítulo mede esse fracasso na \code{aprendiz} e depois monta, peça por peça, as técnicas que o
+resolveram: conexões residuais, normalização, \emph{dropout}, o AdamW e as agendas de taxa. No fim, as peças se juntam num
+\emph{bloco} padrão, o mesmo que o Transformer do capítulo~\capnum{ml-transformer} vai empilhar. No caminho, aparece também a
+surpresa prometida no capítulo~\capnum{ml-oficio}: a dupla descida.
+
+Todo o código está em \code{codigo/ml-ia/profundas}, um crate que usa a \code{aprendiz} sem modificá-la: as camadas novas são
+montadas compondo as operações que já existem. Para caber no tempo, quase todos os experimentos usam subconjuntos do MNIST (as
+primeiras 10 mil imagens de treino, ou menos) e treinos curtos; o teste é sempre feito nas 10 mil imagens de teste. Cada número é
+de uma única semente: diferenças de poucos décimos de ponto percentual entre duas linhas não devem ser lidas como reais.
+
+%=====================================================================
+\section{O problema: empilhar camadas}
+%=====================================================================
+
+A rede do experimento é a mais simples possível: $L$ camadas densas, todas de largura 128, com ReLU entre elas:
+$784 \to 128 \to \cdots \to 128 \to 10$. Com $L = 2$ ela é a rede de uma camada escondida do capítulo~\capnum{mnist}; com
+$L = 50$, tem 48 camadas escondidas. Escrevendo $h_l$ para a saída da camada $l$ (antes da ReLU), cada camada escondida faz
+\[
+  h_{l+1} = W_l \operatorname{relu}(h_l) + b_l .
+\]
+Duas medidas. A primeira, antes de qualquer treino: uma retropropagação num lote fixo de 256 imagens, guardando a norma do
+gradiente da matriz de pesos de cada camada, $\lVert \partial L / \partial W_l \rVert$ (a norma de Frobenius: a raiz da soma dos
+quadrados). A segunda: um treino curto, de 2 épocas de Adam (taxa 0,001) nas primeiras 10 mil imagens, e a acurácia no teste.
+Três inicializações dos pesos: desvio fixo 0,01 (a ``ingênua'', comum em código antigo), a de Xavier, $\sqrt{1/d}$, e a de He,
+$\sqrt{2/d}$, que é a da \code{Linear::new} (capítulo~\capnum{treino}; $d$ é o número de entradas da camada).
+
+\begin{terminal}
+rede de 20 camadas densas (largura 128), antes de treinar, lote de 256 imagens:
+                  RMS saída     perda   |g| cam 1 |g| cam 10 |g| cam 20 maior/menor
+  desvio 0,01      1.84e-22   2.303e0    1.05e-21   1.15e-21   1.40e-21     2.27e0
+  Xavier            6.31e-4   2.303e0     1.00e-3    4.45e-4    5.42e-4     3.08e0
+  He                6.46e-1   2.477e0     9.78e-1    8.24e-1    9.32e-1     3.03e0
+rede de 50 camadas densas (largura 128), antes de treinar, lote de 256 imagens:
+                  RMS saída     perda   |g| cam 1 |g| cam 25 |g| cam 50 maior/menor
+  desvio 0,01        0.00e0   2.303e0      0.00e0     0.00e0     0.00e0        NaN
+  Xavier            1.18e-8   2.303e0     2.25e-8    1.19e-8    1.31e-8     3.56e0
+  He                3.97e-1   2.352e0     6.12e-1    4.64e-1    4.66e-1     4.89e0
+\end{terminal}
+
+O RMS (a raiz da média dos quadrados) da saída mostra o que o capítulo~\capnum{treino} já tinha medido com 5 camadas: com desvio
+0,01 o sinal encolhe a cada camada, e depois de 20 sobra $10^{-22}$; com 50, o \code{f32} não representa mais o número, e a saída
+é zero exato (o menor \code{f32} positivo é da ordem de $10^{-45}$, capítulo~\capnum{flutuante}). A de Xavier encolhe mais devagar:
+ela foi pensada para ativações simétricas, como a tangente hiperbólica, e a ReLU, que zera metade das entradas, corta a variância
+pela metade em cada camada. Com 20 camadas, $2^{-10}$ no tamanho do sinal, perto do $6{,}3 \times 10^{-4}$ medido. A de He compensa
+exatamente esse fator 2 e mantém o sinal de tamanho constante.
+
+Mas o resultado mais interessante da tabela é outro: \emph{dentro} de cada rede, os gradientes das camadas têm quase o mesmo
+tamanho. A coluna da direita é a razão entre a maior e a menor norma das 20 (ou 50) camadas, e fica entre 2 e 5 em todos os casos.
+O gradiente ``some'', mas some igual em todas as camadas. O motivo está na regra da cadeia da camada densa
+(capítulo~\capnum{autograd}): o gradiente de $W_l$ é o produto da entrada da camada pelo gradiente que chega à saída dela,
+\[
+  \frac{\partial L}{\partial W_l} = \operatorname{relu}(h_l)^{\mathsf T}\, \delta_{l+1}, \qquad \delta_{l+1} = \frac{\partial L}{\partial h_{l+1}} .
+\]
+Se cada camada multiplica o sinal por um fator $c$ na ida, ela multiplica o gradiente por um fator parecido na volta. Na camada
+$l$, a entrada já foi multiplicada $l$ vezes, e o gradiente que volta, $L - l$ vezes: o produto tem $c^{L}$ em todas as camadas.
+O gradiente pequeno não é um defeito das primeiras camadas; é a rede inteira que começa morta.
+
+Agora o treino curto. Cada célula é a perda média de treino na última época e a acurácia no teste:
+
+\begin{terminal}
+treino curto (10 mil imagens, 2 épocas, Adam 0,001): perda treino, teste
+  camadas:                   2             5            10            20            50
+  desvio 0,01     0.330 0.9017  0.969 0.7543  1.696 0.3326  2.301 0.1135  2.301 0.1135
+  Xavier          0.291 0.9154  0.227 0.9266  0.259 0.9282  0.927 0.7551  2.301 0.1135
+  He              0.273 0.9202  0.200 0.9234  0.226 0.9291  0.365 0.9115  1.317 0.2984
+\end{terminal}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Desvio 0,01} já falha com 10 camadas e, com 20, não sai do lugar: a perda fica em $2{,}301 \approx \ln 10$ e a
+        acurácia em 0,1135, que é a fração de ``1'' no teste (a rede responde sempre a mesma classe).
+  \item \textbf{Xavier} aguenta 10 camadas e cai com 20. Repare que a perda de 20 camadas, 0,927, mostra que ela aprende algo,
+        apesar de os gradientes iniciais serem de $10^{-3}$: o Adam divide cada passo pela raiz da média dos quadrados do
+        gradiente, e por isso é quase indiferente à escala dele (capítulo~\capnum{otimizadores}). Com 50 camadas, os gradientes
+        são de $10^{-8}$ (e cada elemento da matriz, muito menor), abaixo do $\varepsilon = 10^{-8}$ que o Adam soma no
+        denominador, e o passo vira praticamente zero.
+  \item \textbf{He} vai bem até 20 camadas (0,91) e falha com 50: 0,298. E aqui os gradientes iniciais estavam ótimos (0,4 a
+        0,6 em todas as camadas).
+\end{itemize}
+
+O último caso é o importante, porque não tem a explicação fácil. Com 50 camadas e a inicialização certa, a perda de \emph{treino}
+fica em 1,317, contra 0,27 da rede de 2 camadas. Não é sobreajuste (a rede maior acerta menos até o treino); é dificuldade de
+otimizar. A rede de 50 camadas poderia, em princípio, imitar a de 2: bastaria que 48 camadas aprendessem a identidade. Mas, com
+pesos sorteados e uma ReLU entre elas, a identidade é um ponto muito específico do espaço de pesos, e o gradiente não acha o
+caminho. Esse fenômeno, que He, Zhang, Ren e Sun chamaram de \termo{degradação} no artigo da ResNet (2015), é o problema que a
+próxima seção resolve.
+
+%=====================================================================
+\section{Conexões residuais}
+%=====================================================================
+
+A ideia da ResNet é mudar o que cada camada precisa aprender. Em vez de $h_{l+1} = f(h_l)$, a camada calcula uma
+\emph{correção}:
+\[
+  h_{l+1} = h_l + f(h_l), \qquad f(h) = W \operatorname{relu}(h) + b .
+\]
+Se a melhor coisa a fazer for não mudar nada, basta $f = 0$, o que é fácil de aprender: pesos pequenos. E o gradiente ganha um
+caminho direto: a derivada de $h_{l+1}$ em relação a $h_l$ é $I + \partial f/\partial h_l$, e a parte $I$ leva o gradiente da saída
+até a primeira camada sem passar por nenhuma multiplicação. Na \code{aprendiz}, o bloco residual é uma linha:
+
+\begin{codigo}
+/// Bloco residual: x + f(x).
+pub struct Residual(pub Box<dyn Modulo>);
+
+impl Modulo for Residual {
+    fn frente(&self, x: &Var) -> Var {
+        x.mais(&self.0.frente(x))
+    }
+    fn parametros(&self) -> Vec<Var> {
+        self.0.parametros()
+    }
+}
+\end{codigo}
+
+A rede residual tem exatamente os mesmos pesos da plana (mesma semente, mesmo número de parâmetros); só muda o ``$h_l +$''.
+
+\begin{terminal}
+rede de 20 camadas densas (largura 128), antes de treinar, lote de 256 imagens:
+                  RMS saída     perda   |g| cam 1 |g| cam 10 |g| cam 20 maior/menor
+  plana, He         6.46e-1   2.477e0     9.78e-1    8.24e-1    9.32e-1     3.03e0
+    RMS por camada: 4.40e-1 4.43e-1 4.45e-1 4.33e-1 ... 7.17e-1 4.59e-1 6.46e-1
+  residual, He       2.17e2   4.095e2      1.64e3     1.21e3     1.63e3     3.38e0
+    RMS por camada: 4.40e-1 6.39e-1 9.33e-1 1.41e0 ... 2.62e2 1.79e2 2.17e2
+  residual, zero    4.74e-1   2.429e0      1.31e0    5.04e-1    5.06e-1     2.61e0
+    RMS por camada: 4.40e-1 4.40e-1 4.40e-1 4.40e-1 ... 4.40e-1 3.10e-1 4.74e-1
+\end{terminal}
+
+A primeira tentativa (``residual, He'') explode: o RMS cresce camada a camada, $0{,}44 \to 0{,}64 \to 0{,}93 \to 1{,}41$, um fator
+perto de $\sqrt 2 \approx 1{,}41$ por camada, e a saída de 20 camadas tem tamanho 217, com perda inicial de 409. A conta explica o
+fator. A inicialização de He foi feita para que $f(h)$ tenha o mesmo tamanho que $h$; somar $h$ e $f(h)$, quase independentes,
+soma as variâncias, e a variância dobra a cada bloco. Com 50 camadas, o RMS chega a $1{,}5 \times 10^{7}$. A conexão residual
+resolve a volta do gradiente, mas estraga a ida do sinal.
+
+A correção que usei aqui, escolhida depois de ver essa explosão, é começar cada ramo em zero: os pesos $W$ das camadas
+escondidas começam todos em 0 (a primeira e a última camada continuam com He). Assim, no início, cada bloco é a identidade, e a
+rede de 50 camadas começa como se fosse a de 2 (o RMS fica em 0,44 em todas as camadas). O gradiente de $W$ não é zero, porque é
+$\operatorname{relu}(h)^{\mathsf T}\delta$ e nem $h$ nem $\delta$ são zero: a rede aprende a sair da identidade. Variações dessa
+ideia (zerar a última camada de cada ramo, ou escalar o ramo por um número pequeno) aparecem em vários trabalhos sobre redes
+residuais, como o da inicialização Fixup (Zhang, Dauphin e Ma, 2019). A próxima seção mostra a solução mais usada, que é
+normalizar.
+
+\begin{terminal}
+treino curto (10 mil imagens, 2 épocas, Adam 0,001): perda treino, teste
+  camadas:                   2             5            10            20            50
+  plana, He       0.273 0.9202  0.200 0.9234  0.226 0.9291  0.365 0.9115  1.317 0.2984
+  residual, He    0.273 0.9202  0.191 0.9382  0.253 0.9153  0.711 0.8134 46.429 0.1203
+  residual, zero  0.273 0.9202  0.202 0.9346  0.179 0.9382  0.193 0.9330  0.230 0.9302
+\end{terminal}
+
+Com o ramo começando em zero, a profundidade deixa de atrapalhar: 0,9346, 0,9382, 0,9330 e 0,9302 para 5, 10, 20 e 50 camadas,
+e a perda de treino de 50 camadas é 0,230, contra 1,317 da plana. O que a profundidade \emph{não} fez foi melhorar muito o
+resultado: com 10 mil imagens e 2 épocas, uma rede de 10 camadas já é mais que suficiente para o MNIST. O ganho das conexões
+residuais aqui é poder empilhar sem medo; o ganho de empilhar aparece em problemas maiores (a ResNet de 2015 tinha 152 camadas
+para as fotos do ImageNet).
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=6cm,xmode=log,log basis x=10,xtick={2,5,10,20,50},
+             xticklabels={2,5,10,20,50},xlabel={número de camadas densas},ylabel={acurácia no teste},
+             ymin=0,ymax=1,legend pos=south west,legend columns=2]
+  \addplot[azul,mark=square*,mark size=1.4pt] table[x=camadas,y=c1,col sep=comma]{figuras/dados/ml-profundas/acc_inicializacao.csv};
+  \addlegendentry{plana, Xavier}
+  \addplot[vermelho,mark=*,mark size=1.4pt] table[x=camadas,y=c2,col sep=comma]{figuras/dados/ml-profundas/acc_inicializacao.csv};
+  \addlegendentry{plana, He}
+  \addplot[amarelo,mark=triangle*,mark size=1.8pt] table[x=camadas,y=c1,col sep=comma]{figuras/dados/ml-profundas/acc_normalizacao.csv};
+  \addlegendentry{plana + BN}
+  \addplot[acento,very thick,mark=diamond*,mark size=1.8pt] table[x=camadas,y=c2,col sep=comma]{figuras/dados/ml-profundas/acc_residual.csv};
+  \addlegendentry{residual, ramo em zero}
+  \addplot[verde,very thick,mark=pentagon*,mark size=1.6pt] table[x=camadas,y=c2,col sep=comma]{figuras/dados/ml-profundas/acc_normalizacao.csv};
+  \addlegendentry{residual + LN}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O gráfico reúne as acurácias do capítulo inteiro, incluindo duas curvas da próxima seção (BN e LN). As curvas de cima, quase
+sobrepostas, são as duas redes residuais; a de Xavier e a da BatchNorm também quase coincidem (0,755 e 0,749 com 20 camadas).
+
+%=====================================================================
+\section{Normalização}
+%=====================================================================
+
+A outra família de soluções ataca o tamanho do sinal diretamente: em vez de confiar na inicialização para manter as ativações
+num tamanho razoável, a rede as \emph{força} para lá, a cada passo, durante todo o treino.
+
+\subsection{LayerNorm}
+
+A \termo{normalização de camada} (\emph{layer normalization}, Ba, Kiros e Hinton, 2016) trata cada exemplo separadamente. Para uma
+linha $x$ com $d$ valores (os $d$ neurônios da camada para um exemplo),
+\[
+  \mu = \frac1d \sum_j x_j, \qquad \sigma^2 = \frac1d \sum_j (x_j - \mu)^2, \qquad
+  y_j = \gamma_j \frac{x_j - \mu}{\sqrt{\sigma^2 + \varepsilon}} + \beta_j ,
+\]
+com um ganho $\gamma$ e um viés $\beta$ aprendidos (começam em 1 e 0), para que a rede possa desfazer a normalização se precisar,
+e $\varepsilon = 10^{-5}$ para não dividir por zero. A \code{aprendiz} não tem ``média por linha'' nem ``repetir uma coluna'', mas
+as duas coisas são multiplicações de matrizes por constantes (o truque do teste \code{softmax\_por\_composicao}): $x$ ($n \times d$)
+vezes uma coluna de $1/d$ ($d \times 1$) dá a média de cada linha; uma coluna ($n \times 1$) vezes uma linha de uns ($1 \times d$)
+repete o valor em todas as colunas.
+
+\begin{codigo}
+impl Modulo for LayerNorm {
+    fn frente(&self, x: &Var) -> Var {
+        let (n, d) = x.valor().forma();
+        let media_da_linha = constante(d, 1, 1.0 / d as f32); // x·(1/d): média da linha, n × 1
+        let repete = constante(1, d, 1.0); // (n × 1)·(1 × d): repete nas colunas
+        let centrado = x.menos(&x.matmul(&media_da_linha).matmul(&repete));
+        let var = centrado.quadrado().matmul(&media_da_linha); // n × 1
+        let desvio = var.mais(&constante(n, 1, self.eps)).raiz().matmul(&repete);
+        let z = centrado.dividir(&desvio);
+        z.vezes(&constante(n, 1, 1.0).matmul(&self.ganho)).mais_linha(&self.vies)
+    }
+    // parametros: ganho e viés
+}
+\end{codigo}
+
+O gradiente sai sozinho, pela regra da cadeia de cada operação. O crate tem um teste que confere o gradiente da LayerNorm (e o da
+BatchNorm, logo adiante) por diferenças finitas, como os testes do capítulo~\capnum{autograd}, e os dois passam. E a saída faz o
+que promete: quatro imagens passam por uma camada densa $784 \to 8$ e depois pela LayerNorm,
+
+\begin{terminal}
+LayerNorm em 4 exemplos com 8 neurônios:
+  exemplo   antes: média  variância    depois: média   variância
+        0        -0.1624     0.4179           1.9e-9    0.999976
+        1         0.1323     0.2631           1.1e-8    0.999962
+        2         0.1464     0.1544          -7.5e-9    0.999935
+        3         0.1824     0.1143          -1.6e-8    0.999913
+  entrada ×100 + 5: maior diferença na saída 5.9e-5
+\end{terminal}
+
+Média zero, até o arredondamento do \code{f32}, e variância 1 menos um pouquinho, que é o $\varepsilon$: no exemplo 0,
+$0{,}4179/(0{,}4179 + 10^{-5}) = 0{,}999976$, exatamente o valor impresso. A última linha mostra a propriedade que interessa:
+multiplicar a entrada por 100 e somar 5 não muda a saída (a diferença de $6 \times 10^{-5}$ vem de novo do $\varepsilon$, que
+pesa diferente quando a variância é 10 mil vezes maior). Uma camada seguida de LayerNorm não se importa com o tamanho do que
+recebe, e o sinal não pode nem sumir nem explodir.
+
+\subsection{BatchNorm}
+
+A \termo{normalização em lote} (\emph{batch normalization}, Ioffe e Szegedy, 2015) veio antes e foi a peça que tornou possível
+treinar as primeiras redes convolucionais muito profundas, a ResNet incluída. A conta é a mesma, mas por \emph{coluna}: cada
+neurônio é normalizado com a média e a variância dele \emph{no lote}. Na \code{aprendiz}, a média de cada coluna é uma linha de
+$1/n$ ($1 \times n$) vezes $x$.
+
+Isso cria um problema que a LayerNorm não tem: a saída de um exemplo depende dos outros exemplos do lote. No treino, tudo bem (é
+até uma fonte de ruído útil). Mas, em uso, a rede recebe uma imagem por vez, e a média de um lote de uma imagem é a própria
+imagem: tudo vira zero. A solução da BatchNorm é ter dois modos. No treino, ela usa as estatísticas do lote e, de passagem,
+mantém médias móveis delas (a cada lote, $\bar\mu \leftarrow 0{,}9\,\bar\mu + 0{,}1\,\mu_{\text{lote}}$, o mesmo para a
+variância). Na avaliação, usa as médias móveis, que são constantes, e cada exemplo passa a ser tratado sozinho:
+
+\begin{codigo}
+let z = if self.modo.treinando() {
+    let media_da_coluna = constante(1, n, 1.0 / n as f32); // (1 × n)·x: média da coluna
+    let media = media_da_coluna.matmul(x);
+    let centrado = x.menos(&uns_col.matmul(&media));
+    let var = media_da_coluna.matmul(&centrado.quadrado()); // 1 × d
+    // ... atualiza media_movel e var_movel com os valores (fora do grafo)
+    let desvio = uns_col.matmul(&var.mais(&constante(1, d, self.eps)).raiz());
+    centrado.dividir(&desvio)
+} else {
+    // médias móveis: constantes, sem gradiente
+    x.mais_linha(&Var::constante(menos_media)).vezes(&uns_col.matmul(&Var::constante(inv)))
+};
+\end{codigo}
+
+O \code{modo} é um \code{Rc<Cell<bool>>} compartilhado por todas as camadas da rede (o \emph{dropout}, mais adiante, também
+usa). Para ver o que acontece quando se esquece de trocar o modo, uma rede de 20 camadas com BatchNorm, e outra com LayerNorm,
+depois do treino curto, avaliadas de cinco jeitos:
+
+\begin{terminal}
+BatchNorm, 20 camadas, depois do treino curto; acurácia no teste:
+  modo avaliação, lotes de 1000:                  0.7492
+  modo avaliação, uma imagem por vez:             0.7492
+  modo treino, lotes de 1000:                     0.7312
+  modo treino, lotes de 1000 ordenados por dígito: 0.1425
+  modo treino, uma imagem por vez:                0.1010
+
+LayerNorm, 20 camadas, depois do treino curto; acurácia no teste:
+  modo avaliação, lotes de 1000:                  0.9002
+  modo avaliação, uma imagem por vez:             0.9002
+  modo treino, lotes de 1000:                     0.9002
+  modo treino, lotes de 1000 ordenados por dígito: 0.9002
+  modo treino, uma imagem por vez:                0.9002
+\end{terminal}
+
+No modo de avaliação, a BatchNorm dá o mesmo resultado com lotes de 1000 ou de 1. No modo de treino, depende de com quem a imagem
+está: em lotes grandes e misturados, quase igual (0,73, porque as estatísticas de 1000 imagens de teste são parecidas com as
+médias móveis); em lotes com um dígito só, 0,14, porque normalizar ``em relação aos outros 7'' apaga justamente o que os 7 têm em
+comum; uma imagem por vez, 0,10, o acaso. A LayerNorm não tem esse problema: os cinco números são iguais. Esse é um dos motivos
+pelos quais os Transformers, que processam sequências de tamanhos variados, usam a LayerNorm.
+
+\subsection{O efeito no treino}
+
+As três variantes, nas mesmas redes da primeira seção. ``Plana + LN'' é $h_{l+1} = W\operatorname{relu}(\mathrm{LN}(h_l)) + b$;
+``residual + LN'' é $h_{l+1} = h_l + W\operatorname{relu}(\mathrm{LN}(h_l)) + b$, com inicialização de He em todos os pesos (sem o
+ramo em zero):
+
+\begin{terminal}
+rede de 50 camadas densas (largura 128), antes de treinar, lote de 256 imagens:
+                  RMS saída     perda   |g| cam 1 |g| cam 25 |g| cam 50 maior/menor
+  plana + LN        7.17e-1   2.473e0     9.06e-1    8.65e-1     1.68e0     7.49e0
+  plana + BN        8.44e-1   2.559e0      9.24e3     3.86e1    5.98e-1     1.55e4
+  residual + LN      1.16e0   2.778e0      2.37e0    3.20e-1     2.10e0     8.71e0
+\end{terminal}
+
+\begin{terminal}
+treino curto (10 mil imagens, 2 épocas, Adam 0,001): perda treino, teste
+  camadas:                   2             5            10            20            50
+  plana + LN      0.217 0.9338  0.181 0.9331  0.252 0.9264  0.437 0.9002  2.311 0.1135
+  plana + BN      0.236 0.9330  0.181 0.9387  0.322 0.9254  1.095 0.7492  2.322 0.1102
+  residual + LN   0.217 0.9338  0.176 0.9360  0.186 0.9407  0.198 0.9344  0.219 0.9242
+\end{terminal}
+
+Três resultados, e dois deles contra a intuição:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Normalizar, sozinho, não resolve a profundidade.} A rede plana com LayerNorm, com o sinal perfeitamente
+        controlado, falha com 50 camadas do mesmo jeito que a plana com He (0,1135). O problema da degradação não era o tamanho do
+        sinal.
+  \item \textbf{A BatchNorm numa rede plana faz o gradiente explodir.} Com 50 camadas, o gradiente da primeira camada é
+        $9 \times 10^{3}$, e o da última, 0,6: um fator de 15 mil entre elas, o único caso do capítulo em que o gradiente de fato
+        varia de camada para camada. Esse efeito da BatchNorm em redes planas profundas é conhecido na literatura (Yang e
+        coautores analisaram em 2019, com teoria de campo médio, por que ele acontece). Em redes residuais, a BatchNorm fica
+        dentro dos ramos e não se acumula.
+  \item \textbf{Residual + normalização funciona sem nenhum truque de inicialização:} 0,9242 com 50 camadas, com a perda de treino
+        de 0,219, perto da de 2 camadas. A normalização segura o tamanho do sinal dentro de cada ramo; a conexão residual dá o
+        caminho direto para o gradiente. É a combinação que todo mundo usa.
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.8\textwidth,height=6cm,ymode=log,xlabel={camada},ylabel={$\lVert \partial L/\partial W \rVert$ no início},
+             xmin=1,xmax=50,legend style={at={(0.5,1.03)},anchor=south},legend columns=4]
+  \addplot[azul,mark=none] table[x=camada,y=c1,col sep=comma]{figuras/dados/ml-profundas/grad_inicializacao_50.csv};
+  \addlegendentry{plana, Xavier}
+  \addplot[vermelho,mark=none] table[x=camada,y=c2,col sep=comma]{figuras/dados/ml-profundas/grad_inicializacao_50.csv};
+  \addlegendentry{plana, He}
+  \addplot[amarelo,very thick,mark=none] table[x=camada,y=c1,col sep=comma]{figuras/dados/ml-profundas/grad_normalizacao_50.csv};
+  \addlegendentry{plana + BN}
+  \addplot[verde,very thick,mark=none] table[x=camada,y=c2,col sep=comma]{figuras/dados/ml-profundas/grad_normalizacao_50.csv};
+  \addlegendentry{residual + LN}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+O gráfico mostra as normas das 50 camadas, em escala logarítmica. A curva de Xavier é quase horizontal, mas oito ordens de
+grandeza abaixo das outras: o ``gradiente que some'' desta rede é um deslocamento da curva inteira, não uma inclinação. A da
+BatchNorm é a única inclinada, e para cima na direção das primeiras camadas.
+
+%=====================================================================
+\section{Dropout}
+%=====================================================================
+
+Com redes grandes e poucos dados, o problema muda de lado: a rede treina bem demais, e decora. O \termo{dropout} (Srivastava,
+Hinton e coautores, 2014) é a técnica mais conhecida contra isso: a cada passo de treino, cada ativação é zerada com probabilidade
+$p$, e as que sobram são multiplicadas por $1/(1-p)$, para que a média não mude. Cada lote treina uma ``sub-rede'' sorteada, e
+nenhum neurônio pode contar com a presença de um outro específico. Na avaliação, nada é zerado. Na \code{aprendiz}, a máscara é
+um tensor constante, sorteado a cada lote, multiplicado elemento a elemento; o gradiente das posições zeradas é zero, pela regra
+do \code{vezes}:
+
+\begin{codigo}
+fn frente(&self, x: &Var) -> Var {
+    if !self.modo.treinando() || self.p == 0.0 {
+        return x.clone();
+    }
+    let (n, d) = x.valor().forma();
+    let escala = 1.0 / (1.0 - self.p);
+    let mut rng = self.rng.borrow_mut();
+    let mascara = (0..n * d).map(|_| if rng.random::<f32>() < self.p { 0.0 } else { escala }).collect();
+    x.vezes(&Var::constante(Tensor::de_vec(n, d, mascara)))
+}
+\end{codigo}
+
+O teste: só 1000 imagens de treino, uma rede larga ($784 \to 512 \to 512 \to 10$, 670 mil parâmetros, 670 por imagem) e 150
+épocas, com o dropout depois de cada ReLU. As acurácias e perdas de treino são medidas no modo de avaliação (sem dropout):
+
+\begin{terminal}
+dropout: 1000 imagens de treino, 784 → 512 → 512 → 10, Adam 0,001, 150 épocas
+  p     época   treino (acurácia, perda)   teste (acurácia, perda)
+  0.0      10       1.0000    0.0047           0.8967    0.3887
+  0.0      50       1.0000    0.0001           0.9006    0.4826
+  0.0     150       1.0000    0.0000           0.8993    0.5923
+  0.2      10       0.9980    0.0161           0.8842    0.4318
+  0.2      50       0.9960    0.0162           0.8716    0.6357
+  0.2     150       0.9940    0.0303           0.8636    0.6258
+  0.5      10       0.9900    0.0546           0.8943    0.3528
+  0.5      50       1.0000    0.0002           0.9081    0.4364
+  0.5     150       1.0000    0.0000           0.9122    0.5568
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.75\textwidth,height=5.5cm,xlabel={época},ylabel={acurácia no teste},legend pos=south east]
+  \addplot[azul,mark=*,mark size=1.2pt] table[x=epoca,y=p0,col sep=comma]{figuras/dados/ml-profundas/dropout.csv};
+  \addlegendentry{sem dropout}
+  \addplot[amarelo,mark=square*,mark size=1.2pt] table[x=epoca,y=p2,col sep=comma]{figuras/dados/ml-profundas/dropout.csv};
+  \addlegendentry{$p = 0{,}2$}
+  \addplot[acento,very thick,mark=triangle*,mark size=1.6pt] table[x=epoca,y=p5,col sep=comma]{figuras/dados/ml-profundas/dropout.csv};
+  \addlegendentry{$p = 0{,}5$}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Sem dropout, a rede acerta 100\% do treino já na época 10, com perda que chega a zero, e o teste para em 0,90. A perda de
+\emph{teste}, porém, sobe de 0,39 para 0,59: a rede continua ficando mais confiante nas respostas que erra, um sobreajuste que a
+acurácia não mostra (capítulo~\capnum{ml-oficio}). Com $p = 0{,}5$, o teste chega a 0,9122, um ganho de 1,3 ponto. O resultado
+que eu não esperava é o de $p = 0{,}2$: \emph{pior} que sem dropout (0,8636), com o treino oscilando abaixo de 100\%. Não
+investiguei a fundo; é uma semente só, e o gráfico mostra que a curva de $p = 0{,}2$ cai depois da época 20, enquanto as outras
+duas ficam estáveis. O que se pode afirmar com estes dados é modesto: o dropout de 0,5 ajudou um pouco; o de 0,2, nesta rodada,
+atrapalhou. Com 1000 imagens, a diferença entre as configurações é comparável à variação de uma semente para outra
+(exercício~\ref{ex:profundas-sementes}). O dropout foi essencial nas redes de 2012 a 2015 (a AlexNet o usava); nas redes atuais,
+treinadas com muito mais dados que parâmetros, ele é usado com $p$ pequeno ou nem é usado.
+
+%=====================================================================
+\section{AdamW e agendas de taxa}
+%=====================================================================
+
+\subsection{Decaimento de pesos acoplado e desacoplado}
+
+O capítulo~\capnum{ml-oficio} regularizou um modelo linear com a penalidade L2, $\tfrac{\lambda}{2}\lVert w \rVert^2$, cujo
+gradiente é $\lambda w$: cada passo de gradiente encolhe os pesos (o \emph{weight decay}). Com o gradiente simples, somar $\lambda
+w$ ao gradiente e encolher os pesos diretamente são a mesma coisa. Com o Adam, não são. O Adam divide cada componente do gradiente
+por $\sqrt{v}$, a raiz da média móvel do quadrado dele. Se o $\lambda w$ entra no gradiente, ele é dividido junto: um peso cujo
+gradiente costuma ser grande é encolhido \emph{menos}, e o tamanho real do decaimento passa a depender do histórico de cada peso.
+Loshchilov e Hutter (\emph{Decoupled Weight Decay Regularization}, 2017) propuseram tirar o decaimento de dentro do Adam:
+\[
+  \text{Adam + L2:}\quad g \leftarrow g + \lambda w,\ \ w \leftarrow w - \eta\,\frac{\hat m}{\sqrt{\hat v} + \varepsilon};
+  \qquad
+  \text{AdamW:}\quad w \leftarrow w - \eta\left(\frac{\hat m}{\sqrt{\hat v} + \varepsilon} + \lambda w\right).
+\]
+O \code{AdamW} do crate é o Adam da \code{aprendiz} (os campos do otimizador de lá são privados, então ele foi reescrito, e um
+teste confere que, com $\lambda = 0$, os dois dão o mesmo resultado, bit a bit) com as duas formas de decaimento. Como é costume,
+o decaimento só vale para as matrizes de pesos, não para vieses nem ganhos de normalização.
+
+\begin{codigo}
+let g = if tipo == Decaimento::L2 { g + lambda * *x } else { g };
+*mi = b1 * *mi + (1.0 - b1) * g;
+*vi = b2 * *vi + (1.0 - b2) * g * g;
+let mut passo = taxa * (*mi / c1) / ((*vi / c2).sqrt() + eps);
+if tipo == Decaimento::Desacoplado {
+    passo += taxa * lambda * *x;
+}
+*x -= passo;
+\end{codigo}
+
+Os $\lambda$ das duas formas não são comparáveis (no AdamW, o decaimento por passo é $\eta\lambda$; com $\eta = 0{,}001$,
+$\lambda = 1$ encolhe os pesos 0,1\% por passo), então cada uma tem a sua grade. Com 2000 imagens de treino e 60 épocas, para
+haver sobreajuste:
+
+\begin{terminal}
+decaimento de pesos: 2000 imagens, 784 → 256 → 256 → 10, taxa 0,001, 60 épocas
+                           treino    teste perda tes  |W| total
+  Adam                     1.0000   0.9209    0.3991      35.83
+  Adam + L2 λ=1e-4         1.0000   0.9171    0.3524      23.05
+  Adam + L2 λ=1e-3         1.0000   0.9225    0.2694      12.31
+  Adam + L2 λ=1e-2         0.9910   0.9127    0.2915       8.20
+  Adam + L2 λ=1e-1         0.8030   0.7758    0.9053       4.09
+  AdamW λ=0,1              1.0000   0.9202    0.3505      30.96
+  AdamW λ=1                1.0000   0.9261    0.2616      16.34
+  AdamW λ=3                0.9995   0.9221    0.2563      13.55
+  AdamW λ=10               0.9300   0.8682    0.5040       9.07
+\end{terminal}
+
+As duas formas regularizam: a norma total dos pesos cai de 35,8 para 12 a 16, e a perda de teste, de 0,40 para 0,26 a 0,27. Na
+acurácia, o melhor AdamW (0,9261) fica meio ponto acima do melhor Adam + L2 (0,9225), uma diferença do tamanho do ruído de uma
+semente. Este experimento \emph{não} mostra a vantagem do AdamW na qualidade final; o artigo original a mostra em redes maiores e
+treinos longos, que não cabem aqui. O que ele mostra é a diferença de comportamento: com L2, a grade útil é estreita (de $10^{-3}$
+a $10^{-2}$ já se perde 1 ponto, e $10^{-1}$ derruba o treino para 0,80); no AdamW, $\lambda$ de 1 a 3 dão praticamente o
+mesmo. E, no AdamW, o $\lambda$ quer dizer o que diz: o encolhimento por passo é $\eta\lambda$, para todos os pesos, o que torna
+os hiperparâmetros mais fáceis de transferir de um problema para outro. É o otimizador padrão para treinar Transformers.
+
+\subsection{Agendas: aquecimento e cosseno}
+
+O capítulo~\capnum{ml-cnn} usou uma taxa que caía 20\% por época. A agenda mais usada hoje tem duas partes: um
+\termo{aquecimento} (\emph{warmup}), em que a taxa sobe linearmente de quase zero até o pico nos primeiros passos, e depois uma
+descida em forma de cosseno até zero (Loshchilov e Hutter, de novo, em 2016):
+\[
+  \eta(t) = \begin{cases} \eta_{\max}\, (t+1)/T_a, & t < T_a, \\[2pt]
+  \tfrac12\, \eta_{\max} \left(1 + \cos \pi \frac{t - T_a}{T - T_a}\right), & t \ge T_a. \end{cases}
+\]
+O aquecimento existe porque, no início, o Adam ainda tem estimativas ruins de $v$ (médias de poucos gradientes) e os pesos estão
+longe de qualquer lugar razoável: passos grandes logo de cara podem jogar a rede numa região ruim. O cosseno passa a maior parte
+do tempo com taxas altas e termina devagar, com passos pequenos para assentar. A rede é a residual + LN de 20 camadas, com 10 mil
+imagens e 3 épocas, e $T_a$ igual a 10\% dos passos:
+
+\begin{terminal}
+agendas: 20 camadas residuais + LN, 10 mil imagens, 3 épocas (471 passos)
+  agenda                                    perda    teste
+  constante 0,001                          0.1392   0.9341
+  constante 0,003                          0.1603   0.9364
+  constante 0,01                           0.1844   0.9303
+  aquecimento 10% + cosseno, pico 0,001    0.0939   0.9451
+  aquecimento 10% + cosseno, pico 0,003    0.0948   0.9492
+  aquecimento 10% + cosseno, pico 0,01     0.1027   0.9496
+  só cosseno (sem aquecimento), 0,01       0.1270   0.9422
+\end{terminal}
+
+Com qualquer pico, a agenda bate a taxa constante: perda de treino de 0,09 a 0,10 contra 0,14 a 0,18, e de 1,1 a 1,9 ponto a
+mais no teste, sem nenhum custo (são as mesmas 471 atualizações). A maior parte do ganho vem do fim da agenda, a descida até zero.
+O aquecimento, separado, aparece na comparação das duas últimas linhas: com pico 0,01, o cosseno sem aquecimento dá 0,9422, e com
+aquecimento, 0,9496. É um ganho menor, e nesta rede, que já tem LayerNorm e residuais, nenhuma taxa fez o treino divergir. O
+aquecimento importa mais em redes maiores e com taxas mais altas, em que o começo é instável; com o Transformer original (2017),
+que punha a LayerNorm \emph{depois} da soma residual, ele era indispensável.
+
+%=====================================================================
+\section{A dupla descida}
+%=====================================================================
+
+O capítulo~\capnum{ml-oficio} desenhou a curva clássica: aumentar a flexibilidade do modelo diminui o viés e aumenta a variância,
+e o erro de teste tem a forma de um U. Mas redes neurais modernas têm muito mais parâmetros que exemplos, acertam 100\% do treino
+(o dropout acima, sem regularização, tinha perda de treino zero) e ainda assim generalizam bem. Belkin, Hsu, Ma e Mandal (2019)
+mostraram que as duas coisas cabem numa curva só: o erro de teste sobe até um pico perto do \termo{limiar de interpolação}, o
+ponto em que o modelo passa a ter parâmetros suficientes para acertar exatamente todo o treino, e depois \emph{desce de novo}. É a
+\termo{dupla descida}.
+
+O modelo mais limpo para ver isso é o de \termo{atributos aleatórios} (\emph{random features}): uma rede de uma camada escondida
+em que a primeira camada é sorteada e \emph{fica fixa}, e só a de saída é ajustada:
+\[
+  \phi_j(x) = \operatorname{relu}(w_j \cdot x), \quad w_j \sim \mathcal N(0, 1/784), \qquad
+  \hat y(x) = \sum_{j=1}^{p} a_j\, \phi_j(x).
+\]
+Com a primeira camada fixa, ajustar $a$ por mínimos quadrados (os alvos são os rótulos em codificação \emph{one-hot}, 10 colunas)
+é um problema linear, resolvido exatamente, sem nenhum treino iterativo. Com $n$ exemplos e $p$ atributos:
+\begin{itemize}[leftmargin=1.2em]
+  \item com $p < n$, há mais equações que incógnitas; a solução é a de sempre (capítulo~\capnum{mmq}):
+        $a = (\Phi^{\mathsf T}\Phi)^{-1}\Phi^{\mathsf T} Y$;
+  \item com $p \ge n$, há infinitas soluções que acertam todo o treino; escolhe-se a de menor norma,
+        $a = \Phi^{\mathsf T}(\Phi\Phi^{\mathsf T})^{-1} Y$, que é o que o gradiente descendente começando de zero encontraria.
+\end{itemize}
+O limiar de interpolação é $p = n$. O programa usa $n = 1000$ imagens de treino com 20\% dos rótulos trocados por um dígito
+errado sorteado (ruído nos rótulos torna o pico mais visível; foi a configuração escolhida antes de rodar, seguindo o que
+Nakkiran e coautores fizeram em 2019), 2000 imagens de teste e até 10 mil atributos. As contas são em \code{f64}, com Cholesky; os
+núcleos $\Phi\Phi^{\mathsf T}$ são acumulados atributo por atributo, então cada $p$ reaproveita as contas do anterior. A última
+coluna é a mesma conta com uma penalidade ridge ($\lambda = 1$ somado à diagonal).
+
+\begin{terminal}
+dupla descida: 1000 imagens de treino (190 rótulos trocados), 2000 de teste,
+até 10000 atributos aleatórios
+       p   EQM treino    EQM teste erro teste          |w|  teste ridge
+      10    8.4182e-1       0.8399     0.7095          2.9       0.8434
+      50    6.5408e-1       0.6741     0.4195          4.0       0.6711
+     100    5.5137e-1       0.6212     0.3540          5.3       0.6053
+     200    4.3751e-1       0.6449     0.3455          7.6       0.5817
+     500    2.3683e-1       1.1401     0.4150         37.5       0.6141
+     800    8.8988e-2       3.4086     0.6285         61.8       0.6592
+     900    4.4633e-2       7.5214     0.6995        118.9       0.6633
+     980    8.2605e-3      51.7524     0.8285        328.9       0.6663
+    1000   8.8127e-12  157326.6752     0.9095      10928.7       0.6682
+    1020   3.2381e-20      51.7353     0.8390        139.7       0.6747
+    1100   1.2468e-22       8.1586     0.7310         50.5       0.6777
+    1500   2.6632e-24       2.0524     0.5560         21.6       0.6857
+    2000   5.5339e-25       1.2632     0.4460         15.1       0.6654
+    5000   1.2846e-25       0.7190     0.3280          7.4       0.6092
+   10000   1.1963e-25       0.6136     0.2870          4.9       0.5722
+\end{terminal}
+
+(O programa mede 27 valores de $p$; a tabela mostra 15, e o gráfico, todos.)
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.85\textwidth,height=6.5cm,xmode=log,ymode=log,log basis x=10,xlabel={$p$, número de atributos (escala log.)},
+             ylabel={EQM no teste (escala log.)},ymin=0.4,ymax=3e5,legend pos=north east]
+  \addplot[acento,very thick,mark=*,mark size=1.3pt] table[x=p,y=eqm_teste,col sep=comma]{figuras/dados/ml-profundas/dupla_descida.csv};
+  \addlegendentry{norma mínima}
+  \addplot[azul,mark=square*,mark size=1.1pt] table[x=p,y=eqm_ridge,col sep=comma]{figuras/dados/ml-profundas/dupla_descida.csv};
+  \addlegendentry{ridge, $\lambda = 1$}
+  \draw[gray,dashed] (axis cs:1000,0.4) -- (axis cs:1000,3e5);
+  \node[anchor=west,font=\footnotesize,text=corpotexto] at (axis cs:1100,300) {$p = n = 1000$};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+A curva tem as duas descidas. Até $p = 100$, a clássica: o erro quadrático médio (EQM) de teste cai de 0,84 para 0,62. Depois
+sobe, primeiro devagar e, perto de $p = n$, de forma violenta: em $p = 1000$ o EQM de teste é 157 mil e o erro de classificação,
+91\%, pior que chutar. Passado o limiar, desce de novo, e continua descendo: com 10 mil atributos, o EQM é 0,614, \emph{menor}
+que o melhor da primeira descida (0,621 em $p = 100$), e o erro de classificação é 28,7\%, contra 34,55\% no melhor ponto antes do
+limiar. O modelo com 10 vezes mais parâmetros que exemplos, que decora todo o treino, inclusive os 190 rótulos errados (EQM de
+treino de $10^{-25}$), é o melhor da tabela.
+
+A coluna $|w|$, a norma da solução, explica o pico. No limiar, há exatamente uma solução que acerta todo o treino, e ela é
+obrigada a passar por todos os 1000 pontos, os errados inclusive. A matriz $\Phi\Phi^{\mathsf T}$ é quase singular, e a solução
+tem norma 10\,929: coeficientes enormes, que se cancelam no treino e explodem em qualquer ponto novo. Com mais atributos que
+exemplos, há infinitas soluções que interpolam, e a de norma mínima pode escolher a mais ``suave''; quanto mais atributos, mais
+liberdade para isso, e a norma cai de volta para 4,9. É a mesma ideia da regularização L2, feita de graça pela escolha da norma
+mínima. E a coluna ridge confirma: com uma penalidade explícita, o pico desaparece (de $p = 50$ em diante, o EQM fica entre 0,57
+e 0,69).
+
+\begin{porque}[O que a dupla descida diz sobre as redes profundas]
+Que ``mais parâmetros que dados'' não é, por si, sobreajuste. O que importa é \emph{qual} das muitas soluções o treino encontra.
+Nos atributos aleatórios, a de norma mínima é escolhida pela conta. Nas redes, o gradiente descendente começando de pesos
+pequenos, o decaimento de pesos e a parada antecipada fazem papel parecido, de forma implícita. O pior lugar para estar é
+exatamente no limiar, com parâmetros apenas suficientes para decorar. Nakkiran e coautores (2019) mediram a mesma curva em redes
+convolucionais e Transformers, variando a largura e também o número de épocas. Este capítulo não refez esse experimento com
+redes treinadas: aqui, a curva é a dos atributos aleatórios.
+\end{porque}
+
+%=====================================================================
+\section{A receita}
+%=====================================================================
+
+As seções anteriores mediram as peças separadamente. Juntas, elas formam o bloco que quase toda rede profunda atual usa, com
+variações pequenas:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Residual com pré-norma:} $x \leftarrow x + f(\mathrm{LN}(x))$. A normalização fica \emph{dentro} do ramo, antes da
+        transformação, e o caminho residual não passa por nada: o gradiente vai da perda à primeira camada por somas. (O Transformer
+        de 2017 punha a LayerNorm depois da soma, a ``pós-norma''; a pré-norma, que dispensa boa parte dos cuidados com o
+        aquecimento, virou o padrão nos modelos de linguagem posteriores.)
+  \item \textbf{O ramo é uma rede de duas camadas que alarga e volta:} $f(z) = W_2\, \operatorname{relu}(W_1 z + b_1) + b_2$, com
+        a camada do meio 4 vezes mais larga ($128 \to 512 \to 128$). No Transformer, esse é o bloco ``MLP'' (\emph{multilayer
+        perceptron}); o outro tipo de ramo, a atenção, é o assunto do capítulo~\capnum{ml-transformer}.
+  \item \textbf{Uma LayerNorm final} antes da camada de saída, porque a soma residual não é normalizada.
+  \item \textbf{AdamW}, com decaimento de pesos só nas matrizes.
+  \item \textbf{Aquecimento + cosseno} na taxa.
+\end{enumerate}
+
+\begin{codigo}
+/// O bloco da receita: x + W2·relu(W1·LN(x)), com a camada do meio 4 vezes mais larga.
+impl Modulo for Bloco {
+    fn frente(&self, x: &Var) -> Var {
+        x.mais(&self.l2.frente(&self.l1.frente(&self.ln.frente(x)).relu()))
+    }
+    // parametros: os da LayerNorm e das duas camadas
+}
+\end{codigo}
+
+O teste final usa as 60 mil imagens de treino e 4 épocas. Três redes: a $784 \to 256 \to 256 \to 10$ dos
+capítulos~\capnum{treino} e~\capnum{mnist}, com Adam constante; uma rede plana de 18 camadas de largura 128 (com He e Adam
+constante); e 8 blocos da receita, com AdamW ($\lambda = 0{,}1$) e aquecimento de 5\% dos passos com pico 0,003. Os
+hiperparâmetros da receita foram escolhidos a partir dos experimentos das seções anteriores (o pico 0,003 é o da tabela de
+agendas), não ajustados nesta rodada.
+
+\begin{terminal}
+a receita no MNIST inteiro (60 mil imagens), 4 épocas
+  rede                            parâm.  acurácia no teste depois de cada época
+  784-256-256-10, Adam 0,001      269322: 0.9646 0.9756 0.9765 0.9787
+  18 camadas planas, Adam 0,001   365962: 0.9387 0.9584 0.9546 0.9657
+  8 blocos da receita            1157770: 0.9323 0.9666 0.9767 0.9826
+\end{terminal}
+
+A receita termina em 98,26\%, contra 97,87\% da rede rasa e 96,57\% da plana de 18 camadas: 174 erros nas 10\,000 imagens de
+teste, contra 213 e 343. Três detalhes da tabela. A receita começa \emph{pior} que as outras (0,9323 na primeira época): é o
+aquecimento, que passa os primeiros 5\% dos passos com taxa baixa, e a taxa alta do meio. Ela melhora em todas as épocas, e a
+última, com a taxa chegando a zero, é a melhor, enquanto a plana oscila (0,9584, depois 0,9546). E a comparação não é justa em
+número de parâmetros: a receita tem 1,16 milhão, mais de quatro vezes a rede rasa. Com 4 épocas, num problema que uma rede
+convolucional resolve a 99,36\% (capítulo~\capnum{ml-cnn}), o objetivo aqui não é o recorde: é mostrar que oito blocos (18
+camadas densas, o mesmo número da plana) treinam sem nenhum cuidado especial, enquanto 18 camadas planas, com o mesmo otimizador da rede rasa, ficam
+abaixo dela. O Transformer do capítulo~\capnum{ml-transformer} é este mesmo bloco, com um segundo tipo de ramo, a atenção,
+intercalado com o MLP.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Empilhar camadas densas sem cuidado falha: com desvio 0,01 a rede de 20 camadas não aprende; com Xavier, a de 50; e com
+        He, a de 50 chega só a 29,8\%, com a perda de \emph{treino} alta (a degradação). Os gradientes iniciais têm quase o mesmo
+        tamanho em todas as camadas: quando somem, somem juntos.
+  \item Conexões residuais, $x + f(x)$, dão um caminho direto ao gradiente, mas dobram a variância a cada bloco; começando o ramo
+        em zero, a rede de 50 camadas acerta 93\%.
+  \item LayerNorm e BatchNorm montadas por composição, com gradiente conferido. A BatchNorm depende do lote (0,10 de acurácia com
+        uma imagem por vez no modo errado); a LayerNorm, não. Normalizar sozinho não resolve 50 camadas; residual + LN, sim (92\%).
+  \item Dropout com 1000 imagens: $p = 0{,}5$ ganhou 1,3 ponto; $p = 0{,}2$ perdeu, nesta semente.
+  \item AdamW e Adam + L2 empataram na qualidade; o AdamW tem uma faixa útil de $\lambda$ mais larga. Aquecimento + cosseno bateu
+        a taxa constante em todos os picos, com 471 passos.
+  \item Dupla descida medida: o erro de teste dos atributos aleatórios explode em $p = n$ (EQM 157 mil) e cai de novo, até abaixo
+        do melhor ponto clássico, com 10 vezes mais parâmetros que exemplos.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+ResNet & \emph{residual network}: rede com conexões residuais (He, Zhang, Ren e Sun, 2015) \\
+residual & conexão $x + f(x)$: a camada aprende uma correção \\
+degradação & redes planas mais fundas com erro de \emph{treino} maior \\
+LN & \emph{layer normalization}: normalização de cada exemplo (linha) \\
+BN & \emph{batch normalization}: normalização de cada neurônio (coluna) no lote \\
+pré-norma & normalização dentro do ramo residual, antes da transformação \\
+\emph{dropout} & zerar ativações ao acaso durante o treino \\
+AdamW & Adam com decaimento de pesos desacoplado (Loshchilov e Hutter) \\
+\emph{warmup} & aquecimento: taxa crescente nos primeiros passos \\
+EQM & erro quadrático médio \\
+atributos aleatórios & \emph{random features}: primeira camada sorteada e fixa \\
+limiar de interpolação & tamanho a partir do qual o modelo acerta todo o treino \\
+MLP & \emph{multilayer perceptron}: rede de camadas densas \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Na rede plana com He de 50 camadas, registre a perda a cada 25 passos e a fração de neurônios que nunca acendem (ReLU
+        sempre zero) num lote fixo. A degradação vem de neurônios mortos?
+  \item Em vez de zerar os ramos residuais, multiplique-os por $1/\sqrt{L}$ na inicialização. Qual o RMS da saída com 50 camadas?
+        E a acurácia?
+  \item \label{ex:profundas-sementes} Repita o experimento do dropout com 5 sementes e relate média e desvio-padrão de cada $p$.
+        A conclusão sobre $p = 0{,}2$ se mantém?
+  \item Na dupla descida, tire o ruído dos rótulos. O pico continua? E com $n = 500$, ele se move para $p = 500$?
+  \item Troque a pré-norma da receita pela pós-norma, $x \leftarrow \mathrm{LN}(x + f(x))$, e treine com e sem aquecimento. Em
+        qual das duas o aquecimento faz mais diferença?
+\end{exercicios}

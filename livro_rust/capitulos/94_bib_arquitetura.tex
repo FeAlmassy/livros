@@ -1,0 +1,668 @@
+\chapter{Arquitetura de uma biblioteca científica em Rust e Python}
+\label{cap:bib-arquitetura}
+
+Ao longo desta parte você abriu o capô de bibliotecas que sustentam a computação científica moderna: \code{NumPy}
+(capítulo~\capnum{bib-numpy}), \code{SciPy} (capítulo~\capnum{bib-scipy}), \emph{dataframes}
+(capítulo~\capnum{bib-dataframes}), \code{scikit-learn} (capítulo~\capnum{bib-sklearn}) e \code{PyTorch}
+(capítulo~\capnum{bib-pytorch}). Todas compartilham o mesmo desenho: um núcleo compilado, rápido e independente de
+interface; uma camada de fronteira estreita que traduz memória e erros; e uma fachada Python idiomática que conversa com
+o resto do ecossistema.
+
+No capítulo~\capnum{pyo3}, você deu o primeiro passo nessa direção com \code{PyO3} e \code{maturin}. Agora é hora de
+juntar as peças na arquitetura completa de uma biblioteca pronta para crescer — com testes nos dois lados, passagem de
+arrays sem cópia, liberação do GIL, compatibilidade formal com o \code{scikit-learn}, \emph{stubs} de tipos verificados
+contra o binário compilado e empacotamento em \emph{wheels}. O exemplo concreto deste capítulo é a biblioteca
+\code{impulso}: o mesmo \emph{gradient boosting} binário do capítulo~\capnum{ml-arvores}, reescrito em três camadas
+separadas no \emph{workspace} \code{codigo/bibliotecas/arquitetura/}.
+
+%=====================================================================
+\section{Por que três camadas}
+%=====================================================================
+
+A tentação inicial ao criar uma extensão Python em Rust é misturar tudo num único arquivo \code{src/lib.rs}: anotações
+\code{\#[pyclass]} nas estruturas do algoritmo, \code{PyResult} nas funções internas e convenções do \code{scikit-learn}
+espalhadas em \code{\#[pymethods]}. Esse atalho cobra juros altos logo no segundo mês:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Testar fica lento e acoplado.} Sem separar o núcleo, rodar \code{cargo test} exige ligar o interpretador
+        Python (ou falha ao tentar resolver símbolos do CPython quando a \emph{feature} de extensão está ativa).
+  \item \textbf{Reusar o algoritmo em Rust puro se torna impossível.} Quem quiser chamar o seu modelo num binário CLI,
+        num servidor Rust ou em WebAssembly não deveria depender de \code{pyo3} nem de \code{numpy}.
+  \item \textbf{A interface Python endurece.} Mudar o nome de um argumento, integrar com \code{Pipeline} ou ajustar uma
+        mensagem de erro exigida pelo \code{scikit-learn} obrigaria a recompilar Rust a cada ajuste.
+\end{itemize}
+
+A saída adotada por projetos como \code{polars}, \code{pydantic-core} e \code{tokenizers} — e aplicada aqui na
+\code{impulso} — é dividir o repositório num \emph{workspace} Cargo com três camadas de responsabilidade bem delimitadas:
+
+\begin{center}
+\begin{tikzpicture}[
+  camada/.style={draw=#1!75!corpotexto, fill=#1!6!fundopagina, line width=0.8pt,
+                 minimum width=12.6cm, minimum height=1.45cm, align=left,
+                 text width=12.0cm, inner sep=6pt, font=\small},
+  seta/.style={-{Latex[length=2.4mm]}, thick, color=corpotexto}
+]
+  \node[camada=verde] (py) {
+    \textbf{Camada 3 --- Pacote Python (\code{ponte/python/impulso/})}\\[-0.1em]
+    \footnotesize \code{ClassificadorImpulso(ClassifierMixin, BaseEstimator)}, validação \code{scikit-learn},
+    \code{Pipeline}, \code{pickle}, \emph{stubs} \code{\_nucleo.pyi} e marcador \code{py.typed}.
+  };
+  \node[camada=azul, below=0.55cm of py] (ponte) {
+    \textbf{Camada 2 --- Ponte fina PyO3 + \code{rust-numpy} (\code{ponte/src/lib.rs})}\\[-0.1em]
+    \footnotesize \code{PyReadonlyArray2} (\emph{zero-copy}), \code{IntoPyArray}, \code{py.detach} (solta o GIL),
+    tradução \code{Erro} $\to$ \code{ValueError}, \code{\_\_reduce\_\_} para \code{pickle}. Zero lógica de modelo.
+  };
+  \node[camada=acento, below=0.55cm of ponte] (nucleo) {
+    \textbf{Camada 1 --- Núcleo puro em Rust (\code{nucleo/src/lib.rs})}\\[-0.1em]
+    \footnotesize \code{Matriz<'a>} sobre \code{\&[f64]}, \code{Config}, \code{Modelo}, \code{Erro},
+    \code{para\_bytes}/\code{de\_bytes}. Zero dependência de Python; testável com \code{cargo test}.
+  };
+
+  \draw[seta] (py.south) -- node[right, font=\footnotesize] {arrays \code{float64} contíguos (\code{order="C"})} (ponte.north);
+  \draw[seta] (ponte.south) -- node[right, font=\footnotesize] {\code{\&[f64]} sem cópia, com GIL solto} (nucleo.north);
+\end{tikzpicture}
+\end{center}
+
+Na raiz do \emph{workspace}, o \code{Cargo.toml} reúne apenas os dois membros Rust e fixa o perfil de lançamento:
+
+\begin{codigotoml}
+# Cargo.toml (raiz do workspace)
+[workspace]
+members = ["nucleo", "ponte"]
+resolver = "3"
+
+[profile.release]
+codegen-units = 1
+\end{codigotoml}
+
+A árvore de diretórios reflete a separação: o núcleo mora em \code{nucleo/} (uma biblioteca Rust comum, publicável no
+\emph{crates.io}), enquanto a ponte e o pacote Python moram juntos em \code{ponte/} (o projeto que o \code{maturin}
+compila e empacota para o PyPI):
+
+\begin{codigotoml}
+arquitetura/
+├── Cargo.toml                  workspace com "nucleo" e "ponte"
+├── nucleo/                     Camada 1: crate `impulso` (Rust puro)
+│   ├── Cargo.toml              depende apenas de `rand`
+│   ├── src/lib.rs              Matriz, Config, Modelo, Erro, treinar
+│   ├── examples/heart.rs       gera os dados e probabilidades de referência
+│   └── tests/igual_ao_capitulo.rs
+└── ponte/                      Camadas 2 e 3: pacote Python `impulso`
+    ├── Cargo.toml              cdylib `_nucleo` (depende de impulso, pyo3, numpy)
+    ├── pyproject.toml          build-backend = "maturin"
+    ├── src/lib.rs              ponte PyO3 + rust-numpy
+    ├── python/impulso/
+    │   ├── __init__.py         API pública: ClassificadorImpulso
+    │   ├── _estimador.py       contrato do scikit-learn
+    │   ├── _nucleo.pyi         stubs de tipo do binário compilado
+    │   └── py.typed            marcador PEP 561
+    └── tests/test_impulso.py   testes de integração com pytest
+\end{codigotoml}
+
+Repare na convenção do sublinhado em \code{\_nucleo}: o módulo compilado pelo Rust fica interno (\code{impulso.\_nucleo}),
+enquanto o usuário importa \code{from impulso import ClassificadorImpulso}. Isso preserva a liberdade de refatorar a
+fronteira Rust sem quebrar a API pública Python (capítulo~\capnum{api}).
+
+%=====================================================================
+\section{Camada 1: o núcleo puro em Rust}
+%=====================================================================
+
+O núcleo (\code{nucleo/src/lib.rs}) não sabe que o Python existe. Seu \code{Cargo.toml} tem uma única dependência de
+produção (\code{rand = "0.10.5"}), além de \code{dev-dependencies} apontando para os dados do capítulo~\capnum{ml-arvores}
+para validar equivalência nos testes. Quatro decisões de desenho tornam esse núcleo amigável tanto a chamadores Rust
+quanto à futura ponte Python.
+
+\subsection{Dados emprestados: \code{Matriz<'a>} em vez de \code{Vec<Vec<f64>>}}
+
+No capítulo~\capnum{ml-arvores}, as amostras eram passadas como \code{\&[Vec<f64>]}. Esse formato é conveniente para
+aprender o algoritmo, mas exige uma alocação por linha e impede ler diretamente a memória contígua de um array NumPy. No
+núcleo da \code{impulso}, a entrada é uma visão emprestada sobre uma única fatia linear, linha após linha
+(\emph{row-major}, ordem C):
+
+\begin{codigo}
+#[derive(Clone, Copy, Debug)]
+pub struct Matriz<'a> {
+    dados: &'a [f64],
+    linhas: usize,
+    colunas: usize,
+}
+
+impl<'a> Matriz<'a> {
+    pub fn nova(dados: &'a [f64], linhas: usize, colunas: usize) -> Result<Self, Erro> {
+        if linhas.checked_mul(colunas) != Some(dados.len()) {
+            return Err(Erro::Formato { tamanho: dados.len(), linhas, colunas });
+        }
+        if linhas == 0 || colunas == 0 {
+            return Err(Erro::Vazio { linhas, colunas });
+        }
+        if let Some(p) = dados.iter().position(|v| !v.is_finite()) {
+            return Err(Erro::NaoFinito {
+                linha: p / colunas, coluna: p % colunas, valor: dados[p],
+            });
+        }
+        Ok(Self { dados, linhas, colunas })
+    }
+}
+\end{codigo}
+
+Como \code{Matriz<'a>} não é dona dos dados — guarda apenas uma referência \code{\&'a [f64]} —, o mesmo tipo aceita um
+\code{Vec<f64>} em Rust, um \emph{array} estático na pilha ou o \emph{buffer} interno de um \code{ndarray} do NumPy sem
+copiar um único byte. Além disso, a validação de dimensões e de valores finitos (\code{NaN}, $\pm\infty$) acontece uma
+vez só na construção: dentro dos laços de treino e previsão, o núcleo pode confiar que todos os índices são válidos e
+todos os números são finitos.
+
+\subsection{Erros tipados com contexto}
+
+Em vez de \code{panic!} ou \code{Result<T, String>}, toda falha previsível pertence a um \code{enum Erro} que implementa
+\code{Display} e \code{std::error::Error} (capítulo~\capnum{erros}). Cada variante carrega os dados necessários para uma
+mensagem específica:
+
+\begin{codigo}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Erro {
+    Formato { tamanho: usize, linhas: usize, colunas: usize },
+    Vazio { linhas: usize, colunas: usize },
+    NaoFinito { linha: usize, coluna: usize, valor: f64 },
+    Rotulos { linhas: usize, rotulos: usize },
+    Rotulo { linha: usize, valor: u8 },
+    UmaClasse { classe: u8 },
+    Parametro { nome: &'static str, valor: f64, regra: &'static str },
+    Colunas { treino: usize, recebido: usize },
+    Saida { linhas: usize, saida: usize },
+    Bytes(&'static str),
+}
+\end{codigo}
+
+Essa disciplina simplifica a camada seguinte: a ponte não precisa reimplementar validações matemáticas nem formatar
+mensagens; basta converter \code{Erro} em \code{PyValueError}.
+
+\subsection{Saída pré-alocada e serialização segura}
+
+O \code{Modelo} oferece duas formas de previsão: \code{decisao(\&self, x)} aloca e devolve um \code{Vec<f64>}, enquanto
+\code{decisao\_em(\&self, x, saida: \&mut [f64])} escreve diretamente num \emph{buffer} fornecido pelo chamador, sem
+alocar nada. Em laços de inferência repetida — tanto em Rust quanto no Python —, oferecer a variante \emph{in-place}
+elimina alocações desnecessárias.
+
+Já pensando em salvar modelos em disco e suportar \code{pickle} no Python, o núcleo inclui \code{para\_bytes} e
+\code{de\_bytes}. Cada árvore é armazenada num vetor plano \code{Vec<No>} em que a raiz ocupa o índice \code{0} e os
+filhos sempre têm índices maiores que o pai. Ao desserializar, \code{de\_bytes} verifica a assinatura \code{b"IMP1"}, o
+tamanho exato do \emph{buffer} e o invariante estrutural de cada corte:
+
+\begin{codigo}
+// filhos depois do pai e dentro da árvore: a previsão sempre termina
+if coluna >= colunas || sim <= i || nao <= i || sim >= n_nos || nao >= n_nos {
+    return Err(Erro::Bytes("nó com índices inválidos"));
+}
+\end{codigo}
+
+Sem essa checagem, bytes corrompidos ou maliciosos poderiam criar ciclos entre nós (laço infinito em \code{prever}) ou
+índices fora do vetor (\code{panic!}). Validar o invariante na entrada mantém \code{prever} simples, rápido e livre de
+verificações redundantes.
+
+\subsection{Oráculo de equivalência bit a bit}
+
+Refatorar um algoritmo de \code{Vec<Vec<f64>>} para \code{Matriz<'a>} e vetores planos de nós é exatamente o tipo de
+mudança em que um erro sutil passa despercebido pela acurácia agregada. Por isso, o núcleo traz o teste de integração
+\code{nucleo/tests/igual\_ao\_capitulo.rs}, que treina o antigo \code{arvores::Boosting} e o novo \code{impulso::treinar}
+nas 5 dobras do \code{heart.csv} e compara \code{to\_bits()} de cada probabilidade prevista. O exemplo
+\code{nucleo/examples/heart.rs} também grava a dobra 0 em \code{dados/} junto com as probabilidades em hexadecimal para
+que a camada Python prove que devolve os mesmos 64 bits:
+
+\begin{terminal}
+$ cargo run --release --example heart
+núcleo Rust, dobra 0 do heart.csv: 734 no treino, 184 no teste
+acurácia no teste 0.8804; P(doente) dos 3 primeiros: 0.031939 0.020105 0.031360
+\end{terminal}
+
+%=====================================================================
+\section{Camada 2: a ponte fina PyO3 e \code{rust-numpy}}
+%=====================================================================
+
+A segunda camada mora em \code{ponte/}. Seu papel é estritamente mecânico: receber objetos Python, emprestar ponteiros
+de memória do NumPy, soltar o GIL, chamar o núcleo e traduzir o retorno ou o erro. Em todo o arquivo
+\code{ponte/src/lib.rs} (147 linhas), não há uma única linha de matemática de árvores.
+
+\subsection{Os dois manifestos: \code{Cargo.toml} e \code{pyproject.toml}}
+
+O \code{ponte/Cargo.toml} compila a biblioteca dinâmica \code{\_nucleo} ligando o núcleo local por caminho relativo:
+
+\begin{codigotoml}
+[package]
+name = "impulso-py"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "_nucleo"            # o módulo compilado: impulso._nucleo
+crate-type = ["cdylib"]
+
+[dependencies]
+impulso = { path = "../nucleo" }
+numpy = "0.30"
+pyo3 = "0.30"
+\end{codigotoml}
+
+E o \code{ponte/pyproject.toml} instrui o \code{maturin} a combinar o código Python puro de \code{python/impulso/} com o
+binário compilado \code{impulso.\_nucleo} dentro do mesmo pacote distribuível:
+
+\begin{codigotoml}
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[project]
+name = "impulso"
+version = "0.1.0"
+description = "Gradient boosting binário com núcleo em Rust, no estilo do scikit-learn"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["numpy>=2", "scikit-learn>=1.6"]
+
+[tool.maturin]
+python-source = "python"          # o pacote Python mora em python/impulso/
+module-name = "impulso._nucleo"   # e o módulo compilado entra dentro dele
+features = ["pyo3/extension-module"]
+\end{codigotoml}
+
+\begin{nota}[\code{extension-module} no PyO3 0.30]
+Inspecionando o próprio \code{Cargo.toml} do \code{pyo3-0.30.1} (linhas 115--118), vê-se que a \emph{feature}
+\code{extension-module} foi marcada como obsoleta em favor da variável de ambiente \code{PYO3\_BUILD\_EXTENSION\_MODULE},
+definida automaticamente por \code{maturin} e \code{setuptools-rust}. Ainda assim, mantê-la no \code{[tool.maturin]}
+garante compatibilidade com versões anteriores do \emph{build backend}, sem impedir que \code{cargo test -p impulso}
+continue rodando no núcleo sem precisar do interpretador Python.
+\end{nota}
+
+\subsection{Passagem sem cópia: entrada, saída e \emph{in-place}}
+
+A fronteira com o NumPy usa três tipos da \emph{crate} \code{rust-numpy} (versão 0.30.0):
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Entrada sem cópia (\code{PyReadonlyArray2<'py, f64>}).} Em
+        \code{rust-numpy-0.30.0/\allowbreak{}src/\allowbreak{}borrow/\allowbreak{}mod.rs} (linhas 197--275), \code{PyReadonlyArray} adquire uma trava
+        compartilhada de empréstimo sobre o ponteiro do array NumPy e expõe \code{as\_slice(\&self)}, que devolve
+        \code{\&[f64]} apontando diretamente para o \emph{buffer} do NumPy quando os dados estão contíguos e alinhados.
+  \item \textbf{Saída sem cópia (\code{IntoPyArray}).} Em \code{rust-numpy-0.30.0/\allowbreak{}src/\allowbreak{}convert.rs} (linhas 63--81),
+        \code{Vec<T>::into\_pyarray(py)} não aloca um segundo vetor no Python: ele move o ponteiro, o comprimento e a
+        capacidade do \code{Vec} para um \code{PySliceContainer} (\code{src/slice\_container.rs}, linhas 53--78) e cria o
+        \code{PyArray} com \code{PyArray::from\_raw\_parts}. Quando o coletor de lixo do Python destruir o array, o
+        \code{PySliceContainer} executa \code{drop\_vec} e devolve a memória ao alocador do Rust.
+  \item \textbf{Escrita \emph{in-place} (\code{PyReadwriteArray1<'\_, f64>}).} Garante acesso exclusivo ao array de
+        saída e fornece \code{as\_slice\_mut()}, permitindo que \code{decisao\_em} escreva direto no \emph{buffer} já
+        alocado pelo usuário.
+\end{itemize}
+
+Na ponte (\code{ponte/src/lib.rs}), essas três peças cabem em poucas linhas:
+
+\begin{codigo}
+fn para_py(e: impulso::Erro) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+
+fn matriz<'a>(x: &'a PyReadonlyArray2<'_, f64>) -> PyResult<impulso::Matriz<'a>> {
+    let (linhas, colunas) = (x.shape()[0], x.shape()[1]);
+    let dados = x.as_slice().map_err(|_| {
+        PyValueError::new_err("X precisa ser contíguo, em ordem C (use np.ascontiguousarray)")
+    })?;
+    impulso::Matriz::nova(dados, linhas, colunas).map_err(para_py)
+}
+
+#[pyclass(name = "Modelo", module = "impulso._nucleo", frozen)]
+struct Modelo {
+    interno: impulso::Modelo,
+}
+
+#[pymethods]
+impl Modelo {
+    fn decisao<'py>(
+        &self, py: Python<'py>, x: PyReadonlyArray2<'py, f64>,
+    ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+        let m = matriz(&x)?;
+        let v = py.detach(|| self.interno.decisao(m)).map_err(para_py)?;
+        Ok(v.into_pyarray(py))
+    }
+
+    fn decisao_em(
+        &self, py: Python<'_>, x: PyReadonlyArray2<'_, f64>,
+        mut saida: PyReadwriteArray1<'_, f64>,
+    ) -> PyResult<()> {
+        let m = matriz(&x)?;
+        let s = saida.as_slice_mut()?;
+        py.detach(|| self.interno.decisao_em(m, s)).map_err(para_py)
+    }
+}
+\end{codigo}
+
+Note o atributo \code{frozen} em \code{\#[pyclass(..., frozen)]}: como um modelo treinado nunca muda depois de criado,
+marcá-lo como imutável dispensa o empréstimo dinâmico interno do PyO3 (\code{PyRef}) e permite que múltiplas
+\emph{threads} Python chamem \code{decisao} no mesmo modelo ao mesmo tempo.
+
+\begin{atencao}[Cuidado com \code{as\_slice()} em arrays em ordem Fortran]
+Lendo \code{rust-numpy-0.30.0/src/array.rs} (linha 765), descobre-se um detalhe sutil: \code{as\_slice()} testa
+\code{self.is\_aligned() \&\& self.is\_contiguous()}, e no NumPy \code{is\_contiguous()} é verdadeiro tanto para ordem C
+(linhas contíguas) quanto para ordem Fortran (colunas contíguas). Uma fatia com passo como \code{X[::2]} falha com
+\code{AsSliceError}, mas um array 2D em ordem Fortran passaria por \code{as\_slice()} e teria suas colunas lidas como se
+fossem linhas! Na \code{impulso}, a Camada~3 protege contra isso usando \code{validate\_data(..., order="C")}. Se você
+expor \code{\_nucleo} diretamente a usuários, verifique explicitamente \code{x.is\_c\_contiguous()} antes de chamar
+\code{as\_slice()}.
+\end{atencao}
+
+\subsection{Soltando o GIL com \code{py.detach}}
+
+Em \code{pyo3-0.30.1/src/marker.rs} (linhas 562--573), o método \code{Python::detach} tem a assinatura:
+
+\begin{codigo}
+pub fn detach<T, F>(self, f: F) -> T
+where
+    F: Ungil + FnOnce() -> T,
+    T: Ungil,
+{
+    let _guard = unsafe { SuspendAttach::new() };
+    f()
+}
+\end{codigo}
+
+Dois detalhes explicam por que essa API é segura por construção:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Guarda RAII (\code{SuspendAttach}).} O GIL é liberado na criação de \code{\_guard} e readquirido
+        automaticamente no \code{Drop}, mesmo que \code{f()} dispare um \code{panic!}.
+  \item \textbf{O \emph{trait} \code{Ungil}.} O compilador rejeita qualquer tentativa de capturar o \emph{token}
+        \code{Python<'\_>} ou uma referência \code{Bound<'py, \_>} dentro da \emph{closure}. Por isso, primeiro
+        extraímos \code{m: Matriz<'\_>} e \code{y: \&[u8]} (fatias Rust puras, que implementam \code{Ungil}) e só então
+        entramos em \code{py.detach(|| impulso::treinar(m, y, \&cfg))}.
+\end{enumerate}
+
+\subsection{Serialização (\code{pickle}) na ponte}
+
+Para que \code{pickle.dumps(clf)} e ferramentas como \code{joblib} ou \code{GridSearchCV(n\_jobs=-1)} funcionem sem
+trabalho extra, a classe \code{Modelo} implementa o protocolo padrão \code{\_\_reduce\_\_} delegando ao núcleo:
+
+\begin{codigo}
+fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyAny>, (Bound<'py, PyBytes>,))> {
+    let f = slf.get_type().getattr("_de_bytes")?;
+    let b = PyBytes::new(slf.py(), &slf.get().interno.para_bytes());
+    Ok((f, (b,)))
+}
+
+#[staticmethod]
+fn _de_bytes(b: &[u8]) -> PyResult<Self> {
+    Ok(Self { interno: impulso::Modelo::de_bytes(b).map_err(para_py)? })
+}
+\end{codigo}
+
+\subsection{Medindo a fronteira e a liberação do GIL}
+
+O \emph{script} \code{experimentos/medir\_ponte.py} confere o endereço de memória na entrada, mede quatro maneiras de
+atravessar a fronteira com 50\,000 linhas $\times$ 10 colunas e compara o treino em segundo plano com o GIL preso e com o
+GIL solto:
+
+\begin{terminal}
+$ PYTHONPATH=ponte/python .venv/bin/python experimentos/medir_ponte.py
+=== 1. Zero-copy e custo da fronteira ===
+endereço NumPy == Rust: True (0xafa800000)
+50 000 x 10 (10 árvores, melhor de 5):
+  lista de listas  :   12.33 ms
+  NumPy com cópia  :    3.09 ms
+  NumPy zero-copy  :    2.89 ms
+  decisao_em       :    3.18 ms
+
+=== 2. Liberação do GIL (py.detach) ===
+  soltar_gil=False  tempo= 218.2 ms  ticks na thread principal=1
+  soltar_gil=True   tempo= 222.1 ms  ticks na thread principal=175
+\end{terminal}
+
+Os números contam a história inteira:
+\begin{itemize}[leftmargin=1.5em]
+  \item O ponteiro enxergado pelo Rust é exatamente o mesmo endereço do \emph{buffer} do NumPy (\code{True}).
+  \item Passar listas Python (\code{Vec<Vec<f64>>}) custa mais de $4\times$ o tempo da previsão em si (12,33~ms contra
+        2,89~ms), porque o PyO3 precisa iterar e desempacotar 500\,000 objetos \code{PyFloat}. Com NumPy, a cópia ainda
+        adiciona $\approx 0{,}2$~ms para 4~MB; com \code{PyReadonlyArray2}, o custo da fronteira some no ruído da
+        previsão. (Para um único vetor de 50\,000 \code{f64} — 400~KB —, \code{decisao} e \code{decisao\_em} empatam; o
+        ganho de \code{decisao\_em} aparece quando você evita milhões de pequenas alocações repetidas em laço.)
+  \item Com \code{soltar\_gil=False}, a \emph{thread} principal ficou congelada durante os 218~ms de treino (1 \emph{tick}).
+        Com \code{py.detach}, ela executou 175 \emph{ticks} de 1~ms livremente enquanto o Rust treinava em paralelo.
+\end{itemize}
+
+%=====================================================================
+\section{Camada 3: o pacote Python no contrato do scikit-learn}
+%=====================================================================
+
+Ter um módulo rápido \code{\_nucleo} ainda não basta para que um cientista de dados consiga usá-lo com naturalidade. O
+núcleo espera rótulos \code{uint8} restritos a \code{0} e \code{1} e uma matriz \code{float64} contígua; o usuário do
+\code{scikit-learn} espera passar um \code{DataFrame} do pandas, rótulos como \code{"saudavel"} e \code{"doente"},
+encaixar o modelo num \code{Pipeline} com \code{StandardScaler} e avaliá-lo com \code{cross\_val\_score} ou
+\code{GridSearchCV} (capítulo~\capnum{bib-sklearn}).
+
+Essa adaptação inteira vive em 101 linhas de Python puro em \code{ponte/\allowbreak{}python/\allowbreak{}impulso/\allowbreak{}\_estimador.py}:
+
+\begin{codigopy}
+class ClassificadorImpulso(ClassifierMixin, BaseEstimator):
+    def __init__(self, n_arvores=100, taxa=0.1, profundidade=3, min_folha=5, random_state=None):
+        # convenção do scikit-learn: o __init__ só guarda os parâmetros, sem validar nem copiar
+        self.n_arvores = n_arvores
+        self.taxa = taxa
+        self.profundidade = profundidade
+        self.min_folha = min_folha
+        self.random_state = random_state
+
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.classifier_tags.multi_class = False  # só classificação binária
+        return tags
+
+    def fit(self, X, y):
+        X, y = validate_data(self, X, y, dtype=np.float64, order="C", ensure_min_samples=2)
+        check_classification_targets(y)
+        tipo = type_of_target(y, input_name="y")
+        if tipo != "binary":
+            raise ValueError(
+                f"Only binary classification is supported. The type of the target is {tipo}: "
+                f"ClassificadorImpulso precisa de exatamente 2 classes em y"
+            )
+        self.classes_, codigos = np.unique(y, return_inverse=True)
+        if isinstance(self.random_state, Integral):
+            semente = int(self.random_state)
+        else:
+            semente = int(check_random_state(self.random_state).randint(2**32))
+        self.modelo_ = _nucleo.treinar(
+            X, codigos.astype(np.uint8),
+            n_arvores=self.n_arvores, taxa=self.taxa,
+            profundidade=self.profundidade, min_folha=self.min_folha,
+            semente=semente,
+        )
+        return self
+\end{codigopy}
+
+Cada detalhe responde a uma regra explícita do contrato do \code{scikit-learn}:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Ordem da herança:} \code{ClassifierMixin} vem antes de \code{BaseEstimator} para que o \code{score}
+        (acurácia) e os \code{\_\_sklearn\_tags\_\_} de classificador prevaleçam.
+  \item \textbf{\code{\_\_init\_\_} puro:} apenas atribui cada argumento a um atributo de mesmo nome, sem alterar valores
+        nem validar; é isso que permite a \code{clone()}, \code{get\_params()} e \code{set\_params()} funcionarem.
+  \item \textbf{Atributos aprendidos terminam com \code{\_}:} \code{classes\_}, \code{n\_features\_in\_} (gravado por
+        \code{validate\_data}) e \code{modelo\_} sinalizam que o estimador foi ajustado.
+  \item \textbf{\code{validate\_data(..., dtype=np.float64, order="C")}:} se \code{X} já for um array NumPy
+        \code{float64} em ordem C, não copia nada; se for uma lista, um \code{DataFrame} ou um array Fortran, converte
+        silenciosamente antes de chamar o Rust.
+\end{itemize}
+
+\subsection{A prova de fogo: \code{check\_estimator}}
+
+O próprio \code{scikit-learn} fornece uma bateria automática de verificações (\code{check\_estimator}) que testa tudo:
+clonagem, serialização com \code{pickle}, rótulos em texto, \code{NaN}, 1 amostra, chamadas antes do \code{fit},
+invariância a reordenação de colunas e consistência entre \code{decision\_function}, \code{predict\_proba} e
+\code{predict}.
+
+Na primeira versão da classe (\code{experimentos/estimador\_v0.py}), deixamos de propósito três pequenos descuidos comuns:
+\code{predict} tocava em \code{self.classes\_} antes de chamar \code{check\_is\_fitted(self)} (gerando
+\code{AttributeError} em vez de \code{NotFittedError}), a mensagem de erro multiclasse não trazia a frase esperada pelo
+teste, e faltava \code{ensure\_min\_samples=2} em \code{validate\_data}. Rodar \code{experimentos/verificar\_sklearn.py}
+mostra a diferença entre a primeira versão e a versão final:
+
+\begin{terminal}
+$ PYTHONPATH=ponte/python .venv/bin/python experimentos/verificar_sklearn.py
+scikit-learn 1.10.0, impulso 0.1.0
+
+primeira versão: 56 verificações, 2 failed, 53 passed, 1 skipped
+  failed  check_estimators_unfitted
+          Estimator should raise a NotFittedError when calling `predict` before fit. E
+  skipped check_array_api_input
+          SCIPY_ARRAY_API is not set: not checking array_api input
+  failed  check_classifier_not_supporting_multiclass
+          The estimator tag `tags.classifier_tags.multi_class` is False for Classifica
+
+versão final: 56 verificações, 55 passed, 1 skipped
+  skipped check_array_api_input
+          SCIPY_ARRAY_API is not set: not checking array_api input
+\end{terminal}
+
+Com os ajustes, todas as 55 verificações aplicáveis passam. E o mesmo modelo, rodando agora dentro do \code{scikit-learn},
+produz exatamente os mesmos bits do binário Rust puro e se integra sem atrito a \code{pickle}, \code{Pipeline} e
+\code{cross\_val\_score}:
+
+\begin{terminal}
+=== 3. Bit a bit com o núcleo Rust, pickle e Pipeline ===
+heart.csv dobra 0: 184/184 probabilidades idênticas bit a bit
+acurácia no teste: 0.8804
+pickle: 15559 bytes, diferença máxima após recarregar: 0.0e+00
+Pipeline + cross_val_score (5 dobras): média 0.8681 (dp 0.0628)
+\end{terminal}
+
+%=====================================================================
+\section{Stubs de tipo (\code{.pyi}), testes e \emph{wheels}}
+%=====================================================================
+
+Um módulo compilado (\code{\_nucleo.cpython-314-darwin.so}) é opaco para editores e verificadores estáticos: sem ajuda,
+o \code{mypy} não conhece os argumentos de \code{\_nucleo.treinar} nem o tipo de retorno de \code{Modelo.decisao}. A
+solução padrão do Python (PEP~484 e PEP~561) consiste em dois arquivos ao lado do binário em \code{ponte/python/impulso/}:
+um arquivo vazio \code{py.typed} (declarando que o pacote fornece tipos) e o \emph{stub} \code{\_nucleo.pyi}:
+
+\begin{codigopy}
+"""Stubs de tipo para o módulo compilado `impulso._nucleo`."""
+from typing import final
+import numpy as np
+from numpy.typing import NDArray
+
+__all__ = ["Modelo", "treinar"]
+
+@final
+class Modelo:
+    @property
+    def n_colunas(self) -> int: ...
+    @property
+    def n_arvores(self) -> int: ...
+    def decisao(self, x: NDArray[np.float64]) -> NDArray[np.float64]: ...
+    def probabilidade(self, x: NDArray[np.float64]) -> NDArray[np.float64]: ...
+    def decisao_em(
+        self, x: NDArray[np.float64], saida: NDArray[np.float64]
+    ) -> None: ...
+    ...
+
+def treinar(
+    x: NDArray[np.float64],
+    y: NDArray[np.uint8],
+    *,
+    n_arvores: int,
+    taxa: float,
+    profundidade: int,
+    min_folha: int,
+    semente: int,
+    soltar_gil: bool = True,
+) -> Modelo: ...
+\end{codigopy}
+
+Escrever um \code{.pyi} à mão corre o risco de desatualizá-lo quando o Rust mudar. O \code{stubtest} (que vem com o
+\code{mypy}) elimina esse risco comparando o \code{.pyi} diretamente contra o módulo compilado carregado em tempo de
+execução — foi ele, por exemplo, que lembrou de marcar \code{Modelo} com \code{@final} (pois \code{\#[pyclass]} não
+permite subclasses por padrão) e declarar \code{\_\_all\_\_}:
+
+\begin{terminal}
+$ PYTHONPATH=ponte/python .venv/bin/mypy --ignore-missing-imports ponte/python/impulso
+Success: no issues found in 3 source files
+$ PYTHONPATH=ponte/python .venv/bin/stubtest --ignore-disjoint-base impulso._nucleo
+Success: no issues found in 1 module
+\end{terminal}
+
+Somando os testes de integração em \code{ponte/tests/test\_impulso.py}, a verificação completa do projeto fica em três
+comandos independentes — um por camada: \code{cargo test -p impulso} no núcleo, \code{mypy} + \code{stubtest} na
+fronteira de tipos e \code{pytest} no pacote Python:
+
+\begin{terminal}
+$ PYTHONPATH=ponte/python .venv/bin/pytest -q ponte/tests
+.....                                                                    [100%]
+5 passed in 0.88s
+\end{terminal}
+
+\subsection{Gerando \emph{wheels} com \code{maturin}}
+
+Para desenvolvimento local, \code{maturin develop --release} (rodado dentro de \code{ponte/}) compila \code{\_nucleo}
+otimizado e o instala no ambiente virtual ativo. Para distribuição, \code{maturin build --release} gera a \emph{wheel}
+(\code{.whl}) contendo o código Python, os \emph{stubs} \code{.pyi}, o marcador \code{py.typed} e o binário nativo.
+
+Um recurso valioso do PyO3 para bibliotecas de ciência de dados é a \emph{feature} \code{abi3} (PEP~384, \emph{Limited
+API}, presente em \code{pyo3-0.30.1/Cargo.toml}, linha 121): em vez de compilar uma \emph{wheel} diferente para cada
+versão do Python (3.10, 3.11, 3.12, 3.13, 3.14), você declara \code{features = ["abi3-py310"]} e gera uma única
+\emph{wheel} por sistema operacional e arquitetura — cortando em cinco vezes a matriz de compilação no CI.
+
+\begin{porque}[Quando separar o repositório em dois pacotes?]
+O mesmo \emph{workspace} publica tanto a \emph{crate} \code{impulso} no \emph{crates.io} (a partir de \code{nucleo/})
+quanto a \emph{wheel} \code{impulso} no PyPI (a partir de \code{ponte/}). Como \code{ponte/Cargo.toml} marca
+\code{publish = false}, um \code{cargo publish} acidental na ponte é bloqueado; e quando você quiser lançar a biblioteca
+ao mundo — organizando CI nos três sistemas, README honesto, \emph{tags} e publicação —, o próximo capítulo
+(capítulo~\capnum{publicar}) fecha esse ciclo passo a passo.
+\end{porque}
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Três camadas limpas:} núcleo puro em Rust (\code{nucleo/}, sem PyO3, testável com \code{cargo test}),
+        ponte fina PyO3 + \code{rust-numpy} (\code{ponte/src/lib.rs}, zero lógica de modelo) e pacote Python idiomático
+        (\code{ponte/python/impulso/}).
+  \item \textbf{Fronteira sem cópia:} \code{Matriz<'a>} sobre \code{\&[f64]} recebe \code{PyReadonlyArray2::as\_slice()}
+        no mesmo endereço do NumPy; \code{Vec<f64>::into\_pyarray(py)} devolve a posse ao NumPy via
+        \code{PySliceContainer} sem copiar; \code{PyReadwriteArray1} evita alocações em laço.
+  \item \textbf{Concorrência e erros:} \code{py.detach} solta o GIL com guarda RAII (\code{SuspendAttach}) e garantia em
+        tempo de compilação (\code{Ungil}); \code{Erro} tipado no núcleo vira \code{PyValueError} numa função de duas
+        linhas.
+  \item \textbf{Contrato do \code{scikit-learn}:} \code{ClassificadorImpulso(ClassifierMixin, BaseEstimator)} usa
+        \code{validate\_data(..., order="C", ensure\_min\_samples=2)}, \code{\_\_sklearn\_tags\_\_} e
+        \code{check\_is\_fitted}, passando nas 55 verificações aplicáveis do \code{check\_estimator} e reproduzindo o
+        núcleo Rust bit a bit.
+  \item \textbf{Qualidade de entrega:} \code{\_nucleo.pyi} + \code{py.typed} verificados com \code{mypy} e
+        \code{stubtest}, \code{pickle} via \code{\_\_reduce\_\_}, e \emph{wheels} geradas pelo \code{maturin} (com opção
+        de \code{abi3} para reduzir a matriz de compilação).
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\emph{zero-copy} & passagem de dados entre linguagens sem duplicar o \emph{buffer} na memória \\
+\code{Ungil} & \emph{trait} do PyO3 que marca valores seguros para cruzar \code{py.detach} sem o GIL \\
+\code{abi3} & \emph{Stable ABI} do CPython (PEP~384): uma mesma \emph{wheel} para várias versões do Python \\
+\emph{stub} (\code{.pyi}) & arquivo só de assinaturas de tipo para módulos compilados \\
+PEP~561 & especificação do arquivo marcador \code{py.typed} em pacotes Python tipados \\
+\code{stubtest} & ferramenta do \code{mypy} que confere um \code{.pyi} contra o módulo carregado \\
+\code{check\_estimator} & suíte oficial do \code{scikit-learn} para validar o contrato de estimadores \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Em \code{ponte/src/lib.rs}, acrescente a checagem \code{if !x.is\_c\_contiguous()} antes de \code{x.as\_slice()}
+        em \code{matriz()}, recompile com \code{maturin develop --release} e escreva um teste em
+        \code{ponte/tests/test\_impulso.py} confirmando que \code{\_nucleo.treinar} rejeita um array em ordem Fortran
+        enquanto \code{ClassificadorImpulso.fit} o converte transparentemente.
+  \item Adicione a opção \code{features = ["pyo3/abi3-py310"]} ao \code{ponte/pyproject.toml}, gere uma \emph{wheel} com
+        \code{maturin build --release} e compare o nome do arquivo \code{.whl} gerado antes e depois da mudança.
+  \item Estenda \code{ClassificadorImpulso} para expor o atributo aprendido \code{feature\_importances\_} calculando a
+        soma dos ganhos por coluna no núcleo Rust, expondo um \code{\#[getter]} na ponte e atualizando
+        \code{\_nucleo.pyi}. Rode \code{stubtest} e \code{check\_estimator} para confirmar que nada quebrou.
+  \item Meça com \code{experimentos/medir\_ponte.py} o ganho de \code{decisao\_em} sobre \code{decisao} chamando a
+        previsão 10\,000 vezes seguidas em lotes pequenos (100 linhas cada), reutilizando o mesmo array de saída.
+  \item \emph{(Para pensar.)} Por que o \code{scikit-learn} exige que \code{\_\_init\_\_} não valide nem modifique os
+        hiperparâmetros recebidos, deixando a validação para \code{fit}? Que funcionalidade do \code{GridSearchCV}
+        quebraria se \code{\_\_init\_\_} convertesse \code{taxa} ou rejeitasse valores inválidos?
+\end{exercicios}

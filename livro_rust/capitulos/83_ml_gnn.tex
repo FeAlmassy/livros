@@ -1,0 +1,575 @@
+\chapter{Redes neurais em grafos}
+\label{cap:ml-gnn}
+
+Todas as redes até aqui recebem dados com uma forma fixa: um vetor de atributos (o coração, o MNIST visto pela rede densa), uma
+grade de pixels (a convolução do capítulo~\capnum{ml-cnn}) ou uma sequência (o Transformer do capítulo~\capnum{ml-transformer}).
+Muitos dados não têm nenhuma dessas formas. Artigos que citam artigos, moléculas feitas de átomos ligados, pessoas que compram
+produtos: o que importa ali são as \emph{ligações}, e cada elemento tem um número diferente delas. Esse tipo de dado é um
+\termo{grafo}. Este capítulo constrói, sobre a \code{aprendiz}, a \termo{rede convolucional em grafos} (GCN, \emph{graph
+convolutional network}) de Kipf e Welling (2017) e a testa numa base pública de verdade, o Cora, contra duas alternativas: uma rede
+que só olha os atributos e um método que só olha as ligações. No fim, mede o que acontece quando se empilham camadas demais e
+mostra que a atenção do Transformer é um caso particular da mesma ideia.
+
+%=====================================================================
+\section{Grafos como dados}
+%=====================================================================
+
+Um grafo tem \termo{nós} (ou vértices) e \termo{arestas}, que ligam pares de nós. Cada nó pode carregar um vetor de atributos, e
+cada aresta também (o tipo de ligação química, a nota de uma avaliação). Aqui as arestas não têm direção nem peso.
+
+A forma mais direta de guardar as arestas de $n$ nós é a \termo{matriz de adjacência} $A$, de $n \times n$: $a_{ij} = 1$ se há
+aresta entre $i$ e $j$, e $0$ se não há. Num grafo não dirigido, $A$ é simétrica. O \termo{grau} de um nó é o número de vizinhos,
+a soma da sua linha: $d_i = \sum_j a_{ij}$. Os graus vão para a diagonal de uma matriz $D$.
+
+Num grafo real, quase todo $a_{ij}$ é zero: um artigo cita poucos outros, não milhares. Guardar a matriz inteira desperdiça quase
+toda a memória, e o formato certo é o CSR do capítulo~\capnum{esparsos}: para cada linha, só as colunas não nulas e os seus
+valores, um atrás do outro.
+
+\subsection{O Cora}
+
+O \termo{Cora} é a base mais usada para testar redes em grafos: 2708 artigos de aprendizado de máquina, cada um classificado num
+de 7 temas, com as citações entre eles. Os atributos de cada artigo são 1433 números binários: 1 se a palavra correspondente do
+vocabulário aparece no artigo, 0 se não aparece. O programa usa duas cópias públicas. A primeira são os arquivos originais do grupo
+LINQS (\code{linqs-data.soe.ucsc.edu/public/lbc/cora.tgz}), em texto. A segunda é a versão do repositório do Planetoid
+(\code{github.com/kimiyoung/planetoid}, pasta \code{data}), que renumera os nós e define a divisão em treino, validação e teste que
+quase todo artigo da área usa. Os arquivos do Planetoid são \emph{pickles} do Python 2. Como um \emph{pickle} baixado pode executar
+código ao ser lido, o conversor do livro (\code{ferramentas/converter\_planetoid.py}) não importa nenhuma classe: cada objeto vira
+um registro vazio que só guarda os bytes, e os números são decodificados à mão. As duas cópias ficam em
+\code{codigo/ml-ia/gnn/dados/}. O primeiro programa confere as contagens:
+
+\begin{terminal}
+Cora, arquivos do Planetoid:
+  nós 2708, palavras 1433, classes 7
+  pares listados 10858 (cada aresta nos dois sentidos), repetidos 302, laços 0
+  arestas não dirigidas distintas: 5278
+  nós por classe: [351, 217, 418, 818, 426, 298, 180]
+  palavras presentes: 49216 de 3880564 (1.27%), 18.2 por artigo
+  divisão: treino 140 (nós 0..139), validação 500, teste 1000 (nós 1708..2707)
+  rótulos de treino por classe: [20, 20, 20, 20, 20, 20, 20]
+\end{terminal}
+
+\begin{terminal}
+Cora, arquivos originais do LINQS:
+  artigos 2708, linhas de citação 5429, laços 0, pares distintos 5278
+  classes:
+    Case_Based               298
+    Genetic_Algorithms       418
+    Neural_Networks          818
+    Probabilistic_Methods    426
+    Reinforcement_Learning   217
+    Rule_Learning            180
+    Theory                   351
+  mesma sequência de graus que o Planetoid: true
+  mesmas contagens de palavras por artigo: true
+  mesmos tamanhos de classe: true
+\end{terminal}
+
+Os 2708 artigos, as 1433 palavras e as 7 classes batem com o que se publica sobre o Cora. As ``5429 citações'' também batem, mas
+são linhas do arquivo, não arestas distintas: quando $A$ cita $B$ e $B$ cita $A$, ou quando uma linha se repete, o par aparece mais
+de uma vez. Como grafo não dirigido, são 5278 arestas, nas duas cópias. As cópias numeram os nós de jeitos diferentes, então o
+programa compara o que não depende da numeração: a lista ordenada de graus, a de palavras por artigo e os tamanhos das classes.
+As três coincidem, e é razoável concluir que são o mesmo grafo.
+
+A divisão padrão do Planetoid é severa: só 140 artigos rotulados para treinar (20 por classe, os nós 0 a 139), 500 para validação
+e 1000 para teste. Os outros 1068 nós participam do grafo, com atributos e arestas, mas sem rótulo. Esse cenário, em que o grafo
+inteiro é visto e só uns poucos nós têm rótulo, chama-se \termo{aprendizado semissupervisionado transdutivo}.
+
+\subsection{Graus, componentes e homofilia}
+
+\begin{terminal}
+graus: mínimo 1, mediana 3, média 3.90, máximo 168
+  grau 1: 485 nós
+  grau 2: 583 nós
+  grau 3: 553 nós
+  grau 4: 389 nós
+  grau 5: 281 nós
+  grau ≥ 20: 24 nós; grau ≥ 50: 4 nós
+componentes conexas: 78, a maior com 2485 nós; 57 componentes de 2 nós
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.62\textwidth,height=5.5cm,xmode=log,ymode=log,log basis x=10,log basis y=10,
+             xlabel={grau (escala logarítmica)},ylabel={nós com esse grau}]
+  \addplot[acento,only marks,mark=*,mark size=1.6pt] table[x=grau,y=nos,col sep=comma]{figuras/dados/ml-gnn/graus.csv};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+A distribuição tem cauda longa: a mediana é 3, e um único artigo tem 168 vizinhos. Nos eixos logarítmicos, a partir do grau 4 os pontos descem
+aproximadamente em linha reta: poucos nós concentram muitas ligações. O grafo não é conexo: são 78 pedaços, um com 2485 nós e muitos
+de 2 nós (dois artigos que só se citam entre si). Isso vai importar na seção de profundidade.
+
+O número que explica o resto do capítulo é a \termo{homofilia}, a tendência de nós ligados serem parecidos:
+
+\begin{terminal}
+homofilia: 4275 de 5278 arestas ligam artigos da mesma classe (81.0%); ao acaso, 18.0%
+\end{terminal}
+
+Se as arestas fossem sorteadas sem olhar o tema, só 18\% ligariam artigos do mesmo tema (a soma dos quadrados das frações de cada
+classe). São 81\%. Saber o tema dos vizinhos de um artigo é, portanto, uma pista forte sobre o tema dele. Toda a vantagem das redes
+em grafos sobre o Cora vem daí; num grafo sem homofilia, a seção de comparação daria outro resultado (exercício~\ref{ex:gnn-heterofilia}).
+
+%=====================================================================
+\section{Passagem de mensagens e a camada GCN}
+%=====================================================================
+
+Uma rede em grafo calcula, para cada nó $i$, uma representação $h_i$ (um vetor), em camadas. A ideia geral, chamada
+\termo{passagem de mensagens}, tem três passos por camada: cada vizinho $j$ manda uma mensagem que depende de $h_j$; o nó
+\emph{agrega} as mensagens com uma operação que não depende da ordem dos vizinhos (soma, média, máximo); e \emph{atualiza} $h_i$
+combinando o agregado com o próprio $h_i$. Os pesos são os mesmos para todos os nós, como o filtro da convolução é o mesmo em todas
+as posições da imagem. É por isso que a mesma rede funciona com nós de grau 1 e de grau 168, e em grafos de qualquer tamanho.
+
+A camada GCN de Kipf e Welling é a versão mais simples disso, escrita para o grafo todo de uma vez, com as representações nas
+linhas de uma matriz $H$ ($n \times d$):
+\[
+  H' = \sigma\big(\hat A\, H\, W\big), \qquad \hat A = D^{-1/2}\,(A + I)\,D^{-1/2},
+\]
+em que $W$ ($d \times d'$) são os pesos da camada, $\sigma$ é a ReLU (nas camadas ocultas) e $D$ aqui é a matriz dos graus de
+$A + I$. Cada peça tem um motivo:
+\begin{itemize}[leftmargin=1.2em]
+  \item $H W$ é a mensagem: a mesma transformação linear aplicada ao vetor de cada nó.
+  \item $A$ soma as mensagens dos vizinhos: a linha $i$ de $A H W$ é $\sum_{j \text{ vizinho de } i} h_j W$.
+  \item O $+I$ põe um laço em cada nó, para que o nó entre na própria soma. Sem ele, $h_i$ seria esquecido a cada camada.
+  \item O $D^{-1/2}$ dos dois lados normaliza: o elemento de $\hat A$ é $1/\sqrt{(d_i + 1)(d_j + 1)}$. Sem normalizar, um nó de
+        grau 168 somaria 169 mensagens e teria um vetor dezenas de vezes maior que um de grau 1, e empilhar camadas faria os
+        valores explodirem. Dividir só pelo grau de $i$ ($D^{-1}(A+I)$, a média dos vizinhos) também funciona; a forma simétrica
+        mantém $\hat A$ simétrica e com autovalores entre $-1$ e $1$, e é a do artigo.
+\end{itemize}
+Com duas camadas, $Z = \hat A\, \mathrm{ReLU}(\hat A X W_1)\, W_2$: cada nó vê os vizinhos e os vizinhos dos vizinhos. Os 7
+números de cada linha de $Z$ vão para a entropia cruzada de sempre, mas só nas 140 linhas com rótulo.
+
+O programa monta $\hat A$ em CSR e confere duas coisas: que o produto esparso dá o mesmo que o denso, e uma propriedade que vai
+servir depois, a de que o vetor $\sqrt{d_i + 1}$ é autovetor de $\hat A$ com autovalor 1 (é só fazer a conta:
+$\sum_j \sqrt{d_j+1}/\sqrt{(d_i+1)(d_j+1)}$ sobre os $d_i + 1$ vizinhos dá $\sqrt{d_i+1}$).
+
+\begin{codigo}
+/// Produto esparso x denso, H (n x d) -> A.H, em ordem fixa.
+pub fn vezes(&self, h: &Tensor) -> Tensor {
+    let (n, d) = h.forma();
+    let mut r = Tensor::zeros(n, d);
+    let rd = r.dados_mut();
+    for i in 0..n {
+        for k in self.inicio[i]..self.inicio[i + 1] {
+            let (j, a) = (self.coluna[k], self.valor[k]);
+            for (ri, hj) in rd[i * d..(i + 1) * d].iter_mut().zip(h.linha(j)) {
+                *ri += a * hj;
+            }
+        }
+    }
+    r
+}
+\end{codigo}
+
+\begin{terminal}
+Â = D^-1/2 (A + I) D^-1/2: 2708 × 2708, 13264 não nulos (5278 × 2 + 2708 na diagonal)
+  fração não nula: 0.181%
+  densa (f32): 29.3 MB; CSR (f32 + índice u32 + início): 0.117 MB
+  Â·H, H de 2708 × 16: densa 117332224 multiplicações; CSR 212224 (552× menos)
+  matmul da aprendiz pula a_ik = 0: testa 7333264 posições, faz 212224 multiplicações
+  CSR × denso da aprendiz: maior diferença 0.0e0
+  Â·sqrt(grau + 1) = sqrt(grau + 1): maior diferença 1.1e-5
+\end{terminal}
+
+\subsection{Densa ou esparsa dentro da \texttt{aprendiz}?}
+
+Para treinar, $\hat A H$ precisa estar no grafo de cálculo do autograd, com gradiente. Havia duas escolhas: guardar $\hat A$ como
+um tensor denso constante e usar o \code{matmul} da biblioteca, ou escrever o produto esparso com a derivada à mão. A segunda
+esbarra num limite da \code{aprendiz}: as operações do autograd são um \code{enum} fechado dentro da biblioteca, e um crate de fora
+não consegue acrescentar uma operação nova com a sua regra de derivada. Compor o produto esparso com as operações que existem
+também não ajuda: \code{coletar} junta as linhas dos vizinhos, mas somá-las de volta por nó exige multiplicar por outra matriz
+de $n \times$ (número de não nulos), maior que $\hat A$ densa.
+
+A escolha foi a densa, e a saída acima mostra por que ela é aceitável \emph{neste} grafo. São 29,3~MB, que cabem com folga na
+memória. E o \code{matmul} da \code{aprendiz} já pula os $a_{ik}$ nulos (é o \code{if aik == 0.0 \{ continue; \}} do
+capítulo~\capnum{tensor}): em vez de 117 milhões de multiplicações, faz as mesmas 212\,224 do CSR, mais 7,3 milhões de testes de
+zero. A ordem das somas é a mesma, e o resultado sai idêntico ao do CSR, bit a bit (diferença 0). O gradiente vem de graça: como
+$\hat A$ é constante, a regra do \code{matmul} só calcula $\hat A^{\mathsf T} G$, e $\hat A$ é simétrica. O CSR continua sendo usado
+onde não há treino (propagação de rótulos, profundidade).
+
+\begin{atencao}[A escolha densa não escala]
+Os testes de zero crescem com $n^2$, e a memória também. Com um milhão de nós, $\hat A$ densa em f32 teria 4 TB, enquanto o CSR,
+com o mesmo grau médio, teria uns 40~MB. Bibliotecas de redes em grafos guardam as arestas como listas de pares e fazem a
+agregação com operações de ``espalhar e somar'' que têm derivada própria, o equivalente a ter o CSR como operação do autograd.
+\end{atencao}
+
+\subsection{O código da rede}
+
+Uma mesma estrutura serve para a GCN e para a rede densa de comparação; a única diferença é multiplicar ou não por $\hat A$:
+
+\begin{codigo}
+pub fn frente(&self, x: &Var, a: &Var, mut rng: Option<&mut StdRng>) -> Vec<Var> {
+    let mut h = x.clone();
+    let mut saidas = vec![];
+    for (c, w) in self.pesos.iter().enumerate() {
+        if let Some(r) = rng.as_deref_mut() {
+            h = dropout(&h, 0.5, r);
+        }
+        // H W primeiro (d_entrada -> d_saida), depois A: A tem n x n, e d_saida <= d_entrada
+        let hw = h.matmul(w);
+        h = if self.grafo { a.matmul(&hw) } else { hw };
+        if c + 1 < self.pesos.len() {
+            h = h.relu();
+        }
+        saidas.push(h.clone());
+    }
+    saidas
+}
+\end{codigo}
+
+A ordem importa: $\hat A (X W_1)$ multiplica $\hat A$ por uma matriz de 16 colunas; $(\hat A X) W_1$ a multiplicaria por uma de
+1433. O treino copia as escolhas do artigo de Kipf e Welling: 16 unidades ocultas, \emph{dropout} de 0,5 na entrada de cada camada,
+penalidade L2 de $5 \cdot 10^{-4} \sum w^2/2$ nos pesos da primeira camada, pesos iniciais de Glorot, Adam com taxa 0,01, até 200
+épocas, atributos de cada artigo divididos pela soma da linha. Uma diferença: o artigo para o treino quando a perda de validação não
+cai por 10 épocas; aqui as 200 épocas vão até o fim, e o número relatado é o da última, para não escolher nada olhando a validação.
+A perda só olha os nós de treino, que são recortados com \code{coletar}:
+
+\begin{codigo}
+let perda = linhas(logits, &cora.treino).entropia_cruzada(&rot_treino)
+    .mais(&rede.pesos[0].quadrado().soma().escala(5e-4 / 2.0));
+\end{codigo}
+
+A cada época, a rede calcula a saída de \emph{todos} os 2708 nós (é o grafo inteiro que entra), mas só 140 contribuem para a perda.
+Os outros influenciam a resposta pelas arestas: o atributo de um nó sem rótulo entra, via $\hat A$, na representação dos vizinhos
+rotulados.
+
+%=====================================================================
+\section{Atributos, arestas, ou os dois}
+%=====================================================================
+
+Três modelos, a mesma divisão de 140, 500 e 1000 nós:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Rede densa}: $1433 \to 16 \to 7$, só com as palavras de cada artigo; ignora as citações. É a GCN com
+        $\hat A$ trocada pela identidade.
+  \item \textbf{Propagação de rótulos}: só com as citações; ignora as palavras. Cada nó de treino começa com o vetor
+        indicador da sua classe, os outros com zeros. A cada passo, $F \gets \hat A F$, e as linhas de treino voltam a ser os
+        indicadores. Os rótulos ``escorrem'' pelas arestas, e cada nó fica com a classe que mais chegou até ele. Não há nada para
+        treinar; o único botão é o número de passos.
+  \item \textbf{GCN de 2 camadas}, com os dois.
+\end{enumerate}
+
+\begin{codigo}
+for t in 1..=100 {
+    f = csr.vezes(&f);
+    for &i in &c.treino {
+        f.dados_mut()[i * k..(i + 1) * k].copy_from_slice(semente.linha(i));
+    }
+    // ... acurácia na validação e no teste
+}
+\end{codigo}
+
+As redes são treinadas com 10 sementes (pesos iniciais e \emph{dropout} diferentes), e o resultado é a média com o desvio-padrão:
+
+\begin{terminal}
+rede densa 1433 → 16 → 7, só atributos (10 sementes):
+  validação 0.567 ± 0.020   teste 0.557 ± 0.011
+\end{terminal}
+
+\begin{terminal}
+propagação de rótulos: F ← Â F, com os 140 rótulos de treino repostos a cada passo
+  passos  validação  teste   nós sem nenhum rótulo alcançado
+      1    0.208     0.213   2064
+      2    0.460     0.489   1044
+      3    0.572     0.595   490
+      5    0.644     0.672   205
+     10    0.694     0.703   158
+     20    0.712     0.726   158
+     50    0.720     0.733   158
+    100    0.728     0.732   158
+  melhor na validação: 86 passos (validação 0.728, teste 0.733)
+\end{terminal}
+
+\begin{terminal}
+GCN 1433 → 16 → 7, H' = σ(Â H W) (10 sementes):
+  validação 0.790 ± 0.006   teste 0.818 ± 0.007
+  melhor semente da densa: 0.576; pior semente da GCN: 0.808
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=5.5cm,xmode=log,log basis x=10,xlabel={passos de propagação (escala logarítmica)},
+             ylabel={acerto},ymin=0.15,ymax=0.9,legend pos=south east]
+  \addplot[azul,very thick] table[x=iteracao,y=validacao,col sep=comma]{figuras/dados/ml-gnn/propagacao.csv};
+  \addlegendentry{propagação, validação}
+  \addplot[acento,very thick] table[x=iteracao,y=teste,col sep=comma]{figuras/dados/ml-gnn/propagacao.csv};
+  \addlegendentry{propagação, teste}
+  \addplot[verde,thick,dashed,domain=1:100] {0.818};
+  \addlegendentry{GCN (média)}
+  \addplot[vermelho,thick,dotted,domain=1:100] {0.557};
+  \addlegendentry{densa (média)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Só as palavras: 55,7\%.} Com 20 exemplos por classe e 1433 atributos, a rede densa decora o treino e generaliza
+        pouco. Melhor que o acaso (o tema mais comum tem 30\% dos nós), longe do resto.
+  \item \textbf{Só as citações: 73,3\%}, sem nenhum parâmetro treinado. É a homofilia de 81\% trabalhando. A tabela mostra a
+        mecânica: depois de 1 passo, 2064 nós ainda não receberam nada (só os vizinhos diretos dos 140 rotulados receberam), e o
+        acerto é 21\% porque, empatados em zero, eles caem todos numa mesma classe (a última: no empate, o
+        \code{max\_by} do Rust devolve o último máximo). A cada passo, o alcance cresce. A partir de 10 passos,
+        158 nós continuam sem sinal: são os que estão em componentes sem nenhum nó de treino, e para eles não há resposta possível
+        só com as arestas. O número de passos, 86, foi escolhido pela validação; o teste mal muda entre 20 e 100.
+  \item \textbf{Os dois: 81,8\% $\pm$ 0,7.} A pior semente da GCN (80,8\%) fica 23 pontos acima da melhor da densa (57,6\%). O
+        artigo de Kipf e Welling relata 81,5\% para a GCN nessa mesma divisão; a diferença está dentro da variação entre sementes.
+        O mesmo artigo relata 68,0\% para a propagação de rótulos, numa variante diferente da daqui; a nossa, com $\hat A$ e os
+        rótulos repostos, deu 73,3\%.
+\end{itemize}
+
+A curva de treino da primeira semente mostra onde está a diferença. A perda de treino das duas redes cai quase junto (as duas
+conseguem acertar os 140 nós de treino), mas a acurácia de validação, não:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=5.5cm,xlabel={época},ylabel={},ymin=0,ymax=2.05,legend pos=north east,
+             legend style={font=\scriptsize}]
+  \addplot[acento,very thick] table[x=epoca,y=perda_gcn,col sep=comma]{figuras/dados/ml-gnn/curva.csv};
+  \addlegendentry{perda de treino, GCN}
+  \addplot[vermelho,very thick,dashed] table[x=epoca,y=perda_densa,col sep=comma]{figuras/dados/ml-gnn/curva.csv};
+  \addlegendentry{perda de treino, densa}
+  \addplot[verde,very thick,mark=*,mark size=1.2pt] table[x=epoca,y=val_gcn,col sep=comma]{figuras/dados/ml-gnn/curva.csv};
+  \addlegendentry{validação, GCN}
+  \addplot[azul,very thick,mark=square*,mark size=1.2pt] table[x=epoca,y=val_densa,col sep=comma]{figuras/dados/ml-gnn/curva.csv};
+  \addlegendentry{validação, densa}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+A GCN não aprende melhor o treino; ela generaliza melhor, porque a camada força nós vizinhos a terem representações parecidas, e a
+homofilia diz que vizinhos costumam ser do mesmo tema. É um \termo{viés indutivo}, conhecimento sobre o problema posto na
+arquitetura, como a localidade da convolução (capítulo~\capnum{ml-cnn}).
+
+\subsection{Quem ganha com as arestas}
+
+Separando os 1000 nós de teste pelo grau (primeira semente de cada rede):
+
+\begin{terminal}
+acerto no teste por grau do nó (semente 0):
+  grau      nós   densa   propagação   GCN
+  1         178   0.551     0.567      0.764
+  2-3       436   0.532     0.722      0.810
+  4-6       292   0.586     0.815      0.870
+  7+         94   0.543     0.840      0.840
+\end{terminal}
+
+A rede densa não sabe o grau e acerta uns 55\% em todas as faixas. A propagação depende das arestas: com 1 vizinho, 56,7\%; com 7
+ou mais, 84,0\%. A GCN é a melhor nas três primeiras faixas e empata na última. O maior ganho dela está nos nós de grau 1, onde a
+propagação, com um único vizinho, tem pouco o que propagar, e a GCN ainda tem as palavras do próprio artigo e de um vizinho
+(e dos vizinhos dele, na segunda camada).
+
+%=====================================================================
+\section{Profundidade e suavização excessiva}
+%=====================================================================
+
+Na convolução de imagens, empilhar camadas ajuda. Numa GCN, cada camada multiplica por $\hat A$ mais uma vez, e uma rede de $L$
+camadas mistura cada nó com a sua vizinhança de raio $L$. A pergunta é o que acontece com $\hat A^k$ quando $k$ cresce, e a
+resposta já apareceu: $\sqrt{d_i + 1}$ é autovetor com autovalor 1, que é o maior (em valor absoluto) de $\hat A$. Como no método
+da potência do capítulo~\capnum{autovalores}, multiplicar repetidamente por $\hat A$ apaga todas as outras direções. Num grafo
+conexo, todas as linhas de $\hat A^k X$ tenderiam ao mesmo vetor, cada uma multiplicada pelo seu $\sqrt{d_i+1}$: os nós ficariam
+indistinguíveis. Esse é o problema da \termo{suavização excessiva} (\emph{oversmoothing}).
+
+Para medir, o programa calcula a similaridade de cosseno média entre todos os pares de nós. Com $n = 2708$, são 3,7 milhões de
+pares, mas não é preciso visitar nenhum: com $u_i = h_i / \lVert h_i \rVert$,
+\[
+  \sum_{i \ne j} u_i \cdot u_j = \Big\lVert \sum_i u_i \Big\rVert^2 - n ,
+\]
+e basta somar os vetores unitários uma vez. A mesma conta por classe dá a média entre pares da mesma classe e entre pares de
+classes diferentes.
+
+\subsection{Só a propagação, sem nada treinado}
+
+\begin{terminal}
+Â^k X, sem treino: cosseno médio entre as linhas (pares de nós)
+     k   todos os pares   mesma classe   classes diferentes
+     0       0.056          0.074          0.052
+     1       0.138          0.178          0.130
+     2       0.221          0.280          0.208
+     4       0.322          0.396          0.306
+     8       0.450          0.530          0.432
+    16       0.590          0.660          0.575
+    32       0.716          0.757          0.706
+    64       0.805          0.817          0.803
+   128       0.853          0.848          0.854
+   256       0.874          0.865          0.876
+  k = 256, só a maior componente (2485 nós): cosseno médio 0.9892
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.7\textwidth,height=5.5cm,xmode=log,log basis x=2,xlabel={$k$ (escala logarítmica)},
+             ylabel={cosseno médio},ymin=0,ymax=1,legend pos=south east,xmin=1,xmax=256]
+  \addplot[verde,very thick,mark=*,mark size=1.4pt] table[x=k,y=mesma,col sep=comma]{figuras/dados/ml-gnn/propagacao_cosseno.csv};
+  \addlegendentry{mesma classe}
+  \addplot[vermelho,very thick,mark=square*,mark size=1.4pt] table[x=k,y=diferentes,col sep=comma]{figuras/dados/ml-gnn/propagacao_cosseno.csv};
+  \addlegendentry{classes diferentes}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Os atributos crus são quase ortogonais (cosseno 0,056: dois artigos dividem poucas palavras). Poucas aplicações de $\hat A$ fazem o
+que se quer: os pares da mesma classe ficam mais parecidos que os de classes diferentes, e a distância entre as duas curvas cresce
+até $k$ entre 4 e 16 (0,396 contra 0,306 com $k = 4$). Depois, tudo converge. Com $k = 128$, a curva das classes diferentes
+\emph{passa} a da mesma classe, e a informação de classe está perdida. O cosseno global não chega a 1 porque o grafo tem 78
+componentes, e cada uma converge para o seu próprio vetor. Dentro da maior componente, com $k = 256$, o cosseno médio é 0,989: os
+2485 nós apontam praticamente na mesma direção.
+
+\subsection{GCNs de 1, 2, 4 e 8 camadas}
+
+Agora com treino. Para separar o efeito do grafo do efeito de só ter mais camadas (redes profundas são mais difíceis de treinar
+por si só, capítulo~\capnum{ml-profundas}), o programa treina também redes densas com o mesmo número de camadas, como controle.
+Mesmas escolhas de antes, 5 sementes, camadas ocultas de 16:
+
+\begin{terminal}
+profundidade (5 sementes; ocultas de 16; teste):
+  camadas   densa            GCN              cosseno da saída da GCN
+     1      0.546 ± 0.004    0.729 ± 0.005    0.153
+     2      0.552 ± 0.006    0.817 ± 0.006    0.171
+     4      0.378 ± 0.097    0.767 ± 0.007    0.212
+     8      0.164 ± 0.071    0.375 ± 0.148    0.248
+\end{terminal}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[livro,width=0.62\textwidth,height=5.5cm,xmode=log,log basis x=2,xtick={1,2,4,8},xticklabels={1,2,4,8},
+             xlabel={camadas},ylabel={acerto no teste},ymin=0,ymax=0.9,legend pos=south west]
+  \addplot[acento,very thick,mark=*,mark size=1.6pt] table[x=camadas,y=gcn,col sep=comma]{figuras/dados/ml-gnn/profundidade.csv};
+  \addlegendentry{GCN}
+  \addplot[azul,very thick,mark=square*,mark size=1.4pt] table[x=camadas,y=densa,col sep=comma]{figuras/dados/ml-gnn/profundidade.csv};
+  \addlegendentry{densa (controle)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Duas camadas é o melhor, como no artigo de Kipf e Welling (que, num experimento com todos os rótulos, testou até 10 camadas e achou o máximo em 2 ou 3). Com uma camada,
+cada nó vê só os vizinhos diretos, e o acerto é 72,9\%. Com 4, cai para 76,7\%; com 8, despenca para 37,5\%, com uma variação
+enorme entre sementes ($\pm$ 14,8 pontos).
+
+Mas o controle muda a leitura. A rede densa, que não tem $\hat A$ nenhuma e portanto não pode sofrer suavização pelo grafo,
+\emph{também} despenca: 37,8\% com 4 camadas e 16,4\% com 8, pior que a GCN de mesma profundidade. Com 140 exemplos, camadas de 16
+unidades, \emph{dropout} de 0,5 em cada uma e 200 épocas, uma pilha de 8 camadas simplesmente não treina bem, com ou sem grafo. O
+próprio artigo da GCN registra que, sem conexões residuais, o treino fica difícil a partir de umas 7 camadas.
+
+E o cosseno das representações treinadas não chega perto de 1. A GCN de 8 camadas, camada por camada:
+
+\begin{terminal}
+GCN de 8 camadas (semente 0), camada por camada:
+  camada   cosseno médio   linhas nulas (ReLU apagou tudo)
+     1        0.393          4
+     2        0.459          0
+     3        0.548          0
+     4        0.608          0
+     5        0.576          0
+     6        0.563          0
+     7        0.566          0
+     8        0.226          0
+  validação 0.312, teste 0.311
+\end{terminal}
+
+A similaridade sobe nas primeiras camadas, de 0,39 para 0,61, e para aí, longe do 0,99 da propagação pura com $k = 256$. A
+última camada (os 7 números de saída) é menos parecida, porque $W_8$ separa o que pode. O motivo é que entre um $\hat A$ e o
+seguinte há um $W$ treinado e uma ReLU, que podem desfazer parte da média; com 8 camadas, o equivalente a $k = 8$ na tabela da
+propagação pura, ainda não se chegou à região em que as classes se confundem (lá, com $k = 8$, mesma classe 0,530 contra 0,432).
+
+A conclusão honesta destes números é dupla. A suavização excessiva é real e foi medida: $\hat A^k$ leva cada componente a uma
+direção só, e a distinção entre as classes some entre $k = 64$ e $k = 128$. Mas, neste grafo e com até 8 camadas, a queda do
+acerto vem mais da dificuldade de treinar uma pilha funda com 140 exemplos do que da suavização: a rede densa de controle cai
+ainda mais. Para separar os dois efeitos de vez, seria preciso uma GCN funda que treine bem, por exemplo com conexões residuais
+(exercício~\ref{ex:gnn-residual}).
+
+\begin{raciocinioerrado}{``A GCN de 8 camadas foi mal, então é a suavização excessiva''}
+A explicação é plausível e está em toda parte, mas o número sozinho não a prova: a rede densa de 8 camadas, sem nenhum grafo, foi
+pior ainda.
+\end{raciocinioerrado}
+\begin{raciociniocerto}{Meça o mecanismo, não só o resultado}
+Um controle sem o mecanismo suspeito (a rede densa de mesma profundidade) e uma medida direta dele (o cosseno camada por camada)
+dizem quanto da queda é de cada causa.
+\end{raciociniocerto}
+
+%=====================================================================
+\section{A ligação com o Transformer}
+%=====================================================================
+
+A camada de atenção do capítulo~\capnum{ml-transformer} calcula, para cada posição $i$ de uma sequência,
+\[
+  h_i' = \sum_j \alpha_{ij}\, (h_j W_V), \qquad \alpha_{ij} = \mathrm{softmax}_j\!\left(\frac{(h_i W_Q)\cdot(h_j W_K)}{\sqrt{d}}\right).
+\]
+É a passagem de mensagens com três escolhas particulares: o grafo é \emph{completo} (toda posição é vizinha de todas, ou de todas
+as anteriores, com a máscara causal), a mensagem é $h_j W_V$, e o peso de cada aresta, em vez de vir de uma matriz fixa como $\hat
+A$, é \emph{calculado} a partir dos próprios vetores e normalizado pelo \emph{softmax}. Na GCN, o peso da aresta $(i, j)$ é
+$1/\sqrt{(d_i+1)(d_j+1)}$, decidido pelo grafo antes do treino; na atenção, é decidido pelos dados, a cada entrada. A informação de
+ordem, que o grafo completo não tem, entra pelas codificações de posição.
+
+O caminho do meio existe: a \termo{rede de atenção em grafos} (GAT, \emph{graph attention network}, de Veličković e colaboradores)
+calcula pesos de atenção como os do Transformer, mas só sobre as arestas do grafo. Cada nó decide quanto ouvir cada vizinho, em vez
+de ouvir todos com o peso fixo do grau. Visto assim, o Transformer é uma rede em grafo sobre o grafo completo, e a GCN é uma
+atenção com pesos congelados pela estrutura.
+
+\subsection{Onde se usa}
+
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Moléculas.} Átomos são nós (atributos: elemento, carga), ligações químicas são arestas (simples, dupla). Uma
+        rede em grafo calcula representações dos átomos e as soma numa representação da molécula inteira, usada para prever
+        propriedades como solubilidade ou toxicidade. A mesma rede serve para moléculas de qualquer tamanho, e a resposta não
+        depende da ordem em que os átomos foram numerados, o que uma rede densa sobre uma tabela de átomos não garantiria.
+  \item \textbf{Recomendação.} Usuários e produtos são nós de um grafo com dois tipos de nó, e cada compra ou avaliação é uma
+        aresta. Propagar pelas arestas dá a um usuário com poucas compras uma representação informada pelos produtos que ele comprou
+        e pelos outros usuários que compraram os mesmos, o princípio da filtragem colaborativa escrito como passagem de mensagens.
+        Recomendar vira prever arestas que ainda não existem.
+  \item \textbf{Outros}: detecção de fraude em grafos de transações, previsão de tráfego numa malha de ruas, simulação de partículas
+        (cada partícula conversa com as vizinhas), e as próprias redes de citação, como o Cora.
+\end{itemize}
+Em grafos de milhões de nós, a GCN deste capítulo não se aplica como está: ela usa o grafo inteiro a cada passo. Os métodos em
+escala sorteiam um número fixo de vizinhos por nó e treinam em minilotes de nós, o que traz de volta os lotes do
+capítulo~\capnum{treino}.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item Um grafo se guarda como matriz de adjacência; num grafo real ela é quase toda zeros (0,181\% de não nulos no Cora), e o
+        formato é o CSR.
+  \item O Cora do Planetoid e o do LINQS são o mesmo grafo (graus, palavras e classes conferidos): 2708 nós, 5429 linhas de
+        citação, 5278 arestas distintas, homofilia de 81\%.
+  \item A camada GCN, $\sigma(\hat A H W)$, é passagem de mensagens com pesos fixos pelo grau. Na \code{aprendiz}, $\hat A$ entra
+        como constante densa: o \code{matmul} pula os zeros e faz as mesmas contas do CSR, com resultado idêntico.
+  \item Divisão padrão (140 rótulos): só palavras, 55,7\%; só citações, 73,3\%; GCN de 2 camadas, 81,8\% $\pm$ 0,7.
+  \item Multiplicar por $\hat A$ muitas vezes leva todos os nós de uma componente à mesma direção (cosseno 0,989 com $k = 256$):
+        a suavização excessiva. Com 8 camadas, a GCN cai para 37,5\%, mas a rede densa de mesma
+        profundidade cai para 16,4\%: aqui, a queda vem mais da dificuldade de treinar do que da suavização.
+  \item A atenção do Transformer é passagem de mensagens no grafo completo, com pesos calculados; a GAT faz o mesmo só nas arestas.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+grafo & nós ligados por arestas \\
+grau & número de vizinhos de um nó \\
+GCN & \emph{graph convolutional network}: rede convolucional em grafos (Kipf e Welling) \\
+GNN & \emph{graph neural network}: rede neural em grafos, o nome geral \\
+GAT & \emph{graph attention network}: rede de atenção em grafos \\
+$\hat A$ & matriz de adjacência com laços, normalizada por $D^{-1/2}$ dos dois lados \\
+CSR & \emph{compressed sparse row}: matriz esparsa guardada por linhas \\
+passagem de mensagens & cada nó agrega mensagens dos vizinhos e atualiza a sua representação \\
+homofilia & tendência de nós ligados serem da mesma classe \\
+suavização excessiva & \emph{oversmoothing}: representações de todos os nós ficando iguais com a profundidade \\
+transdutivo & o grafo inteiro é visto no treino; só parte dos nós tem rótulo \\
+LINQS & grupo de pesquisa que distribui o Cora original \\
+Planetoid & método de Yang, Cohen e Salakhutdinov cujo repositório fixou a divisão padrão do Cora \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Troque $\hat A$ por $D^{-1}(A + I)$ (a média dos vizinhos, com o próprio nó) e treine a GCN com as mesmas 10 sementes. O
+        acerto muda além do desvio-padrão?
+  \item Implemente a SGC: calcule $\hat A^k X$ uma vez, com o CSR, e treine só uma regressão logística sobre o resultado, para
+        $k = 1, 2, 4, 8, 16$. Compare com a GCN e com a tabela de cosseno.
+  \item \label{ex:gnn-heterofilia} Sorteie de novo as 5278 arestas, ligando pares de nós ao acaso (o mesmo número de arestas,
+        sem homofilia). Meça a propagação de rótulos e a GCN. A GCN fica abaixo da rede densa?
+  \item \label{ex:gnn-residual} Acrescente conexões residuais, $H' = H + \sigma(\hat A H W)$ (com camadas de mesma largura), e repita a tabela de
+        profundidade. A GCN de 8 camadas se recupera?
+  \item Reduza o treino para 5 rótulos por classe (os 5 primeiros de cada classe entre os nós 0 a 139). Qual dos três modelos
+        perde mais?
+\end{exercicios}

@@ -1,0 +1,500 @@
+\chapter{Por dentro de pandas e Polars}
+\label{cap:bib-dataframes}
+
+No capítulo~\capnum{polars}, usamos o Polars para limpar e resumir dados tabulares e vimos uma surpresa: num \code{group\_by} de
+10 milhões de linhas em memória, pandas e Polars empataram. A diferença real apareceu quando o Polars recebeu um plano completo sobre
+disco e o otimizador descartou colunas e linhas antes mesmo de lê-las. Este capítulo abre o capô das duas bibliotecas — os fontes de
+\code{pandas 3.1.2}, \code{polars 0.55.2} (Rust) e \code{polars 2.2.0} (Python) — para responder a três perguntas concretas: como
+cada uma organiza colunas heterogêneas na memória, por que o pandas 3 adotou \termo{Copy-on-Write} e strings em Arrow, e o que o
+otimizador e o motor paralelo do Polars fazem entre uma chamada em Python e o resultado final.
+
+O contraste continua a história do capítulo~\capnum{bib-numpy}. O NumPy resolveu o problema de um vetor homogêneo contíguo; um
+\emph{DataFrame} precisa guardar colunas de tipos diferentes — inteiros, ponto flutuante, texto, datas —, lidar com valores
+ausentes em qualquer tipo e ainda assim operar rápido. pandas e Polars dão duas respostas arquiteturais diferentes ao mesmo problema.
+
+%=====================================================================
+\section{O BlockManager do pandas}
+%=====================================================================
+
+O pandas nasceu em cima do NumPy. Como um \code{ndarray} exige um único tipo para todos os elementos, não dá para guardar uma tabela
+inteira numa matriz só. A saída que o pandas escolheu desde cedo, e mantém em \code{pandas/core/internals/managers.py} (classe
+\code{BlockManager}, linha 1102), é agrupar as colunas do mesmo \code{dtype} em \termo{blocos} bidimensionais: todas as colunas
+\code{float64} vão para um único array NumPy de forma \code{(n\_colunas\_float, n\_linhas)}, todas as \code{int64} para outro, e
+tipos que não cabem num \code{ndarray} puro (como strings em Arrow ou categóricas) ficam em blocos de extensão
+(\code{ExtensionBlock}, definido em \code{pandas/core/internals/blocks.py}, linha 2031, ao lado de \code{Block} na linha 145 e
+\code{NumpyBlock} na linha 2297).
+
+Dois vetores de índices fazem o mapa entre a ordem das colunas que o usuário vê e a posição física nos blocos: \code{blknos} diz em
+qual bloco cada coluna está, e \code{blklocs} diz qual linha dentro daquele bloco pertence a ela. A Figura~\ref{fig:blockmanager}
+mostra o arranjo para uma tabela de cinco colunas.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=azul!70!corpotexto, fill=azul!6!fundopagina, minimum height=0.6cm, font=\footnotesize\ttfamily, align=center},
+  blk/.style={draw=acento!80!corpotexto, fill=acento!6!fundopagina, minimum width=3.4cm, minimum height=0.6cm, font=\footnotesize\ttfamily, align=center},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=corpotexto!75!fundopagina}
+]
+  \node[font=\small\bfseries] (titdf) at (0, 2.25) {Colunas do DataFrame};
+  \node[box, minimum width=0.75cm] (c0) at (-1.7, 1.55) {a};
+  \node[box, minimum width=0.75cm] (c1) at (-0.85, 1.55) {i};
+  \node[box, minimum width=0.75cm] (c2) at (0.0, 1.55) {b};
+  \node[box, minimum width=0.75cm] (c3) at (0.85, 1.55) {j};
+  \node[box, minimum width=0.75cm] (c4) at (1.7, 1.55) {s};
+
+  \node[font=\footnotesize\ttfamily, anchor=west] at (-2.1, 0.85) {blknos  = [0, 1, 0, 1, 2]};
+  \node[font=\footnotesize\ttfamily, anchor=west] at (-2.1, 0.40) {blklocs = [0, 0, 1, 1, 0]};
+
+  \node[blk] (b0) at (5.3, 1.95) {Bloco 0: NumpyBlock float64 (2x5)\\ \scriptsize linha 0: a \quad linha 1: b};
+  \node[blk] (b1) at (5.3, 0.95) {Bloco 1: NumpyBlock int64 (2x5)\\ \scriptsize linha 0: i \quad linha 1: j};
+  \node[blk] (b2) at (5.3, -0.05) {Bloco 2: ExtensionBlock str (1x5)\\ \scriptsize ArrowStringArray: s};
+
+  \draw[arr] (c0.east) to[out=25,in=170] (b0.west);
+  \draw[arr] (c2.north) to[out=40,in=165] (b0.west);
+  \draw[arr] (c1.south) to[out=-30,in=180] (b1.west);
+  \draw[arr] (c3.east) to[out=0,in=175] (b1.west);
+  \draw[arr] (c4.east) to[out=-20,in=180] (b2.west);
+\end{tikzpicture}
+\caption{Mapeamento do \code{BlockManager} no pandas: colunas intercaladas do mesmo \code{dtype} compartilham um único bloco NumPy 2D, enquanto tipos de extensão ficam em blocos próprios.}
+\label{fig:blockmanager}
+\end{figure}
+
+Podemos inspecionar diretamente o \code{df.\_mgr} no pandas 3.1.2 (script \code{codigo/\allowbreak bibliotecas/\allowbreak dataframes/\allowbreak blocos\_cow.py}):
+
+\begin{codigopy}
+df = pd.DataFrame({"a": np.arange(5.0), "i": np.arange(5), "b": np.arange(5.0) * 2,
+                   "j": np.arange(5) * 10, "s": list("vwxyz")})
+for blk in df._mgr.blocks:
+    print(f"    {type(blk).__name__:15s} dtype={str(blk.dtype):8s} forma={blk.shape} "
+          f"colunas={[df.columns[i] for i in blk.mgr_locs.as_array]}")
+for k in range(3):
+    df[f"n{k}"] = 1.0
+\end{codigopy}
+
+\begin{terminal}
+pandas 3.1.2
+
+1. DataFrame com colunas a, i, b, j, s:
+    NumpyBlock      dtype=float64  forma=(2, 5) colunas=['a', 'b']
+    NumpyBlock      dtype=int64    forma=(2, 5) colunas=['i', 'j']
+    ExtensionBlock  dtype=str      forma=(1, 5) colunas=['s']
+    blknos =[0, 1, 0, 1, 2]  (o bloco de cada coluna)
+    blklocs=[0, 0, 1, 1, 0]  (a linha dela dentro do bloco)
+    bloco float64: array (2, 5), contíguo por linhas=True, passos=(40, 8)
+  depois de criar 3 colunas float, uma a uma: 6 blocos
+  depois de df.copy(): 3 blocos (consolidou)
+\end{terminal}
+
+Repare nos passos (\emph{strides}) do bloco \code{float64}: \code{(40, 8)}, contíguo por linhas (\code{C\_CONTIGUOUS=True}). Cada
+linha do bloco é uma coluna inteira do \emph{DataFrame}, armazenada de ponta a ponta em memória (8 bytes entre elementos vizinhos).
+Por isso uma operação numa coluna só (\code{df["a"] * 2}) percorre bytes contíguos, e uma operação sobre todas as colunas numéricas
+de uma vez (como \code{df.fillna(0)} ou \code{df.to\_numpy()}) consegue tratar várias colunas num único bloco.
+
+O preço desse desenho aparece nas duas últimas linhas do terminal: quando inserimos três colunas \code{float64} uma a uma num laço,
+o pandas não realoca o bloco existente a cada inserção; ele cria um novo bloco de forma \code{(1, 5)} para cada coluna nova,
+passando de 3 para 6 blocos. Fazer isso centenas de vezes fragmenta o \code{BlockManager} (daí o famoso \code{PerformanceWarning:
+DataFrame is highly fragmented}), até que uma operação de consolidação — como \code{df.copy()} ou \code{pd.concat} — reagrupe os
+blocos do mesmo tipo.
+
+%=====================================================================
+\section{Copy-on-Write no pandas 3 e o custo do Python}
+%=====================================================================
+
+Durante mais de uma década, a maior fonte de \emph{bugs} sutis em pandas foi a dúvida sobre se fatiar um \emph{DataFrame} devolvia
+uma \termo{view} (compartilhando memória com o original) ou uma cópia. A resposta dependia de quantos blocos a fatia tocava e de
+detalhes internos do \code{BlockManager}; o famoso \code{SettingWithCopyWarning} era o pandas admitindo que não tinha certeza se a
+atribuição ia alterar o objeto original ou se perder numa cópia temporária.
+
+No pandas 3, o modo \sigla{CoW}{Copy-on-Write} passou a ser o comportamento padrão e único: qualquer seleção ou fatiamento se comporta
+como se devolvesse uma cópia independente, mas \emph{não copia os dados} enquanto ninguém tentar escrever neles. Quem rastreia esse
+compartilhamento é a classe em Cython \code{BlockValuesRefs}, em \code{pandas/\_libs/internals.pyx} (linha 959). Cada bloco mantém um
+objeto \code{refs} contendo uma lista de referências fracas (\code{PyWeakref\_NewRef}) para todos os blocos que apontam para o mesmo
+buffer de memória. Antes de modificar um bloco no lugar, \code{blocks.py} (linha 677) consulta \code{self.refs.has\_reference()}, que
+chama \code{\_has\_reference\_maybe\_locked} (\code{internals.pyx}, linha 1031): limpa referências mortas e devolve \code{True} se
+ainda houver mais de um bloco vivo apontando para aquele buffer. Se houver, o pandas copia antes de escrever; se não houver, modifica
+no lugar.
+
+Vejamos isso acontecendo com endereços reais de memória (segunda metade de \code{blocos\_cow.py}):
+
+\begin{terminal}
+2. Copy-on-Write
+  endereço do bloco: 0x539c00000; de df['a']: 0x539c00000
+  df['a'] compartilha memória com o bloco? True
+  referências ao bloco: 2; tem referência externa? True
+  s.iloc[0] = -1.0
+  s[0]=-1.0, df.loc[0,'a']=0.0; s agora em 0x539400000, compartilha? False
+  df['a'][1] = -1.0  ->  df.loc[1,'a']=1.0; aviso: ChainedAssignmentError
+    A value is being set on a copy of a DataFrame or Series through chained assign
+\end{terminal}
+
+Ao fazer \code{s = df["a"]}, o ponteiro de dados de \code{s} é exatamente o mesmo do bloco de \code{df} (\code{0x539c00000}), e a
+contagem de referências sobe para 2. Quando escrevemos \code{s.iloc[0] = -1.0}, o pandas percebe a referência externa, aloca um novo
+buffer para \code{s} (\code{0x539400000}) e deixa \code{df} intacto (\code{0.0}). E a atribuição encadeada \code{df["a"][1] = -1.0},
+que antes às vezes funcionava e às vezes não, agora falha de forma previsível com \code{ChainedAssignmentError}: a fatia
+intermediária \code{df["a"]} se comporta sempre como cópia.
+
+Quanto o \emph{Copy-on-Write} economiza na prática — e onde o pandas realmente perde tempo? O script
+\code{codigo/bibliotecas/dataframes/tempos\_pandas.py} mede as duas coisas:
+
+\begin{terminal}
+pandas 3.1.2, numpy 2.5.5 (melhor de 7)
+
+1. DataFrame 2000000 x 10 float64 (160 MB)
+  df.rename(columns=...)           0.153 ms
+  df[['c0', 'c1']]                 0.273 ms
+  df.copy() (cópia funda)         13.179 ms
+  rename compartilha memória? True
+  rename + escrever 1 valor        1.331 ms  (a escrita copia o bloco)
+
+2. Series de 1000000 float64: y = 2x + 1
+  s * 2.0 + 1.0                     1.15 ms       1.2 ns/elemento      1.0x
+  NumPy direto                      0.68 ms       0.7 ns/elemento      0.6x
+  s.apply(lambda x: 2x+1)         218.14 ms     218.1 ns/elemento    189.6x
+  compreensão de lista            135.95 ms     135.9 ns/elemento    118.2x
+  resultados idênticos bit a bit: True
+
+3. DataFrame de 100000 linhas: x*y + z, linha a linha
+  vetorizado                        0.16 ms         2 ns/linha          1x
+  df.apply(..., axis=1)           871.18 ms      8712 ns/linha       5323x
+  itertuples                       64.99 ms       650 ns/linha        397x
+\end{terminal}
+
+Três lições saem direto desses números:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Renomear ou selecionar colunas ficou quase grátis.} Num \emph{DataFrame} de 160~MB, \code{df.rename} leva 0,15~ms
+        contra 13,2~ms de uma cópia funda (86 vezes menos), porque só duplica os metadados e registra uma referência fraca. Mesmo
+        escrever um valor depois do \code{rename} custou 1,33~ms (copiando apenas a coluna modificada, e não os 160~MB inteiros).
+  \item \textbf{Operações vetorizadas no pandas são rápidas.} Calcular \code{s * 2.0 + 1.0} em um milhão de \code{float64} levou
+        1,15~ms (1,2~ns por elemento) contra 0,68~ms no NumPy puro: o pandas paga um pequeno pedágio de alinhamento de índices e
+        alocação de \code{Series}, mas o cálculo em si roda em C/SIMD no NumPy.
+  \item \textbf{Cair em Python linha a linha destrói o desempenho.} \code{s.apply(lambda x: ...)} foi 190 vezes mais lento que o
+        vetorizado; \code{df.apply(..., axis=1)} foi \textbf{5\,323 vezes} mais lento (871~ms contra 0,16~ms), porque além de chamar
+        uma função Python por linha ainda constrói uma \code{Series} para cada linha — mais lento até que \code{itertuples}.
+\end{itemize}
+
+%=====================================================================
+\section{O formato colunar Apache Arrow: validade, offsets e StringView}
+%=====================================================================
+
+Enquanto números de ponto flutuante couberam bem no NumPy, duas coisas sempre incomodaram no modelo clássico do pandas: inteiros com
+valores ausentes e colunas de texto.
+
+No NumPy, um array de \code{int64} não tem um bit sobrando para representar ``valor ausente''. Quando uma coluna de inteiros recebe
+um \code{None}, o pandas clássico converte a coluna inteira para \code{float64} e usa \code{NaN} no lugar do nulo — perdendo precisão
+exata acima de $2^{53}$ e misturando ``não medido'' com ``resultado numérico inválido''. Para texto, o pandas antigo usava
+\code{dtype=object}: um array NumPy de ponteiros de 8 bytes apontando para objetos \code{str} do Python espalhados pelo \emph{heap}.
+Cada \code{str} curta em Python ocupa dezenas de bytes de cabeçalho (\code{PyObject}), destrói a localidade de cache do
+capítulo~\capnum{hpc-memoria} e impede qualquer vetorização em C ou Rust.
+
+O \sigla{Arrow}{Apache Arrow}, que já apareceu no capítulo~\capnum{dados-io}, resolve os dois problemas com uma especificação de
+memória colunar independente de linguagem:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Valores ausentes num \termo{validity bitmap}:} em vez de roubar um valor do tipo ou guardar um \code{bool} de 1 byte
+        por linha, o Arrow guarda um vetor de bits empacotado — 1 bit por linha (1 = válido, 0 = nulo). Para 1 milhão de elementos, o
+        \emph{bitmap} ocupa exatos $10^6 / 8 = 125\,\text{KB}$ (0,125~MB). Nos fontes do Polars, isso é direto na definição de
+        \code{PrimitiveArray<T>} (\code{crates/polars-arrow/src/array/primitive/mod.rs}, linha 56), que tem apenas três campos:
+        \code{dtype}, \code{values: Buffer<T>} e \code{validity: Option<Bitmap>}, onde \code{Bitmap}
+        (\code{crates/polars-arrow/src/bitmap/immutable.rs}, linha 56) envolve um \code{SharedStorage<u8>} com \code{offset} e
+        \code{length} em bits.
+  \item \textbf{Strings contíguas com \termo{offsets}:} no formato Arrow clássico (\code{string} com \emph{offsets} de 32 bits ou
+        \code{large\_string} com \emph{offsets} de 64 bits), todos os textos da coluna são colados num único buffer contíguo de bytes,
+        e um segundo buffer de \emph{offsets} guarda onde cada string começa e termina: a linha $i$ é a fatia
+        \code{dados[offsets[i]..offsets[i+1]]}. No pandas 3, o tipo padrão de strings passou a ser \code{str} apoiado em
+        \code{ArrowStringArray} (\code{pandas/core/arrays/string\_arrow.py}, linha 91), que usa \code{large\_string} do PyArrow.
+  \item \textbf{Strings em \code{StringView} no Polars:} o Polars foi um passo além e adotou o formato \code{string\_view}
+        (\code{BinaryViewArrayGeneric} em \code{crates/polars-arrow/src/array/binview/mod.rs}, linha 133). Em vez de um vetor de
+        \emph{offsets}, cada linha tem uma \code{struct View} de 16 bytes (\code{crates/polars-arrow/src/array/binview/view.rs},
+        linha 20):
+\end{itemize}
+
+\begin{codigo}
+#[repr(C)]
+pub struct View {
+    pub length: u32,      // comprimento da string em bytes
+    pub prefix: u32,      // primeiros 4 bytes da string
+    pub buffer_idx: u32,  // qual buffer de dados guarda o resto
+    pub offset: u32,      // deslocamento dentro daquele buffer
+}
+\end{codigo}
+
+Se \code{length <= 12} (\code{View::MAX\_INLINE\_SIZE = 12}, linha 55 do mesmo arquivo), os próprios bytes da string são gravados
+\emph{inline} sobre os 12 bytes de \code{prefix}, \code{buffer\_idx} e \code{offset} — sem consultar nenhum buffer externo. Se a
+string tiver mais de 12 bytes, os 4 primeiros bytes ficam em \code{prefix} (permitindo rejeitar desigualdades ou ordenar sem sequer
+ir ao buffer de texto) e os últimos 8 bytes apontam para \code{(buffer\_idx, offset)}.
+
+O script \code{codigo/bibliotecas/dataframes/arrow\_memoria.py} abre os buffers reais, byte a byte, e mede o consumo em 1 milhão de
+linhas:
+
+\begin{terminal}
+pandas 3.1.2 | pyarrow 27.0.0 | polars 2.2.0 | numpy 2.5.5
+
+1. cinco valores: ['ATA', None, 'NAP', 'assintomatica longa', 'ASY']
+pandas dtype=str, por baixo: ArrowStringArray (large_string)
+  validade: 00011101 (bit i = linha i, lido da direita)
+  offsets : [0, 3, 3, 6, 25, 28]
+  dados   : b'ATANAPassintomatica longaASY'
+Polars dtype=String, em Arrow: string_view
+  validade: 11111101 (bits além da 5ª linha não importam)
+  view 0: comprimento  3, inline b'ATA'
+  view 1: comprimento  0, inline b''
+  view 2: comprimento  3, inline b'NAP'
+  view 3: comprimento 19, prefixo b'assi', buffer 0, offset 0
+  view 4: comprimento  3, inline b'ASY'
+  buffer de dados 0: b'assintomatica longa'
+\end{terminal}
+
+Olhe os bits de validade: \code{00011101}, lidos da direita para a esquerda, dão \code{[1, 0, 1, 1, 1]} — exatamente a linha 1
+(\code{None}) com bit 0. No pandas (\code{large\_string}), os cinco textos viraram um único bloco
+\code{b'ATANAPassintomatica longaASY'}, e \code{offsets[1] == offsets[2] == 3} mostra que o nulo ocupa 0 bytes no buffer de dados. No
+Polars (\code{string\_view}), \code{'ATA'}, \code{'NAP'} e \code{'ASY'} couberam inteiras dentro da \code{View} de 16 bytes; apenas
+\code{'assintomatica longa'} (19 bytes) precisou do buffer externo 0, mantendo o prefixo \code{b'assi'} dentro da \code{View}.
+
+Agora veja o consumo de memória em 1 milhão de linhas (com 10\% de nulos), tanto para strings quanto para inteiros:
+
+\begin{terminal}
+2. 1000000 strings, 100242 nulas (10%)
+  sys.getsizeof('paciente-0000001') = 57 bytes; ponteiro = 8
+                                      ids (16 letras)  códigos (2-3)
+  pandas dtype=object                       60.9 MB      49.0 MB
+  pandas dtype=str (pyarrow)                22.5 MB      10.6 MB
+  pyarrow string (offsets i32)              18.5 MB       6.6 MB
+  Polars String (views)                     30.5 MB      16.1 MB
+  buffers (ids):
+    pandas str: validade 0.125 MB, offsets (i64) 8.000 MB, dados 14.396 MB
+    Polars: validade 0.125 MB, views (16 B) 16.000 MB,
+      11 buffers de dados (8 KB, 16 KB, ..., 6.016 MB) = 14.396 MB
+  códigos como object: só 4 objetos str distintos; memória real ~ 8 MB de ponteiros
+
+3. 1000000 inteiros, 10% nulos
+  pandas padrão       float64    8.000 MB  (None da linha 2 virou nan)
+  pandas com máscara  Int64      9.000 MB  (valores 8.000, máscara bool 1.000)
+  pandas pyarrow      int64[pa]  8.125 MB  (validade 0.125, valores 8.000)
+  Polars              Int64      8.125 MB  (validade 0.125, valores 8.000)
+  soma: pandas padrão 449935421876, Int64 449935421876, Polars 449935421876
+\end{terminal}
+
+Os números revelam detalhes que quase nunca aparecem em resumos superficiais:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Para 1 milhão de IDs distintos de 16 caracteres, sair de \code{dtype=object} (60,9~MB) para o novo \code{dtype=str} em
+        PyArrow do pandas 3 (22,5~MB) corta a memória quase a um terço — sem contar o ganho de cache e a ausência de 900 mil objetos
+        para o coletor de lixo do Python rastrear.
+  \item Nos inteiros com 10\% de nulos, o \code{Int64} anulável próprio do pandas usa 9,000~MB porque sua máscara é um array NumPy
+        de \code{bool} (1 byte por linha = 1~MB). Já \code{int64[pyarrow]} e o \code{Int64} do Polars usam exatamente 8,125~MB:
+        8~MB de valores + 0,125~MB de \emph{validity bitmap}.
+  \item Atenção à armadilha do \code{memory\_usage(deep=True)} nos códigos repetidos: o pandas contou 49,0~MB para \code{object}
+        porque somou o tamanho de cada string por linha, mesmo havendo apenas 4 objetos \code{str} distintos compartilhados em
+        memória (o uso real ali é cerca de 8~MB de ponteiros). Medir sem checar o que a função mede engana.
+\end{itemize}
+
+\begin{porque}[Por que o Polars gastou mais RAM que o pandas em strings?]
+Para strings de 16 bytes, o \code{StringView} do Polars ocupou 30,5~MB contra 22,5~MB do \code{large\_string} (e 18,5~MB do
+\code{string} com \emph{offsets} \code{i32}). O motivo está na conta dos buffers: cada \code{View} tem 16 bytes fixos (16~MB para
+1 milhão de linhas), enquanto \emph{offsets} \code{i64} custam 8~MB e \code{i32} custam 4~MB. Além disso, como 16 letras passam do
+limite \emph{inline} de 12 bytes, os 14,4~MB de texto foram guardados nos 11 buffers de dados extras. A troca é deliberada: com
+\code{StringView}, strings de até 12 bytes dispensam o salto ao buffer de texto, comparações rejeitam diferenças olhando só os 4
+bytes de \code{prefix}, e operações como \code{filter} ou \code{take} reorganizam apenas o vetor de \emph{views} sem copiar os
+buffers de texto. Memória compacta e velocidade de execução nem sempre apontam na mesma direção.
+\end{porque}
+
+%=====================================================================
+\section{O motor preguiçoso e paralelo do Polars}
+%=====================================================================
+
+Enquanto o \code{DataFrame} do pandas agrupa colunas em blocos 2D por \code{dtype}, o \code{DataFrame} do Polars
+(\code{crates/polars-core/src/frame/dataframe.rs}, linha 84) é simplesmente uma lista de colunas independentes:
+
+\begin{codigo}
+pub struct DataFrame {
+    height: usize,
+    columns: Vec<Column>,
+    cached_schema: OnceLock<SchemaRef>,
+}
+\end{codigo}
+
+Cada coluna envolve um \code{ChunkedArray<T>} (\code{crates/polars-core/src/chunked\_array/mod.rs}, linha 137), que guarda um
+\code{Vec<ArrayRef>} de pedaços (\emph{chunks}) Arrow. Não há \code{BlockManager} nem fragmentação de blocos: adicionar uma coluna
+é dar \code{push} num \code{Vec}, e clonar um \code{DataFrame} só incrementa contadores de referência (\code{Arc}) nos buffers
+imutáveis.
+
+A grande diferença arquitetural, porém, está no \code{LazyFrame} (\code{crates/\allowbreak{}polars-lazy/\allowbreak{}src/\allowbreak{}frame/\allowbreak{}mod.rs}, linha 70):
+
+\begin{codigo}
+pub struct LazyFrame {
+    pub logical_plan: DslPlan,
+    pub(crate) opt_state: OptFlags,
+    pub(crate) cached_arena: Arc<Mutex<Option<CachedArena>>>,
+}
+\end{codigo}
+
+Chamar \code{filter}, \code{with\_columns}, \code{select} ou \code{group\_by} num \code{LazyFrame} não toca em nenhum dado: apenas
+empilha mais um nó na árvore \code{DslPlan}. Quando o usuário chama \code{collect()}, o Polars converte o plano para sua
+representação intermediária (\sigla{IR}{Intermediate Representation}, armazenada em arenas de nós \code{Arena<IR>} e expressões
+\code{Arena<AExpr>}) e roda a função \code{optimize} em \code{crates/polars-plan/src/plans/optimizer/mod.rs} (linha 85). Olhando a
+ordem exata dos passos no código-fonte, vê-se o desenho de um compilador de consultas:
+
+\begin{enumerate}[leftmargin=1.8em]
+  \item \textbf{Eliminação de subplanos comuns} (\code{common\_subplan\_elimination}, linha 153): se duas ramificações leem a mesma
+        fonte, evita ler o arquivo duas vezes.
+  \item \textbf{Empurrão de fatias} (\code{SlicePushDown}, linha 165): se a consulta termina com \code{head(100)}, tenta ler só as
+        primeiras linhas.
+  \item \textbf{Empurrão de predicados} (\code{PredicatePushDown}, linha 176): desce os \code{filter} o máximo possível, até a
+        leitura do arquivo. Um comentário explícito na linha 174 explica a ordem: o predicado roda \emph{antes} da projeção para que
+        colunas usadas apenas no filtro possam ser descartadas logo em seguida.
+  \item \textbf{Empurrão de projeções} (\code{projection\_pushdown}, linha 212): descobre quais colunas chegam de fato ao resultado
+        final e descarta todo o resto — inclusive expressões \code{with\_columns} cujo resultado ninguém usa.
+  \item \textbf{Simplificação e fusão de expressões} (\code{FusedArithmetic}, linha 136, e simplificação booleana a partir da linha
+        228): simplifica predicados impossíveis e funde operações aritméticas.
+\end{enumerate}
+
+Depois de otimizado, o plano executa em paralelo sobre um conjunto global de \emph{threads} do Rayon: \code{pub static THREAD\_POOL}
+em \code{crates/\allowbreak polars-core/\allowbreak src/runtime.rs} (linha 196). E quando o Polars é chamado a partir do Python? Nos fontes de
+\code{polars-py-2.2.0}, a classe \code{PyLazyFrame} (\code{crates/\allowbreak polars-python/\allowbreak src/lazyframe/mod.rs}, linha 23) é só um invólucro
+PyO3 (capítulo~\capnum{pyo3}) em torno de \code{RwLock<LazyFrame>}. Ao chamar \code{collect}
+(\code{crates/\allowbreak polars-python/\allowbreak src/lazyframe/general.rs}, linha 710), a ponte entra em \code{py.enter\_polars\_df} (linha 716), que
+libera o \sigla{GIL}{Global Interpreter Lock} do Python e entrega a consulta inteira a \code{ldf.collect\_with\_engine} (linha 723).
+O Python só volta a rodar quando o \code{DataFrame} final já está pronto.
+
+O script \code{codigo/bibliotecas/dataframes/motor\_polars.py} testa esse mecanismo num arquivo Parquet de 3 milhões de linhas por
+10 colunas (185,6~MB em disco), executando uma consulta com coluna inútil, dois filtros, projeção e \code{group\_by}:
+
+\begin{codigopy}
+pl.scan_parquet(arq)
+  .with_columns((pl.col("c3") * 2.0 + pl.col("c4")).alias("inutil"))
+  .filter(pl.col("flag") == 1)
+  .filter(pl.col("valor") > 0.5)
+  .select(["grupo", "valor"])
+  .group_by("grupo")
+  .agg(pl.col("valor").mean().alias("media"), pl.len().alias("n"))
+\end{codigopy}
+
+\begin{terminal}
+polars 2.2.0 (threads=6) | pandas 3.1.2
+
+1. Parquet: 3000000 linhas x 10 colunas (185.6 MB em disco)
+
+Plano otimizado:
+  AGGREGATE[maintain_order: false]
+    [col("valor").mean().alias("media"), len().alias("n")] BY [col("grupo")]
+    FROM
+    simple π 2/2 ["grupo", "valor"]
+      Parquet SCAN [dados.parquet]
+      PROJECT 3/10 COLUMNS
+      SELECTION: (col("flag") == 1) & (col("valor") > 0.5)
+      ESTIMATED ROWS: 3000000
+
+2. Consulta em Parquet (melhor de 5):
+  Polars lazy (otimizado)           13.7 ms  ( 1.0x)
+  Polars lazy (sem otimizador)     145.1 ms  (10.6x)
+  Polars eager                     128.7 ms  ( 9.4x)
+  pandas (colunas manuais)          31.0 ms  ( 2.3x)
+  pandas (ingênuo)                 122.2 ms  ( 8.9x)
+  grupo 0: Polars 0.758322 (n=154), pandas 0.758322 (n=154)
+
+3. group_by em memória (3000000 linhas, 1000 grupos, melhor de 5):
+  Polars ( 6 threads):    36.3 ms
+  pandas (1 thread):      34.6 ms  (1.0x)
+\end{terminal}
+
+Olhe os números com cuidado — eles derrubam dois mitos de uma vez só:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{O ganho de 10$\times$ veio do otimizador, não da linguagem sozinha.} Com o otimizador desligado
+        (\code{QueryOptFlags.none()}), o Polars levou 145,1~ms — ligeiramente mais lento que o pandas ingênuo (122,2~ms)! Em modo
+        \emph{eager} (\code{pl.read\_parquet}), levou 128,7~ms. Só quando o otimizador atuou (lendo 3 de 10 colunas, fundindo os dois
+        filtros na leitura e eliminando \code{inutil}) o tempo despencou para \textbf{13,7~ms}.
+  \item \textbf{Quando o humano otimiza à mão no pandas, a distância encolhe.} Passando \code{columns=["grupo", "valor", "flag"]}
+        para \code{pd.read\_parquet}, o pandas caiu de 122,2~ms para 31,0~ms (2,3$\times$ do Polars lazy). A diferença restante é o
+        motor paralelo sem GIL e o filtro aplicado durante a leitura.
+  \item \textbf{Em memória, num \code{group\_by} simples, os dois empatam.} Sobre 3 milhões de linhas já na RAM e 1000 grupos, o
+        Polars em 6 \emph{threads} fez 36,3~ms e o pandas em 1 \emph{thread} fez 34,6~ms. Para agregações baratas limitadas por banda
+        de memória (capítulo~\capnum{hpc-memoria}), o custo de coordenar tabelas de \emph{hash} entre \emph{threads} cancela o ganho
+        dos núcleos extras; o paralelismo do Polars brilha quando há muitas colunas, expressões pesadas, strings ou milhões de grupos.
+\end{itemize}
+
+%=====================================================================
+\section{Dois desenhos frente a frente}
+%=====================================================================
+
+A Tabela~\ref{tab:pandas-vs-polars} resume as escolhas de arquitetura que vimos nos fontes das duas bibliotecas.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabularx}{\linewidth}{l X X}
+\toprule
+\textbf{Aspecto} & \textbf{pandas 3.1.2} & \textbf{Polars 0.55 / 2.2} \\
+\midrule
+Armazenamento & \code{BlockManager}: blocos 2D por \code{dtype} (NumPy + \code{ExtensionBlock}) & \code{Vec<Column>} de \code{ChunkedArray} Arrow, sem blocos mistos \\
+Strings & \code{ArrowStringArray} (\code{large\_string}, \emph{offsets} \code{i64}) por padrão & \code{BinaryViewArray} (\code{string\_view}, 16 B, \emph{inline} $\le 12$ B) \\
+Nulos em inteiros & \code{float64}+\code{NaN} no padrão; \code{Int64} (máscara 1 B) ou \code{int64[pyarrow]} (1 bit) & \code{Bitmap} de 1 bit por linha em qualquer tipo \\
+Mutação e cópia & Mutável na superfície, protegido por \emph{Copy-on-Write} (\code{BlockValuesRefs}) & Buffers imutáveis compartilhados via \code{Arc}; sem mutação in-place de fatias \\
+Execução & Ansiosa (\emph{eager}), passo a passo em Python/Cython & Preguiçosa (\code{LazyFrame}) + otimizador de planos (\code{IR}) \\
+Paralelismo & Majoritariamente 1 \emph{thread} (preso ao GIL nas partes em Python) & Pool global Rayon (\code{THREAD\_POOL}) em Rust, fora do GIL \\
+\bottomrule
+\end{tabularx}
+\caption{Comparação arquitetural entre pandas 3 e Polars verificada nos códigos-fonte.}
+\label{tab:pandas-vs-polars}
+\end{table}
+
+\begin{atencao}[Usar Polars como se fosse pandas]
+O erro mais comum de quem migra do pandas para o Polars é trocar \code{pd.read\_parquet} por \code{pl.read\_parquet} e manter o
+mesmo estilo passo a passo (\emph{eager}). Como vimos na medição acima, isso jogou fora 90\% do ganho (128,7~ms contra 13,7~ms). Se
+a consulta começa em disco, comece com \code{scan\_parquet} ou \code{scan\_csv}, encadeie expressões num \code{LazyFrame} e chame
+\code{collect()} uma única vez no fim. E, no pandas, antes de culpar a biblioteca pela lentidão, procure qualquer \code{apply} linha
+a linha ou coluna de strings deixada em \code{dtype=object}.
+\end{atencao}
+
+No próximo capítulo (\capnum{bib-sklearn}), subimos mais uma camada na pilha científica: vamos abrir o \code{scikit-learn} para ver
+como estimadores transformam tabelas e arrays em matrizes prontas para treino e onde o custo real se esconde nos algoritmos clássicos
+de aprendizado de máquina.
+
+%=====================================================================
+\section*{Fechamento}
+%=====================================================================
+
+\begin{resumo}
+\begin{itemize}[leftmargin=1.2em]
+  \item O pandas organiza colunas do mesmo \code{dtype} em blocos 2D dentro do \code{BlockManager} (\code{managers.py}, linha 1102),
+        mapeados por \code{blknos} e \code{blklocs}; inserir colunas uma a uma fragmenta os blocos até uma consolidação.
+  \item No pandas 3, \emph{Copy-on-Write} (\code{BlockValuesRefs} em \code{internals.pyx}, linha 959) evita cópias em \code{rename}
+        e seleções (0,15~ms contra 13,2~ms de \code{copy()}) e transforma atribuições encadeadas em \code{ChainedAssignmentError}.
+  \item O grande gargalo do pandas é cair em Python linha a linha: \code{df.apply(..., axis=1)} foi 5\,323$\times$ mais lento que a
+        expressão vetorizada.
+  \item O formato Arrow usa \emph{validity bitmap} de 1 bit por linha (0,125~MB por milhão de linhas). O pandas 3 usa
+        \code{large\_string} (22,5~MB para 1 milhão de IDs contra 60,9~MB de \code{object}); o Polars usa \code{string\_view}
+        (16 bytes por linha, \emph{inline} até 12 bytes, 30,5~MB para IDs de 16 letras).
+  \item O \code{LazyFrame} do Polars constrói um plano lógico e roda \code{optimize} (\code{optimizer/mod.rs}, linha 85) —
+        empurrão de predicados, projeções e eliminação de colunas mortas — antes de executar em paralelo no \code{THREAD\_POOL} do
+        Rayon fora do GIL. Em Parquet (3~M linhas), isso reduziu a consulta de 145,1~ms (sem otimizador) para 13,7~ms.
+\end{itemize}
+\end{resumo}
+
+\begin{siglas}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\code{BlockManager} & gerenciador interno do pandas que agrupa colunas de mesmo \code{dtype} em blocos 2D \\
+CoW & \emph{Copy-on-Write}: compartilha buffers em leitura e só copia quando há escrita com referência externa \\
+\emph{validity bitmap} & vetor de bits (1 bit por linha) que marca valores válidos e nulos no formato Arrow \\
+\code{StringView} & formato Arrow de strings com entradas de 16 bytes (\emph{inline} até 12 bytes, prefixo de 4 bytes nas maiores) \\
+IR & \emph{Intermediate Representation}: representação interna do plano de consulta otimizada pelo Polars \\
+GIL & \emph{Global Interpreter Lock}: trava global do interpretador CPython, liberada pelo Polars ao entrar em Rust \\
+\end{tabularx}
+\end{siglas}
+
+\begin{exercicios}
+  \item Em \code{blocos\_cow.py}, adicione 50 colunas \code{float64} num laço (\code{df[f"c\{k\}"] = 1.0}) e inspecione
+        \code{df.\_mgr.nblocks} antes e depois de \code{pd.concat}. Em que ponto o pandas emite \code{PerformanceWarning}?
+  \item Modifique \code{arrow\_memoria.py} para testar strings de comprimento 8, 12 e 13 bytes no Polars. O que muda nos buffers de
+        dados entre 12 e 13 bytes?
+  \item Em \code{motor\_polars.py}, troque o filtro de \code{flag == 1} (10\% das linhas) para \code{flag >= 0} (100\% das linhas) e
+        meça novamente Polars \emph{lazy} contra pandas com colunas manuais. Quanto da vantagem vinha do \emph{predicate pushdown} e
+        quanto vinha do \emph{projection pushdown}?
+  \item Rode o \code{group\_by} em memória de \code{motor\_polars.py} variando o número de grupos para 10, 1\,000 e 500\,000, e
+        trocando a chave inteira por uma coluna de strings. Em qual cenário o paralelismo do Polars abre vantagem sobre o pandas?
+  \item \emph{(Para pensar.)} No \code{optimize} do Polars (\code{crates/polars-plan/src/plans/optimizer/mod.rs}),
+        \code{PredicatePushDown} roda antes de \code{projection\_pushdown}. O que aconteceria numa consulta que filtra por uma coluna
+        \code{flag} e seleciona apenas \code{grupo} e \code{valor} se a ordem fosse invertida?
+\end{exercicios}
