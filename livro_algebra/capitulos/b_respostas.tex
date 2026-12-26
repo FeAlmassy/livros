@@ -1,0 +1,343 @@
+\chapter{Respostas dos exercícios}\label{cap:respostas}
+
+As respostas das contas vêm completas; nas demonstrações, damos a ideia principal, que você deve completar.
+
+\section*{Capítulo~\ref{cap:vetores}}
+\begin{enumerate}[label=\textbf{1.\arabic*},leftmargin=2.4em,itemsep=0.3em]
+  \item $\vet{u}+\vet{v}=(1,2)$, $\;\vet{u}-\vet{v}=(3,-4)$, $\;3\vet{u}+2\vet{v}=(4,3)$.
+  \item $(7,-7,-7,17)$.
+  \item Passando os termos: $-3\vet{x}=(2,-2,6)+(4,1,0)=(6,-1,6)$, logo $\vet{x}=(-2,\tfrac13,-2)$.
+  \item $(1,8)=3(1,2)+2(-1,1)$. Pela fórmula: $D=1\cdot1-2\cdot(-1)=3$, $a=(1\cdot1-8\cdot(-1))/3=3$,
+        $c=(1\cdot8-2\cdot1)/3=2$.
+  \item $(2,6)$ é: por exemplo, $(2,6)=2(1,3)+0(-2,-6)$, e há infinitas outras maneiras, já que $(-2,-6)=-2(1,3)$.
+        $(1,0)$ não é: toda combinação de $(1,3)$ e $(-2,-6)$ é múltiplo de $(1,3)$, com segunda componente igual
+        a três vezes a primeira, e $0\ne3\cdot1$.
+  \item $(k,4)=c(2,k)$ exige $k=2c$ e $4=ck$; então $4=k^2/2$, e $k=2\sqrt2$ ou $k=-2\sqrt2$.
+  \item Se $\vet{v}=c\vet{u}$, então $u_1v_2-u_2v_1=u_1cu_2-u_2cu_1=0$ (e o mesmo se $\vet{u}=c\vet{v}$).
+        Reciprocamente, suponha $u_1v_2=u_2v_1$. Se $u_1\ne0$, com $c=v_1/u_1$ temos $v_1=cu_1$ e
+        $v_2=u_2v_1/u_1=cu_2$. Se $u_1=0$, então $u_2\ne0$ (pois $\vet{u}\ne\zero$) e $u_2v_1=0$ dá $v_1=0$;
+        com $c=v_2/u_2$, $\vet{v}=c\vet{u}$.
+  \item $(-2,1)+\tfrac13(6,9)=(0,4)$.
+  \item Os pontos médios dos lados $\vet{a}\vet{b}$ e $\vet{a}\vet{c}$ são $\tfrac12(\vet{a}+\vet{b})$ e
+        $\tfrac12(\vet{a}+\vet{c})$; o segmento entre eles é $\tfrac12(\vet{a}+\vet{c})-\tfrac12(\vet{a}+\vet{b})
+        =\tfrac12(\vet{c}-\vet{b})$, metade do vetor do terceiro lado: mesma direção, metade do comprimento.
+  \item Pelas componentes: $-(-v_i)=v_i$. Pelas propriedades: $-(-\vet{v})=(-1)\big((-1)\vet{v}\big)
+        =\big((-1)(-1)\big)\vet{v}=1\vet{v}=\vet{v}$, pelas regras 5 e 8.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:produto-escalar}}
+\begin{enumerate}[label=\textbf{2.\arabic*},leftmargin=2.4em,itemsep=0.3em]
+  \item $\norma{(1,-2,2)}=3$, unitário $(\tfrac13,-\tfrac23,\tfrac23)$; $\norma{(1,1,1,1)}=2$, unitário
+        $(\tfrac12,\tfrac12,\tfrac12,\tfrac12)$; $(2,3,6)-(1,1,4)=(1,2,2)$, norma 3, unitário
+        $(\tfrac13,\tfrac23,\tfrac23)$.
+  \item O produto é $2-4+6=4$. O ângulo: $\cos\theta=\dfrac{1}{1\cdot2}=\dfrac12$, então $\theta=60^\circ$.
+  \item $3k+2k-4=0$, logo $k=\tfrac45$.
+  \item $\vet{a}\cdot\vet{b}=6$, $\vet{a}\cdot\vet{a}=3$, $\vet{p}=(2,2,2)$; $\vet{b}-\vet{p}=(2,0,-2)$, e
+        $(2,0,-2)\cdot(1,1,1)=0$.
+  \item $\vet{u}\cdot\vet{v}=2\le\sqrt2\sqrt8=4$. $\norma{\vet{u}+\vet{v}}=\norma{(1,3,2)}=\sqrt{14}\approx3{,}74
+        \le\sqrt2+\sqrt8=3\sqrt2\approx4{,}24$.
+  \item Somando as expansões de $\norma{\vet{u}+\vet{v}}^2$ e $\norma{\vet{u}-\vet{v}}^2$, os termos
+        $\pm2\,\vet{u}\cdot\vet{v}$ se cancelam. Num paralelogramo, a soma dos quadrados das duas diagonais é igual
+        à soma dos quadrados dos quatro lados.
+  \item Subtraindo as expansões: $\norma{\vet{u}+\vet{v}}^2-\norma{\vet{u}-\vet{v}}^2=4\,\vet{u}\cdot\vet{v}$,
+        que é zero exatamente quando $\vet{u}\perp\vet{v}$ (e as normas são $\ge0$, então quadrados iguais
+        equivalem a normas iguais).
+  \item $(-3,3,6)$; $(2,0,1)\cdot(-3,3,6)=0$ e $(1,3,-1)\cdot(-3,3,6)=0$.
+  \item Lados a partir de $(1,1,0)$: $(2,0,2)$ e $(0,3,1)$; produto vetorial $(-6,-2,6)$, de norma
+        $\sqrt{76}=2\sqrt{19}$; área $\sqrt{19}$. Plano: $3x+y-3z=4$.
+  \item $\dfrac{|1+4+6-4|}{\sqrt{1+4+4}}=\dfrac73$.
+  \item $\norma{\vet{u}}=\norma{(\vet{u}-\vet{v})+\vet{v}}\le\norma{\vet{u}-\vet{v}}+\norma{\vet{v}}$, logo
+        $\norma{\vet{u}}-\norma{\vet{v}}\le\norma{\vet{u}-\vet{v}}$. Trocando os papéis,
+        $\norma{\vet{v}}-\norma{\vet{u}}\le\norma{\vet{v}-\vet{u}}=\norma{\vet{u}-\vet{v}}$. As duas juntas dão a
+        desigualdade com módulo.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:sistemas}}
+\begin{enumerate}[label=\textbf{3.\arabic*},leftmargin=2.4em,itemsep=0.3em]
+  \item $(x,y,z)=(1,2,3)$.
+  \item Escalonando, a terceira linha zera e sobram $x-y+2z=1$ e $3y-3z=3$. Com $z=t$ livre: $y=1+t$, $x=2-t$.
+        Soluções: $(2,1,0)+t(-1,1,1)$.
+  \item $L_2-L_1$ dá $y+2z=1$ e $L_3-2L_1$ dá $y+2z=2$; subtraindo, $0=1$.
+  \item $L_2\leftarrow L_2-kL_1$ dá $(1-k^2)\,y=1-k$. Se $k\ne\pm1$: uma solução, $x=y=\frac{1}{1+k}$. Se $k=1$: as duas
+        equações são iguais, infinitas soluções. Se $k=-1$: a linha vira $0=2$, nenhuma solução.
+  \item $\left[\begin{array}{rrrr|r} 1&2&0&3&4\\ 0&0&1&2&3\\ 0&0&0&0&0 \end{array}\right]$. Livres: $x_2=s$ e $x_4=t$.
+        Soluções: $(4-2s-3t,\;s,\;3-2t,\;t)$.
+  \item Al: $a=2c$; O: $2b=3c$. Com $c=2$: $4\,\mathrm{Al}+3\,\mathrm{O_2}\to2\,\mathrm{Al_2O_3}$.
+  \item $y=2-3x+x^2$.
+  \item É homogêneo, com 4 incógnitas e 3 equações: teorema~\ref{teo:mais-incognitas}.
+  \item $\vet{a}_i\cdot(\vet{s}+\vet{r})=0+0=0$ e $\vet{a}_i\cdot(c\vet{s})=c\cdot0=0$. Num sistema não homogêneo não
+        vale: $\vet{a}_i\cdot(\vet{s}+\vet{r})=2b_i\ne b_i$ quando $b_i\ne0$.
+  \item Pode. Por exemplo, $x+y=2$, $x-y=0$, $2x+y=3$ tem só a solução $(1,1)$: as duas primeiras já forçam
+        $(1,1)$, e a terceira é compatível com ela.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:matrizes}}
+\begin{enumerate}[label=\textbf{4.\arabic*},leftmargin=2.4em,itemsep=0.3em]
+  \item $\begin{bmatrix}2&-6&-5\\7&3&2\end{bmatrix}$.
+  \item $(10,-6,2)$. Por colunas: $4(2,0,1)-2(-1,3,1)=(10,-6,2)$.
+  \item $AB=\begin{bmatrix}-2&5\\-4&11\end{bmatrix}$, $\;BA=\begin{bmatrix}3&4\\5&6\end{bmatrix}$.
+  \item $AB=[32]$ ($1\times1$, o produto escalar); $BA=\begin{bmatrix}4&8&12\\5&10&15\\6&12&18\end{bmatrix}$ ($3\times3$,
+        o produto externo).
+  \item Com $X=\left[\begin{smallmatrix}a&b\\c&d\end{smallmatrix}\right]$, igualar os dois produtos dá $c=0$ e $d=a$:
+        as matrizes $\begin{bmatrix}a&b\\0&a\end{bmatrix}$, com $a,b$ quaisquer.
+  \item $(A+B)^2=A^2+AB+BA+B^2$; isso é $A^2+2AB+B^2$ exatamente quando $BA=AB$.
+  \item $\begin{bmatrix}1&n\\0&1\end{bmatrix}$. Indução: se vale para $n$, então
+        $\left[\begin{smallmatrix}1&n\\0&1\end{smallmatrix}\right]\left[\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right]
+        =\left[\begin{smallmatrix}1&n+1\\0&1\end{smallmatrix}\right]$.
+  \item $(B\T AB)\T=B\T A\T(B\T)\T=B\T AB$.
+  \item $\tr(AB-BA)=\tr(AB)-\tr(BA)=0$, mas $\tr I=n\ne0$.
+  \item $\begin{bmatrix}2&3&3\\3&0&0\\3&0&4\end{bmatrix}+\begin{bmatrix}0&2&-4\\-2&0&3\\4&-3&0\end{bmatrix}$.
+  \item $\begin{bmatrix}1&2&-1&-2\\2&4&0&0\end{bmatrix}$ e $\begin{bmatrix}1&-1&2&-2\\2&0&4&0\end{bmatrix}$: mesmas
+        entradas, outras posições.
+  \item Cinco: $1\to2\to1\to2$, $1\to2\to3\to2$, $1\to3\to1\to2$, $1\to4\to1\to2$, $1\to4\to3\to2$. E $(A^3)_{12}=5$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:inversa}}
+\begin{enumerate}[label=\textbf{5.\arabic*},leftmargin=2.4em,itemsep=0.3em]
+  \item $ad-bc=1$, inversa $\begin{bmatrix}3&-4\\-2&3\end{bmatrix}$; $(x,y)=(-5,4)$.
+  \item $\dfrac12\begin{bmatrix}1&-1&1\\1&1&-1\\-1&1&1\end{bmatrix}$.
+  \item $ad-bc=4-k^2\ne0$: para $k\ne\pm2$.
+  \item $A^k(A^{-1})^k=A^{k-1}(AA^{-1})(A^{-1})^{k-1}=A^{k-1}(A^{-1})^{k-1}=\dots=I$; o outro lado é igual
+        (ou use o corolário~\ref{cor:um-lado}).
+  \item Linha $i$ nula: a linha $i$ de $AB$ é nula para toda $B$, então $AB\ne I$. Coluna $j$ nula:
+        $A\vet{e}_j=\zero$ com $\vet{e}_j\ne\zero$, contra (b) do teorema~\ref{teo:inversiveis}.
+  \item $L_2-3L_1$, depois $-\tfrac12L_2$, depois $L_1-2L_2$ levam $A$ a $I$; logo
+        $A=\begin{bmatrix}1&0\\3&1\end{bmatrix}\begin{bmatrix}1&0\\0&-2\end{bmatrix}\begin{bmatrix}1&2\\0&1\end{bmatrix}$.
+  \item $(I-N)(I+N+N^2)=I-N^3=I$, e pelo corolário~\ref{cor:um-lado} isso basta. Com
+        $N=\left[\begin{smallmatrix}0&1&0\\0&0&1\\0&0&0\end{smallmatrix}\right]$, a inversa é
+        $\begin{bmatrix}1&1&1\\0&1&1\\0&0&1\end{bmatrix}$.
+  \item $L=\begin{bmatrix}1&0&0\\2&1&0\\1&1&1\end{bmatrix}$, $U=\begin{bmatrix}1&2&1\\0&1&1\\0&0&2\end{bmatrix}$;
+        $\vet{c}=(4,2,2)$ e $\vet{x}=(1,1,1)$.
+  \item $(A^{-1})\T=(A\T)^{-1}=A^{-1}$.
+  \item Multiplique em blocos: o produto dá $\begin{bmatrix}AA^{-1}&-AA^{-1}BD^{-1}+BD^{-1}\\0&DD^{-1}\end{bmatrix}=I$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:determinantes}}
+\begin{enumerate}[label=\textbf{6.\arabic*},leftmargin=2.4em,itemsep=0.3em]
+  \item $26$ e $18$.
+  \item Trocando $L_1\leftrightarrow L_2$ e escalonando, o produto dos pivôs é $-4$; com uma troca, o determinante é $4$.
+  \item $cA$ tem cada uma das $n$ linhas multiplicada por $c$; por (D2), cada linha contribui um fator $c$.
+  \item $\det A\det(A^{-1})=\det(AA^{-1})=\det I=1$.
+  \item $\det A=\det A\T=\det(-A)=(-1)^n\det A=-\det A$ para $n$ ímpar, logo $\det A=0$.
+  \item $1=\det I=\det(Q\T Q)=\det Q\T\det Q=(\det Q)^2$. Uma matriz assim não muda áreas (nem volumes).
+  \item Com $L_2-L_1$ e $L_3-L_1$ e depois tirando os fatores $(x_2-x_1)$ e $(x_3-x_1)$ das linhas 2 e 3, sobra
+        $\left|\begin{smallmatrix}1&x_2+x_1\\1&x_3+x_1\end{smallmatrix}\right|=x_3-x_2$. Se os $x_i$ são distintos,
+        o determinante da matriz do sistema não é zero, e pelo teorema~\ref{teo:det-inversivel} a solução existe e é
+        única.
+  \item $\det A=2$; $x=2/2=1$, $y=4/2=2$, $z=6/2=3$.
+  \item Volume $|\det|=2$. Triângulo: lados $(3,1)$ e $(1,4)$ a partir de $(1,1)$; área $\tfrac12|3\cdot4-1\cdot1|=\tfrac{11}2$.
+  \item $\det=(k-1)(k^2-1)$: singular para $k=1$ e $k=-1$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:espacos}}
+\begin{enumerate}[label=\textbf{7.\arabic*},leftmargin=2.4em,itemsep=0.3em]
+  \item (a) sim; (b) não (não contém $\zero$); (c) não: $(1,0,0)$ e $(0,1,0)$ estão, a soma $(1,1,0)$ não; (d) sim
+        (uma reta pela origem); (e) não: $(0,1,0)$ está, $-(0,1,0)$ não.
+  \item (a) sim ($\tr$ é linear); (b) não: $\operatorname{diag}(1,0)+\operatorname{diag}(0,1)=I$; (c) sim; (d) sim
+        (é o conjunto das $A$ com $A\vet{v}=\zero$ para um $\vet{v}$ fixo).
+  \item Some $-\vet{w}$ dos dois lados e use (E2), (E4) e (E3).
+  \item $(1,4,7)=(1,1,1)+3(0,1,2)$: sim. $(1,0,0)$: não (o sistema $c_1=1$, $c_1+c_2=0$, $c_1+2c_2=0$ é impossível).
+  \item O primeiro é a reta gerada por $(1,2,3)$ (os dois vetores são paralelos). O segundo é o plano $z=0$.
+  \item Para $A$: $\nuc A=\ger\{(-2,1,0),(1,0,1)\}$, um plano de $\R^3$.
+        Para $B$: $\nuc B=\ger\{(-2,1,0,0),(-1,0,-3,1)\}$.
+  \item As colunas $(1,2,0)$ e $(2,4,1)$ não são paralelas e geram um plano; o produto vetorial delas é $(2,-1,0)$.
+        Então $\mathcal{C}(A)=\{\vet{b}:2b_1-b_2=0\}$.
+  \item Se $A\vet{x}=\zero$, então $BA\vet{x}=B\zero=\zero$. E $AB\vet{x}=A(B\vet{x})$ é da forma $A\vet{y}$.
+  \item $0(0)=0$; $(f+g)(0)=0+0$; $(cf)(0)=c\cdot0$. Com $f(0)=1$, a função nula não está no conjunto.
+  \item $t(1,1,1)\in U$ exige $3t=0$: $U\cap W=\{\zero\}$. Para $\vet{v}=(x,y,z)$, tome $t=(x+y+z)/3$: então
+        $\vet{v}-t(1,1,1)\in U$, e $\vet{v}=(\vet{v}-t(1,1,1))+t(1,1,1)$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:base}}
+\begin{enumerate}[label=\textbf{8.\arabic*},leftmargin=2.4em,itemsep=0.3em]
+  \item (a) dependentes ($(3,6)=3(1,2)$); (b) dependentes ($(1,0,-1)=(1,1,0)-(0,1,1)$); (c) independentes
+        ($\det=9$); (d) dependentes ($(3,4,5,6)=2(2,3,4,5)-(1,2,3,4)$).
+  \item $a(\vet{u}+\vet{v})+b(\vet{v}+\vet{w})+c(\vet{u}+\vet{w})=(a+c)\vet{u}+(a+b)\vet{v}+(b+c)\vet{w}=\zero$ obriga
+        $a+c=a+b=b+c=0$, e daí $a=b=c=0$.
+  \item Sim (são 3 vetores independentes em dimensão 3). $3+t+2t^2=2(1+t)+1(1-t)+2t^2$: coordenadas $(2,1,2)$.
+  \item $x=2y-3z$: base $(2,1,0)$, $(-3,0,1)$; dimensão 2.
+  \item Dimensão 3; base $E_{12}-E_{21}$, $E_{13}-E_{31}$, $E_{23}-E_{32}$.
+  \item Por exemplo, $(0,0,1)$: o determinante dos três é $1\ne0$.
+  \item Pivôs nas colunas 1 e 3: base de $\mathcal{C}(A)$: $(1,2,3)$, $(0,1,1)$. Base de $\nuc A$: $(-2,1,0,0)$,
+        $(-1,0,-2,1)$.
+  \item Veja a demonstração do teorema~\ref{teo:reduzir-completar}(b).
+  \item Os quatro vetores geram um espaço de dimensão 3: $(1,1,1,1)=(1,0,1,0)+(0,1,0,1)$, e os outros três são
+        independentes.
+  \item Se $\dim\mathcal{P}=n$, o teorema~\ref{teo:troca} diria que $1,t,\dots,t^n$ são dependentes, mas eles são
+        independentes (um polinômio só é nulo com todos os coeficientes nulos).
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:posto}}
+\begin{enumerate}[label=\textbf{9.\arabic*},leftmargin=2.4em,itemsep=0.3em]
+  \item Posto 2. Linhas: $(1,2,0)$, $(0,0,1)$; núcleo: $(-2,1,0)$; colunas: $(1,2,3)$, $(1,3,4)$; núcleo à esquerda:
+        $(-1,-1,1)$ (a terceira linha é a soma das duas primeiras).
+  \item Linhas: 3 (em $\R^8$); núcleo: 5; colunas: 3 (em $\R^5$); núcleo à esquerda: 2.
+  \item Não, para nenhum tamanho: um vetor dos dois seria perpendicular a si mesmo, logo nulo; então os dois seriam
+        $\{\zero\}$, e $r+(n-r)=0\ne n$.
+  \item $\col{2\\3}\begin{bmatrix}1&2&3\end{bmatrix}$.
+  \item $C=\begin{bmatrix}1&0\\2&1\\1&1\end{bmatrix}$, $R_0=\begin{bmatrix}1&2&0&3\\0&0&1&2\end{bmatrix}$.
+  \item $\dim(\mathcal{C}(A)+\mathcal{C}(B))\le\dim\mathcal{C}(A)+\dim\mathcal{C}(B)$, porque juntar uma base de
+        cada um dá uma lista geradora da soma.
+  \item Se $A\T A\vet{x}=\zero$, então $0=\vet{x}\T A\T A\vet{x}=\norma{A\vet{x}}^2$, logo $A\vet{x}=\zero$; a outra
+        inclusão é clara. Os núcleos são iguais e as duas matrizes têm $n$ colunas, então pelo
+        teorema~\ref{teo:posto-nulidade} os postos são iguais.
+  \item $\det=-(k-1)^2(k+2)$. Posto 1 para $k=1$, posto 2 para $k=-2$, posto 3 nos outros casos.
+  \item Sempre há solução: $\posto A=m$, então $m\le n$. Solução sempre única quando existe: $\posto A=n$, então $n\le m$.
+  \item $\posto(A\T A)=\posto A\le m<n$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:transformacoes}}
+\begin{enumerate}[label=\textbf{10.\arabic*},leftmargin=2.6em,itemsep=0.3em]
+  \item (a) e (d) são lineares. (b) não: $T(\zero)\ne\zero$. (c) não: $T(-1,0)=(1,0)\ne-T(1,0)$.
+  \item $\begin{bmatrix}1&2&0\\0&3&-1\end{bmatrix}$.
+  \item $RF=\left[\begin{smallmatrix}0&1\\1&0\end{smallmatrix}\right]$, a reflexão na reta $y=x$;
+        $FR=\left[\begin{smallmatrix}0&-1\\-1&0\end{smallmatrix}\right]$, a reflexão na reta $y=-x$.
+  \item $\cos2\theta=\cos^2\theta-\sin^2\theta$ e $\sin2\theta=2\sin\theta\cos\theta$.
+  \item $P=\frac1{10}\left[\begin{smallmatrix}1&3\\3&9\end{smallmatrix}\right]$. Projetar duas vezes é o mesmo que
+        projetar uma: quem já está na reta fica parado.
+  \item $H^2=4P^2-4P+I=4P-4P+I=I$.
+  \item $\left[\begin{smallmatrix}0&1&0&0\\0&0&2&0\\0&0&0&3\\0&0&0&0\end{smallmatrix}\right]$; a quarta potência é
+        a matriz nula. O núcleo são as constantes e a imagem é $P_2$.
+  \item $[T]=\left[\begin{smallmatrix}1&1&1\\0&1&2\\0&0&1\end{smallmatrix}\right]$ (pois
+        $(x+1)^2=1+2x+x^2$); a inversa é $\left[\begin{smallmatrix}1&-1&1\\0&1&-2\\0&0&1\end{smallmatrix}\right]$.
+  \item $\left[\begin{smallmatrix}1&0\\0&3\end{smallmatrix}\right]$.
+  \item $P^{-1}IP=I$ para toda $P$: a única matriz semelhante a $I$ é a própria $I$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:ortogonalidade}}
+\begin{enumerate}[label=\textbf{11.\arabic*},leftmargin=2.6em,itemsep=0.3em]
+  \item $Q\T Q=I$ (confira os nove produtos escalares). Os produtos escalares de $(3,0,3)$ com os $\vet{q}_i$ são
+        $3,0,3$, e $(3,0,3)=3\vet{q}_1+3\vet{q}_3$.
+  \item O plano $x+y+z=0$, com base $(-1,1,0)$, $(-1,0,1)$.
+  \item Sobre a reta: $(2,2,2)$. Sobre o plano: $(-1,0,1)$. A soma é $\vet{b}$, porque a reta e o plano são
+        complementos ortogonais (teorema~\ref{teo:decomposicao}).
+  \item $(Q_1Q_2)\T(Q_1Q_2)=Q_2\T Q_1\T Q_1Q_2=Q_2\T Q_2=I$. E $(Q^{-1})\T Q^{-1}=QQ\T=I$.
+  \item $P=\frac13\left[\begin{smallmatrix}2&-1&1\\-1&2&1\\1&1&2\end{smallmatrix}\right]$.
+  \item $\vet{q}_1=\frac15(3,4)$, $\vet{q}_2=\frac15(4,-3)$;
+        $\left[\begin{smallmatrix}3&2\\4&1\end{smallmatrix}\right]
+        =\frac15\left[\begin{smallmatrix}3&4\\4&-3\end{smallmatrix}\right]
+        \left[\begin{smallmatrix}5&2\\0&1\end{smallmatrix}\right]$.
+  \item $Q=\frac13\left[\begin{smallmatrix}1&2\\2&1\\2&-2\end{smallmatrix}\right]$,
+        $R=\left[\begin{smallmatrix}3&3\\0&3\end{smallmatrix}\right]$.
+  \item $(I-P)^2=I-2P+P^2=I-P$ e $(I-P)\T=I-P$; $P(I-P)=P-P^2=0$. $I-P$ projeta sobre
+        $\mathcal{C}(A)^\perp=\nuc A\T$.
+  \item $\vet{p}=(1,1,2)$, $\vet{e}=(-1,-1,1)$, distância $\sqrt3$. Normal $(1,0,1)\times(0,1,1)=(-1,-1,1)$, e
+        $|\vet{b}\cdot\vet{n}|/\norma{\vet{n}}=3/\sqrt3=\sqrt3$.
+  \item Geométrica: $Q$ preserva comprimentos, e $\norma{Q\vet{x}}=\norma{\vet{x}}>0$. Algébrica: $Q$ é inversível,
+        $\vet{x}=Q\T(Q\vet{x})$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:minimos-quadrados}}
+\begin{enumerate}[label=\textbf{12.\arabic*},leftmargin=2.6em,itemsep=0.3em]
+  \item $A=(1,\dots,1)$: $A\T A=m$ e $A\T\vet{b}=\sum b_i$, então $C=\sum b_i/m$.
+  \item $b=-\frac16+\frac32t$; erros $(\frac16,-\frac13,\frac16)$, soma zero.
+  \item $D=\frac{2+6+15}{1+4+9}=\frac{23}{14}$.
+  \item $(x,y)=(\frac87,\frac97)$.
+  \item $z=\frac34+\frac32x+\frac32y$.
+  \item $Q\T(1,1,1)=(\frac53,\frac13)$; $3\hat x_2=\frac13$, $\hat x_2=\frac19$; $3\hat x_1=\frac53-\frac13$,
+        $\hat x_1=\frac49$.
+  \item $\vet{p}\in\mathcal{C}(A)$, então $\vet{p}=A\hat{\vet{x}}$ para algum $\hat{\vet{x}}$, e
+        $\vet{b}-A\hat{\vet{x}}\perp\mathcal{C}(A)$, que são as equações normais.
+  \item Se $\vet{b}\in\mathcal{C}(A)$, a solução exata (erro zero). Se $\vet{b}\perp\mathcal{C}(A)$, $A\T\vet{b}=\zero$
+        e $\hat{\vet{x}}=\zero$ (com colunas independentes).
+  \item $C=\bar b=3$, $D=\frac{-1+0+6}{2}=\frac52$.
+  \item $\ln y=\ln c-kt$ é linear nos parâmetros $\ln c$ e $k$: ajuste a reta $C+Dt$ aos pontos $(t_i,\ln y_i)$ e tome
+        $c=e^C$, $k=-D$. (Isso minimiza os erros dos logaritmos, não os de $y$.)
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:autovalores}}
+\begin{enumerate}[label=\textbf{13.\arabic*},leftmargin=2.6em,itemsep=0.3em]
+  \item $\lambda=3$, $(1,1)$; $\lambda=-1$, $(1,-1)$.
+  \item $p(\lambda)=\lambda^2-3\lambda+2$. $\lambda=1$, $(1,2)$; $\lambda=2$, $(2,3)$.
+  \item $\lambda=1$, $(1,0,0)$; $\lambda=4$, $(2,3,0)$; $\lambda=6$, $(16,25,10)$.
+  \item $\lambda=\cos\theta\pm i\sin\theta$. Para $\cos\theta+i\sin\theta$, o autovetor é $(1,-i)$.
+  \item $A=\left[\begin{smallmatrix}1&1\\0&2\end{smallmatrix}\right]$: autovetores $(1,0)$, $(1,1)$. Para $A\T$:
+        $(1,-1)$, $(0,1)$.
+  \item Se $A\vet{x}=\lambda\vet{x}$, então $A^2\vet{x}=\lambda^2\vet{x}$. $A^2=A$ dá $\lambda^2=\lambda$, logo 0 ou 1.
+        $A^2=I$ dá $\lambda=\pm1$. $A^3=0$ dá $\lambda^3=0$, logo $\lambda=0$.
+  \item $\tr=9$, $\det=20$: $\lambda^2-9\lambda+20=(\lambda-4)(\lambda-5)$, então 4 e 5.
+  \item $A^{10}(1,1)=3^{10}(1,1)=(59049,59049)$; $A^{10}(1,-1)=(1,-1)$. Como
+        $(1,0)=\frac12(1,1)+\frac12(1,-1)$, $A^{10}(1,0)=(29525,29524)$.
+  \item $A\T(1,\dots,1)=(1,\dots,1)$, então 1 é autovalor de $A\T$, logo de $A$. Autovalores 1 e $0{,}5$ (traço
+        $1{,}5$, determinante $0{,}5$); autovetor de 1: $(3,2)$.
+  \item $AB\vet{x}=A(\mu\vet{x})=\mu\lambda\vet{x}$ e $(A+B)\vet{x}=(\lambda+\mu)\vet{x}$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:diagonalizacao}}
+\begin{enumerate}[label=\textbf{14.\arabic*},leftmargin=2.6em,itemsep=0.3em]
+  \item $X=\left[\begin{smallmatrix}1&1\\1&-1\end{smallmatrix}\right]$, $\Lambda=\left[\begin{smallmatrix}3&0\\0&-1\end{smallmatrix}\right]$,
+        $X^{-1}=\frac12\left[\begin{smallmatrix}1&1\\1&-1\end{smallmatrix}\right]$.
+  \item $A^k=\frac12\left[\begin{smallmatrix}3^k+(-1)^k&3^k-(-1)^k\\3^k-(-1)^k&3^k+(-1)^k\end{smallmatrix}\right]$.
+  \item A primeira não é (autovalor duplo 2, autoespaço de dimensão 1). A segunda já é diagonal. A terceira é
+        (autovalores distintos 2 e 3).
+  \item $X=\left[\begin{smallmatrix}1&1&1\\1&-1&0\\1&0&-1\end{smallmatrix}\right]$, $\Lambda=\operatorname{diag}(4,1,1)$.
+  \item $\varphi^k+\psi^k$ vale 2 em $k=0$ e $\varphi+\psi=1$ em $k=1$. Como $\varphi^2=\varphi+1$ e $\psi^2=\psi+1$,
+        a sequência satisfaz a mesma recorrência.
+  \item $X\Lambda X^{-1}\cdot X\Lambda^{-1}X^{-1}=I$. Os $\lambda_i$ são não nulos porque $\det A\ne0$.
+  \item Matriz $\left[\begin{smallmatrix}1&2\\1&0\end{smallmatrix}\right]$, autovalores 2 e $-1$:
+        $G_k=\frac{2^k-(-1)^k}3$.
+  \item $\left[\begin{smallmatrix}1&1\\0&2\end{smallmatrix}\right]$.
+  \item Autovetor de 1: $(2,1)$, estado estacionário $(\frac23,\frac13)$. O outro autovalor é $0{,}7$ (traço $1{,}7$).
+  \item $A^k=X\Lambda^kX^{-1}$, e cada entrada de $A^k$ é uma combinação fixa (que não depende de $k$) dos
+        $\lambda_i^k$, que tendem a zero.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:simetricas}}
+\begin{enumerate}[label=\textbf{15.\arabic*},leftmargin=2.6em,itemsep=0.3em]
+  \item $\Lambda=\operatorname{diag}(5,-5)$, $Q=\frac1{\sqrt5}\left[\begin{smallmatrix}2&1\\1&-2\end{smallmatrix}\right]$.
+  \item Autovalores 5 e 0, $Q=\frac1{\sqrt5}\left[\begin{smallmatrix}1&2\\2&-1\end{smallmatrix}\right]$;
+        $A=5\vet{q}_1\vet{q}_1\T+0\,\vet{q}_2\vet{q}_2\T$. Só há uma parcela porque o posto é 1.
+  \item A primeira e a última são ($a>0$ e $ac-b^2$ igual a 3 e a 1). A segunda não é ($ac-b^2=-3$). A terceira é
+        só semidefinida (autovalores 2 e 0).
+  \item $1\cdot4-b^2>0$, isto é, $-2<b<2$.
+  \item Autovalores $\frac32,\frac12$: elipse. Autovalores $4,-2$: hipérbole. $(x+y)^2=1$: o par de retas paralelas
+        $x+y=\pm1$ (autovalores 2 e 0).
+  \item $\vet{x}\T A\T A\vet{x}=\norma{A\vet{x}}^2\ge0$, e é zero só se $A\vet{x}=\zero$; com colunas independentes,
+        só para $\vet{x}=\zero$.
+  \item Matriz $\left[\begin{smallmatrix}5&2\\2&2\end{smallmatrix}\right]$, autovalores 6 e 1. Máximo 6 em
+        $\pm\frac1{\sqrt5}(2,1)$; mínimo 1 em $\pm\frac1{\sqrt5}(1,-2)$.
+  \item Os autovalores de $A^{-1}$ são os $1/\lambda_i>0$, e $A^{-1}=Q\Lambda^{-1}Q\T$ é simétrica.
+  \item O outro autovetor é $(1,-1)$: $A=\left[\begin{smallmatrix}3&-1\\-1&3\end{smallmatrix}\right]$.
+  \item $(Q\Lambda Q\T)\T=(Q\T)\T\Lambda\T Q\T=Q\Lambda Q\T$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:svd}}
+\begin{enumerate}[label=\textbf{16.\arabic*},leftmargin=2.6em,itemsep=0.3em]
+  \item $\sigma_1=3$, $\sigma_2=2$; $V=I$, $U=\left[\begin{smallmatrix}1&0\\0&-1\end{smallmatrix}\right]$ (pois
+        $A\vet{e}_2=2(0,-1)$).
+  \item Posto 1: $\sigma_1=2$, $\vet{u}_1=\vet{v}_1=\frac1{\sqrt2}(1,1)$; completam as bases
+        $\vet{u}_2=\vet{v}_2=\frac1{\sqrt2}(1,-1)$. $A=2\vet{u}_1\vet{v}_1\T$.
+  \item $A\T A=\left[\begin{smallmatrix}5&3\\3&5\end{smallmatrix}\right]$, autovalores 8 e 2:
+        $\sigma_1=2\sqrt2$, $\sigma_2=\sqrt2$, $\vet{v}_1=\frac1{\sqrt2}(1,1)$, $\vet{v}_2=\frac1{\sqrt2}(1,-1)$,
+        $\vet{u}_1=(1,0)$, $\vet{u}_2=(0,-1)$.
+  \item $Q\T Q=I$ tem todos os autovalores iguais a 1.
+  \item $A\T A=A^2=Q\Lambda^2Q\T$, cujos autovalores são os $\lambda_i^2$. Coincide quando todos os $\lambda_i\ge0$.
+  \item $\norma{A}=3\sqrt5$, atingido em $\vet{v}_1=\frac1{\sqrt2}(1,1)$: $\norma{A\vet{v}_1}=\norma{(3,9)}/\sqrt2=3\sqrt5$.
+  \item $A_1=2\sqrt2\,(1,0)\frac1{\sqrt2}(1,1)\T=\left[\begin{smallmatrix}2&2\\0&0\end{smallmatrix}\right]$; erro
+        $\sigma_2=\sqrt2$.
+  \item $AA\T(A\vet{v})=A(A\T A\vet{v})=\lambda A\vet{v}$, e $A\vet{v}\ne\zero$ porque
+        $\norma{A\vet{v}}^2=\lambda\norma{\vet{v}}^2>0$. A recíproca é igual, trocando $A$ por $A\T$.
+  \item $\tr(A\T A)$ é a soma dos quadrados das entradas (a entrada $(j,j)$ de $A\T A$ é o quadrado do comprimento da
+        coluna $j$) e também a soma dos autovalores $\sigma_i^2$.
+  \item $V\Sigma^{-1}U\T\cdot U\Sigma V\T=I$. $|\det A|=|\det U|\det\Sigma|\det V|=\sigma_1\cdots\sigma_n$.
+\end{enumerate}
+
+\section*{Capítulo~\ref{cap:pseudoinversa}}
+\begin{enumerate}[label=\textbf{17.\arabic*},leftmargin=2.6em,itemsep=0.3em]
+  \item $\left[\begin{smallmatrix}1/3&0&0\\0&0&0\\0&0&-1/2\end{smallmatrix}\right]$ (a SVD troca o sinal de $-2$
+        para um vetor singular, mas o resultado é o mesmo; confira com Penrose).
+  \item $A=5\vet{q}\vet{q}\T$ com $\vet{q}=\frac1{\sqrt5}(1,2)$, então
+        $A^+=\frac15\vet{q}\vet{q}\T=\frac1{25}\left[\begin{smallmatrix}1&2\\2&4\end{smallmatrix}\right]$.
+  \item Uma coluna tem colunas independentes: $(\vet{a}\T\vet{a})^{-1}\vet{a}\T$. Para $(1,2,2)$:
+        $\frac19\begin{bmatrix}1&2&2\end{bmatrix}$.
+  \item $\frac13\col{1\\1\\1}$ (linhas independentes: $A\T(AA\T)^{-1}$ com $AA\T=3$).
+  \item $(2,2,2)$.
+  \item $AA^+=I_2$ (linhas independentes), e $A^+A=\frac13\left[\begin{smallmatrix}2&-1&1\\-1&2&1\\1&1&2\end{smallmatrix}\right]$,
+        simétrica; as outras duas seguem dessas.
+  \item As quatro condições são simétricas nos papéis de $A$ e $X$, então $A$ satisfaz as condições de
+        pseudoinversa de $A^+$. Transpondo as quatro condições para $A$ e $A^+$, obtêm-se as de $A\T$ e $(A^+)\T$.
+  \item $X=A^{-1}$ satisfaz as quatro ($AX=XA=I$), e a solução é única.
+  \item $P^2=(AA^+A)A^+=AA^+=P$ por (P1); $P\T=P$ é (P3).
+  \item $AB=[1]$, logo $(AB)^+=[1]$. Mas $B^+=\begin{bmatrix}1&0\end{bmatrix}$ e $A^+=\frac12\col{1\\1}$, e
+        $B^+A^+=\frac12$.
+\end{enumerate}

@@ -1,0 +1,264 @@
+\chapter{A decomposição em valores singulares}\label{cap:svd}
+
+A diagonalização tem dois limites. Ela só vale para matrizes quadradas, e mesmo entre estas nem todas são
+diagonalizáveis. E, quando vale, os autovetores podem não ser perpendiculares. O teorema espectral resolve tudo, mas
+só para simétricas. A \termo{decomposição em valores singulares} (SVD, do inglês \emph{singular value
+decomposition}) funciona para \emph{toda} matriz, de qualquer tamanho. O preço é usar duas bases ortonormais em vez de
+uma: uma para o espaço de saída, outra para o de chegada. É o resultado que reúne tudo o que vimos: os quatro
+subespaços, a ortogonalidade, os autovalores e o teorema espectral.
+
+\section{A ideia: \texorpdfstring{$A\vet{v}=\sigma\vet{u}$}{Av = sigma u}}
+
+Para uma matriz $A$ de tamanho $m\times n$, procuramos vetores ortonormais $\vet{v}_1,\dots,\vet{v}_r$ em $\R^n$ e
+$\vet{u}_1,\dots,\vet{u}_r$ em $\R^m$, e números $\sigma_1\ge\sigma_2\ge\cdots\ge\sigma_r>0$, tais que
+\[
+  A\vet{v}_i=\sigma_i\vet{u}_i.
+\]
+É parecido com $A\vet{x}=\lambda\vet{x}$, mas a direção de chegada, $\vet{u}_i$, pode ser outra (e mora noutro espaço,
+se $m\ne n$). O que se exige é que as direções de saída sejam perpendiculares entre si e que as de chegada também
+sejam. Como encontrá-las? Se $A\vet{v}_i=\sigma_i\vet{u}_i$ com tudo ortonormal, então
+$\norma{A\vet{v}_i}^2=\sigma_i^2$, ou seja, $\vet{v}_i\T(A\T A)\vet{v}_i=\sigma_i^2$. Isso sugere procurar os
+$\vet{v}_i$ entre os autovetores da matriz simétrica $A\T A$.
+
+\section{O teorema}
+
+\begin{teorema}[SVD]\label{teo:svd}
+Seja $A$ uma matriz $m\times n$ de posto $r$. Existem matrizes ortogonais $U$ ($m\times m$) e $V$ ($n\times n$) e
+números $\sigma_1\ge\cdots\ge\sigma_r>0$ tais que
+\[
+  A=U\Sigma V\T,\qquad
+  \Sigma=\begin{bmatrix}\sigma_1&&&\\&\ddots&&\\&&\sigma_r&\\&&&\mbox{\large$0$}\end{bmatrix}\quad(m\times n).
+\]
+Os $\sigma_i$ são os \termo{valores singulares} de $A$: as raízes quadradas dos autovalores não nulos de $A\T A$. As
+colunas $\vet{v}_i$ de $V$ e $\vet{u}_i$ de $U$ são os \termo{vetores singulares} à direita e à esquerda.
+\end{teorema}
+
+\begin{demonstracao}
+\emph{Passo 1: os $\vet{v}_i$.} A matriz $A\T A$ ($n\times n$) é simétrica e positiva semidefinida
+(teorema~\ref{teo:positiva} e o comentário depois dele). Pelo teorema espectral, ela tem autovetores ortonormais
+$\vet{v}_1,\dots,\vet{v}_n$ com autovalores $\ge0$, que ordenamos do maior para o menor. Pela
+proposição~\ref{prop:ATA}, $\nuc(A\T A)=\nuc A$, então $\posto(A\T A)=\posto A=r$. Uma matriz diagonalizável tem posto
+igual ao número de autovalores não nulos, porque $\Lambda$ tem esse posto e o posto não muda por semelhança
+(proposição~\ref{prop:semelhantes}). Logo exatamente $r$ autovalores são positivos. Chame-os de
+$\sigma_1^2\ge\cdots\ge\sigma_r^2>0$; os outros são zero.
+
+\emph{Passo 2: os $\vet{u}_i$.} Para $i\le r$, defina $\vet{u}_i=A\vet{v}_i/\sigma_i$. Eles são ortonormais:
+\[
+  \vet{u}_i\cdot\vet{u}_j=\frac{\vet{v}_i\T A\T A\vet{v}_j}{\sigma_i\sigma_j}
+  =\frac{\sigma_j^2\,\vet{v}_i\cdot\vet{v}_j}{\sigma_i\sigma_j}
+  =\begin{cases}1,&i=j,\\0,&i\ne j.\end{cases}
+\]
+Complete $\vet{u}_1,\dots,\vet{u}_r$ até uma base ortonormal $\vet{u}_1,\dots,\vet{u}_m$ de $\R^m$ (completando até uma
+base qualquer e aplicando Gram--Schmidt, que não altera os $r$ primeiros).
+
+\emph{Passo 3: conferir.} Para $i\le r$, $A\vet{v}_i=\sigma_i\vet{u}_i$ por construção. Para $i>r$,
+$\norma{A\vet{v}_i}^2=\vet{v}_i\T A\T A\vet{v}_i=0$, então $A\vet{v}_i=\zero$. Em forma de matrizes, isso é
+$AV=U\Sigma$, coluna por coluna. Como $V$ é ortogonal, $A=U\Sigma V\T$.
+\end{demonstracao}
+
+Pela maneira 4 de ver o produto (colunas de $U\Sigma$ vezes linhas de $V\T$), a SVD é uma soma de $r$ matrizes
+de posto 1:
+\[
+  A=\sigma_1\vet{u}_1\vet{v}_1\T+\sigma_2\vet{u}_2\vet{v}_2\T+\cdots+\sigma_r\vet{u}_r\vet{v}_r\T.
+\]
+Só os $r$ primeiros vetores de cada base aparecem. A forma \termo{reduzida} $A=U_r\Sigma_rV_r\T$ guarda só eles:
+$U_r$ é $m\times r$, $\Sigma_r$ é $r\times r$ e $V_r$ é $n\times r$.
+
+\begin{exemplo}[uma matriz $2\times2$]\label{ex:svd2}
+Seja $A=\left[\begin{smallmatrix}3&0\\4&5\end{smallmatrix}\right]$. Então
+$A\T A=\left[\begin{smallmatrix}25&20\\20&25\end{smallmatrix}\right]$, com autovalores $45$ e $5$ e autovetores
+$\vet{v}_1=\frac1{\sqrt2}(1,1)$ e $\vet{v}_2=\frac1{\sqrt2}(-1,1)$. Os valores singulares são $\sigma_1=\sqrt{45}=3\sqrt5$
+e $\sigma_2=\sqrt5$. Agora,
+\[
+  \vet{u}_1=\frac{A\vet{v}_1}{\sigma_1}=\frac{(3,9)}{\sqrt2\cdot3\sqrt5}=\frac1{\sqrt{10}}(1,3),\qquad
+  \vet{u}_2=\frac{A\vet{v}_2}{\sigma_2}=\frac{(-3,1)}{\sqrt2\cdot\sqrt5}=\frac1{\sqrt{10}}(-3,1).
+\]
+Logo
+\[
+  \begin{bmatrix}3&0\\4&5\end{bmatrix}=\frac1{\sqrt{10}}\begin{bmatrix}1&-3\\3&1\end{bmatrix}
+  \begin{bmatrix}3\sqrt5&0\\0&\sqrt5\end{bmatrix}\frac1{\sqrt2}\begin{bmatrix}1&1\\-1&1\end{bmatrix}.
+\]
+Confira: $\sigma_1\sigma_2=15=|\det A|$, e $\sigma_1^2+\sigma_2^2=50=3^2+0^2+4^2+5^2$, a soma dos quadrados das
+entradas (exercício~16.9).
+\end{exemplo}
+
+\begin{exemplo}[uma matriz $2\times3$]\label{ex:svd23}
+Seja $A=\left[\begin{smallmatrix}1&0&1\\0&1&1\end{smallmatrix}\right]$. Quando $m<n$, é mais curto começar pela matriz
+menor, $AA\T=\left[\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right]$, que tem os mesmos autovalores não nulos
+(exercício~16.8): 3 e 1, com autovetores $\vet{u}_1=\frac1{\sqrt2}(1,1)$ e $\vet{u}_2=\frac1{\sqrt2}(1,-1)$. Pela
+simetria das fórmulas, $\vet{v}_i=A\T\vet{u}_i/\sigma_i$:
+\[
+  \vet{v}_1=\frac{(1,1,2)}{\sqrt2\sqrt3}=\frac1{\sqrt6}(1,1,2),\qquad\vet{v}_2=\frac{(1,-1,0)}{\sqrt2}.
+\]
+O terceiro, $\vet{v}_3$, completa a base de $\R^3$. Ele é unitário e perpendicular a $\vet{v}_1$ e $\vet{v}_2$, e
+portanto está no núcleo de $A$: $\vet{v}_3=\frac1{\sqrt3}(1,1,-1)$. Confira: $A\vet{v}_3=\frac1{\sqrt3}(0,0)$. Os
+valores singulares são $\sqrt3$ e $1$.
+\end{exemplo}
+
+\section{A geometria: girar, esticar, girar}
+
+Leia $A\vet{x}=U\Sigma V\T\vet{x}$ da direita para a esquerda, como na figura~\ref{fig:svd}. Primeiro, $V\T$ é um
+movimento rígido que leva cada $\vet{v}_i$ em $\vet{e}_i$. Depois, $\Sigma$ estica o eixo $i$ pelo fator $\sigma_i$ (e
+apaga os eixos além de $r$). Por último, $U$ é outro movimento rígido, que leva $\vet{e}_i$ em $\vet{u}_i$. Toda
+matriz, por mais complicada, é uma rotação, um esticamento ao longo dos eixos e outra rotação, com eventuais
+espelhamentos.
+
+Em particular, \emph{$A$ leva o círculo (ou a esfera) unitário numa elipse} (ou elipsoide) cujos semieixos são os
+vetores $\sigma_i\vet{u}_i$. Os valores singulares são os comprimentos dos semieixos.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.55]
+  \newcommand{\eixinhos}{\draw[eixo] (-2.1,0) -- (2.2,0); \draw[eixo] (0,-2.1) -- (0,2.2);}
+  \begin{scope}
+    \eixinhos
+    \draw[azul,line width=1pt] (0,0) circle (1.5);
+    \draw[vetor,acento] (0,0) -- (45:1.5) node[above right,font=\small] {$\vet{v}_1$};
+    \draw[vetor,verde] (0,0) -- (135:1.5) node[above left,font=\small] {$\vet{v}_2$};
+  \end{scope}
+  \draw[-{Stealth},thick] (2.4,0.6) -- node[above] {$V\T$} (3.5,0.6);
+  \begin{scope}[xshift=5.8cm]
+    \eixinhos
+    \draw[azul,line width=1pt] (0,0) circle (1.5);
+    \draw[vetor,acento] (0,0) -- (1.5,0) node[below right,font=\small] {$\vet{e}_1$};
+    \draw[vetor,verde] (0,0) -- (0,1.5) node[above left,font=\small] {$\vet{e}_2$};
+  \end{scope}
+  \draw[-{Stealth},thick] (8.2,0.6) -- node[above] {$\Sigma$} (9.3,0.6);
+  \begin{scope}[xshift=12.3cm]
+    \draw[eixo] (-2.8,0) -- (2.9,0); \draw[eixo] (0,-2.1) -- (0,2.2);
+    \draw[azul,line width=1pt] (0,0) ellipse (2.6 and 0.87);
+    \draw[vetor,acento] (0,0) -- (2.6,0) node[pos=0.6,below,font=\small] {$\sigma_1\vet{e}_1$};
+    \draw[vetor,verde] (0,0) -- (0,0.87) node[above left,font=\small] {$\sigma_2\vet{e}_2$};
+  \end{scope}
+  \draw[-{Stealth},thick] (15.3,0.6) -- node[above] {$U$} (16.4,0.6);
+  \begin{scope}[xshift=19.2cm]
+    \eixinhos
+    \draw[azul,line width=1pt,rotate=71.57] (0,0) ellipse (2.6 and 0.87);
+    \draw[vetor,acento] (0,0) -- (71.57:2.6) node[right,font=\small] {$\sigma_1\vet{u}_1$};
+    \draw[vetor,verde] (0,0) -- (161.57:0.87) node[below left,font=\small] {$\sigma_2\vet{u}_2$};
+  \end{scope}
+\end{tikzpicture}
+\caption{A SVD de $A=\left[\begin{smallmatrix}3&0\\4&5\end{smallmatrix}\right]$ em três passos: $V\T$ gira
+$\vet{v}_1,\vet{v}_2$ para os eixos, $\Sigma$ estica os eixos por $\sigma_1=3\sqrt5$ e $\sigma_2=\sqrt5$, e $U$ gira
+os eixos para $\vet{u}_1,\vet{u}_2$. O círculo unitário vira uma elipse de semieixos $\sigma_1\vet{u}_1$ e
+$\sigma_2\vet{u}_2$. (Os dois últimos painéis estão em escala reduzida.)}
+\label{fig:svd}
+\end{figure}
+
+\section{A SVD e os quatro subespaços}
+
+\begin{teorema}[bases ortonormais dos quatro subespaços]\label{teo:svd-subespacos}
+Na SVD de $A$, com posto $r$:
+\begin{itemize}
+  \item $\vet{v}_1,\dots,\vet{v}_r$ é base ortonormal do espaço das linhas $\mathcal{C}(A\T)$;
+  \item $\vet{v}_{r+1},\dots,\vet{v}_n$ é base ortonormal do núcleo $\nuc A$;
+  \item $\vet{u}_1,\dots,\vet{u}_r$ é base ortonormal do espaço das colunas $\mathcal{C}(A)$;
+  \item $\vet{u}_{r+1},\dots,\vet{u}_m$ é base ortonormal do núcleo à esquerda $\nuc A\T$.
+\end{itemize}
+\end{teorema}
+
+\begin{demonstracao}
+Os $\vet{v}_i$ com $i>r$ estão em $\nuc A$ (passo 3). São $n-r$ vetores ortonormais, logo independentes, num espaço
+de dimensão $n-r$: formam uma base. Os $\vet{v}_1,\dots,\vet{v}_r$ são perpendiculares a todos eles, logo estão em
+$(\nuc A)^\perp=\mathcal{C}(A\T)$ (teorema~\ref{teo:decomposicao}), que tem dimensão $r$. Os
+$\vet{u}_i=A\vet{v}_i/\sigma_i$, com $i\le r$, estão em $\mathcal{C}(A)$, de dimensão $r$. Os restantes são
+perpendiculares a eles, logo estão em $\mathcal{C}(A)^\perp=\nuc A\T$, de dimensão $m-r$. Em cada caso, o número de
+vetores ortonormais é a dimensão.
+\end{demonstracao}
+
+Essa é a versão definitiva da figura~\ref{fig:quatro}. $A$ leva a base ortonormal $\vet{v}_1,\dots,\vet{v}_r$ do espaço
+das linhas na base ortonormal $\vet{u}_1,\dots,\vet{u}_r$ do espaço das colunas, multiplicando cada vetor por
+$\sigma_i$, e apaga o núcleo. Entre o espaço das linhas e o espaço das colunas, $A$ é uma bijeção, e o próximo
+capítulo inverte exatamente essa parte.
+
+\section{A melhor aproximação de posto baixo}
+
+As parcelas $\sigma_i\vet{u}_i\vet{v}_i\T$ da SVD vêm ordenadas por importância. Truncar a soma dá
+\[
+  A_k=\sigma_1\vet{u}_1\vet{v}_1\T+\cdots+\sigma_k\vet{u}_k\vet{v}_k\T,
+\]
+uma matriz de posto $k$. Para dizer que ela é a melhor aproximação de posto $k$, precisamos medir o tamanho de uma
+matriz.
+
+\begin{definicao}[norma de uma matriz]
+A \termo{norma} de $A$ é o maior fator pelo qual $A$ estica um vetor:
+$\norma{A}=\max\{\norma{A\vet{x}}:\norma{\vet{x}}=1\}$.
+\end{definicao}
+
+\begin{proposicao}\label{prop:norma-sigma1}
+$\norma{A}=\sigma_1$. E $\norma{A\vet{x}}\le\sigma_1\norma{\vet{x}}$ para todo $\vet{x}$.
+\end{proposicao}
+
+\begin{demonstracao}
+Para $\vet{x}$ unitário, $\norma{A\vet{x}}^2=\vet{x}\T(A\T A)\vet{x}\le\lambda_{\max}(A\T A)=\sigma_1^2$, pelo
+teorema~\ref{teo:rayleigh}, com igualdade em $\vet{x}=\vet{v}_1$. Para $\vet{x}$ qualquer não nulo, aplique isso a
+$\vet{x}/\norma{\vet{x}}$.
+\end{demonstracao}
+
+\begin{teorema}[Eckart--Young]\label{teo:eckart-young}
+Se $B$ tem posto no máximo $k<r$, então $\norma{A-B}\ge\sigma_{k+1}$, e $A_k$ atinge o mínimo:
+$\norma{A-A_k}=\sigma_{k+1}$.
+\end{teorema}
+
+\begin{demonstracao}
+Primeiro, $A-A_k=\sum_{i>k}\sigma_i\vet{u}_i\vet{v}_i\T$ é uma SVD (só faltam as primeiras parcelas), com maior
+valor singular $\sigma_{k+1}$. Pela proposição, $\norma{A-A_k}=\sigma_{k+1}$.
+
+Agora seja $B$ de posto no máximo $k$. Então $\dim\nuc B\ge n-k$. Junte uma base de $\nuc B$ com
+$\vet{v}_1,\dots,\vet{v}_{k+1}$. São pelo menos $(n-k)+(k+1)=n+1$ vetores em $\R^n$, logo dependentes. Uma combinação
+nula não trivial, separada em duas partes, dá um vetor $\vet{x}\ne\zero$ que está em $\nuc B$ e também é combinação de
+$\vet{v}_1,\dots,\vet{v}_{k+1}$. (Se esse vetor fosse $\zero$, uma das duas listas, que são independentes, teria uma
+combinação nula não trivial.) Normalize, para que $\norma{\vet{x}}=1$. Escrevendo $\vet{x}=\sum_{i\le k+1}c_i\vet{v}_i$
+com $\sum c_i^2=1$,
+\[
+  \norma{(A-B)\vet{x}}^2=\norma{A\vet{x}}^2=\Big\|\sum_{i\le k+1}c_i\sigma_i\vet{u}_i\Big\|^2
+  =\sum_{i\le k+1}c_i^2\sigma_i^2\ge\sigma_{k+1}^2\sum c_i^2=\sigma_{k+1}^2,
+\]
+usando que os $\vet{u}_i$ são ortonormais (Pitágoras) e que $\sigma_i\ge\sigma_{k+1}$ para $i\le k+1$. Então
+$\norma{A-B}\ge\sigma_{k+1}$.
+\end{demonstracao}
+
+\begin{exemplo}
+A melhor aproximação de posto 1 da matriz do exemplo~\ref{ex:svd2} é
+\[
+  A_1=\sigma_1\vet{u}_1\vet{v}_1\T=3\sqrt5\cdot\frac1{\sqrt{10}}\col{1\\3}\frac1{\sqrt2}\begin{bmatrix}1&1\end{bmatrix}
+  =\frac32\begin{bmatrix}1&1\\3&3\end{bmatrix},
+\]
+e o erro é $\norma{A-A_1}=\sigma_2=\sqrt5$. Nenhuma matriz de posto 1 chega mais perto de $A$.
+\end{exemplo}
+
+Isso é o princípio da compressão de dados. Uma imagem em tons de cinza de $1000\times1000$ pixels é uma matriz com um
+milhão de números. Se os valores singulares caem depressa, como costuma acontecer em imagens reais, as 50 primeiras
+parcelas já reproduzem a imagem muito bem. Elas ocupam $50\cdot(1000+1000+1)\approx100\,000$ números, um décimo do
+original. A mesma ideia, com o nome de \emph{análise de componentes principais}, encontra as direções mais
+importantes de uma nuvem de dados.
+
+\begin{resumo}
+\begin{itemize}
+  \item Toda matriz: $A=U\Sigma V\T$, com $U,V$ ortogonais e $\Sigma$ diagonal com $\sigma_1\ge\cdots\ge\sigma_r>0$.
+  \item $\sigma_i^2$ são os autovalores não nulos de $A\T A$ (e de $AA\T$); $\vet{v}_i$ são autovetores de $A\T A$;
+        $\vet{u}_i=A\vet{v}_i/\sigma_i$.
+  \item $A=\sum_{i=1}^r\sigma_i\vet{u}_i\vet{v}_i\T$. Geometria: girar, esticar, girar; o círculo vira uma elipse de
+        semieixos $\sigma_i\vet{u}_i$.
+  \item As colunas de $V$ e de $U$ dão bases ortonormais dos quatro subespaços.
+  \item $\norma{A}=\sigma_1$. Truncar a soma em $k$ parcelas dá a melhor aproximação de posto $k$, com erro
+        $\sigma_{k+1}$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Ache a SVD de $\left[\begin{smallmatrix}3&0\\0&-2\end{smallmatrix}\right]$.
+  \item Ache a SVD de $\left[\begin{smallmatrix}1&1\\1&1\end{smallmatrix}\right]$.
+  \item Ache a SVD de $\left[\begin{smallmatrix}2&2\\-1&1\end{smallmatrix}\right]$.
+  \item Mostre que todos os valores singulares de uma matriz ortogonal são iguais a 1.
+  \item Se $A$ é simétrica, mostre que seus valores singulares são os $|\lambda_i|$. Quando a SVD coincide com
+        $Q\Lambda Q\T$?
+  \item Calcule $\norma{A}$ para $A=\left[\begin{smallmatrix}3&0\\4&5\end{smallmatrix}\right]$ e dê um vetor unitário
+        que atinge esse fator.
+  \item Ache a melhor aproximação de posto 1 de $\left[\begin{smallmatrix}2&2\\-1&1\end{smallmatrix}\right]$ e o erro.
+  \item Mostre que $A\T A$ e $AA\T$ têm os mesmos autovalores não nulos. (Dica: se $A\T A\vet{v}=\lambda\vet{v}$ com
+        $\lambda\ne0$, olhe para $A\vet{v}$.)
+  \item Mostre que $\sigma_1^2+\cdots+\sigma_r^2$ é a soma dos quadrados de todas as entradas de $A$. (Dica:
+        $\tr(A\T A)$.)
+  \item Se $A$ é quadrada e inversível, mostre que $A^{-1}=V\Sigma^{-1}U\T$, e que $|\det A|=\sigma_1\cdots\sigma_n$.
+\end{exercicios}

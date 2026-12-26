@@ -1,0 +1,515 @@
+\chapter{Inversa, matrizes elementares e LU}\label{cap:inversa}
+
+Com números, resolver $ax=b$ é fácil: se $a\ne0$, multiplicamos por $a^{-1}=1/a$ e obtemos $x=b/a$. Este capítulo
+pergunta quando dá para fazer o mesmo com matrizes, isto é, resolver $A\vet{x}=\vet{b}$ como
+$\vet{x}=A^{-1}\vet{b}$. A resposta passa por um fato bonito: cada operação da eliminação de Gauss é uma
+multiplicação por uma matriz. Daí saem um algoritmo para calcular inversas e a fatoração $A=LU$, que é o que os
+computadores realmente usam para resolver sistemas.
+
+\section{A inversa}
+
+\begin{definicao}[matriz inversível]
+Uma matriz quadrada $A$ de ordem $n$ é \termo{inversível} quando existe uma matriz $B$ de ordem $n$ com
+\[
+  AB=I\qquad\text{e}\qquad BA=I.
+\]
+Essa $B$ é a \termo{inversa} de $A$, escrita $A^{-1}$. Uma matriz quadrada sem inversa é chamada \termo{singular}.
+\end{definicao}
+
+Como o produto não é comutativo, a definição pede as duas igualdades. Veremos no
+corolário~\ref{cor:um-lado} que, para matrizes quadradas, uma delas já obriga a outra.
+
+\begin{proposicao}[a inversa é única]\label{prop:inversa-unica}
+Se $B$ e $C$ são inversas de $A$, então $B=C$.
+\end{proposicao}
+
+\begin{demonstracao}
+Usando $AC=I$, depois a associatividade, depois $BA=I$:
+$\;B=BI=B(AC)=(BA)C=IC=C$.
+\end{demonstracao}
+
+Geometricamente, $A^{-1}$ é a transformação que \emph{desfaz} $A$: se $A$ leva $\vet{x}$ em $\vet{y}=A\vet{x}$,
+então $A^{-1}\vet{y}=A^{-1}A\vet{x}=\vet{x}$ devolve o ponto ao lugar original (figura~\ref{fig:desfaz}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.55]
+  \def\casa{(0,0) -- (1,0) -- (1,1) -- (0.5,1.6) -- (0,1) -- cycle}
+  \begin{scope}
+    \plano{-0.8}{3}{-0.5}{2.3}
+    \fill[azul!25!fundopagina] \casa; \draw[azul,line width=1pt] \casa;
+  \end{scope}
+  \begin{scope}[xshift=7.5cm]
+    \plano{-0.8}{3}{-0.5}{2.3}
+    \begin{scope}[cm={1,0,1,1,(0,0)}] \fill[acento!25!fundopagina] \casa; \draw[acento,line width=1pt] \casa; \end{scope}
+  \end{scope}
+  \begin{scope}[xshift=15cm]
+    \plano{-0.8}{3}{-0.5}{2.3}
+    \fill[azul!25!fundopagina] \casa; \draw[azul,line width=1pt] \casa;
+  \end{scope}
+  \draw[-{Stealth},line width=1pt,acento] (3.6,1.6) to[bend left=20] node[above=2pt,font=\small] {$A=\left[\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right]$} (6.4,1.6);
+  \draw[-{Stealth},line width=1pt,verde] (11.1,1.6) to[bend left=20] node[above=2pt,font=\small] {$A^{-1}=\left[\begin{smallmatrix}1&-1\\0&1\end{smallmatrix}\right]$} (13.9,1.6);
+  \draw[-{Stealth},comentario,dashed] (0.5,-1.3) to[bend right=12] node[below,font=\small] {$A^{-1}A=I$: tudo volta ao lugar} (15.5,-1.3);
+\end{tikzpicture}
+\caption{O cisalhamento $A$ empurra cada ponto para a direita uma distância igual à sua altura; $A^{-1}$ empurra
+de volta para a esquerda a mesma distância.}
+\label{fig:desfaz}
+\end{figure}
+
+\begin{teorema}[a inversa de uma matriz $2\times2$]\label{teo:inversa-2x2}
+A matriz $A=\begin{bmatrix}a&b\\c&d\end{bmatrix}$ é inversível se e somente se $ad-bc\ne0$, e nesse caso
+\[
+  A^{-1}=\frac{1}{ad-bc}\begin{bmatrix}d&-b\\-c&a\end{bmatrix}.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Seja $B=\left[\begin{smallmatrix}d&-b\\-c&a\end{smallmatrix}\right]$. Multiplicando,
+\[
+  AB=\begin{bmatrix}ad-bc&-ab+ba\\cd-dc&-cb+da\end{bmatrix}=(ad-bc)I,
+  \qquad BA=\begin{bmatrix}da-bc&db-bd\\-ca+ac&-cb+ad\end{bmatrix}=(ad-bc)I.
+\]
+Se $ad-bc\ne0$, dividindo por esse número, $\frac{1}{ad-bc}B$ satisfaz as duas igualdades da definição.
+
+Se $ad-bc=0$, a conta acima diz que $AB=0$. Suponha, por absurdo, que $A$ tivesse inversa. Então
+$B=A^{-1}AB=A^{-1}0=0$, ou seja, $a=b=c=d=0$, e $A=0$, que certamente não tem inversa ($0\cdot C=0\ne I$ para
+toda $C$). Contradição: $A$ não é inversível.
+\end{demonstracao}
+
+O número $ad-bc$ é o mesmo do teorema~\ref{teo:dois-vetores-plano}: ele é zero exatamente quando as colunas de $A$
+são paralelas. No capítulo~\capnum{determinantes} ele ganha nome (determinante) e versão para qualquer $n$.
+
+\begin{exemplo}\label{ex:inv2}
+Para $A=\begin{bmatrix}2&1\\5&3\end{bmatrix}$, $ad-bc=6-5=1$ e $A^{-1}=\begin{bmatrix}3&-1\\-5&2\end{bmatrix}$.
+Confira: $\begin{bmatrix}2&1\\5&3\end{bmatrix}\begin{bmatrix}3&-1\\-5&2\end{bmatrix}=\begin{bmatrix}6-5&-2+2\\15-15&-5+6\end{bmatrix}=I$.
+O sistema $2x+y=4$, $5x+3y=7$ fica resolvido de uma vez:
+$\col{x\\y}=A^{-1}\col{4\\7}=\col{12-7\\-20+14}=\col{5\\-6}$.
+\end{exemplo}
+
+\begin{exemplo}
+$\begin{bmatrix}1&2\\2&4\end{bmatrix}$ não é inversível: $ad-bc=4-4=0$. De fato, a segunda coluna é o dobro da
+primeira, e $A\vet{x}$ sempre cai na reta gerada por $(1,2)$; pontos fora dessa reta não podem ser atingidos, e
+nenhuma matriz consegue ``desfazer'' o achatamento do plano numa reta.
+\end{exemplo}
+
+\begin{teorema}[regras da inversa]\label{teo:regras-inversa}
+Sejam $A$ e $B$ inversíveis de ordem $n$ e $c\ne0$ um número. Então:
+\begin{enumerate*}[label=(\arabic*)]
+  \item $A^{-1}$ é inversível e $(A^{-1})^{-1}=A$;\quad
+  \item $AB$ é inversível e $(AB)^{-1}=B^{-1}A^{-1}$;\quad
+  \item $A\T$ é inversível e $(A\T)^{-1}=(A^{-1})\T$;\quad
+  \item $(cA)^{-1}=c^{-1}A^{-1}$.
+\end{enumerate*}
+\end{teorema}
+
+\begin{demonstracao}
+Em cada caso, basta exibir a candidata e conferir as duas igualdades da definição (a unicidade da
+proposição~\ref{prop:inversa-unica} faz o resto).
+(1) $A^{-1}A=I$ e $AA^{-1}=I$ dizem exatamente que $A$ é a inversa de $A^{-1}$.
+(2) $(AB)(B^{-1}A^{-1})=A(BB^{-1})A^{-1}=AIA^{-1}=AA^{-1}=I$, e do mesmo modo
+$(B^{-1}A^{-1})(AB)=B^{-1}(A^{-1}A)B=I$.
+(3) Pelo teorema~\ref{teo:transposta}, $A\T(A^{-1})\T=(A^{-1}A)\T=I\T=I$ e $(A^{-1})\T A\T=(AA^{-1})\T=I$.
+(4) $(cA)(c^{-1}A^{-1})=(cc^{-1})AA^{-1}=I$, e o outro lado é igual.
+\end{demonstracao}
+
+Note de novo a ordem invertida em (2), como na transposta: para desfazer ``primeiro $B$, depois $A$'', desfaz-se
+primeiro $A$ e depois $B$.
+
+\begin{proposicao}[cancelamento]\label{prop:cancelamento}
+Se $A$ é inversível, então $AB=AC$ implica $B=C$, e $A\vet{x}=\vet{b}$ tem a solução única
+$\vet{x}=A^{-1}\vet{b}$.
+\end{proposicao}
+
+\begin{demonstracao}
+Multiplique $AB=AC$ à esquerda por $A^{-1}$: $B=A^{-1}AB=A^{-1}AC=C$. Para o sistema: $\vet{x}=A^{-1}\vet{b}$ é
+solução, porque $A(A^{-1}\vet{b})=\vet{b}$; e se $\vet{y}$ é solução, $\vet{y}=A^{-1}A\vet{y}=A^{-1}\vet{b}$.
+\end{demonstracao}
+
+Compare com a segunda atenção da seção de regras do produto no capítulo~\capnum{matrizes}: lá o cancelamento
+falhava porque a matriz $\left[\begin{smallmatrix}1&1\\1&1\end{smallmatrix}\right]$ não é inversível ($1-1=0$).
+
+\section{Matrizes elementares}
+
+No capítulo~\capnum{sistemas}, a eliminação usava três operações sobre as linhas. Cada uma delas pode ser feita
+multiplicando, à esquerda, por uma matriz especial.
+
+\begin{definicao}[matriz elementar]
+Uma \termo{matriz elementar} é a matriz obtida da identidade $I_n$ por \emph{uma} operação elementar sobre as
+linhas:
+\begin{enumerate}[label=(\roman*)]
+  \item trocar duas linhas;
+  \item multiplicar uma linha por um número $c\ne0$;
+  \item somar a uma linha um múltiplo de outra: $L_i\leftarrow L_i+cL_j$, com $i\ne j$.
+\end{enumerate}
+\end{definicao}
+
+\begin{exemplo}\label{ex:elementares}
+Em ordem 3, a troca $L_1\leftrightarrow L_2$, a operação $L_3\leftarrow5L_3$ e a operação $L_3\leftarrow L_3-2L_1$
+dão
+\[
+  P=\begin{bmatrix}0&1&0\\1&0&0\\0&0&1\end{bmatrix},\qquad
+  D=\begin{bmatrix}1&0&0\\0&1&0\\0&0&5\end{bmatrix},\qquad
+  E=\begin{bmatrix}1&0&0\\0&1&0\\-2&0&1\end{bmatrix}.
+\]
+E multiplicar por elas faz a operação em qualquer matriz:
+\[
+  E\begin{bmatrix}1&2\\3&4\\5&6\end{bmatrix}=\begin{bmatrix}1&2\\3&4\\5-2\cdot1&6-2\cdot2\end{bmatrix}=\begin{bmatrix}1&2\\3&4\\3&2\end{bmatrix}.
+\]
+\end{exemplo}
+
+\begin{teorema}[operação = multiplicação]\label{teo:elementar}
+Se $E$ é a matriz elementar obtida de $I_m$ por uma operação, então, para toda matriz $A$ com $m$ linhas, $EA$ é a
+matriz obtida de $A$ pela mesma operação. Além disso, $E$ é inversível, e $E^{-1}$ é a matriz elementar da operação
+que desfaz a primeira.
+\end{teorema}
+
+\begin{demonstracao}
+Pela maneira 3 de ver o produto (capítulo~\capnum{matrizes}), a linha $i$ de $EA$ é
+$e_{i1}(\text{linha 1 de }A)+\dots+e_{im}(\text{linha }m\text{ de }A)$, isto é, a combinação das linhas de $A$ com
+os coeficientes da linha $i$ de $E$. Agora olhe cada tipo:
+\begin{itemize}
+  \item Se a operação não mexe na linha $i$, a linha $i$ de $E$ é a de $I$ (um 1 na posição $i$), e a linha $i$ de
+        $EA$ é a linha $i$ de $A$.
+  \item Na troca $L_r\leftrightarrow L_s$, a linha $r$ de $E$ tem o 1 na posição $s$: a linha $r$ de $EA$ é a
+        linha $s$ de $A$, e vice-versa.
+  \item Em $L_i\leftarrow cL_i$, a linha $i$ de $E$ tem $c$ na posição $i$: a linha $i$ de $EA$ é $c$ vezes a de $A$.
+  \item Em $L_i\leftarrow L_i+cL_j$, a linha $i$ de $E$ tem 1 na posição $i$ e $c$ na posição $j$: a linha $i$ de
+        $EA$ é $(\text{linha }i)+c(\text{linha }j)$ de $A$.
+\end{itemize}
+Em todos os casos $EA$ é o resultado da operação.
+
+Inversa: seja $F$ a elementar da operação contrária (trocar as mesmas linhas de novo; multiplicar por $1/c$;
+$L_i\leftarrow L_i-cL_j$). Pela primeira parte, $FE$ é ``aplicar a $E$ a operação contrária'', o que devolve $I$;
+logo $FE=I$. Pelo mesmo argumento, $EF=I$.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.42]
+  \newcommand{\caixa}[3]{\draw[line width=0.8pt] (#1,0) rectangle ++(3.6,-3); \node at (#1+1.8,-1.5) {#2}; \node[font=\scriptsize,comentario] at (#1+1.8,-3.7) {#3};}
+  \caixa{0}{$A$}{original}
+  \caixa{6}{$E_1A$}{}
+  \caixa{12}{$E_2E_1A$}{}
+  \node at (18.6,-1.5) {$\cdots$};
+  \caixa{21}{}{escada}
+  \draw[-{Stealth},acento,line width=0.9pt] (3.8,-1.5) -- node[above,font=\scriptsize] {$E_1$} (5.8,-1.5);
+  \draw[-{Stealth},acento,line width=0.9pt] (9.8,-1.5) -- node[above,font=\scriptsize] {$E_2$} (11.8,-1.5);
+  \draw[-{Stealth},acento,line width=0.9pt] (15.8,-1.5) -- node[above,font=\scriptsize] {$E_3$} (17.8,-1.5);
+  \draw[-{Stealth},acento,line width=0.9pt] (19.4,-1.5) -- node[above,font=\scriptsize] {$E_k$} (20.8,-1.5);
+  \fill[azul!30!fundopagina] (21.1,-0.1) -- (24.5,-0.1) -- (24.5,-2.9) -- cycle; \node at (21.9,-2.2) {$U$};
+  \node[font=\small] at (12.3,-5.3) {$U=E_k\cdots E_2E_1\,A$};
+\end{tikzpicture}
+\caption{A eliminação de Gauss vista como uma sequência de multiplicações à esquerda. O produto de todas elas é uma
+única matriz inversível $E=E_k\cdots E_1$ com $EA=U$.}
+\label{fig:eliminacao-produto}
+\end{figure}
+
+Pelo teorema, a eliminação inteira que leva $A$ a uma forma escada $U$ é uma multiplicação à esquerda por
+$E=E_k\cdots E_2E_1$ (figura~\ref{fig:eliminacao-produto}). Isso explica de outro jeito o
+teorema~\ref{teo:operacoes} (as operações não mudam as soluções): se $A\vet{x}=\vet{b}$, então
+$EA\vet{x}=E\vet{b}$; e, como $E$ é inversível (produto de inversíveis), de $EA\vet{x}=E\vet{b}$ volta-se a
+$A\vet{x}=\vet{b}$ multiplicando por $E^{-1}$.
+
+\section{O teorema das matrizes inversíveis}
+
+Este é o teorema que liga quase tudo o que vimos até aqui. Ele vai crescer ao longo do livro, ganhando novas
+condições equivalentes a cada capítulo.
+
+\begin{teorema}[matrizes inversíveis]\label{teo:inversiveis}
+Para uma matriz quadrada $A$ de ordem $n$, as afirmações a seguir são equivalentes (ou todas verdadeiras, ou todas
+falsas):
+\begin{enumerate}[label=(\alph*)]
+  \item $A$ é inversível;
+  \item o sistema homogêneo $A\vet{x}=\zero$ só tem a solução $\vet{x}=\zero$;
+  \item a forma escalonada reduzida de $A$ é a identidade $I_n$;
+  \item $A$ é um produto de matrizes elementares;
+  \item $A\vet{x}=\vet{b}$ tem solução para todo $\vet{b}\in\R^n$.
+\end{enumerate}
+\end{teorema}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=1cm,font=\small]
+  \tikzset{cond/.style={draw,rounded corners=3pt,line width=0.8pt,fill=azul!8!fundopagina,inner sep=5pt,align=center}}
+  \node[cond] (a) at (0,0) {(a) inversível};
+  \node[cond] (b) at (7,0) {(b) $A\vet{x}=\zero\Rightarrow\vet{x}=\zero$};
+  \node[cond] (c) at (7,-2.8) {(c) escalonada reduzida $=I$};
+  \node[cond] (d) at (0,-2.8) {(d) produto de elementares};
+  \node[cond] (e) at (-4.6,-1.4) {(e) $A\vet{x}=\vet{b}$ sempre\\ tem solução};
+  \draw[-{Stealth},line width=0.9pt,acento] (a) -- node[above,font=\scriptsize] {multiplica por $A^{-1}$} (b);
+  \draw[-{Stealth},line width=0.9pt,acento] (b) -- node[right,font=\scriptsize,align=left] {sem variável\\livre} (c);
+  \draw[-{Stealth},line width=0.9pt,acento] (c) -- node[below,font=\scriptsize] {inverte as $E_i$} (d);
+  \draw[-{Stealth},line width=0.9pt,acento] (d) -- node[right,font=\scriptsize,align=left] {elementares\\são inversíveis} (a);
+  \draw[-{Stealth},line width=0.9pt,verde] (a.west) to[bend right=15] (e.north);
+  \draw[-{Stealth},line width=0.9pt,verde] (e.south) to[bend right=15] (d.west);
+\end{tikzpicture}
+\caption{O roteiro da demonstração: um ciclo de implicações (a)$\Rightarrow$(b)$\Rightarrow$(c)$\Rightarrow$(d)$\Rightarrow$(a)
+mostra que as quatro são equivalentes; depois (e) entra no ciclo.}
+\label{fig:ciclo}
+\end{figure}
+
+\begin{demonstracao}
+Seguimos o ciclo da figura~\ref{fig:ciclo}.
+
+(a)$\Rightarrow$(b). Se $A\vet{x}=\zero$, multiplique por $A^{-1}$: $\vet{x}=A^{-1}A\vet{x}=A^{-1}\zero=\zero$.
+
+(b)$\Rightarrow$(c). Seja $R$ a forma escalonada reduzida de $A$. Se alguma coluna de $R$ não tivesse pivô, a
+variável correspondente seria livre, e o sistema homogêneo $A\vet{x}=\zero$ teria infinitas soluções
+(teorema~\ref{teo:leitura}), contra (b). Então cada uma das $n$ colunas tem um pivô. Como há um pivô por linha no
+máximo, são $n$ pivôs em $n$ linhas, um em cada, descendo na diagonal; na forma reduzida, os pivôs valem 1 e o resto
+da coluna é zero. Isso é $R=I_n$.
+
+(c)$\Rightarrow$(d). Pelo teorema~\ref{teo:elementar}, existem elementares com $E_k\cdots E_1A=I$. Multiplicando à
+esquerda sucessivamente por $E_k^{-1}$, \dots, $E_1^{-1}$, obtemos $A=E_1^{-1}E_2^{-1}\cdots E_k^{-1}$, e cada
+$E_i^{-1}$ é elementar.
+
+(d)$\Rightarrow$(a). Cada elementar é inversível (teorema~\ref{teo:elementar}), e um produto de inversíveis é
+inversível (teorema~\ref{teo:regras-inversa}).
+
+Agora (e). (a)$\Rightarrow$(e) é a proposição~\ref{prop:cancelamento}. Para (e)$\Rightarrow$(a), deixamos a prova
+para logo depois do corolário~\ref{cor:um-lado}, que é o ingrediente que falta.
+\end{demonstracao}
+
+\begin{corolario}[basta um lado]\label{cor:um-lado}
+Se $A$ e $B$ são quadradas de ordem $n$ e $BA=I$, então $A$ é inversível e $B=A^{-1}$ (e portanto também $AB=I$).
+\end{corolario}
+
+\begin{demonstracao}
+Se $A\vet{x}=\zero$, então $\vet{x}=I\vet{x}=BA\vet{x}=B\zero=\zero$. Pelo teorema, (b)$\Rightarrow$(a): $A$ é
+inversível. Então $B=BI=B(AA^{-1})=(BA)A^{-1}=A^{-1}$.
+\end{demonstracao}
+
+\begin{demonstracao}[Final da demonstração do teorema: (e)$\Rightarrow$(a)]
+Por (e), para cada $j$ existe $\vet{c}_j$ com $A\vet{c}_j=\vet{e}_j$ (a coluna $j$ da identidade). A matriz
+$C=[\vet{c}_1\ \cdots\ \vet{c}_n]$ satisfaz $AC=[A\vet{c}_1\ \cdots\ A\vet{c}_n]=I$. Pelo corolário, com $C$ no
+papel de ``$A$'' e $A$ no papel de ``$B$'', $C$ é inversível e $A=C^{-1}$; e a inversa de uma matriz é inversível.
+\end{demonstracao}
+
+\begin{atencao}
+O corolário depende de $A$ e $B$ serem \emph{quadradas}. Para $A=\begin{bmatrix}1&0\end{bmatrix}$ ($1\times2$) e
+$B=\col{1\\0}$ ($2\times1$), $AB=[1]=I_1$, mas $BA=\left[\begin{smallmatrix}1&0\\0&0\end{smallmatrix}\right]\ne I_2$.
+Matrizes não quadradas podem ter ``inversa de um lado só''; o capítulo~\capnum{pseudoinversa} volta a esse assunto.
+\end{atencao}
+
+\section{Calculando a inversa: Gauss--Jordan}
+
+A demonstração de (c)$\Rightarrow$(d) contém um algoritmo. Se $E=E_k\cdots E_1$ leva $A$ a $I$, então $EA=I$, e pelo
+corolário~\ref{cor:um-lado}, $E=A^{-1}$. Mas $E=EI$: \emph{as mesmas operações, aplicadas à identidade, produzem
+$A^{-1}$}. Para fazer as duas coisas ao mesmo tempo, escalonamos a matriz $n\times 2n$ formada por $A$ e $I$ lado a
+lado:
+\[
+  \big[\,A\;\big|\;I\,\big]\;\xrightarrow{\ \text{operações}\ }\;\big[\,EA\;\big|\;EI\,\big]=\big[\,I\;\big|\;A^{-1}\,\big].
+\]
+(O produto em blocos mostra que $E[A\,|\,I]=[EA\,|\,E]$.) Se no caminho aparecer uma linha de zeros na metade
+esquerda, a forma reduzida de $A$ não é $I$, e pelo teorema $A$ não tem inversa.
+
+\begin{exemplo}[uma inversa $3\times3$]\label{ex:inv3}
+Calcule a inversa de $A=\begin{bmatrix}1&2&3\\0&1&4\\5&6&0\end{bmatrix}$.
+\solucao
+\begin{align*}
+  &\left[\begin{array}{ccc|ccc} 1&2&3&1&0&0\\ 0&1&4&0&1&0\\ 5&6&0&0&0&1 \end{array}\right]
+  \xrightarrow{L_3-5L_1}
+  \left[\begin{array}{ccc|ccc} 1&2&3&1&0&0\\ 0&1&4&0&1&0\\ 0&-4&-15&-5&0&1 \end{array}\right]\\
+  &\xrightarrow{L_3+4L_2}
+  \left[\begin{array}{ccc|ccc} 1&2&3&1&0&0\\ 0&1&4&0&1&0\\ 0&0&1&-5&4&1 \end{array}\right].
+\end{align*}
+A metade esquerda já é escada com três pivôs: $A$ é inversível. Agora zeramos acima dos pivôs, de baixo para cima:
+\[
+  \xrightarrow[L_1-3L_3]{L_2-4L_3}
+  \left[\begin{array}{ccc|ccc} 1&2&0&16&-12&-3\\ 0&1&0&20&-15&-4\\ 0&0&1&-5&4&1 \end{array}\right]
+  \xrightarrow{L_1-2L_2}
+  \left[\begin{array}{ccc|ccc} 1&0&0&-24&18&5\\ 0&1&0&20&-15&-4\\ 0&0&1&-5&4&1 \end{array}\right].
+\]
+Logo $A^{-1}=\begin{bmatrix}-24&18&5\\20&-15&-4\\-5&4&1\end{bmatrix}$. Conferindo uma entrada de $AA^{-1}$: a
+linha 3 de $A$ vezes a coluna 1 de $A^{-1}$ é $5\cdot(-24)+6\cdot20+0\cdot(-5)=0$, como deve ser fora da diagonal.
+\end{exemplo}
+
+\begin{nota}[Calcular a inversa raramente é o melhor caminho]
+Para resolver um sistema $A\vet{x}=\vet{b}$, escalonar $[A\,|\,\vet{b}]$ dá menos trabalho do que calcular $A^{-1}$
+e depois multiplicar. A inversa é ótima para \emph{raciocinar}; para \emph{calcular}, a fatoração $LU$ da próxima
+seção é melhor quando há vários lados direitos.
+\end{nota}
+
+\paragraph{Diagonais e triangulares.} Uma matriz diagonal $\operatorname{diag}(d_1,\dots,d_n)$ é inversível se e
+somente se todos os $d_i\ne0$, com inversa $\operatorname{diag}(1/d_1,\dots,1/d_n)$ (multiplique para conferir; se
+algum $d_i=0$, a linha $i$ é nula e o sistema homogêneo tem a solução $\vet{e}_i\ne\zero$). Para triangulares:
+
+\begin{proposicao}\label{prop:inversa-triangular}
+Uma matriz triangular superior é inversível se e somente se todas as entradas da diagonal são diferentes de zero,
+e nesse caso a inversa também é triangular superior. O mesmo vale para triangulares inferiores.
+\end{proposicao}
+
+\begin{demonstracao}
+Seja $U$ triangular superior. Se todos os $u_{ii}\ne0$, $U$ já está em forma escada com $n$ pivôs, então é
+inversível pelo teorema~\ref{teo:inversiveis}. Mais ainda: no Gauss--Jordan de $[U\,|\,I]$, só usamos operações
+$L_i\leftarrow cL_i$ e $L_i\leftarrow L_i+cL_j$ com $j>i$ (zerar acima dos pivôs, de baixo para cima). Cada uma
+dessas operações, aplicada a uma matriz triangular superior, dá outra triangular superior (a linha $j$, que só tem
+entradas nas colunas $\ge j>i$, é somada à linha $i$). Começando de $I$, que é triangular superior, o resultado
+$U^{-1}$ é triangular superior.
+
+Se algum $u_{ii}=0$, seja $i$ o \emph{último} índice com $u_{ii}=0$. As linhas $i,i+1,\dots,n$ só têm entradas nas
+colunas $i,\dots,n$, e a coluna $i$ nelas é nula (abaixo da diagonal por ser triangular, e $u_{ii}=0$). Então essas
+$n-i+1$ linhas vivem nas $n-i$ colunas $i+1,\dots,n$, e a eliminação delas produz no máximo $n-i$ pivôs: sobra pelo
+menos uma linha nula, a forma reduzida não é $I$, e $U$ não é inversível. Para inferiores, transponha
+(teorema~\ref{teo:regras-inversa}, item 3).
+\end{demonstracao}
+
+\section{A fatoração \texorpdfstring{$LU$}{LU}}
+
+Suponha que a eliminação de $A$ (quadrada) até a forma escada $U$ use \emph{só} operações $L_i\leftarrow
+L_i-\ell_{ij}L_j$ com $i>j$, isto é, subtrair de uma linha um múltiplo de uma linha de cima, sem trocas. O número
+$\ell_{ij}$ é o \termo{multiplicador}: a entrada a ser zerada dividida pelo pivô.
+
+\begin{exemplo}[eliminação registrando os multiplicadores]\label{ex:lu}
+Para $A=\begin{bmatrix}2&1&1\\4&-6&0\\-2&7&2\end{bmatrix}$:
+\[
+  A\xrightarrow[L_3-(-1)L_1]{L_2-2L_1}
+  \begin{bmatrix}2&1&1\\0&-8&-2\\0&8&3\end{bmatrix}
+  \xrightarrow{L_3-(-1)L_2}
+  \begin{bmatrix}2&1&1\\0&-8&-2\\0&0&1\end{bmatrix}=U.
+\]
+Os multiplicadores foram $\ell_{21}=4/2=2$, $\ell_{31}=-2/2=-1$ e $\ell_{32}=8/(-8)=-1$. Guarde-os numa matriz
+triangular inferior com uns na diagonal:
+\[
+  L=\begin{bmatrix}1&0&0\\ \ell_{21}&1&0\\ \ell_{31}&\ell_{32}&1\end{bmatrix}=\begin{bmatrix}1&0&0\\2&1&0\\-1&-1&1\end{bmatrix}.
+\]
+Multiplique: $LU=\begin{bmatrix}1&0&0\\2&1&0\\-1&-1&1\end{bmatrix}\begin{bmatrix}2&1&1\\0&-8&-2\\0&0&1\end{bmatrix}
+=\begin{bmatrix}2&1&1\\4&-6&0\\-2&7&2\end{bmatrix}=A$.
+\end{exemplo}
+
+Não é coincidência: os multiplicadores entram em $L$ \emph{exatamente nas suas posições}, sem nenhuma conta.
+
+\begin{teorema}[fatoração $LU$]\label{teo:lu}
+Se a eliminação de $A$ até a forma escada $U$ não precisa de trocas de linhas, então $A=LU$, em que $U$ é a forma
+escada e $L$ é a triangular inferior com uns na diagonal e o multiplicador $\ell_{ij}$ na posição $(i,j)$:
+\[
+  L=I+\sum_{i>j}\ell_{ij}\,\vet{e}_i\vet{e}_j\T.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+A operação $L_i\leftarrow L_i-\ell L_j$ é a multiplicação pela elementar $E=I-\ell\,\vet{e}_i\vet{e}_j\T$ (a
+identidade com $-\ell$ na posição $(i,j)$; $\vet{e}_i\vet{e}_j\T$ é o produto externo com um único 1, na posição
+$(i,j)$). A inversa é $E^{-1}=I+\ell\,\vet{e}_i\vet{e}_j\T$ (operação contrária).
+
+Na eliminação, zeramos a coluna 1 (operações com $j=1$), depois a coluna 2 ($j=2$), e assim por diante. Então
+$E_k\cdots E_1A=U$, e $A=E_1^{-1}\cdots E_k^{-1}U$. Resta calcular $L:=E_1^{-1}\cdots E_k^{-1}$, um produto de
+fatores $I+\ell_{ij}\vet{e}_i\vet{e}_j\T$ em que, \emph{da esquerda para a direita}, os índices de coluna $j$ não
+diminuem.
+
+Ao expandir esse produto pela distributiva, aparece $I$, aparecem as parcelas $\ell_{ij}\vet{e}_i\vet{e}_j\T$, e
+aparecem produtos de duas ou mais parcelas. Um produto de duas, na ordem em que aparecem, é
+\[
+  (\ell_{ij}\,\vet{e}_i\vet{e}_j\T)(\ell_{rs}\,\vet{e}_r\vet{e}_s\T)=\ell_{ij}\ell_{rs}\,\vet{e}_i\,(\vet{e}_j\T\vet{e}_r)\,\vet{e}_s\T,
+\]
+e $\vet{e}_j\T\vet{e}_r=\vet{e}_j\cdot\vet{e}_r$ é 1 se $j=r$ e 0 se não. Mas o segundo fator vem depois, então
+$s\ge j$, e ele é de baixo da diagonal, então $r>s\ge j$: $r\ne j$, e o produto é zero. Qualquer produto de três ou
+mais parcelas contém dois fatores vizinhos desse tipo, e também é zero. Sobra
+$L=I+\sum\ell_{ij}\vet{e}_i\vet{e}_j\T$.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.5]
+  \draw[line width=0.8pt] (0,0) rectangle (3,-3);
+  \fill[verde!30!fundopagina] (0.1,-0.1) -- (0.1,-2.9) -- (2.9,-2.9) -- cycle;
+  \node[font=\small] at (0.9,-2) {$\ell_{ij}$};
+  \foreach \k in {0,1,2} \node[font=\scriptsize] at (\k+0.5,-\k-0.5) {1};
+  \node at (1.5,-3.7) {\small $L$};
+  \node at (3.75,-1.5) {$\cdot$};
+  \draw[line width=0.8pt] (4.5,0) rectangle (7.5,-3);
+  \fill[azul!30!fundopagina] (4.6,-0.1) -- (7.4,-0.1) -- (7.4,-2.9) -- cycle;
+  \node[font=\scriptsize] at (6.7,-0.75) {pivôs};
+  \node at (6,-3.7) {\small $U$};
+  \node at (8.4,-1.5) {$=$};
+  \draw[line width=0.8pt] (9.3,0) rectangle (12.3,-3); \fill[comentario!15!fundopagina] (9.4,-0.1) rectangle (12.2,-2.9);
+  \node at (10.8,-1.5) {$A$}; \node at (10.8,-3.7) {\small $A$};
+  \node[right,font=\small,align=left] at (13.3,-0.6) {$L$: o que a eliminação fez};
+  \node[right,font=\small,align=left] at (13.3,-1.5) {(os multiplicadores)};
+  \node[right,font=\small,align=left] at (13.3,-2.5) {$U$: onde ela chegou};
+\end{tikzpicture}
+\caption{A fatoração $LU$: uma triangular inferior com uns na diagonal vezes uma triangular superior.}
+\label{fig:lu}
+\end{figure}
+
+\subsection{Resolvendo sistemas com \texorpdfstring{$LU$}{LU}}
+Com $A=LU$, o sistema $A\vet{x}=\vet{b}$ é $L(U\vet{x})=\vet{b}$. Chamando $\vet{c}=U\vet{x}$, resolvemos dois
+sistemas triangulares, cada um com uma substituição simples:
+\begin{enumerate}
+  \item $L\vet{c}=\vet{b}$, de cima para baixo (\termo{substituição progressiva});
+  \item $U\vet{x}=\vet{c}$, de baixo para cima (\termo{substituição regressiva}).
+\end{enumerate}
+
+\begin{exemplo}\label{ex:lu-resolve}
+Resolva $A\vet{x}=(5,-2,9)$ com a matriz do exemplo~\ref{ex:lu}.
+\solucao $L\vet{c}=\vet{b}$: $c_1=5$; $2c_1+c_2=-2$ dá $c_2=-12$; $-c_1-c_2+c_3=9$ dá $c_3=9+5-12=2$.
+
+$U\vet{x}=\vet{c}$: $x_3=2$; $-8x_2-2x_3=-12$ dá $x_2=1$; $2x_1+x_2+x_3=5$ dá $x_1=1$. Logo $\vet{x}=(1,1,2)$.
+Confira na primeira equação original: $2+1+2=5$.
+\end{exemplo}
+
+A vantagem aparece quando há muitos lados direitos com a mesma $A$ (por exemplo, a mesma estrutura com cargas
+diferentes): a eliminação, que é a parte cara, é feita uma vez só; cada novo $\vet{b}$ custa apenas as duas
+substituições. Numa matriz $n\times n$, a eliminação faz da ordem de $n^3/3$ multiplicações, enquanto as duas
+substituições fazem da ordem de $n^2$. Para $n=1000$, isso é cerca de 333 milhões contra 1 milhão.
+
+\subsection{Quando é preciso trocar linhas: \texorpdfstring{$PA=LU$}{PA=LU}}
+A eliminação de $\left[\begin{smallmatrix}0&2\\1&3\end{smallmatrix}\right]$ precisa começar trocando as linhas,
+porque o primeiro pivô seria zero. Uma \termo{matriz de permutação} $P$ é um produto de trocas de linhas (a
+identidade com as linhas reordenadas).
+
+\begin{teorema}[$PA=LU$]\label{teo:palu}
+Para toda matriz quadrada $A$, existe uma matriz de permutação $P$ tal que a eliminação de $PA$ não precisa de
+trocas. Portanto $PA=LU$, com $L$ e $U$ como no teorema~\ref{teo:lu}.
+\end{teorema}
+
+\begin{demonstracao}
+Faça a eliminação de $A$ trocando linhas quando necessário: na coluna $j$, primeiro, se preciso, uma troca $P_j$ de
+duas linhas de índice $\ge j$; depois as operações $L_i\leftarrow L_i-\ell_{ij}L_j$ ($i>j$), cujo produto
+chamamos $G_j=I-\sum_{i>j}\ell_{ij}\vet{e}_i\vet{e}_j\T$. Então $G_{n-1}P_{n-1}\cdots G_2P_2G_1P_1A=U$.
+
+A ideia é empurrar todas as trocas para a direita. Seja $P$ a troca de duas linhas $r,s>j$. Então $P\vet{e}_j=
+\vet{e}_j$ (a linha $j$ não se move) e $\vet{e}_j\T P=\vet{e}_j\T$, logo
+\[
+  PG_jP=I-\sum_{i>j}\ell_{ij}\,(P\vet{e}_i)(\vet{e}_j\T P)=I-\sum_{i>j}\ell_{ij}\,(P\vet{e}_i)\vet{e}_j\T,
+\]
+e $P\vet{e}_i$ é outro $\vet{e}_{i'}$ com $i'>j$: $G_j':=PG_jP$ tem a mesma forma de $G_j$, só com os
+multiplicadores trocados de linha. Como $PP=I$, temos $PG_j=G_j'P$. Usando isso repetidamente, cada troca passa
+para a direita de todos os $G$ anteriores, transformando-os em matrizes do mesmo tipo:
+$G_{n-1}'\cdots G_1'\,(P_{n-1}\cdots P_1)A=U$. Com $P:=P_{n-1}\cdots P_1$, a matriz $PA$ é escalonada só com operações
+$L_i\leftarrow L_i-\ell L_j$, $i>j$, e o teorema~\ref{teo:lu} se aplica.
+\end{demonstracao}
+
+\begin{exemplo}
+Para $A=\begin{bmatrix}0&2\\1&3\end{bmatrix}$ e $P=\begin{bmatrix}0&1\\1&0\end{bmatrix}$:
+$PA=\begin{bmatrix}1&3\\0&2\end{bmatrix}$, que já é triangular superior. Então $L=I$, $U=PA$ e $PA=LU$.
+\end{exemplo}
+
+\begin{resumo}
+\begin{itemize}
+  \item $A^{-1}$ satisfaz $AA^{-1}=A^{-1}A=I$; é única; $(AB)^{-1}=B^{-1}A^{-1}$; $(A\T)^{-1}=(A^{-1})\T$.
+        Em $2\times2$: inversível $\iff ad-bc\ne0$.
+  \item Cada operação elementar é a multiplicação à esquerda por uma matriz elementar, que é inversível.
+  \item Teorema das inversíveis: inversível $\iff$ $A\vet{x}=\zero$ só tem $\vet{x}=\zero$ $\iff$ forma reduzida $I$
+        $\iff$ produto de elementares $\iff$ $A\vet{x}=\vet{b}$ sempre tem solução. Para quadradas, $BA=I$ basta.
+  \item Gauss--Jordan: $[A\,|\,I]\to[I\,|\,A^{-1}]$.
+  \item Eliminação sem trocas $\Rightarrow A=LU$, com os multiplicadores em $L$. Com trocas, $PA=LU$. Resolver:
+        $L\vet{c}=\vet{b}$, depois $U\vet{x}=\vet{c}$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Calcule a inversa de $\begin{bmatrix}3&4\\2&3\end{bmatrix}$ e use-a para resolver $3x+4y=1$, $2x+3y=2$.
+  \item Calcule, por Gauss--Jordan, a inversa de $\begin{bmatrix}1&1&0\\0&1&1\\1&0&1\end{bmatrix}$.
+  \item Para que valores de $k$ a matriz $\begin{bmatrix}1&k\\k&4\end{bmatrix}$ é inversível?
+  \item Mostre que, se $A$ é inversível, então $A^k$ é inversível e $(A^k)^{-1}=(A^{-1})^k$.
+  \item Mostre que uma matriz quadrada com uma linha nula (ou uma coluna nula) não é inversível.
+  \item Escreva $A=\begin{bmatrix}1&2\\3&4\end{bmatrix}$ como produto de matrizes elementares.
+  \item Se $N^3=0$, mostre que $I-N$ é inversível e $(I-N)^{-1}=I+N+N^2$. Use isso para inverter
+        $\begin{bmatrix}1&-1&0\\0&1&-1\\0&0&1\end{bmatrix}$.
+  \item Encontre a fatoração $LU$ de $\begin{bmatrix}1&2&1\\2&5&3\\1&3&4\end{bmatrix}$ e use-a para resolver
+        $A\vet{x}=(4,10,8)$.
+  \item Mostre que, se $A$ é inversível e simétrica, então $A^{-1}$ é simétrica.
+  \item Mostre que $\begin{bmatrix}A&B\\0&D\end{bmatrix}$ (em blocos, com $A$ e $D$ quadradas e inversíveis) é
+        inversível, com inversa $\begin{bmatrix}A^{-1}&-A^{-1}BD^{-1}\\0&D^{-1}\end{bmatrix}$.
+\end{exercicios}

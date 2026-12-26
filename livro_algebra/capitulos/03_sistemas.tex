@@ -1,0 +1,578 @@
+\chapter{Sistemas lineares e eliminação}\label{cap:sistemas}
+
+No capítulo~\capnum{vetores}, decidir se um vetor era combinação linear de outros virou ``resolver um sistema de
+equações''. Isso não foi coincidência: quase todo problema de álgebra linear, cedo ou tarde, vira um sistema
+linear. Neste capítulo aprendemos o método que resolve qualquer sistema linear, de qualquer tamanho, a
+\termo{eliminação de Gauss}, e demonstramos o fato que organiza tudo: um sistema linear tem \emph{nenhuma},
+\emph{uma} ou \emph{infinitas} soluções, nunca duas ou três.
+
+\section{O que é um sistema linear}
+
+\begin{definicao}[equação linear, sistema linear]
+Uma \termo{equação linear} nas incógnitas $x_1,\dots,x_n$ é uma equação da forma
+\[
+  a_1x_1+a_2x_2+\dots+a_nx_n=b,
+\]
+em que os \termo{coeficientes} $a_1,\dots,a_n$ e o \termo{termo independente} $b$ são números. Um
+\termo{sistema linear} é um conjunto de $m$ equações lineares nas mesmas $n$ incógnitas. Uma \termo{solução} é uma
+lista de números $(s_1,\dots,s_n)$ que, colocada no lugar de $(x_1,\dots,x_n)$, satisfaz \emph{todas} as equações
+ao mesmo tempo.
+\end{definicao}
+
+``Linear'' quer dizer: as incógnitas aparecem só somadas e multiplicadas por números. Nada de $x^2$, $xy$,
+$\sqrt{x}$ ou $\sin x$. A equação $3x-2y=5$ é linear; $x^2+y=1$ e $xy=2$ não são.
+
+\begin{nota}[Um sistema é uma lista de produtos escalares]
+Com o produto escalar do capítulo~\capnum{produto-escalar}, a equação $a_1x_1+\dots+a_nx_n=b$ se escreve
+$\vet{a}\cdot\vet{x}=b$, com $\vet{a}=(a_1,\dots,a_n)$ e $\vet{x}=(x_1,\dots,x_n)$. Um sistema de $m$ equações é
+\[
+  \vet{a}_1\cdot\vet{x}=b_1,\quad \vet{a}_2\cdot\vet{x}=b_2,\quad\dots,\quad \vet{a}_m\cdot\vet{x}=b_m.
+\]
+Essa forma compacta vai deixar várias demonstrações deste capítulo com uma linha só.
+\end{nota}
+
+\subsection{A geometria de duas incógnitas}
+Uma equação linear em $x$ e $y$, como $x+y=3$, descreve uma reta no plano: os pontos $(x,y)$ que a satisfazem.
+Um sistema de duas equações pede os pontos que estão nas \emph{duas} retas ao mesmo tempo. Duas retas no plano só
+podem se encontrar de três jeitos (figura~\ref{fig:tres-casos}):
+\begin{itemize}
+  \item se cortam num ponto: \emph{uma} solução;
+  \item são paralelas e distintas: \emph{nenhuma} solução;
+  \item são a mesma reta: \emph{infinitas} soluções.
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.62]
+  \begin{scope}
+    \plano{-0.5}{4}{-1.5}{3.5}
+    \draw[azul,line width=1pt] (-0.5,3.5) -- (4,-1) node[below,font=\small] {$x+y=3$};
+    \draw[acento,line width=1pt] (-0.5,-1.5) -- (4,3) node[above,font=\small] {$x-y=1$};
+    \node[ponto] at (2,1) {};
+    \node[font=\small,align=center] at (1.75,-2.9) {uma solução\\$(2,1)$};
+  \end{scope}
+  \begin{scope}[xshift=7.2cm]
+    \plano{-0.5}{4}{-1.5}{3.5}
+    \draw[azul,line width=1pt] (-0.5,3.5) -- (4,-1) node[below,font=\small] {$x+y=3$};
+    \draw[acento,line width=1pt] (-0.5,1.5) node[left,font=\small] {$x+y=1$} -- (2.5,-1.5);
+    \node[font=\small,align=center] at (1.75,-2.9) {nenhuma solução\\(paralelas)};
+  \end{scope}
+  \begin{scope}[xshift=14.4cm]
+    \plano{-0.5}{4}{-1.5}{3.5}
+    \draw[azul,line width=3pt,opacity=0.35] (-0.5,3.5) -- (4,-1);
+    \draw[acento,line width=1pt] (-0.5,3.5) -- (4,-1) node[below,font=\small] {$2x+2y=6$};
+    \node[font=\small,align=center] at (1.75,-2.9) {infinitas soluções\\(a mesma reta)};
+  \end{scope}
+\end{tikzpicture}
+\caption{Os três destinos de um sistema de duas equações e duas incógnitas. À direita, $x+y=3$ e $2x+2y=6$ são a
+mesma reta (a segunda é a primeira multiplicada por 2).}
+\label{fig:tres-casos}
+\end{figure}
+
+Com três incógnitas, cada equação é um plano no espaço (capítulo~\capnum{produto-escalar}), e três planos podem
+se encontrar num ponto, numa reta inteira, ou em lugar nenhum. Com mais incógnitas não há desenho, mas vamos
+demonstrar que as três possibilidades continuam sendo as únicas (teorema~\ref{teo:zero-um-infinitas}).
+
+\section{Operações que não mudam as soluções}
+
+A ideia da eliminação é trocar o sistema por outro \emph{mais simples}, com as mesmas soluções. Três operações
+fazem isso.
+
+\begin{definicao}[operações elementares]
+As \termo{operações elementares} sobre as equações de um sistema são:
+\begin{enumerate}[label=(\Roman*)]
+  \item \emph{trocar} a ordem de duas equações;
+  \item \emph{multiplicar} uma equação por um número $c\ne0$;
+  \item \emph{somar} a uma equação um múltiplo de outra equação.
+\end{enumerate}
+Escrevemos $L_i$ para a equação (linha) $i$; por exemplo, ``$L_2\leftarrow L_2-3L_1$'' quer dizer ``a nova
+equação 2 é a equação 2 menos três vezes a equação 1''.
+\end{definicao}
+
+\begin{teorema}\label{teo:operacoes}
+Uma operação elementar transforma um sistema em outro com exatamente as mesmas soluções.
+\end{teorema}
+
+\begin{demonstracao}
+Precisamos de duas coisas: (a) toda solução do sistema antigo é solução do novo; (b) toda solução do novo é
+solução do antigo.
+
+(a) Seja $\vet{s}$ uma solução do sistema antigo, isto é, $\vet{a}_i\cdot\vet{s}=b_i$ para toda equação $i$. Na
+operação (I), as equações são as mesmas, só em outra ordem. Na operação (II), a equação $i$ vira
+$(c\,\vet{a}_i)\cdot\vet{x}=c\,b_i$, e $(c\,\vet{a}_i)\cdot\vet{s}=c\,(\vet{a}_i\cdot\vet{s})=c\,b_i$. Na operação
+(III), a equação $i$ vira $(\vet{a}_i+c\,\vet{a}_j)\cdot\vet{x}=b_i+c\,b_j$, e
+\[
+  (\vet{a}_i+c\,\vet{a}_j)\cdot\vet{s}=\vet{a}_i\cdot\vet{s}+c\,(\vet{a}_j\cdot\vet{s})=b_i+c\,b_j.
+\]
+As outras equações não mudam. Logo, $\vet{s}$ satisfaz o sistema novo.
+
+(b) Cada operação pode ser \emph{desfeita} por outra operação elementar: (I) se desfaz trocando de novo; (II), com
+$c\ne0$, se desfaz multiplicando por $1/c$ (é aqui que $c\ne0$ é indispensável); (III) se desfaz com
+$L_i\leftarrow L_i-c\,L_j$ (a equação $j$ não mudou, então ainda está lá para ser usada). Então o sistema antigo
+se obtém do novo por uma operação elementar, e pelo item (a), aplicado no sentido contrário, toda solução do novo
+é solução do antigo.
+\end{demonstracao}
+
+\begin{atencao}
+Multiplicar uma equação por zero \emph{não} é permitido: a equação vira $0=0$, a informação se perde, e o sistema
+novo pode ter mais soluções que o antigo. E na operação (III) a equação somada precisa ser \emph{outra}:
+$L_1\leftarrow L_1-L_1$ também apaga a equação.
+\end{atencao}
+
+A figura~\ref{fig:eliminacao-geometria} mostra o que uma operação (III) faz geometricamente: a reta muda, mas o
+ponto de encontro fica no lugar.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.75]
+  \begin{scope}
+    \plano{-0.5}{4}{-1.5}{3.5}
+    \draw[azul,line width=1pt] (-0.5,3.5) -- (4,-1) node[below,font=\small] {$x+y=3$};
+    \draw[acento,line width=1pt] (-0.5,-1.5) -- (4,3) node[above,font=\small] {$x-y=1$};
+    \node[ponto,label={[font=\small]right:$(2,1)$}] at (2,1) {};
+    \node[font=\small] at (1.75,-2.4) {antes};
+  \end{scope}
+  \draw[-{Stealth},line width=1pt] (5,1) -- (7,1) node[midway,above,font=\small] {$L_2\leftarrow L_2-L_1$};
+  \begin{scope}[xshift=8.5cm]
+    \plano{-0.5}{4}{-1.5}{3.5}
+    \draw[azul,line width=1pt] (-0.5,3.5) -- (4,-1) node[below,font=\small] {$x+y=3$};
+    \draw[acento,line width=1pt] (-0.5,1) -- (4,1) node[above,font=\small] {$-2y=-2$};
+    \node[ponto,label={[font=\small]above right:$(2,1)$}] at (2,1) {};
+    \node[font=\small] at (1.75,-2.4) {depois};
+  \end{scope}
+\end{tikzpicture}
+\caption{Subtrair a primeira equação da segunda troca a reta $x-y=1$ pela reta horizontal $y=1$. As retas são
+outras, mas o ponto em comum continua sendo $(2,1)$, como garante o teorema~\ref{teo:operacoes}. A reta nova é
+mais simples: dela se lê direto que $y=1$.}
+\label{fig:eliminacao-geometria}
+\end{figure}
+
+\section{A matriz aumentada}
+
+Ao fazer as operações, as letras $x$, $y$, $z$ só ocupam espaço: o que muda são os coeficientes. Por isso
+escrevemos o sistema como uma tabela de números, a \termo{matriz aumentada}: uma linha por equação, uma coluna por
+incógnita, e uma última coluna, separada por uma barra, para os termos independentes. Por exemplo,
+\[
+  \begin{cases} x+y+z=6\\ 2x+y-z=1\\ x-y+2z=5 \end{cases}
+  \qquad\text{vira}\qquad
+  \left[\begin{array}{rrr|r} 1&1&1&6\\ 2&1&-1&1\\ 1&-1&2&5 \end{array}\right].
+\]
+As operações elementares viram \termo{operações sobre as linhas} da tabela. Matrizes terão um capítulo inteiro
+(capítulo~\capnum{matrizes}); por enquanto, uma matriz é só esta tabela.
+
+\section{Eliminação de Gauss}
+
+A estratégia tem duas fases.
+\begin{enumerate}
+  \item \textbf{Descida (eliminação).} Use a primeira equação para eliminar $x_1$ de todas as equações abaixo dela.
+        Depois use a segunda para eliminar $x_2$ das de baixo, e assim por diante. No fim, cada equação tem
+        menos incógnitas que a anterior: o sistema fica em forma de escada.
+  \item \textbf{Subida (substituição).} A última equação tem uma incógnita só; resolva-a, substitua na de cima,
+        e suba até a primeira.
+\end{enumerate}
+
+\begin{exemplo}[uma solução]\label{ex:gauss-unica}
+Resolva o sistema da seção anterior.
+\solucao \emph{Descida.} O primeiro coeficiente da linha 1 é o \termo{pivô}: o número que usamos para zerar a
+coluna abaixo dele. Para zerar o 2 da linha 2, fazemos $L_2\leftarrow L_2-2L_1$; para zerar o 1 da linha 3,
+$L_3\leftarrow L_3-L_1$:
+\[
+  \left[\begin{array}{rrr|r} 1&1&1&6\\ 2&1&-1&1\\ 1&-1&2&5 \end{array}\right]
+  \xrightarrow[L_3\leftarrow L_3-L_1]{L_2\leftarrow L_2-2L_1}
+  \left[\begin{array}{rrr|r} 1&1&1&6\\ 0&-1&-3&-11\\ 0&-2&1&-1 \end{array}\right].
+\]
+Confira uma das contas: a linha 2 era $(2,1,-1\mid1)$ e $2L_1=(2,2,2\mid12)$; a diferença é $(0,-1,-3\mid-11)$.
+Agora o pivô da segunda coluna é o $-1$ da linha 2. Para zerar o $-2$ abaixo dele, $L_3\leftarrow L_3-2L_2$:
+\[
+  \xrightarrow{L_3\leftarrow L_3-2L_2}
+  \left[\begin{array}{rrr|r} 1&1&1&6\\ 0&-1&-3&-11\\ 0&0&7&21 \end{array}\right].
+\]
+\emph{Subida.} A última linha diz $7z=21$, então $z=3$. A do meio diz $-y-3z=-11$, ou $-y-9=-11$, então $y=2$.
+A primeira diz $x+y+z=6$, ou $x+2+3=6$, então $x=1$.
+
+\emph{Conferência} (sempre vale a pena, e é rápida): $1+2+3=6$, $\;2+2-3=1$, $\;1-2+6=5$. \checkmark\ A única
+solução é $(x,y,z)=(1,2,3)$.
+\end{exemplo}
+
+\begin{porque}[Por que a solução é única?]
+Porque cada passo da subida foi \emph{forçado}: a última equação só admite $z=3$; com $z=3$, a do meio só admite
+$y=2$; e assim por diante. E pelo teorema~\ref{teo:operacoes} o sistema em escada tem as mesmas soluções que o
+original. Logo, o original tem exatamente uma solução.
+\end{porque}
+
+\begin{atencao}
+Quando o lugar do pivô tem um zero, troque de linha com uma de baixo que tenha número diferente de zero naquela
+coluna (operação I). Por exemplo, em $\left[\begin{smallmatrix}0&2&|&4\\3&1&|&5\end{smallmatrix}\right]$ comece
+trocando as duas linhas. Se a coluna inteira, da linha atual para baixo, for de zeros, essa coluna não tem pivô:
+passe para a próxima coluna. É isso que gera as variáveis livres da próxima seção.
+\end{atencao}
+
+\section{Forma escalonada, pivôs e variáveis livres}
+
+\begin{definicao}[forma escalonada]
+Uma matriz está em \termo{forma escalonada} quando:
+\begin{enumerate}[label=(\arabic*)]
+  \item as linhas só de zeros, se houver, estão todas embaixo;
+  \item em cada linha não nula, o primeiro número diferente de zero (o \termo{pivô} da linha) fica \emph{à direita}
+        do pivô da linha de cima.
+\end{enumerate}
+As incógnitas que correspondem a colunas com pivô são as \termo{variáveis básicas} (ou \termo{pivô}); as outras são
+as \termo{variáveis livres}.
+\end{definicao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.55]
+  \foreach \i/\j in {0/0, 1/1, 2/3, 3/4} {
+    \fill[acento!80!fundopagina,rounded corners=1pt] (\j+0.1,-\i-0.9) rectangle (\j+0.9,-\i-0.1);
+    \node[textotitulo,font=\small\bfseries] at (\j+0.5,-\i-0.5) {p};
+  }
+  \foreach \i/\j in {0/1,0/2,0/3,0/4,0/5,1/2,1/3,1/4,1/5,2/4,2/5,3/5} \node[font=\small] at (\j+0.5,-\i-0.5) {$*$};
+  \foreach \i/\j in {1/0,2/0,2/1,2/2,3/0,3/1,3/2,3/3,4/0,4/1,4/2,4/3,4/4,4/5} \node[font=\small,comentario] at (\j+0.5,-\i-0.5) {0};
+  \draw[comentario] (0,0) rectangle (6,-5);
+  \draw[acento,line width=1pt] (0,-1) -- (1,-1) -- (1,-2) -- (3,-2) -- (3,-3) -- (4,-3) -- (4,-4) -- (6,-4);
+  \foreach \j/\n in {0/x_1,1/x_2,2/x_3,3/x_4,4/x_5,5/x_6} \node[font=\small] at (\j+0.5,0.5) {$\n$};
+  \node[right,font=\small,align=left] at (6.5,-2.5) {p = pivô (diferente de zero)\\$*$ = qualquer número\\colunas sem pivô: $x_3$ e $x_6$ (livres)\\a última linha é toda nula};
+\end{tikzpicture}
+\caption{O formato de uma matriz escalonada (sem a coluna dos termos independentes): os pivôs descem como uma
+escada, cada um mais à direita que o anterior; abaixo da escada, só zeros.}
+\label{fig:escada}
+\end{figure}
+
+A figura~\ref{fig:escada} mostra o formato. Num sistema escalonado, as variáveis livres podem receber
+\emph{qualquer} valor; uma vez escolhidos esses valores, a subida determina as variáveis básicas.
+
+\begin{exemplo}[infinitas soluções]\label{ex:infinitas}
+Resolva
+\[
+  \begin{cases} x+2y-z=3\\ 2x+4y+z=9\\ 3x+6y=12 \end{cases}
+\]
+\solucao
+\[
+  \left[\begin{array}{rrr|r} 1&2&-1&3\\ 2&4&1&9\\ 3&6&0&12 \end{array}\right]
+  \xrightarrow[L_3\leftarrow L_3-3L_1]{L_2\leftarrow L_2-2L_1}
+  \left[\begin{array}{rrr|r} 1&2&-1&3\\ 0&0&3&3\\ 0&0&3&3 \end{array}\right]
+  \xrightarrow{L_3\leftarrow L_3-L_2}
+  \left[\begin{array}{rrr|r} 1&2&-1&3\\ 0&0&3&3\\ 0&0&0&0 \end{array}\right].
+\]
+Na segunda coluna, abaixo da linha 1, só há zeros: ela não tem pivô, e $y$ é variável livre. Os pivôs estão nas
+colunas de $x$ e de $z$. A última linha, $0=0$, não impõe nada (a terceira equação era a soma das duas primeiras).
+
+Subida: $3z=3$ dá $z=1$. A primeira linha dá $x+2y-1=3$, isto é, $x=4-2y$. Chamando o valor livre de $y$ de $t$,
+as soluções são
+\[
+  (x,y,z)=(4-2t,\;t,\;1),\qquad t\in\R.
+\]
+Para cada número $t$ há uma solução: $t=0$ dá $(4,0,1)$, $t=1$ dá $(2,1,1)$, $t=-3$ dá $(10,-3,1)$. Conferindo a
+de $t=1$: $2+2-1=3$, $\;4+4+1=9$, $\;6+6=12$. \checkmark
+\end{exemplo}
+
+Em forma vetorial, as soluções do exemplo são $(4,0,1)+t\,(-2,1,0)$: uma reta no espaço, que passa por $(4,0,1)$
+com direção $(-2,1,0)$ (figura~\ref{fig:reta-solucoes}). Os três planos do sistema se cortam ao longo dessa reta.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.0,x={(0.4cm,-0.75cm)},y={(1.2cm,0cm)},z={(0cm,1.3cm)}]
+  \draw[eixo] (0,0,0) -- (6,0,0) node[below] {\small $x$};
+  \draw[eixo] (0,-1,0) -- (0,3.2,0) node[right] {\small $y$};
+  \draw[eixo] (0,0,0) -- (0,0,2.2) node[above] {\small $z$};
+  \draw[azul,line width=1.6pt] (6,-1,1) -- (-1,2.5,1);
+  \node[azul,right] at (-1,2.5,1) {$(4,0,1)+t(-2,1,0)$};
+  \foreach \t in {0,1,2} {
+    \node[ponto,azul] at ({4-2*\t},\t,1) {};
+    \node[azul,right,font=\small] at ({4-2*\t},{\t+0.3},1) {$t=\t$};
+    \draw[auxiliar] ({4-2*\t},\t,0) -- ({4-2*\t},\t,1);
+    \node[ponto,inner sep=0.8pt,comentario] at ({4-2*\t},\t,0) {};
+  }
+  \draw[vetor,acento] (4,0,1) -- (2,1,1);
+  \node[acento,right,font=\small] at (3,0.8,1) {direção $(-2,1,0)$};
+\end{tikzpicture}
+\caption{As infinitas soluções do exemplo~\ref{ex:infinitas} formam uma reta: um ponto particular, $(4,0,1)$, mais
+qualquer múltiplo da direção $(-2,1,0)$.}
+\label{fig:reta-solucoes}
+\end{figure}
+
+\begin{exemplo}[nenhuma solução]\label{ex:nenhuma}
+Troque a terceira equação do exemplo anterior por $3x+6y=10$.
+\solucao As mesmas operações dão
+\[
+  \left[\begin{array}{rrr|r} 1&2&-1&3\\ 2&4&1&9\\ 3&6&0&10 \end{array}\right]
+  \longrightarrow
+  \left[\begin{array}{rrr|r} 1&2&-1&3\\ 0&0&3&3\\ 0&0&3&1 \end{array}\right]
+  \xrightarrow{L_3\leftarrow L_3-L_2}
+  \left[\begin{array}{rrr|r} 1&2&-1&3\\ 0&0&3&3\\ 0&0&0&-2 \end{array}\right].
+\]
+A última linha diz $0x+0y+0z=-2$, ou seja, $0=-2$. Nenhum valor das incógnitas satisfaz isso, então o sistema
+escalonado não tem solução, e pelo teorema~\ref{teo:operacoes} o original também não. As duas primeiras equações
+somadas dão $3x+6y=12$, que contradiz $3x+6y=10$.
+\end{exemplo}
+
+Os três exemplos esgotam as possibilidades. O critério se lê direto na forma escalonada:
+
+\begin{teorema}[o que a forma escalonada diz]\label{teo:leitura}
+Considere um sistema já em forma escalonada (pela eliminação, todo sistema pode ser levado a uma).
+\begin{enumerate}[label=(\alph*)]
+  \item Se alguma linha é da forma $[\,0\ 0\ \cdots\ 0\mid c\,]$ com $c\ne0$, o sistema não tem solução.
+  \item Se não, ele tem solução. Ela é única se não há variáveis livres (todas as colunas das incógnitas têm
+        pivô); há infinitas se há pelo menos uma variável livre.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+(a) Essa linha é a equação $0=c$, impossível.
+
+(b) Sem linhas impossíveis, as linhas nulas dizem $0=0$ e podem ser ignoradas. Cada linha restante tem um pivô, e
+a variável do pivô aparece com coeficiente diferente de zero, então pode ser isolada. Dê qualquer valor às
+variáveis livres e resolva de baixo para cima: em cada linha, a variável do pivô é a única ainda desconhecida
+(as que ficam à direita dela já foram resolvidas ou são livres), e dividir pelo pivô dá o seu valor. Isso produz
+uma solução para cada escolha dos valores livres. Se não há variáveis livres, não há escolha nenhuma, e a solução
+é única. Se há uma variável livre, valores diferentes para ela dão soluções diferentes (elas diferem justamente
+nessa variável), e há infinitos valores possíveis.
+\end{demonstracao}
+
+\section{Gauss--Jordan: a forma escalonada reduzida}
+
+A subida pode ser feita também com operações de linha, continuando a eliminação para cima. O resultado é uma
+forma ainda mais limpa.
+
+\begin{definicao}[forma escalonada reduzida]
+Uma matriz escalonada está na \termo{forma escalonada reduzida} quando, além disso, todo pivô vale 1 e é o único
+número diferente de zero da sua coluna.
+\end{definicao}
+
+\begin{exemplo}[Gauss--Jordan]
+Termine o exemplo~\ref{ex:gauss-unica} só com operações de linha.
+\solucao Partimos da forma escalonada e primeiro deixamos os pivôs iguais a 1 ($L_2\leftarrow-L_2$,
+$L_3\leftarrow\tfrac17L_3$):
+\[
+  \left[\begin{array}{rrr|r} 1&1&1&6\\ 0&-1&-3&-11\\ 0&0&7&21 \end{array}\right]
+  \longrightarrow
+  \left[\begin{array}{rrr|r} 1&1&1&6\\ 0&1&3&11\\ 0&0&1&3 \end{array}\right].
+\]
+Agora zeramos acima de cada pivô, de baixo para cima: $L_2\leftarrow L_2-3L_3$ e $L_1\leftarrow L_1-L_3$, depois
+$L_1\leftarrow L_1-L_2$:
+\[
+  \longrightarrow
+  \left[\begin{array}{rrr|r} 1&1&0&3\\ 0&1&0&2\\ 0&0&1&3 \end{array}\right]
+  \longrightarrow
+  \left[\begin{array}{rrr|r} 1&0&0&1\\ 0&1&0&2\\ 0&0&1&3 \end{array}\right].
+\]
+A matriz final se lê sozinha: $x=1$, $y=2$, $z=3$.
+\end{exemplo}
+
+Na prática, a eliminação de Gauss (descida + substituição) faz menos contas que Gauss--Jordan, e é a preferida
+para resolver à mão. Gauss--Jordan será a ferramenta natural para calcular inversas (capítulo~\capnum{inversa}).
+
+\section{Nenhuma, uma ou infinitas}
+
+\begin{teorema}\label{teo:zero-um-infinitas}
+Um sistema linear tem nenhuma solução, exatamente uma, ou infinitas. Em particular, se tem duas soluções
+diferentes, tem infinitas.
+\end{teorema}
+
+\begin{demonstracao}
+Basta mostrar a segunda frase. Sejam $\vet{s}$ e $\vet{r}$ duas soluções diferentes do sistema
+$\vet{a}_i\cdot\vet{x}=b_i$ ($i=1,\dots,m$). Para cada número $t$, considere o ponto
+$\vet{x}_t=\vet{s}+t(\vet{r}-\vet{s})$ da reta que passa por $\vet{s}$ e $\vet{r}$. Em cada equação,
+\[
+  \vet{a}_i\cdot\vet{x}_t=\vet{a}_i\cdot\vet{s}+t\,(\vet{a}_i\cdot\vet{r}-\vet{a}_i\cdot\vet{s})=b_i+t\,(b_i-b_i)=b_i.
+\]
+Então todo $\vet{x}_t$ é solução. E pontos com valores de $t$ diferentes são diferentes, porque
+$\vet{x}_t-\vet{x}_{t'}=(t-t')(\vet{r}-\vet{s})$ e $\vet{r}-\vet{s}\ne\zero$ (proposição~\ref{prop:zero}). Como há infinitos
+valores de $t$, há infinitas soluções.
+\end{demonstracao}
+
+A demonstração diz mais: com duas soluções, a reta inteira que passa por elas é de soluções. É o que vimos na
+figura~\ref{fig:reta-solucoes}.
+
+\section{Sistemas homogêneos}
+
+\begin{definicao}[sistema homogêneo]
+Um sistema é \termo{homogêneo} quando todos os termos independentes são zero: $\vet{a}_i\cdot\vet{x}=0$ para
+todo $i$.
+\end{definicao}
+
+Um sistema homogêneo nunca é impossível: $\vet{x}=\zero$ é sempre solução, a \termo{solução trivial}. A pergunta
+interessante é se há outras.
+
+\begin{teorema}[mais incógnitas que equações]\label{teo:mais-incognitas}
+Um sistema homogêneo com mais incógnitas que equações ($n>m$) tem infinitas soluções; em particular, tem
+soluções diferentes de $\zero$.
+\end{teorema}
+
+\begin{demonstracao}
+Escalone o sistema. Cada pivô ocupa uma linha diferente, então há no máximo $m$ pivôs. Como há $n>m$ colunas de
+incógnitas, pelo menos uma coluna fica sem pivô: há uma variável livre. Um sistema homogêneo não tem linha
+impossível (o lado direito continua todo zero depois de qualquer operação), e pelo teorema~\ref{teo:leitura}(b)
+ele tem infinitas soluções.
+\end{demonstracao}
+
+Este teorema, que parece modesto, é a peça-chave do capítulo~\capnum{base}: é com ele que vamos demonstrar que
+todas as bases de um espaço têm o mesmo número de vetores.
+
+\begin{exemplo}[balanceando uma reação química]
+Na queima do propano, $a\,\mathrm{C_3H_8}+b\,\mathrm{O_2}\to c\,\mathrm{CO_2}+d\,\mathrm{H_2O}$. Ache os menores
+inteiros positivos $a,b,c,d$ que balanceiam a reação.
+\solucao Cada elemento precisa aparecer o mesmo número de vezes dos dois lados:
+\[
+  \text{C: } 3a=c,\qquad \text{H: } 8a=2d,\qquad \text{O: } 2b=2c+d.
+\]
+Passando tudo para a esquerda, é um sistema homogêneo de 3 equações e 4 incógnitas:
+\[
+  \left[\begin{array}{rrrr|r} 3&0&-1&0&0\\ 8&0&0&-2&0\\ 0&2&-2&-1&0 \end{array}\right].
+\]
+Pelo teorema~\ref{teo:mais-incognitas}, há soluções não nulas. Resolver por substituição é mais rápido aqui:
+tomando $a$ como livre, $c=3a$, $d=4a$, e $2b=6a+4a=10a$, isto é, $b=5a$. As soluções são $(a,5a,3a,4a)$, e a menor
+com inteiros positivos é $a=1$:
+\[
+  \mathrm{C_3H_8}+5\,\mathrm{O_2}\to3\,\mathrm{CO_2}+4\,\mathrm{H_2O}.
+\]
+Conferindo o oxigênio: $5\cdot2=10$ à esquerda, $3\cdot2+4\cdot1=10$ à direita. \checkmark
+\end{exemplo}
+
+\section{A estrutura das soluções}
+
+O exemplo~\ref{ex:infinitas} deu as soluções na forma ``um ponto mais múltiplos de uma direção''. Isso é sempre
+assim, e o teorema seguinte explica por quê.
+
+\begin{teorema}[solução particular + homogênea]\label{teo:particular-homogenea}
+Seja $\vet{p}$ uma solução qualquer do sistema $\vet{a}_i\cdot\vet{x}=b_i$ ($i=1,\dots,m$). Então as soluções
+desse sistema são exatamente os vetores $\vet{p}+\vet{h}$, em que $\vet{h}$ é solução do sistema homogêneo
+\emph{associado} $\vet{a}_i\cdot\vet{x}=0$.
+\end{teorema}
+
+\begin{demonstracao}
+Se $\vet{h}$ resolve o homogêneo, $\vet{a}_i\cdot(\vet{p}+\vet{h})=\vet{a}_i\cdot\vet{p}+\vet{a}_i\cdot\vet{h}=b_i+0=b_i$:
+$\vet{p}+\vet{h}$ é solução. Reciprocamente, se $\vet{s}$ é uma solução, ponha $\vet{h}=\vet{s}-\vet{p}$. Então
+$\vet{a}_i\cdot\vet{h}=b_i-b_i=0$, ou seja, $\vet{h}$ resolve o homogêneo, e $\vet{s}=\vet{p}+\vet{h}$.
+\end{demonstracao}
+
+No exemplo~\ref{ex:infinitas}, $\vet{p}=(4,0,1)$ e as soluções do homogêneo associado são os múltiplos
+$t(-2,1,0)$. Geometricamente: o conjunto de soluções do homogêneo passa pela origem, e o do sistema original é
+uma cópia dele \emph{transladada} até $\vet{p}$ (figura~\ref{fig:translacao}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.8]
+  \plano{-3}{5}{-1.5}{3.5}
+  \draw[comentario,line width=1.2pt] (-3,1.5) -- (3,-1.5) node[below,font=\small] {soluções do homogêneo};
+  \draw[azul,line width=1.4pt] (-1,3.5) -- (5,0.5) node[above right,font=\small] {soluções do sistema};
+  \node[ponto,azul,label={[azul,font=\small]above:$\vet{p}$}] at (2,2) {};
+  \draw[vetor,acento] (0,0) -- (2,2);
+  \draw[vetor,verde] (0,0) -- (-2,1) node[above,font=\small] {$\vet{h}$};
+  \draw[vetor,verde] (2,2) -- (0,3) ;
+  \node[ponto,label={[font=\small]left:$\vet{p}+\vet{h}$}] at (0,3) {};
+\end{tikzpicture}
+\caption{O conjunto das soluções de um sistema (azul) é o conjunto das soluções do homogêneo (cinza, pela origem)
+deslocado por uma solução particular $\vet{p}$.}
+\label{fig:translacao}
+\end{figure}
+
+Uma consequência: um sistema \emph{com solução} tem uma só se e somente se o homogêneo associado só tem a solução
+trivial. Isso vai aparecer muitas vezes.
+
+\section{Sistemas como combinações de colunas}
+
+Há uma segunda maneira de ler um sistema, e ela fecha o círculo com o capítulo~\capnum{vetores}. O sistema
+\[
+  \begin{cases} 2a+b=7\\ a+2b=5 \end{cases}
+  \qquad\text{é o mesmo que}\qquad
+  a\col{2\\1}+b\col{1\\2}=\col{7\\5}.
+\]
+Em vez de ler linha por linha (duas retas que se cortam), lemos coluna por coluna: \emph{quais múltiplos das
+colunas somam o lado direito?} Foi exatamente a pergunta do exemplo~\ref{ex:coeficientes}, com resposta $a=3$, $b=1$. Em geral:
+
+\begin{proposicao}\label{prop:colunas}
+O sistema de $m$ equações e $n$ incógnitas tem solução se e somente se a coluna dos termos independentes é
+combinação linear das $n$ colunas de coeficientes. Os coeficientes dessa combinação são a solução.
+\end{proposicao}
+
+\begin{demonstracao}
+Escreva $\vet{c}_j$ para a coluna $j$ dos coeficientes (o vetor de $\R^m$ com os coeficientes de $x_j$ em cada
+equação) e $\vet{b}$ para a coluna dos termos independentes. A componente $i$ de $x_1\vet{c}_1+\dots+x_n\vet{c}_n$
+é $a_{i1}x_1+\dots+a_{in}x_n$, o lado esquerdo da equação $i$. Então a igualdade vetorial
+$x_1\vet{c}_1+\dots+x_n\vet{c}_n=\vet{b}$ diz, componente por componente, exatamente as $m$ equações do sistema.
+\end{demonstracao}
+
+As duas leituras, por linhas e por colunas, vão conviver no livro todo. A das linhas é a dos produtos escalares
+(cada equação é $\vet{a}_i\cdot\vet{x}=b_i$); a das colunas é a das combinações lineares. No próximo capítulo, a
+multiplicação de matrizes vai juntar as duas numa notação só, $A\vet{x}=\vet{b}$.
+
+\section{Uma aplicação: a parábola que passa por três pontos}
+
+\begin{exemplo}\label{ex:parabola}
+Ache a parábola $y=a+bx+cx^2$ que passa pelos pontos $(1,2)$, $(2,3)$ e $(3,6)$.
+\solucao Cada ponto dá uma equação \emph{linear} nas incógnitas $a,b,c$ (os $x$ e $y$ são números conhecidos):
+\[
+  \begin{cases} a+b+c=2 & (x=1)\\ a+2b+4c=3 & (x=2)\\ a+3b+9c=6 & (x=3) \end{cases}
+  \qquad
+  \left[\begin{array}{rrr|r} 1&1&1&2\\ 1&2&4&3\\ 1&3&9&6 \end{array}\right].
+\]
+Escalonando com $L_2\leftarrow L_2-L_1$, $L_3\leftarrow L_3-L_1$ e depois $L_3\leftarrow L_3-2L_2$:
+\[
+  \longrightarrow\left[\begin{array}{rrr|r} 1&1&1&2\\ 0&1&3&1\\ 0&2&8&4 \end{array}\right]
+  \longrightarrow\left[\begin{array}{rrr|r} 1&1&1&2\\ 0&1&3&1\\ 0&0&2&2 \end{array}\right].
+\]
+Subindo: $c=1$, $b=1-3=-2$, $a=2+2-1=3$. A parábola é $y=3-2x+x^2$ (figura~\ref{fig:parabola}). Conferindo:
+$3-2+1=2$, $\;3-4+4=3$, $\;3-6+9=6$. \checkmark
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.8]
+  \plano{-0.5}{4}{-0.5}{7}
+  \begin{scope}\clip (-0.5,-0.5) rectangle (4,7.3);
+  \draw[azul,line width=1.2pt,domain=-0.2:3.7,samples=60] plot (\x,{3-2*\x+\x*\x});
+  \end{scope}
+  \foreach \p in {(1,2),(2,3),(3,6)} \node[ponto,acento] at \p {};
+  \node[acento,below,font=\small] at (1,1.9) {$(1,2)$};
+  \node[acento,right,font=\small] at (2,3) {$(2,3)$};
+  \node[acento,left,font=\small] at (3,6) {$(3,6)$};
+  \node[azul,right,font=\small] at (3.5,5.3) {$y=3-2x+x^2$};
+\end{tikzpicture}
+\caption{A parábola pelos três pontos. A curva não é uma reta, mas as incógnitas $a,b,c$ aparecem de forma linear,
+e é isso que importa.}
+\label{fig:parabola}
+\end{figure}
+
+\begin{nota}
+O mesmo raciocínio mostra que por $n$ pontos com abscissas diferentes passa exatamente um polinômio de grau no
+máximo $n-1$ (a demonstração de que a solução é única virá no capítulo~\capnum{determinantes}, exercício sobre a
+matriz de Vandermonde). Com mais pontos que coeficientes, o sistema em geral não tem solução, e a pergunta passa a
+ser ``qual parábola passa \emph{mais perto}'': é o assunto do capítulo~\capnum{minimos-quadrados}, mínimos
+quadrados.
+\end{nota}
+
+\begin{resumo}
+\begin{itemize}
+  \item As três operações elementares (trocar, multiplicar por $c\ne0$, somar múltiplo de outra) não mudam as
+        soluções, porque cada uma pode ser desfeita.
+  \item A eliminação de Gauss leva qualquer sistema à forma escalonada; daí se lê tudo: linha $[0\cdots0\mid c]$
+        com $c\ne0$ significa nenhuma solução; sem ela, solução única se não há variáveis livres, infinitas se há.
+  \item Um sistema tem 0, 1 ou infinitas soluções. Homogêneo com mais incógnitas que equações tem soluções não
+        nulas.
+  \item Soluções $=$ uma solução particular $+$ soluções do homogêneo.
+  \item Ler por colunas: o sistema tem solução se e só se $\vet{b}$ é combinação linear das colunas.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Resolva por eliminação de Gauss:
+        $\begin{cases} x+2y+z=8\\ 2x-y+z=3\\ x+y-z=0 \end{cases}$
+  \item Resolva:
+        $\begin{cases} x-y+2z=1\\ 2x+y+z=5\\ 4x-y+5z=7 \end{cases}$
+        e escreva as soluções na forma $\vet{p}+t\vet{d}$.
+  \item Mostre que o sistema $\begin{cases} x+y+z=1\\ x+2y+3z=2\\ 2x+3y+4z=4 \end{cases}$ não tem solução.
+  \item Para que valores de $k$ o sistema $\begin{cases} x+ky=1\\ kx+y=1 \end{cases}$ tem uma solução, nenhuma ou
+        infinitas?
+  \item Leve à forma escalonada reduzida:
+        $\left[\begin{array}{rrrr|r} 1&2&0&3&4\\ 2&4&1&8&11\\ 1&2&1&5&7 \end{array}\right]$. Quais são as variáveis
+        livres? Escreva todas as soluções.
+  \item Balanceie a reação $a\,\mathrm{Al}+b\,\mathrm{O_2}\to c\,\mathrm{Al_2O_3}$.
+  \item Ache a parábola $y=a+bx+cx^2$ que passa por $(-1,6)$, $(0,2)$ e $(2,0)$.
+  \item Mostre, sem escalonar, que $\begin{cases} x+2y-z+w=0\\ 3x-y+4z+2w=0\\ x+y+z-w=0 \end{cases}$ tem solução
+        diferente de $\zero$.
+  \item Mostre que se $\vet{s}$ e $\vet{r}$ resolvem um sistema \emph{homogêneo}, então $\vet{s}+\vet{r}$ e
+        $c\,\vet{s}$ também resolvem. Isso vale para um sistema não homogêneo?
+  \item Um sistema com mais equações que incógnitas pode ter solução única? Dê um exemplo ou mostre que não.
+\end{exercicios}

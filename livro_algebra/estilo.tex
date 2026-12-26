@@ -1,0 +1,194 @@
+% Estilo do livro (compilar com tectonic / XeLaTeX)
+\usepackage{fontspec}
+\usepackage[brazil]{babel}
+% o babel em português transforma " num atalho ("| , "- ...), que comia aspas dentro de \code{"..."}
+\AtBeginDocument{\shorthandoff{"}}
+\usepackage[a4paper,top=2.6cm,bottom=2.6cm,inner=2.8cm,outer=2.4cm]{geometry}
+\usepackage{lmodern}
+% fonte monoespaçada com caracteres de desenho de caixas (cargo tree), ≈, ∑, √...
+\setmonofont{DejaVuSansMono.ttf}[Scale=MatchLowercase,BoldFont=DejaVuSansMono-Bold.ttf,ItalicFont=DejaVuSansMono-Oblique.ttf,BoldItalicFont=DejaVuSansMono-BoldOblique.ttf]
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs,array,tabularx,longtable,multirow}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage[inline]{enumitem}
+\usepackage{listings}
+\usepackage{fvextra}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable,listings,raster}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,decorations.pathreplacing,angles,quotes,patterns,3d,perspective,backgrounds}
+\tikzset{every node/.append style={rounded corners=2pt}}  % cantos arredondados nos diagramas
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\setlength{\emergencystretch}{3em}
+\raggedbottom   % não esticar espaços verticais para encher a página (o book twoside faz isso)
+\linespread{1.06}
+
+%---------------------------------------------------------------- cores
+\definecolor{acento}{HTML}{B7410E}     % laranja ferrugem
+\definecolor{azul}{HTML}{2F5F8A}
+\definecolor{verde}{HTML}{1A7F37}
+\definecolor{vermelho}{HTML}{C62828}
+\definecolor{amarelo}{HTML}{9A6700}
+\definecolor{fundocodigo}{HTML}{F6F8FA}
+\definecolor{bordacodigo}{HTML}{D0D7DE}
+\definecolor{fundoterminal}{HTML}{1F2328}
+\definecolor{palavrachave}{HTML}{8250DF}
+\definecolor{tipo}{HTML}{B7410E}
+\definecolor{texto}{HTML}{0A3069}
+\definecolor{comentario}{HTML}{6E7781}
+\definecolor{textoterminal}{HTML}{FFFFFF}
+\definecolor{tituloterminal}{HTML}{B3B3B3}
+\definecolor{fundotituloterminal}{HTML}{414448}
+\definecolor{fundopagina}{HTML}{FFFFFF}
+\definecolor{corpotexto}{HTML}{000000}
+\definecolor{textotitulo}{HTML}{FFFFFF}   % título das caixas coloridas
+
+% versão para ler à noite: compile livro_escuro.tex, que define \modoescuro antes de carregar o livro.
+% Redefinir white e black faz o trabalho pesado: toda mistura do xcolor (azul!8!fundopagina = 8% de azul + 92% de
+% white) e todo fill=fundopagina das figuras passam a usar o fundo escuro, sem mexer em nenhum capítulo.
+\ifdefined\modoescuro
+  \definecolor{black}{HTML}{E6EDF3}
+  \definecolor{gray}{HTML}{8B949E}
+  \definecolor{acento}{HTML}{F0883E}
+  \definecolor{azul}{HTML}{79C0FF}
+  \definecolor{verde}{HTML}{56D364}
+  \definecolor{vermelho}{HTML}{FF7B72}
+  \definecolor{amarelo}{HTML}{E3B341}
+  \definecolor{fundocodigo}{HTML}{161B22}
+  \definecolor{bordacodigo}{HTML}{30363D}
+  \definecolor{fundoterminal}{HTML}{010409}
+  \definecolor{palavrachave}{HTML}{D2A8FF}
+  \definecolor{tipo}{HTML}{FFA657}
+  \definecolor{texto}{HTML}{A5D6FF}
+  \definecolor{comentario}{HTML}{8B949E}
+  \definecolor{textoterminal}{HTML}{E6EDF3}
+  \definecolor{tituloterminal}{HTML}{8B949E}
+  \definecolor{fundotituloterminal}{HTML}{21262D}
+  \definecolor{fundopagina}{HTML}{0D1117}
+  \definecolor{corpotexto}{HTML}{E6EDF3}
+  \definecolor{textotitulo}{HTML}{0D1117}
+  \pagecolor{fundopagina}
+  \AtBeginDocument{\color{corpotexto}}
+\fi
+
+% raio dos cantos arredondados de todas as caixas
+\newcommand{\raio}{6pt}
+
+%---------------------------------------------------------------- títulos
+\titleformat{\part}[display]{\centering\Huge\bfseries\color{azul}}{Parte \thepart}{1em}{\Huge}
+\titleformat{\chapter}[display]{\bfseries\color{acento}}{\Large \chaptertitlename\ \thechapter}{0.4em}{\Huge}
+\titlespacing*{\chapter}{0pt}{0pt}{2.2em}
+\titleformat{\section}{\Large\bfseries\color{acento}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.8em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{}{0em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small\color{corpotexto}\nouppercase{\leftmark}}
+\fancyhead[RO]{\small\color{corpotexto}\nouppercase{\rightmark}}
+\fancyfoot[C]{\color{corpotexto}\thepage}
+% páginas de abertura de capítulo e de parte: só o número, na cor do texto (no modo escuro, o padrão saía preto)
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\color{corpotexto}\thepage}\renewcommand{\headrulewidth}{0pt}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{{\color{corpotexto}\hrule height\headrulewidth width\headwidth}}
+%---------------------------------------------------------------- caixas de texto
+\newtcolorbox{porque}[1][Por quê?]{enhanced,breakable,colback=azul!4!fundopagina,colframe=azul!70!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{atencao}[1][Atenção]{enhanced,breakable,colback=amarelo!6!fundopagina,colframe=amarelo!80!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{nota}[1][Nota]{enhanced,breakable,colback=acento!4!fundopagina,colframe=acento!70!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{resumo}[1][Resumo do capítulo]{enhanced,breakable,colback=verde!3!fundopagina,colframe=verde!60!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{siglas}[1][Siglas e nomes novos deste capítulo]{enhanced,breakable,colback=fundopagina,colframe=azul!50!fundopagina,
+  boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,title={#1}}
+
+\newenvironment{exercicios}{\section*{Exercícios}\addcontentsline{toc}{section}{Exercícios}\begin{enumerate}[label=\textbf{\thechapter.\arabic*},leftmargin=2.4em,itemsep=0.5em]}{\end{enumerate}}
+
+% cores padrão de todas as caixas (o padrão do tcolorbox é preto e branco fixos)
+\tcbset{colupper=corpotexto,collower=corpotexto,coltitle=textotitulo}
+\tcbuselibrary{theorems}
+
+%---------------------------------------------------------------- matemática
+% Definições, teoremas, proposições e exemplos dividem a mesma numeração dentro do capítulo
+% (Definição 3.1, Exemplo 3.2, Teorema 3.3...), para achar qualquer um pela ordem.
+% Uso: \begin{teorema}[nome opcional] ... \label{teo:x} ... \end{teorema}
+\newcommand{\nomeopcional}[1]{\ifx\relax#1\relax\else\ (#1)\fi}
+% contador comum, incrementado ANTES da caixa (com o auto counter do tcolorbox, \label no corpo pegava o número anterior)
+\newcounter{enunciado}[chapter]
+\renewcommand{\theenunciado}{\thechapter.\arabic{enunciado}}
+\newtcolorbox{definicao}[1][]{enhanced,breakable,code={\refstepcounter{enunciado}},
+  colback=azul!5!fundopagina,colframe=azul!75!fundopagina,boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,
+  title={Definição~\theenunciado\nomeopcional{#1}}}
+\newtcolorbox{teorema}[1][]{enhanced,breakable,code={\refstepcounter{enunciado}},
+  colback=acento!5!fundopagina,colframe=acento!80!fundopagina,boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,
+  title={Teorema~\theenunciado\nomeopcional{#1}}}
+\newtcolorbox{proposicao}[1][]{enhanced,breakable,code={\refstepcounter{enunciado}},
+  colback=acento!3!fundopagina,colframe=acento!85!black,boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,
+  title={Proposição~\theenunciado\nomeopcional{#1}}}
+\newtcolorbox{corolario}[1][]{enhanced,breakable,code={\refstepcounter{enunciado}},
+  colback=acento!3!fundopagina,colframe=acento!85!black,boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,
+  title={Corolário~\theenunciado\nomeopcional{#1}}}
+\newtcolorbox{exemplo}[1][]{enhanced,breakable,code={\refstepcounter{enunciado}},
+  colback=verde!3!fundopagina,colframe=verde!70!black,boxrule=0.6pt,arc=\raio,fonttitle=\bfseries,
+  title={Exemplo~\theenunciado\nomeopcional{#1}}}
+% demonstração: barra fina à esquerda, termina com um quadradinho
+\newtcolorbox{demonstracao}[1][Demonstração]{enhanced,breakable,blanker,left=10pt,top=2pt,bottom=2pt,
+  borderline west={1.2pt}{0pt}{azul!45!fundopagina},
+  before upper={\textit{#1.}\ },after upper={\hfill$\blacksquare$}}
+% "Solução." dentro dos exemplos
+\newcommand{\solucao}{\par\smallskip\textbf{Solução.}\ }
+% cada passo de uma conta, com a justificativa à direita: \passo{2+3}{pela definição}
+\newcommand{\just}[1]{&&\text{\small\color{comentario}(#1)}}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\vet}[1]{\mathbf{#1}}          % vetor em negrito: \vet{v}
+\newcommand{\zero}{\mathbf{0}}
+\newcommand{\norma}[1]{\lVert #1\rVert}
+\newcommand{\escalar}[2]{#1\cdot #2}
+\newcommand{\T}{^{\mathsf{T}}}             % transposta: A\T
+\newcommand{\col}[1]{\begin{bmatrix}#1\end{bmatrix}}
+\DeclareMathOperator{\posto}{posto}
+\DeclareMathOperator{\tr}{tr}
+\DeclareMathOperator{\nuc}{Nuc}
+\DeclareMathOperator{\im}{Im}
+\DeclareMathOperator{\ger}{ger}
+\newcommand{\termo}[1]{\emph{#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+%---------------------------------------------------------------- figuras (TikZ)
+\tikzset{
+  vetor/.style={-{Stealth[length=2.6mm,width=1.8mm]},line width=1.1pt},
+  eixo/.style={-{Stealth[length=2mm]},line width=0.5pt,color=comentario},
+  grade/.style={line width=0.25pt,color=comentario!35!fundopagina},
+  auxiliar/.style={dashed,line width=0.5pt,color=comentario},
+  ponto/.style={circle,fill,inner sep=1.3pt},
+}
+% \plano{xmin}{xmax}{ymin}{ymax}: grade + eixos x e y
+\newcommand{\plano}[4]{%
+  \draw[grade] (#1,#3) grid (#2,#4);
+  \draw[eixo] (#1-0.3,0) -- (#2+0.4,0) node[right] {\small $x$};
+  \draw[eixo] (0,#3-0.3) -- (0,#4+0.4) node[above] {\small $y$};}
+% figura centralizada com legenda numerada
+\newcommand{\legenda}[1]{\par\smallskip{\small\color{comentario}#1}\par}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\renewcommand{\figurename}{Figura}
+
+%---------------------------------------------------------------- referências
+% \capnum{rótulo}: número do capítulo; enquanto ele não existe, usa o número planejado abaixo (?? se nenhum).
+\makeatletter
+\newcommand{\capplanejado}[2]{\@namedef{capplan@#1}{#2}}
+\newcommand{\capnum}[1]{\@ifundefined{r@cap:#1}{\@ifundefined{capplan@#1}{??}{\@nameuse{capplan@#1}}}{\ref{cap:#1}}}
+\makeatother
+\capplanejado{vetores}{1} \capplanejado{produto-escalar}{2} \capplanejado{sistemas}{3} \capplanejado{matrizes}{4}
+\capplanejado{inversa}{5} \capplanejado{determinantes}{6} \capplanejado{espacos}{7} \capplanejado{base}{8}
+\capplanejado{posto}{9} \capplanejado{transformacoes}{10} \capplanejado{ortogonalidade}{11}
+\capplanejado{minimos-quadrados}{12} \capplanejado{autovalores}{13} \capplanejado{diagonalizacao}{14}
+\capplanejado{simetricas}{15} \capplanejado{svd}{16} \capplanejado{pseudoinversa}{17}

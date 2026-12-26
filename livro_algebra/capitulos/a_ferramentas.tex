@@ -1,0 +1,327 @@
+\chapter{Ferramentas}\label{ap:ferramentas}
+
+Este apêndice reúne, com demonstrações, as poucas ferramentas de fora da álgebra linear que o livro usa: o símbolo de
+somatório, a demonstração por indução, os números complexos e alguns fatos sobre polinômios.
+
+\section{O símbolo de somatório}
+
+Para não escrever reticências o tempo todo, abreviamos uma soma de muitas parcelas parecidas por
+\[
+  \sum_{i=1}^na_i=a_1+a_2+\cdots+a_n.
+\]
+Lê-se ``soma de $a_i$ para $i$ de 1 até $n$''. A letra $i$ é \termo{muda}: $\sum_{i=1}^na_i$ e $\sum_{k=1}^na_k$ são a
+mesma coisa. Exemplos: $\sum_{i=1}^4i^2=1+4+9+16=30$; o produto escalar é $\vet{u}\cdot\vet{v}=\sum_{i=1}^nu_iv_i$; a
+entrada $(i,j)$ do produto de matrizes é $(AB)_{ij}=\sum_{k}a_{ik}b_{kj}$.
+
+As regras de manipulação são as da soma comum, escritas de outro jeito.
+\begin{itemize}
+  \item \emph{Constantes saem}: $\sum_ica_i=c\sum_ia_i$ (é a distributiva: $ca_1+\cdots+ca_n=c(a_1+\cdots+a_n)$).
+  \item \emph{Somas se separam}: $\sum_i(a_i+b_i)=\sum_ia_i+\sum_ib_i$ (é reordenar parcelas).
+  \item \emph{Somas duplas trocam de ordem}: $\sum_i\sum_ja_{ij}=\sum_j\sum_ia_{ij}$. Os dois lados somam todas as
+        entradas de uma tabela, um linha por linha e o outro coluna por coluna.
+\end{itemize}
+A última regra é a que prova, por exemplo, que $\tr(AB)=\tr(BA)$: $\sum_i\sum_ka_{ik}b_{ki}=\sum_k\sum_ib_{ki}a_{ik}$.
+Também prova a associatividade do produto de matrizes.
+
+Para produtos, usa-se o análogo $\prod_{i=1}^na_i=a_1a_2\cdots a_n$.
+
+\section{Demonstração por indução}
+
+Muitas afirmações dependem de um número natural $n$: ``para toda matriz $n\times n$\ldots'', ``para todo $k\ge1$,
+$A^k\vet{x}=\lambda^k\vet{x}$''. Para prová-las de uma vez para todo $n$, usa-se o
+
+\begin{teorema}[princípio de indução]\label{teo:inducao}
+Seja $P(n)$ uma afirmação sobre o natural $n$. Se
+\begin{enumerate}[label=(\alph*)]
+  \item $P(1)$ é verdadeira (a \emph{base}), e
+  \item sempre que $P(k)$ é verdadeira, $P(k+1)$ também é (o \emph{passo}),
+\end{enumerate}
+então $P(n)$ é verdadeira para todo $n\ge1$.
+\end{teorema}
+
+A imagem é uma fila de dominós. O primeiro cai, e cada um que cai derruba o seguinte, então todos caem. Mais
+formalmente: se algum $P(n)$ fosse falso, haveria um \emph{menor} $n$ com $P(n)$ falso. Ele não é 1, pela base. Então
+$P(n-1)$ é verdadeiro, por $n$ ser o menor, e o passo dá $P(n)$ verdadeiro, uma contradição. (Usamos aqui que todo
+conjunto não vazio de naturais tem um menor elemento, que é a propriedade básica dos naturais.)
+
+\begin{exemplo}[a soma dos $n$ primeiros naturais]
+Vamos provar que $\sum_{i=1}^ni=\frac{n(n+1)}2$. \emph{Base}: para $n=1$, $1=\frac{1\cdot2}2$. \emph{Passo}: supondo
+$\sum_{i=1}^ki=\frac{k(k+1)}2$,
+\[
+  \sum_{i=1}^{k+1}i=\frac{k(k+1)}2+(k+1)=\frac{(k+1)(k+2)}2,
+\]
+que é a fórmula para $k+1$.
+\end{exemplo}
+
+No livro, a indução aparece nas potências ($A^{k+1}=A^kA$), no número de inversões, no determinante de matrizes
+triangulares, em Gram--Schmidt e no teorema espectral. Neste último, o passo consiste em reduzir uma matriz $n\times n$
+a uma $(n-1)\times(n-1)$.
+
+\section{Números complexos}
+
+Nenhum número real satisfaz $x^2=-1$. Os \termo{números complexos} acrescentam um número $i$ com $i^2=-1$, e todas as
+expressões $z=a+bi$ com $a,b$ reais. $a$ é a \termo{parte real} e $b$ é a \termo{parte imaginária}. As contas são as
+de sempre, trocando $i^2$ por $-1$:
+\[
+  (a+bi)+(c+di)=(a+c)+(b+d)i,\qquad(a+bi)(c+di)=(ac-bd)+(ad+bc)i.
+\]
+Valem todas as propriedades usuais: comutatividade, associatividade, distributividade. Por isso, tudo o que fizemos
+com matrizes reais (eliminação, determinantes, autovalores) funciona igual com entradas complexas.
+
+\begin{definicao}[conjugado e módulo]
+O \termo{conjugado} de $z=a+bi$ é $\bar z=a-bi$, e o \termo{módulo} é $|z|=\sqrt{a^2+b^2}$.
+\end{definicao}
+
+\begin{proposicao}\label{prop:conjugado}
+Para complexos $z,w$:
+\begin{enumerate*}[label=(\alph*)]
+  \item $\overline{z+w}=\bar z+\bar w$;
+  \item $\overline{zw}=\bar z\,\bar w$;
+  \item $z\bar z=|z|^2$;
+  \item $z$ é real se e somente se $z=\bar z$;
+  \item se $z\ne0$, $\frac1z=\frac{\bar z}{|z|^2}$.
+\end{enumerate*}
+\end{proposicao}
+
+\begin{demonstracao}
+(a) é imediata. (b) Com $z=a+bi$ e $w=c+di$, $\overline{zw}=(ac-bd)-(ad+bc)i$ e
+$\bar z\bar w=(a-bi)(c-di)=(ac-bd)-(ad+bc)i$. (c) $(a+bi)(a-bi)=a^2-b^2i^2=a^2+b^2$. (d) $a+bi=a-bi$ se e somente se
+$b=0$. (e) Por (c), $z\cdot\frac{\bar z}{|z|^2}=1$.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.1]
+  \draw[grade] (-2.5,-2.2) grid (3.5,3.2);
+  \draw[eixo] (-2.5,0) -- (3.6,0) node[right] {real};
+  \draw[eixo] (0,-2.2) -- (0,3.3) node[above] {imaginário};
+  \fill[azul] (3,2) circle (2pt) node[above right] {$z=3+2i$};
+  \fill[azul!60!fundopagina] (3,-2) circle (2pt) node[below right] {$\bar z=3-2i$};
+  \fill[acento] (-2,3) circle (2pt) node[above left] {$iz=-2+3i$};
+  \draw[vetor,azul] (0,0) -- (3,2);
+  \draw[vetor,acento] (0,0) -- (-2,3);
+  \draw[auxiliar] (3,2) -- (3,-2);
+  \draw[acento] (0.6,0.4) arc (33.7:123.7:0.72); \node[acento,font=\small] at (0.25,0.95) {$90^\circ$};
+  \node[azul,font=\small,rotate=33.7] at (1.3,1.15) {$|z|=\sqrt{13}$};
+\end{tikzpicture}
+\caption{O plano complexo: $a+bi$ é o ponto $(a,b)$. O conjugado é a reflexão no eixo real, o módulo é a distância
+à origem, e multiplicar por $i$ gira $90^\circ$, porque $i(a+bi)=-b+ai$.}
+\label{fig:complexos}
+\end{figure}
+
+Geometricamente (figura~\ref{fig:complexos}), $a+bi$ é o ponto $(a,b)$ do plano. Multiplicar por $i$ leva $(a,b)$ em
+$(-b,a)$, que é exatamente a rotação de $90^\circ$ do exemplo~\ref{ex:rotacao}. Por isso a rotação de $90^\circ$ tem
+autovalores $\pm i$ (exemplo~\ref{ex:auto-rotacao}).
+
+\begin{exemplo}[equações do segundo grau]
+A fórmula de Bhaskara funciona sempre, desde que se aceitem raízes complexas. Para $\lambda^2-2\lambda+5=0$, o
+discriminante é $4-20=-16=(4i)^2$, e $\lambda=\frac{2\pm4i}2=1\pm2i$. Confira: $(1+2i)^2-2(1+2i)+5=(1+4i-4)-2-4i+5=0$.
+\end{exemplo}
+
+\section{Polinômios}
+
+Um \termo{polinômio} de grau $n$ é $p(x)=c_nx^n+\cdots+c_1x+c_0$, com $c_n\ne0$. Uma \termo{raiz} é um número $a$ com
+$p(a)=0$.
+
+\begin{teorema}[raízes e fatores]\label{teo:fator}
+$a$ é raiz de $p$ se e somente se $p(x)=(x-a)q(x)$ para algum polinômio $q$ de grau $n-1$. Em consequência, um
+polinômio de grau $n$ tem no máximo $n$ raízes distintas.
+\end{teorema}
+
+\begin{demonstracao}
+Se $p(x)=(x-a)q(x)$, então $p(a)=0$. Reciprocamente, suponha $p(a)=0$. Então
+\[
+  p(x)=p(x)-p(a)=\sum_{k=1}^nc_k(x^k-a^k).
+\]
+Cada $x^k-a^k$ tem o fator $x-a$, porque $x^k-a^k=(x-a)(x^{k-1}+x^{k-2}a+\cdots+a^{k-1})$, como se confere
+distribuindo (os termos do meio se cancelam aos pares). Pondo $x-a$ em evidência, sobra um polinômio $q$, de grau
+$n-1$ (o termo de maior grau vem de $c_nx^{n-1}$).
+
+Para a consequência, por indução em $n$. Grau 1: $c_1x+c_0$ tem só a raiz $-c_0/c_1$. Se $p$ tem grau $n$ e uma raiz
+$a$, então $p=(x-a)q$ com $q$ de grau $n-1$. Qualquer outra raiz $b\ne a$ satisfaz $(b-a)q(b)=0$, logo $q(b)=0$. Pela
+hipótese de indução, $q$ tem no máximo $n-1$ raízes, então $p$ tem no máximo $n$.
+\end{demonstracao}
+
+\begin{proposicao}[raízes conjugadas]\label{prop:raizes-conjugadas}
+Se $p$ tem coeficientes reais e $z$ é raiz complexa de $p$, então $\bar z$ também é.
+\end{proposicao}
+
+\begin{demonstracao}
+Pela proposição~\ref{prop:conjugado}, conjugar respeita somas e produtos, e não muda os coeficientes reais. Então
+$p(\bar z)=\overline{p(z)}=\bar0=0$.
+\end{demonstracao}
+
+Por isso, os autovalores complexos de uma matriz real aparecem aos pares $a\pm bi$, como os $\pm i$ da rotação. E, se
+$n$ é ímpar, uma matriz real $n\times n$ tem pelo menos um autovalor real, porque os complexos não reais vêm aos pares.
+
+\section{Demonstração do teorema fundamental da álgebra}\label{sec:tfa}
+
+Vamos provar o teorema~\ref{teo:fundamental}. Basta mostrar que \emph{todo polinômio $p$ de grau $n\ge1$ tem pelo
+menos uma raiz complexa}. Achada uma raiz $\lambda_1$, o teorema~\ref{teo:fator} dá $p=(\lambda-\lambda_1)q$ com $q$ de
+grau $n-1$. Aplicando o mesmo a $q$, e assim por diante, chega-se aos $n$ fatores.
+
+A ideia, de d'Alembert e Argand, cabe em duas frases. \emph{O módulo $|p(z)|$ tem um menor valor em algum ponto
+$z^*$. E, num ponto onde $p$ não se anula, sempre dá para andar um pouquinho e diminuir $|p|$.} Então, no ponto de
+menor valor, $p$ tem de se anular. A segunda frase é pura álgebra. A primeira depende de uma propriedade dos números
+reais, e é com ela que começamos.
+
+\subsection{A completude dos números reais}
+
+Os números racionais têm ``buracos''. Os racionais $1;\ 1{,}4;\ 1{,}41;\ 1{,}414;\ \dots$ se aproximam cada vez mais
+de $\sqrt2$, que não é racional. Os números reais são justamente os racionais com os buracos tapados, e essa
+propriedade é tomada como um dos \emph{axiomas} que definem $\R$. Ela não se demonstra; ela é parte do que se entende
+por ``número real''.
+
+\begin{definicao}[axioma da completude]
+Todo conjunto não vazio de números reais limitado inferiormente tem um \termo{ínfimo}: um número $m$ que é
+cota inferior do conjunto (nenhum elemento é menor que $m$) e tal que, para todo $\varepsilon>0$, algum elemento do
+conjunto é menor que $m+\varepsilon$.
+\end{definicao}
+
+O ínfimo é a ``maior cota inferior''. Por exemplo, o ínfimo de $\{1,\frac12,\frac13,\dots\}$ é $0$, embora $0$ não esteja
+no conjunto. Duas consequências:
+
+\begin{proposicao}[intervalos encaixados]\label{prop:encaixados}
+Se $[a_1,b_1]\supseteq[a_2,b_2]\supseteq\cdots$ são intervalos fechados encaixados, existe um número que está em
+todos eles.
+\end{proposicao}
+
+\begin{demonstracao}
+Como os intervalos são encaixados, $a_j\le b_k$ para quaisquer $j,k$ (os dois estão no intervalo de índice
+$\max(j,k)$). Então o conjunto $\{b_1,b_2,\dots\}$ é limitado inferiormente por todo $a_j$. Seja $x$ o seu ínfimo.
+Então $x\le b_k$ para todo $k$, por ser cota inferior. Além disso, $a_j\le x$ para todo $j$: se fosse $x<a_j$, o número
+$a_j$ seria uma cota inferior maior que o ínfimo, o que a definição proíbe (tome $\varepsilon=a_j-x$: algum $b_k$
+seria menor que $a_j$). Logo $a_k\le x\le b_k$ para todo $k$.
+\end{demonstracao}
+
+\begin{proposicao}\label{prop:arquimedes}
+Se $x\le m+\frac1n$ para todo natural $n\ge1$, então $x\le m$.
+\end{proposicao}
+
+\begin{demonstracao}
+Se fosse $x>m$, o conjunto dos naturais seria limitado superiormente por $1/(x-m)$, e então $\{-1,-2,-3,\dots\}$ teria
+um ínfimo $-s$. Por definição, algum $-k$ seria menor que $-s+1$, isto é, $k+1>s$. Mas $-(k+1)$ também está no
+conjunto e é menor que $-s$, uma contradição.
+\end{demonstracao}
+
+\subsection{Três estimativas}
+
+Fixe $p(z)=c_nz^n+\cdots+c_1z+c_0$, com $n\ge1$ e $c_n\ne0$. Usamos o módulo complexo, que satisfaz $|zw|=|z||w|$
+(pela proposição~\ref{prop:conjugado}: $|zw|^2=zw\overline{zw}=z\bar zw\bar w$) e a desigualdade triangular
+$|z+w|\le|z|+|w|$ (é o teorema~\ref{teo:triangular} em $\R^2$). Seja $S=|c_0|+|c_1|+\cdots+|c_{n-1}|$.
+
+\begin{proposicao}[longe da origem, $|p|$ é grande]\label{prop:tfa-longe}
+Existe $R\ge1$ tal que $|p(z)|>|p(0)|$ sempre que $|z|\ge R$.
+\end{proposicao}
+
+\begin{demonstracao}
+Para $|z|\ge1$, $|z|^k\le|z|^{n-1}$ quando $k\le n-1$. Pela desigualdade triangular,
+\[
+  |p(z)|\ge|c_n||z|^n-\sum_{k<n}|c_k||z|^k\ge|c_n||z|^n-S|z|^{n-1}=|z|^{n-1}\big(|c_n||z|-S\big).
+\]
+Tome $R=\max\big(1,(S+|c_0|+1)/|c_n|\big)$. Se $|z|\ge R$, o parêntese é pelo menos $|c_0|+1$, e $|z|^{n-1}\ge1$, logo
+$|p(z)|\ge|c_0|+1>|c_0|=|p(0)|$.
+\end{demonstracao}
+
+\begin{proposicao}[$p$ não dá saltos]\label{prop:tfa-lipschitz}
+Para todo $D>0$ existe uma constante $C$ tal que $|p(z)-p(w)|\le C|z-w|$ sempre que $|z|\le D$ e $|w|\le D$.
+\end{proposicao}
+
+\begin{demonstracao}
+Pela fatoração do teorema~\ref{teo:fator},
+$|z^k-w^k|=|z-w|\,|z^{k-1}+z^{k-2}w+\cdots+w^{k-1}|\le|z-w|\,kD^{k-1}$, porque são $k$ parcelas de módulo no máximo
+$D^{k-1}$. Somando, $|p(z)-p(w)|\le\sum_k|c_k||z^k-w^k|\le|z-w|\sum_kk|c_k|D^{k-1}$. Tome $C=\sum_kk|c_k|D^{k-1}$.
+\end{demonstracao}
+
+\begin{proposicao}[o mínimo existe]\label{prop:tfa-minimo}
+Existe $z^*$ com $|p(z^*)|\le|p(z)|$ para todo complexo $z$.
+\end{proposicao}
+
+\begin{demonstracao}
+Seja $Q_0$ o quadrado fechado $[-R,R]\times[-R,R]$, com $R$ da proposição~\ref{prop:tfa-longe}. Para um quadrado
+fechado $Q$, seja $m(Q)$ o ínfimo de $\{|p(z)|:z\in Q\}$ (existe: o conjunto é limitado inferiormente por 0). Divida
+$Q$ em quatro quadrados fechados iguais. O ínfimo no quadrado todo é o menor dos quatro ínfimos, porque cada um deles
+é $\ge m(Q)$ e o menor deles é cota inferior de $Q$ inteiro. Escolha um subquadrado com o mesmo ínfimo, divida-o de
+novo, e assim por diante (figura~\ref{fig:tfa-quadrados}). Obtêm-se quadrados encaixados $Q_0\supseteq Q_1\supseteq\cdots$,
+com $Q_k$ de lado $2R/2^k$ e $m(Q_k)=m(Q_0)=m$ para todo $k$.
+
+As projeções de $Q_k$ nos dois eixos são intervalos encaixados. Pela proposição~\ref{prop:encaixados}, há um ponto
+$z^*=(x^*,y^*)$ em todos os $Q_k$. Vamos mostrar que $|p(z^*)|=m$. Como $z^*\in Q_0$, temos $|p(z^*)|\ge m$. Por outro
+lado, para cada $k$, a definição de ínfimo dá um $w_k\in Q_k$ com $|p(w_k)|<m+\frac1k$. Os pontos $z^*$ e $w_k$ estão
+no mesmo quadrado $Q_k$, então $|z^*-w_k|$ é no máximo a diagonal, $2\sqrt2R/2^k$. Todos os pontos de $Q_0$ têm módulo
+no máximo $D=\sqrt2R$. Pela proposição~\ref{prop:tfa-lipschitz} e pela desigualdade triangular,
+\[
+  |p(z^*)|\le|p(w_k)|+C|z^*-w_k|<m+\frac1k+\frac{2\sqrt2RC}{2^k}\le m+\frac{1+2\sqrt2RC}k,
+\]
+usando $2^k\ge k$. Pela proposição~\ref{prop:arquimedes}, aplicada a $x=|p(z^*)|/(1+2\sqrt2RC)$ e
+$m'=m/(1+2\sqrt2RC)$, vem $|p(z^*)|\le m$. Logo $|p(z^*)|=m$.
+
+Falta comparar com os pontos de fora de $Q_0$. Se $z\notin Q_0$, então $|z|\ge R$, e
+$|p(z)|>|p(0)|\ge m=|p(z^*)|$, porque $0\in Q_0$. Dentro de $Q_0$, $|p(z)|\ge m$ por definição de $m$.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.7]
+  \draw[azul,line width=1pt] (0,0) rectangle (8,8); \node[azul,below] at (4,0) {$Q_0$};
+  \draw[azul!70!fundopagina] (4,0) -- (4,8); \draw[azul!70!fundopagina] (0,4) -- (8,4);
+  \fill[azul!12!fundopagina] (4,4) rectangle (8,8); \draw[azul,line width=0.9pt] (4,4) rectangle (8,8);
+  \node[azul,font=\small] at (7.5,7.6) {$Q_1$};
+  \draw[azul!70!fundopagina] (6,4) -- (6,8); \draw[azul!70!fundopagina] (4,6) -- (8,6);
+  \fill[azul!25!fundopagina] (4,4) rectangle (6,6); \draw[azul,line width=0.9pt] (4,4) rectangle (6,6);
+  \node[azul,font=\small] at (5.6,5.7) {$Q_2$};
+  \draw[azul!70!fundopagina] (5,4) -- (5,6); \draw[azul!70!fundopagina] (4,5) -- (6,5);
+  \fill[azul!40!fundopagina] (5,4) rectangle (6,5); \draw[azul,line width=0.9pt] (5,4) rectangle (6,5);
+  \fill[azul!60!fundopagina] (5.5,4.5) rectangle (6,5);
+  \fill[acento] (5.7,4.8) circle (2.5pt); \draw[acento,->] (6.9,3.4) node[below right,font=\small] {$z^*$} -- (5.78,4.72);
+\end{tikzpicture}
+\caption{A demonstração da proposição~\ref{prop:tfa-minimo}: cada quadrado é dividido em quatro, e escolhe-se um
+pedaço onde $|p|$ chega tão perto do seu ínfimo quanto no quadrado todo. Os quadrados encolhem até um ponto $z^*$, que
+é onde $|p|$ atinge o menor valor.}
+\label{fig:tfa-quadrados}
+\end{figure}
+
+\subsection{O lema de d'Alembert e a conclusão}
+
+Precisamos da forma polar. Todo complexo $a\ne0$ se escreve como $a=|a|(\cos\alpha+i\sin\alpha)$: o número $a/|a|$
+tem módulo 1, logo é um ponto do círculo unitário, e os pontos desse círculo são da forma $(\cos\alpha,\sin\alpha)$.
+Pelas fórmulas de soma (proposição~\ref{prop:soma-angulos}),
+\[
+  (\cos\alpha+i\sin\alpha)(\cos\beta+i\sin\beta)=\cos(\alpha+\beta)+i\sin(\alpha+\beta),
+\]
+e, por indução, $(\cos\varphi+i\sin\varphi)^k=\cos k\varphi+i\sin k\varphi$ (fórmula de De Moivre).
+
+\begin{proposicao}[lema de d'Alembert]\label{prop:dalembert}
+Se $p$ não é constante e $p(z_0)\ne0$, existe $z$ com $|p(z)|<|p(z_0)|$.
+\end{proposicao}
+
+\begin{demonstracao}
+Expandindo cada $(z_0+h)^j$ pelo binômio, $p(z_0+h)$ é um polinômio em $h$, de termo constante $p(z_0)$ e termo de
+maior grau $c_nh^n$. Dividindo por $p(z_0)$,
+\[
+  \frac{p(z_0+h)}{p(z_0)}=1+ah^k+h^{k+1}r(h),
+\]
+em que $k\ge1$ é o menor expoente com coeficiente não nulo, $a\ne0$ é esse coeficiente e $r$ é um polinômio (talvez
+nulo). Para $|h|\le1$, $|r(h)|\le M$, a soma dos módulos dos coeficientes de $r$.
+
+Escreva $a=|a|(\cos\alpha+i\sin\alpha)$ e escolha a direção $u=\cos\frac{\pi-\alpha}k+i\sin\frac{\pi-\alpha}k$. Por De
+Moivre, $u^k=\cos(\pi-\alpha)+i\sin(\pi-\alpha)$, e então $au^k=|a|(\cos\pi+i\sin\pi)=-|a|$, um número real negativo.
+Para $h=tu$, com $t$ real e $0<t\le1$ e $t^k|a|<1$, temos $|u|=1$ e
+\[
+  \left|\frac{p(z_0+tu)}{p(z_0)}\right|=\big|1-|a|t^k+t^{k+1}u^{k+1}r(tu)\big|
+  \le\big(1-|a|t^k\big)+Mt^{k+1}=1-t^k\big(|a|-Mt\big).
+\]
+Escolhendo também $t<|a|/M$ (qualquer $t$ serve se $M=0$), o parêntese é positivo, e o lado direito é menor que 1.
+Então $|p(z_0+tu)|<|p(z_0)|$.
+\end{demonstracao}
+
+\begin{demonstracao}[Demonstração do teorema fundamental da álgebra]
+Seja $p$ de grau $n\ge1$ e $z^*$ o ponto da proposição~\ref{prop:tfa-minimo}, onde $|p|$ é mínimo. Se fosse
+$p(z^*)\ne0$, o lema de d'Alembert daria um $z$ com $|p(z)|<|p(z^*)|$, contra a minimalidade. Logo $p(z^*)=0$: $p$ tem
+uma raiz. Como explicado no começo da seção, isso dá a fatoração completa.
+\end{demonstracao}
+
+Repare onde cada ingrediente entrou. A álgebra (a fatoração de $z^k-w^k$, a forma polar e as fórmulas de soma de
+ângulos) fez o lema de d'Alembert. A completude dos reais garantiu que o menor valor de $|p|$ existe de fato. Sem ela,
+o teorema seria falso: nos ``complexos com coordenadas racionais'', o polinômio $\lambda^2-2$ não tem raiz. Por isso
+nenhuma demonstração dispensa alguma forma da completude.

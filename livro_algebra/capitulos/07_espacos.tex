@@ -1,0 +1,366 @@
+\chapter{Espaços vetoriais e subespaços}\label{cap:espacos}
+
+Até aqui, ``vetor'' quis dizer uma lista de números. Mas muitos outros objetos se somam e se multiplicam por
+números obedecendo às mesmas oito regras do teorema~\ref{teo:propriedades}: as matrizes (proposição
+\ref{prop:soma-matrizes}), os polinômios, as funções. Tudo o que demonstrarmos usando \emph{só} essas regras valerá
+para todos eles de uma vez. Essa economia é a razão de existir da definição de espaço vetorial.
+
+O conceito mais importante deste capítulo, porém, é mais concreto: o de \emph{subespaço}, um pedaço de $\R^n$ que é,
+ele mesmo, fechado para as operações. Retas e planos pela origem são subespaços, e as duas famílias de subespaços
+mais úteis do livro aparecem aqui: o espaço das colunas e o núcleo de uma matriz.
+
+\section{A definição}
+
+\begin{definicao}[espaço vetorial]\label{def:espaco}
+Um \termo{espaço vetorial} é um conjunto $V$, cujos elementos chamamos de vetores, com duas operações:
+\begin{itemize}
+  \item uma \emph{soma}, que a dois vetores $\vet{u},\vet{v}\in V$ associa um vetor $\vet{u}+\vet{v}\in V$;
+  \item uma \emph{multiplicação por número}, que a um número real $c$ e um vetor $\vet{v}\in V$ associa um vetor
+        $c\vet{v}\in V$;
+\end{itemize}
+tais que, para todos $\vet{u},\vet{v},\vet{w}\in V$ e todos os números $a,b$:
+\begin{enumerate}[label=(E\arabic*),itemsep=0pt]
+  \item $\vet{u}+\vet{v}=\vet{v}+\vet{u}$;
+  \item $(\vet{u}+\vet{v})+\vet{w}=\vet{u}+(\vet{v}+\vet{w})$;
+  \item existe um vetor $\zero\in V$ com $\vet{v}+\zero=\vet{v}$ para todo $\vet{v}$;
+  \item para cada $\vet{v}$ existe $-\vet{v}\in V$ com $\vet{v}+(-\vet{v})=\zero$;
+  \item $a(\vet{u}+\vet{v})=a\vet{u}+a\vet{v}$;
+  \item $(a+b)\vet{v}=a\vet{v}+b\vet{v}$;
+  \item $a(b\vet{v})=(ab)\vet{v}$;
+  \item $1\vet{v}=\vet{v}$.
+\end{enumerate}
+\end{definicao}
+
+Note que as operações precisam dar resultados \emph{dentro} de $V$. Diz-se que $V$ é \termo{fechado} para a soma e
+para a multiplicação por número.
+
+\begin{exemplo}[os espaços que vamos usar]\label{ex:espacos}
+\begin{enumerate}[label=(\alph*)]
+  \item $\R^n$, com as operações por componentes. É o teorema~\ref{teo:propriedades}.
+  \item As matrizes $m\times n$, com as operações entrada a entrada (proposição~\ref{prop:soma-matrizes}). Esse
+        espaço será escrito $\R^{m\times n}$.
+  \item Os polinômios de grau no máximo $n$, $\mathcal{P}_n=\{a_0+a_1t+\dots+a_nt^n\}$, somados e multiplicados
+        coeficiente a coeficiente. A soma de dois polinômios de grau $\le n$ tem grau $\le n$, então o conjunto é
+        fechado. As oito regras valem porque valem para cada coeficiente. O vetor zero é o polinômio nulo.
+  \item As funções $f:\R\to\R$, com $(f+g)(t):=f(t)+g(t)$ e $(cf)(t):=c\,f(t)$. As regras valem ponto a ponto, e o
+        zero é a função constante igual a $0$.
+\end{enumerate}
+Em (c), o ``vetor'' $1+2t-t^2$ funciona como a lista $(1,2,-1)$ de $\R^3$: somar polinômios é somar as listas de
+coeficientes. Essa semelhança vai ser formalizada no capítulo~\capnum{base} (coordenadas).
+\end{exemplo}
+
+\begin{exemplo}[o que não é espaço vetorial]
+\begin{enumerate}[label=(\alph*)]
+  \item O primeiro quadrante $Q=\{(x,y):x\ge0,\ y\ge0\}$ com as operações usuais: $(1,1)\in Q$, mas
+        $(-1)(1,1)=(-1,-1)\notin Q$. Não é fechado para a multiplicação por número.
+  \item Os polinômios de grau \emph{exatamente} 2: $t^2$ e $-t^2+t$ estão no conjunto, mas a soma, $t$, tem grau 1.
+        Não é fechado para a soma (e nem contém o polinômio nulo).
+\end{enumerate}
+\end{exemplo}
+
+As regras (E1)--(E8) bastam para deduzir as propriedades ``óbvias'' que usamos sem pensar. Vale a pena ver como,
+porque é a primeira vez que raciocinamos sem poder olhar componentes.
+
+\begin{proposicao}[consequências das regras]\label{prop:consequencias}
+Em qualquer espaço vetorial:
+\begin{enumerate*}[label=(\alph*)]
+  \item o vetor $\zero$ é único;\quad
+  \item $0\vet{v}=\zero$;\quad
+  \item $c\,\zero=\zero$;\quad
+  \item $(-1)\vet{v}=-\vet{v}$;\quad
+  \item se $c\vet{v}=\zero$, então $c=0$ ou $\vet{v}=\zero$.
+\end{enumerate*}
+\end{proposicao}
+
+\begin{demonstracao}
+(a) Se $\zero$ e $\zero'$ satisfazem (E3), então $\zero'=\zero'+\zero=\zero+\zero'=\zero$. A primeira igualdade usa
+(E3) para $\zero$, a segunda usa (E1), e a terceira usa (E3) para $\zero'$.
+
+(b) Por (E6), $0\vet{v}=(0+0)\vet{v}=0\vet{v}+0\vet{v}$. Some $-(0\vet{v})$ dos dois lados. À esquerda fica $\zero$,
+por (E4). À direita, por (E2), (E4) e (E3), fica $0\vet{v}+\zero=0\vet{v}$.
+
+(c) O mesmo argumento com (E5): $c\zero=c(\zero+\zero)=c\zero+c\zero$, e somando $-(c\zero)$ dos dois lados vem
+$\zero=c\zero$.
+
+(d) $\vet{v}+(-1)\vet{v}=1\vet{v}+(-1)\vet{v}=(1-1)\vet{v}=0\vet{v}=\zero$, por (E8), (E6) e (b). Então $(-1)\vet{v}$
+é \emph{um} oposto de $\vet{v}$. Ele é o único: se $\vet{v}+\vet{w}=\zero$ e $\vet{v}+\vet{w}'=\zero$, então
+$\vet{w}=\vet{w}+(\vet{v}+\vet{w}')=(\vet{w}+\vet{v})+\vet{w}'=\vet{w}'$. Logo $(-1)\vet{v}=-\vet{v}$.
+
+(e) Se $c\ne0$, multiplique por $1/c$: $\vet{v}=1\vet{v}=(\tfrac1c c)\vet{v}=\tfrac1c(c\vet{v})=\tfrac1c\zero=\zero$,
+por (E8), (E7) e (c).
+\end{demonstracao}
+
+\section{Subespaços}
+
+\begin{definicao}[subespaço]
+Um \termo{subespaço} de um espaço vetorial $V$ é um subconjunto $W\subseteq V$ que contém o $\zero$ e é fechado
+para as duas operações:
+\[
+  \zero\in W;\qquad \vet{u},\vet{v}\in W\;\Rightarrow\;\vet{u}+\vet{v}\in W;\qquad
+  \vet{v}\in W,\ c\in\R\;\Rightarrow\;c\vet{v}\in W.
+\]
+\end{definicao}
+
+\begin{proposicao}\label{prop:subespaco-espaco}
+Todo subespaço de $V$ é, ele mesmo, um espaço vetorial (com as mesmas operações).
+\end{proposicao}
+
+\begin{demonstracao}
+As operações dão resultados em $W$ pelo fechamento. As regras (E1), (E2) e (E5)--(E8) valem em $W$ porque valem
+para todos os vetores de $V$, e em particular para os de $W$. Para (E3), $\zero\in W$ por hipótese. Para (E4), se
+$\vet{v}\in W$, então $-\vet{v}=(-1)\vet{v}\in W$ pela proposição~\ref{prop:consequencias}(d) e pelo fechamento.
+\end{demonstracao}
+
+Assim, para mostrar que algo é um espaço vetorial, quase nunca é preciso conferir as oito regras: basta reconhecê-lo
+como subespaço de um espaço conhecido e conferir as três condições.
+
+\begin{exemplo}[os subespaços de $\R^2$]\label{ex:sub-r2}
+Os subespaços de $\R^2$ são de três tipos: $\{\zero\}$ (só a origem), as retas pela origem e o próprio $\R^2$.
+Uma reta pela origem, $\{t\vet{d}:t\in\R\}$ com $\vet{d}\ne\zero$, contém $\zero=0\vet{d}$. Ela é fechada porque
+$s\vet{d}+t\vet{d}=(s+t)\vet{d}$ e $c(t\vet{d})=(ct)\vet{d}$. Para ver que não há outros tipos, suponha que $W$ contém
+um $\vet{d}\ne\zero$ e algum vetor $\vet{u}$ fora da reta de $\vet{d}$. Então $\vet{d}$ e $\vet{u}$ não são
+paralelos, e pelo teorema~\ref{teo:dois-vetores-plano} todo vetor do plano é combinação deles. Pelo fechamento, $W$
+contém todas essas combinações, e então $W=\R^2$.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.55]
+  \begin{scope}
+    \plano{-2.5}{2.5}{-2.5}{2.5}
+    \draw[azul,line width=1.4pt] (-2.4,-1.2) -- (2.4,1.2);
+    \fill[azul] (0,0) circle (2.5pt);
+    \node[font=\small,align=center] at (0,-3.6) {reta pela origem:\\ subespaço};
+  \end{scope}
+  \begin{scope}[xshift=7cm]
+    \plano{-2.5}{2.5}{-2.5}{2.5}
+    \draw[vermelho,line width=1.4pt] (-2.4,-0.2) -- (2.4,2.2);
+    \fill[vermelho] (0,1) circle (2.5pt); \draw[vermelho] (0,0) circle (3pt);
+    \node[font=\small,align=center] at (0,-3.6) {reta fora da origem:\\ não contém $\zero$};
+  \end{scope}
+  \begin{scope}[xshift=14cm]
+    \plano{-2.5}{2.5}{-2.5}{2.5}
+    \fill[vermelho!15!fundopagina] (0,0) rectangle (2.4,2.4);
+    \draw[vetor,azul] (0,0) -- (1.5,1) node[above right,font=\scriptsize] {$\vet{v}$};
+    \draw[vetor,vermelho] (0,0) -- (-1.5,-1) node[below left,font=\scriptsize] {$-\vet{v}$};
+    \node[font=\small,align=center] at (0,-3.6) {quadrante:\\ $-\vet{v}$ escapa};
+  \end{scope}
+  \begin{scope}[xshift=21cm]
+    \plano{-2.5}{2.5}{-2.5}{2.5}
+    \draw[vermelho,line width=1.4pt] (-2.4,0) -- (2.4,0); \draw[vermelho,line width=1.4pt] (0,-2.4) -- (0,2.4);
+    \draw[vetor,azul] (0,0) -- (1.5,0); \draw[vetor,azul] (0,0) -- (0,1.5);
+    \draw[vetor,acento] (0,0) -- (1.5,1.5) node[above right,font=\scriptsize] {soma};
+    \node[font=\small,align=center] at (0,-3.6) {união dos eixos:\\ a soma escapa};
+  \end{scope}
+\end{tikzpicture}
+\caption{Um subespaço de $\R^2$ (à esquerda) e três conjuntos que não são subespaços, cada um com o motivo.}
+\label{fig:subespacos}
+\end{figure}
+
+\begin{exemplo}[em $\R^3$]
+Um plano pela origem, $W=\{(x,y,z):x-2y+3z=0\}$, é um subespaço. Ele contém $\zero$, porque $0-0+0=0$. Se
+$\vet{u},\vet{v}\in W$, então $(u_1+v_1)-2(u_2+v_2)+3(u_3+v_3)=(u_1-2u_2+3u_3)+(v_1-2v_2+3v_3)=0+0$. E
+$cu_1-2cu_2+3cu_3=c\cdot0=0$. Já o plano $x-2y+3z=1$ não é subespaço, porque não contém a origem. Os subespaços de
+$\R^3$ são $\{\zero\}$, as retas pela origem, os planos pela origem e $\R^3$ (o capítulo~\capnum{base} demonstra
+isso).
+\end{exemplo}
+
+\begin{exemplo}[subespaços que não são de $\R^n$]
+\begin{enumerate}[label=(\alph*)]
+  \item As matrizes simétricas $n\times n$ formam um subespaço de $\R^{n\times n}$: $0\T=0$, e se $A\T=A$ e
+        $B\T=B$, então $(A+B)\T=A+B$ e $(cA)\T=cA$ (teorema~\ref{teo:transposta}).
+  \item Os polinômios $p\in\mathcal{P}_3$ com $p(1)=0$ formam um subespaço de $\mathcal{P}_3$: o polinômio nulo
+        vale 0 em 1, $(p+q)(1)=p(1)+q(1)=0$ e $(cp)(1)=c\,p(1)=0$. Com a condição $p(1)=5$ não seria subespaço.
+  \item As matrizes inversíveis $2\times2$ \emph{não} formam subespaço: a matriz nula não é inversível. E a soma de
+        inversíveis pode não ser inversível: $I$ e $\left[\begin{smallmatrix}0&1\\1&0\end{smallmatrix}\right]$ são
+        inversíveis, mas a soma $\left[\begin{smallmatrix}1&1\\1&1\end{smallmatrix}\right]$ tem determinante
+        $1-1=0$.
+\end{enumerate}
+\end{exemplo}
+
+\section{O espaço gerado}
+
+\begin{definicao}[espaço gerado]
+O \termo{espaço gerado} por vetores $\vet{v}_1,\dots,\vet{v}_k$ de $V$ é o conjunto de todas as combinações
+lineares deles:
+\[
+  \ger\{\vet{v}_1,\dots,\vet{v}_k\}:=\{c_1\vet{v}_1+\dots+c_k\vet{v}_k:\ c_1,\dots,c_k\in\R\}.
+\]
+Se esse conjunto é todo o $V$, dizemos que os vetores \termo{geram} $V$.
+\end{definicao}
+
+\begin{teorema}\label{teo:gerado}
+$\ger\{\vet{v}_1,\dots,\vet{v}_k\}$ é um subespaço de $V$. Além disso, é o \emph{menor} subespaço que contém
+$\vet{v}_1,\dots,\vet{v}_k$: qualquer subespaço que contenha esses vetores contém todo o espaço gerado.
+\end{teorema}
+
+\begin{demonstracao}
+Ele contém $\zero=0\vet{v}_1+\dots+0\vet{v}_k$. A soma de duas combinações é uma combinação:
+$\sum c_i\vet{v}_i+\sum d_i\vet{v}_i=\sum(c_i+d_i)\vet{v}_i$. Um múltiplo de uma combinação também é uma combinação:
+$a\sum c_i\vet{v}_i=\sum(ac_i)\vet{v}_i$. (As duas igualdades usam as regras (E1)--(E8).) Agora, se $W$ é um
+subespaço que contém os $\vet{v}_i$, ele contém cada $c_i\vet{v}_i$ e cada soma deles, pelo fechamento. Então contém
+toda combinação.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x={(-0.55cm,-0.4cm)},y={(1cm,0cm)},z={(0cm,0.55cm)},scale=1.3]
+  \fill[azul!15!fundopagina,opacity=0.9] (-0.5,-0.5,-1) -- (2.5,-0.5,2) -- (2.5,3.5,6) -- (-0.5,3.5,3) -- cycle;
+  \draw[azul!60!fundopagina] (-0.5,-0.5,-1) -- (2.5,-0.5,2) -- (2.5,3.5,6) -- (-0.5,3.5,3) -- cycle;
+  \draw[eixo] (0,0,0) -- (3.2,0,0) node[below left] {$x$};
+  \draw[eixo] (0,0,0) -- (0,4.4,0) node[right] {$y$};
+  \draw[eixo] (0,0,0) -- (0,0,6.3) node[left] {$z$};
+  \draw[vetor,acento] (0,0,0) -- (1,0,1) node[left=2pt] {$\vet{a}_1=(1,0,1)$};
+  \draw[vetor,acento] (0,0,0) -- (0,1,1) node[below right=1pt] {$\vet{a}_2=(0,1,1)$};
+  \draw[vetor,verde] (0,0,0) -- (2,3,5) node[above left=1pt] {$\vet{b}=(2,3,5)$};
+  \draw[dashed,vermelho] (1,1,1) -- (1,1,2); \fill[azul] (1,1,2) circle (1.2pt);
+  \fill[vermelho] (1,1,1) circle (1.8pt) node[below right=3pt,font=\small] {$(1,1,1)$: fora do plano};
+  \node[azul,font=\small,right] at (-0.5,3.5,3) {plano $z=x+y$};
+\end{tikzpicture}
+\caption{O espaço gerado por $\vet{a}_1$ e $\vet{a}_2$ é o plano $z=x+y$, que é o espaço das colunas da matriz
+$A$ do exemplo~\ref{ex:espaco-colunas}. O vetor $\vet{b}=(2,3,5)$ está nele, e $(1,1,1)$ não.}
+\label{fig:gerado}
+\end{figure}
+
+\section{O espaço das colunas e o núcleo}
+
+Toda matriz $A$ de tamanho $m\times n$ vem com dois subespaços naturais.
+
+\begin{definicao}[espaço das colunas, núcleo]
+O \termo{espaço das colunas} de $A$ é o subespaço de $\R^m$ gerado pelas colunas de $A$:
+\[
+  \mathcal{C}(A):=\ger\{\vet{a}_1,\dots,\vet{a}_n\}=\{A\vet{x}:\vet{x}\in\R^n\}.
+\]
+O \termo{núcleo} (ou espaço nulo) de $A$ é o conjunto das soluções do sistema homogêneo, que fica em $\R^n$:
+\[
+  \nuc A:=\{\vet{x}\in\R^n:A\vet{x}=\zero\}.
+\]
+\end{definicao}
+
+A igualdade dentro da definição de $\mathcal{C}(A)$ é a leitura por colunas do produto: $A\vet{x}$ é exatamente uma
+combinação das colunas. $\mathcal{C}(A)$ é um subespaço pelo teorema~\ref{teo:gerado}. Para o núcleo, é preciso
+conferir.
+
+\begin{proposicao}\label{prop:nucleo}
+$\nuc A$ é um subespaço de $\R^n$.
+\end{proposicao}
+
+\begin{demonstracao}
+$A\zero=\zero$. Se $A\vet{x}=\zero$ e $A\vet{y}=\zero$, então, pela linearidade
+(proposição~\ref{prop:Ax-linear}), $A(\vet{x}+\vet{y})=\zero+\zero=\zero$ e $A(c\vet{x})=c\zero=\zero$.
+\end{demonstracao}
+
+Os dois subespaços respondem às duas perguntas básicas sobre $A\vet{x}=\vet{b}$:
+\begin{itemize}
+  \item \emph{Existe solução?} Existe se e somente se $\vet{b}\in\mathcal{C}(A)$ (é a proposição~\ref{prop:colunas}).
+  \item \emph{Quantas?} Se $\vet{p}$ é uma solução, todas são $\vet{p}+\vet{h}$ com $\vet{h}\in\nuc A$
+        (teorema~\ref{teo:particular-homogenea}). A solução é única se e somente se $\nuc A=\{\zero\}$.
+\end{itemize}
+
+\begin{exemplo}[espaço das colunas]\label{ex:espaco-colunas}
+Para $A=\begin{bmatrix}1&0\\0&1\\1&1\end{bmatrix}$, $\mathcal{C}(A)$ é o conjunto dos vetores
+$x_1(1,0,1)+x_2(0,1,1)=(x_1,x_2,x_1+x_2)$, isto é, o plano $z=x+y$ de $\R^3$ (figura~\ref{fig:gerado}). O sistema
+$A\vet{x}=(2,3,5)$ tem solução ($5=2+3$; $\vet{x}=(2,3)$), e $A\vet{x}=(1,1,1)$ não tem ($1\ne1+1$). O núcleo é
+$\{\zero\}$: $(x_1,x_2,x_1+x_2)=\zero$ obriga $x_1=x_2=0$.
+\end{exemplo}
+
+\subsection{Calculando o núcleo}
+O núcleo é o conjunto das soluções de $A\vet{x}=\zero$, e a eliminação o descreve de um jeito padrão. Leve $A$ à
+forma escalonada reduzida $R$ (as operações não mudam as soluções, então $\nuc A=\nuc R$). Para cada variável livre,
+existe uma \termo{solução especial}: dê valor 1 a essa variável livre e 0 às outras, e calcule as variáveis
+básicas.
+
+\begin{teorema}[as soluções especiais geram o núcleo]\label{teo:especiais}
+$\nuc A$ é gerado pelas soluções especiais, uma para cada variável livre. Se não há variáveis livres,
+$\nuc A=\{\zero\}$.
+\end{teorema}
+
+\begin{demonstracao}
+Seja $\vet{x}\in\nuc A$, e sejam $t_1,\dots,t_k$ os valores das suas variáveis livres. Considere
+$\vet{y}=t_1\vet{s}_1+\dots+t_k\vet{s}_k$, em que $\vet{s}_j$ é a solução especial da $j$-ésima variável livre.
+Como $\nuc A$ é subespaço, $\vet{y}\in\nuc A$. A $j$-ésima variável livre de $\vet{y}$ vale $t_j$, porque em
+$\vet{s}_j$ ela vale 1 e nas outras soluções especiais vale 0. Então $\vet{x}$ e $\vet{y}$ são duas soluções de
+$R\vet{x}=\zero$ com as mesmas variáveis livres. Na forma reduzida, cada variável básica é determinada pelas livres
+(cada linha não nula de $R$ diz ``básica $=$ combinação das livres''). Logo $\vet{x}=\vet{y}$.
+\end{demonstracao}
+
+\begin{exemplo}[um núcleo de dimensão 2]\label{ex:nucleo}
+Ache $\nuc A$ para $A=\begin{bmatrix}1&3&1&2\\2&6&4&8\\0&0&2&4\end{bmatrix}$.
+\solucao
+\[
+  A\xrightarrow{L_2-2L_1}\begin{bmatrix}1&3&1&2\\0&0&2&4\\0&0&2&4\end{bmatrix}
+   \xrightarrow{L_3-L_2}\begin{bmatrix}1&3&1&2\\0&0&2&4\\0&0&0&0\end{bmatrix}
+   \xrightarrow[L_1-L_2]{\frac12L_2}\begin{bmatrix}1&3&0&0\\0&0&1&2\\0&0&0&0\end{bmatrix}=R.
+\]
+Os pivôs estão nas colunas 1 e 3, e as variáveis livres são $x_2$ e $x_4$. As equações de $R$ são $x_1=-3x_2$ e
+$x_3=-2x_4$. As soluções especiais são
+\[
+  \vet{s}_1=(-3,1,0,0)\ \ (x_2=1,\ x_4=0),\qquad \vet{s}_2=(0,0,-2,1)\ \ (x_2=0,\ x_4=1),
+\]
+e $\nuc A=\ger\{\vet{s}_1,\vet{s}_2\}$, um ``plano'' dentro de $\R^4$. Confira: $A\vet{s}_1=(-3+3,-6+6,0)=\zero$ e
+$A\vet{s}_2=(-2+2,-8+8,-4+4)=\zero$.
+\end{exemplo}
+
+\section{Interseção e soma de subespaços}
+
+\begin{proposicao}\label{prop:intersecao}
+Se $U$ e $W$ são subespaços de $V$, então:
+\begin{enumerate*}[label=(\alph*)]
+  \item a interseção $U\cap W$ é um subespaço;\quad
+  \item a soma $U+W:=\{\vet{u}+\vet{w}:\vet{u}\in U,\ \vet{w}\in W\}$ é um subespaço, o menor que contém $U$ e $W$;\quad
+  \item a união $U\cup W$ em geral \emph{não} é subespaço.
+\end{enumerate*}
+\end{proposicao}
+
+\begin{demonstracao}
+(a) $\zero$ está nos dois. Se $\vet{x},\vet{y}$ estão nos dois, $\vet{x}+\vet{y}$ e $c\vet{x}$ também estão, pelo
+fechamento de cada um.
+
+(b) $\zero=\zero+\zero\in U+W$. Além disso, $(\vet{u}+\vet{w})+(\vet{u}'+\vet{w}')=(\vet{u}+\vet{u}')+(\vet{w}+
+\vet{w}')$ e $c(\vet{u}+\vet{w})=c\vet{u}+c\vet{w}$, com as parcelas nos lugares certos. A soma contém $U$
+(tome $\vet{w}=\zero$) e $W$. Um subespaço que contenha $U$ e $W$ contém cada $\vet{u}+\vet{w}$, pelo fechamento.
+
+(c) Em $\R^2$, os eixos $U=\{(x,0)\}$ e $W=\{(0,y)\}$ são subespaços, mas $(1,0)+(0,1)=(1,1)$ não está em nenhum dos
+dois (figura~\ref{fig:subespacos}, à direita). Nesse caso, $U+W=\R^2$.
+\end{demonstracao}
+
+\begin{exemplo}
+Em $\R^3$, os planos $x=0$ e $y=0$ são subespaços. A interseção é o eixo $z$: os vetores com $x=0$ \emph{e} $y=0$.
+A soma é $\R^3$, porque $(a,b,c)=(0,b,c)+(a,0,0)$. Note que, para escrever um vetor da soma, a decomposição não
+precisa ser única: $(a,b,c)=(0,b,0)+(a,0,c)$ também serve, já que os dois planos têm o eixo $z$ em comum.
+\end{exemplo}
+
+\begin{resumo}
+\begin{itemize}
+  \item Um espaço vetorial é um conjunto com soma e multiplicação por número que obedecem a (E1)--(E8). Exemplos:
+        $\R^n$, matrizes, polinômios, funções.
+  \item Subespaço: contém $\zero$ e é fechado para soma e para múltiplos. Em $\R^2$: $\{\zero\}$, retas pela origem,
+        $\R^2$. Em $\R^3$: também os planos pela origem.
+  \item $\ger\{\vet{v}_1,\dots,\vet{v}_k\}$ (todas as combinações) é o menor subespaço que contém os $\vet{v}_i$.
+  \item $\mathcal{C}(A)=\{A\vet{x}\}\subseteq\R^m$ e $\nuc A=\{\vet{x}:A\vet{x}=\zero\}\subseteq\R^n$.
+        $A\vet{x}=\vet{b}$ tem solução $\iff\vet{b}\in\mathcal{C}(A)$; é única $\iff\nuc A=\{\zero\}$.
+  \item O núcleo é gerado pelas soluções especiais (uma por variável livre).
+  \item Interseção e soma de subespaços são subespaços; a união, em geral, não.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Quais destes são subespaços de $\R^3$? (a) $\{(x,y,z):x+y+z=0\}$; (b) $\{(x,y,z):x+y+z=1\}$;
+        (c) $\{(x,y,z):xy=0\}$; (d) $\{(t,2t,-t):t\in\R\}$; (e) $\{(x,y,z):x\le y\}$.
+  \item Quais destes são subespaços de $\R^{2\times2}$? (a) as matrizes com traço zero; (b) as matrizes com
+        determinante zero; (c) as triangulares superiores; (d) as matrizes $A$ com $A\left[\begin{smallmatrix}1\\1\end{smallmatrix}\right]=\zero$.
+  \item Mostre que, num espaço vetorial, $\vet{u}+\vet{w}=\vet{v}+\vet{w}$ implica $\vet{u}=\vet{v}$, usando só
+        (E1)--(E8).
+  \item O vetor $(1,4,7)$ está em $\ger\{(1,1,1),(0,1,2)\}$? E o vetor $(1,0,0)$?
+  \item Descreva geometricamente $\ger\{(1,2,3),(2,4,6)\}$ e $\ger\{(1,0,0),(0,1,0),(1,1,0)\}$.
+  \item Ache as soluções especiais e descreva $\nuc A$ para $A=\begin{bmatrix}1&2&-1\\2&4&-2\end{bmatrix}$ e para
+        $B=\begin{bmatrix}1&2&0&1\\0&0&1&3\\1&2&1&4\end{bmatrix}$.
+  \item Para que vetores $\vet{b}=(b_1,b_2,b_3)$ o sistema com matriz $\begin{bmatrix}1&2\\2&4\\0&1\end{bmatrix}$
+        tem solução? Descreva $\mathcal{C}(A)$ por uma equação.
+  \item Mostre que $\nuc A\subseteq\nuc(BA)$ para qualquer $B$ (com o tamanho certo) e que $\mathcal{C}(AB)\subseteq
+        \mathcal{C}(A)$.
+  \item Mostre que o conjunto das funções $f$ com $f(0)=0$ é um subespaço do espaço das funções, e que o das
+        funções com $f(0)=1$ não é.
+  \item Em $\R^3$, sejam $U$ o plano $x+y+z=0$ e $W$ a reta gerada por $(1,1,1)$. Ache $U\cap W$ e mostre que
+        $U+W=\R^3$.
+\end{exercicios}

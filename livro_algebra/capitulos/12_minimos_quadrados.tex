@@ -1,0 +1,216 @@
+\chapter{Mínimos quadrados}\label{cap:minimos-quadrados}
+
+Medições têm erro. Se você mede a posição de um carro em cinco instantes e quer a reta que melhor descreve o
+movimento, terá cinco equações e duas incógnitas, e quase certamente nenhuma solução exata. O sistema $A\vet{x}=\vet{b}$
+é impossível, mas a pergunta continua fazendo sentido: \emph{qual $\vet{x}$ chega mais perto?} A resposta é a
+projeção do capítulo anterior, e o método se chama \termo{mínimos quadrados}. Ele é, provavelmente, a aplicação mais
+usada da álgebra linear.
+
+\section{A melhor solução aproximada}
+
+\begin{definicao}[solução de mínimos quadrados]
+Uma \termo{solução de mínimos quadrados} de $A\vet{x}=\vet{b}$ é um $\hat{\vet{x}}$ que torna o erro
+$\norma{\vet{b}-A\vet{x}}$ o menor possível. Equivalentemente, torna mínima a soma dos quadrados
+\[
+  \norma{\vet{b}-A\vet{x}}^2=e_1^2+e_2^2+\cdots+e_m^2,\qquad\vet{e}=\vet{b}-A\vet{x},
+\]
+e daí vem o nome.
+\end{definicao}
+
+\begin{teorema}[equações normais]\label{teo:minimos-quadrados}
+$\hat{\vet{x}}$ é solução de mínimos quadrados de $A\vet{x}=\vet{b}$ se e somente se
+\[
+  A\T A\,\hat{\vet{x}}=A\T\vet{b}.
+\]
+Se as colunas de $A$ são independentes, a solução é única: $\hat{\vet{x}}=(A\T A)^{-1}A\T\vet{b}$.
+\end{teorema}
+
+\begin{demonstracao}
+Quando $\vet{x}$ percorre $\R^n$, $A\vet{x}$ percorre $\mathcal{C}(A)$. Então minimizar $\norma{\vet{b}-A\vet{x}}$ é
+achar o ponto de $\mathcal{C}(A)$ mais próximo de $\vet{b}$. O argumento de Pitágoras do
+teorema~\ref{teo:projecao-subespaco} mostra que esse ponto é o único $\vet{p}\in\mathcal{C}(A)$ com
+$\vet{b}-\vet{p}\perp\mathcal{C}(A)$. Esse argumento não usa a independência das colunas. Então $\hat{\vet{x}}$ é
+solução se e somente se $\vet{b}-A\hat{\vet{x}}$ é perpendicular a cada coluna de $A$, isto é,
+$A\T(\vet{b}-A\hat{\vet{x}})=\zero$. Se as colunas são independentes, $A\T A$ é inversível
+(proposição~\ref{prop:ATA}).
+\end{demonstracao}
+
+Repare que não houve derivada nenhuma. Quem já viu cálculo pode conferir que igualar a zero as derivadas parciais de
+$\norma{\vet{b}-A\vet{x}}^2$ dá as mesmas equações. Aqui elas saíram da geometria: \emph{o erro tem que ser
+perpendicular a tudo o que o modelo consegue produzir}. Se não fosse, daria para diminuí-lo.
+
+\section{Ajuste de uma reta}
+
+Temos dados $(t_1,b_1),\dots,(t_m,b_m)$ e procuramos a reta $b=C+Dt$ mais próxima deles. Se a reta passasse por
+todos os pontos, teríamos
+\[
+  \begin{bmatrix}1&t_1\\1&t_2\\\vdots&\vdots\\1&t_m\end{bmatrix}\col{C\\D}=\col{b_1\\b_2\\\vdots\\b_m}.
+\]
+Em geral não passa, e resolvemos por mínimos quadrados. O erro $e_i=b_i-(C+Dt_i)$ é a distância \emph{vertical} do
+ponto à reta, e minimizamos $\sum e_i^2$.
+
+\begin{exemplo}[três pontos]\label{ex:reta3}
+Ajuste uma reta aos pontos $(0,6)$, $(1,0)$ e $(2,0)$. A matriz e o lado direito são
+$A=\left[\begin{smallmatrix}1&0\\1&1\\1&2\end{smallmatrix}\right]$ e $\vet{b}=(6,0,0)$, os mesmos do
+exemplo~\ref{ex:projecao-plano}. Lá já calculamos $\hat{\vet{x}}=(5,-3)$. A melhor reta é
+\[
+  b=5-3t.
+\]
+As alturas da reta nos três instantes são $\vet{p}=(5,2,-1)$ e os erros são $\vet{e}=(1,-2,1)$, com soma dos
+quadrados $1+4+1=6$. Nenhuma outra reta tem soma menor. A figura~\ref{fig:reta3} mostra as duas maneiras de ver o
+mesmo problema: em $\R^2$, uma reta passando perto de três pontos; em $\R^3$, a projeção de $\vet{b}$ no plano
+$\mathcal{C}(A)$, como na figura~\ref{fig:projecao-plano}.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=1.7cm,y=0.6cm]
+  \draw[grade] (-0.5,-1.5) grid (3,6.5);
+  \draw[eixo] (-0.5,0) -- (3.2,0) node[right] {$t$};
+  \draw[eixo] (0,-1.5) -- (0,6.7) node[above] {$b$};
+  \draw[azul,line width=1.2pt] (-0.15,5.45) -- (2.15,-1.45) node[right] {$b=5-3t$};
+  \foreach \t/\b/\p in {0/6/5,1/0/2,2/0/-1}{
+    \draw[acento,line width=1pt] (\t,\b) -- (\t,\p);
+    \fill[azul] (\t,\p) circle (2pt);
+    \fill (\t,\b) circle (2.6pt);}
+  \node[acento,right,font=\small] at (0,5.5) {$e_1=1$};
+  \node[acento,left,font=\small] at (1,1) {$e_2=-2$};
+  \node[acento,right,font=\small] at (2,-0.5) {$e_3=1$};
+  \foreach \y in {2,4,6} \node[left,font=\small] at (0,\y) {$\y$};
+  \foreach \x in {1,2} \node[above left,font=\small] at (\x,0) {$\x$};
+\end{tikzpicture}
+\caption{A reta de mínimos quadrados para $(0,6)$, $(1,0)$, $(2,0)$. Os segmentos laranja são os erros verticais
+$\vet{e}=(1,-2,1)$; a reta $5-3t$ torna mínima a soma dos quadrados deles. Note que $1-2+1=0$.}
+\label{fig:reta3}
+\end{figure}
+
+Os erros do exemplo somam zero, e isso não é coincidência.
+
+\begin{proposicao}[os erros somam zero]\label{prop:erros-soma-zero}
+Se o modelo tem um termo constante (uma coluna de uns em $A$), os erros de mínimos quadrados somam zero. No ajuste de
+uma reta, isso faz a reta passar pelo ponto médio $(\bar t,\bar b)$, em que $\bar t=\frac1m\sum t_i$ e
+$\bar b=\frac1m\sum b_i$.
+\end{proposicao}
+
+\begin{demonstracao}
+O erro $\vet{e}$ é perpendicular a cada coluna de $A$, em particular à coluna $(1,\dots,1)$, e
+$(1,\dots,1)\cdot\vet{e}=\sum e_i=0$. Na reta, $\sum(b_i-C-Dt_i)=0$; dividindo por $m$, $\bar b-C-D\bar t=0$, ou seja,
+$\bar b=C+D\bar t$.
+\end{demonstracao}
+
+\subsection{As fórmulas da reta}
+
+Para a reta, as equações normais são um sistema $2\times2$ que dá para escrever de uma vez:
+\[
+  A\T A=\begin{bmatrix}m&\sum t_i\\\sum t_i&\sum t_i^2\end{bmatrix},\qquad
+  A\T\vet{b}=\col{\sum b_i\\\sum t_ib_i}.
+\]
+Fica ainda mais simples quando os instantes são \emph{centrados}, isto é, quando $\sum t_i=0$. Isso sempre se
+consegue medindo o tempo a partir de $\bar t$. Nesse caso, $A\T A$ é diagonal, e
+\[
+  C=\frac{\sum b_i}{m}=\bar b,\qquad D=\frac{\sum t_ib_i}{\sum t_i^2}.
+\]
+Matriz diagonal porque as duas colunas, $(1,\dots,1)$ e $(t_1,\dots,t_m)$, ficaram ortogonais. É a vantagem das
+bases ortogonais aparecendo de novo.
+
+\section{Ajustar mais do que retas}
+
+Nada no método exige que o modelo seja uma reta. Exige só que ele seja \emph{linear nos parâmetros
+desconhecidos}. Uma parábola $C+Dt+Et^2$ dá uma matriz com três colunas, $1$, $t_i$ e $t_i^2$. Um plano
+$z=C+Dx+Ey$ dá colunas $1$, $x_i$ e $y_i$. A matriz muda e o método é o mesmo.
+
+\begin{exemplo}[reta e parábola para os mesmos dados]\label{ex:parabola}
+Os dados são $t=-2,-1,0,1,2$ e $\vet{b}=(4,2,1,1,2)$. Os instantes já são centrados.
+
+\emph{Reta.} $C=\bar b=10/5=2$ e $D=\dfrac{-8-2+0+1+4}{4+1+0+1+4}=-\dfrac12$. A reta é $2-\frac t2$, com alturas
+$(3,\,2{,}5,\,2,\,1{,}5,\,1)$ e erros $(1,\,-0{,}5,\,-1,\,-0{,}5,\,1)$, cuja soma dos quadrados é $3{,}5$.
+
+\emph{Parábola.} Com as colunas $1$, $t$, $t^2$:
+\[
+  A\T A=\begin{bmatrix}5&0&10\\0&10&0\\10&0&34\end{bmatrix},\qquad A\T\vet{b}=\col{10\\-5\\27}.
+\]
+A segunda equação dá $D=-\frac12$. A primeira e a terceira formam $5C+10E=10$ e $10C+34E=27$. Da primeira,
+$C=2-2E$; substituindo, $20+14E=27$, logo $E=\frac12$ e $C=1$. A parábola $1-\frac t2+\frac{t^2}2$ passa
+\emph{exatamente} pelos cinco pontos: por exemplo, em $t=2$ dá $1-1+2=2$. O erro é zero, porque $\vet{b}$ estava
+em $\mathcal{C}(A)$ (figura~\ref{fig:parabola}).
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.85]
+  \draw[grade] (-2.5,-0.5) grid (2.5,4.5);
+  \draw[eixo] (-2.6,0) -- (2.7,0) node[right] {$t$};
+  \draw[eixo] (0,-0.5) -- (0,4.7) node[above] {$b$};
+  \draw[azul,line width=1.1pt] (-2.4,3.2) -- (2.4,0.8) node[right] {reta $2-\frac t2$};
+  \draw[verde,line width=1.1pt,domain=-2.25:2.45,samples=60] plot (\x,{1-\x/2+\x*\x/2});
+  \node[verde,font=\small] at (2.5,3.6) {parábola};
+  \foreach \t/\b/\p in {-2/4/3,-1/2/2.5,0/1/2,1/1/1.5,2/2/1}{
+    \draw[acento,line width=0.9pt] (\t,\b) -- (\t,\p);
+    \fill (\t,\b) circle (2.4pt);}
+  \foreach \x in {-2,-1,1,2} \node[below,font=\small] at (\x,0) {$\x$};
+\end{tikzpicture}
+\caption{Os dados do exemplo~\ref{ex:parabola}. A reta (azul) deixa erros (laranja) de soma dos quadrados $3{,}5$;
+a parábola (verde) passa por todos os pontos. Mais parâmetros nunca aumentam o erro, porque o espaço das colunas
+fica maior.}
+\label{fig:parabola}
+\end{figure}
+
+\begin{atencao}
+Mais parâmetros sempre diminuem o erro, ou pelo menos não o aumentam. Isso não quer dizer que o modelo fique
+melhor. Com cinco pontos, um polinômio de grau 4 passa por todos e ``explica'' até o ruído das medições. Escolher o
+modelo é uma decisão sobre o fenômeno, não sobre a álgebra.
+\end{atencao}
+
+\section{Mínimos quadrados com \texorpdfstring{$QR$}{QR}}
+
+Se $A=QR$ (teorema~\ref{teo:QR}), então $A\T A=R\T R$ e $A\T\vet{b}=R\T Q\T\vet{b}$. Cancelando $R\T$, que é
+inversível, as equações normais viram
+\[
+  R\hat{\vet{x}}=Q\T\vet{b},
+\]
+um sistema triangular. Nos computadores, esse é o caminho preferido, porque formar $A\T A$ amplifica os erros de
+arredondamento.
+
+\begin{exemplo}
+Para $A=\left[\begin{smallmatrix}1&3\\2&3\\2&0\end{smallmatrix}\right]$, o exercício~11.7 dá
+$Q=\frac13\left[\begin{smallmatrix}1&2\\2&1\\2&-2\end{smallmatrix}\right]$ e
+$R=\left[\begin{smallmatrix}3&3\\0&3\end{smallmatrix}\right]$. Com $\vet{b}=(3,0,3)$:
+$Q\T\vet{b}=\frac13(3+0+6,\;6+0-6)=(3,0)$. Resolvendo de baixo para cima, $3\hat x_2=0$ dá $\hat x_2=0$, e
+$3\hat x_1+3\hat x_2=3$ dá $\hat x_1=1$. Pelas equações normais:
+$A\T A=\left[\begin{smallmatrix}9&9\\9&18\end{smallmatrix}\right]$, $A\T\vet{b}=(9,9)$, e $(1,0)$ de fato resolve.
+\end{exemplo}
+
+\section{E quando as colunas são dependentes?}
+
+Se as colunas de $A$ são dependentes, $A\T A$ não é inversível. As equações normais continuam tendo solução (o
+ponto mais próximo $\vet{p}$ existe sempre), mas agora há infinitas: somar a $\hat{\vet{x}}$ qualquer vetor de
+$\nuc A$ não muda $A\hat{\vet{x}}$. Entre todas elas, existe uma mais curta, e a matriz que a produz é a
+\emph{pseudoinversa}, assunto do capítulo~\capnum{pseudoinversa}.
+
+\begin{resumo}
+\begin{itemize}
+  \item Mínimos quadrados: minimizar $\norma{\vet{b}-A\vet{x}}^2$. Solução: $A\T A\hat{\vet{x}}=A\T\vet{b}$.
+  \item Geometria: $A\hat{\vet{x}}$ é a projeção de $\vet{b}$ em $\mathcal{C}(A)$; o erro é perpendicular às colunas.
+  \item Reta $C+Dt$: colunas $1$ e $t_i$. Com tempos centrados, $C=\bar b$ e $D=\sum t_ib_i/\sum t_i^2$.
+  \item Com termo constante, os erros somam zero e a reta passa por $(\bar t,\bar b)$.
+  \item Qualquer modelo linear nos parâmetros (parábola, plano) funciona do mesmo jeito.
+  \item Com $A=QR$: $R\hat{\vet{x}}=Q\T\vet{b}$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Mostre que a melhor constante $C$ para os dados $b_1,\dots,b_m$ (isto é, a solução de mínimos quadrados de
+        $C=b_i$, $i=1,\dots,m$) é a média $\bar b$.
+  \item Ajuste uma reta aos pontos $(0,0)$, $(1,1)$, $(2,3)$. Calcule os erros e confira que somam zero.
+  \item Ajuste uma reta pela origem, $b=Dt$, aos pontos $(1,2)$, $(2,3)$, $(3,5)$.
+  \item Resolva por mínimos quadrados o sistema $x+y=2$, $x-y=0$, $x+2y=4$.
+  \item Ajuste um plano $z=C+Dx+Ey$ aos pontos $(x,y,z)=(0,0,1)$, $(1,0,2)$, $(0,1,2)$, $(1,1,4)$.
+  \item Use $A=QR$ do exemplo da seção anterior para resolver por mínimos quadrados $A\vet{x}=(1,1,1)$.
+  \item Mostre que $A\T A\vet{x}=A\T\vet{b}$ sempre tem solução, mesmo com colunas dependentes. (Dica: a projeção
+        $\vet{p}$ existe e está em $\mathcal{C}(A)$.)
+  \item Se $\vet{b}$ já está em $\mathcal{C}(A)$, qual é a solução de mínimos quadrados? E se $\vet{b}$ é
+        perpendicular a $\mathcal{C}(A)$?
+  \item Ajuste $b=C+Dt$ aos pontos $(-1,1)$, $(0,2)$, $(1,6)$, usando as fórmulas para tempos centrados.
+  \item Uma grandeza decai como $y=ce^{-kt}$. Explique como achar $c$ e $k$ por mínimos quadrados a partir de
+        medições $(t_i,y_i)$ positivas. (Dica: tome logaritmos.)
+\end{exercicios}

@@ -1,0 +1,31 @@
+import sys, os; sys.path.insert(0, os.path.dirname(__file__))
+from comum import *
+A = M([[2,1],[5,3]]); confere("inv2", inversa(A), M([[3,-1],[-5,2]])); confere("sist", mul(inversa(A), coluna(4,7)), coluna(5,-6))
+confere("cisalh inv", inversa(M([[1,1],[0,1]])), M([[1,-1],[0,1]]))
+E = M([[1,0,0],[0,1,0],[-2,0,1]]); confere("elementar", mul(E, M([[1,2],[3,4],[5,6]])), M([[1,2],[3,4],[3,2]]))
+A3 = M([[1,2,3],[0,1,4],[5,6,0]]); Ai = M([[-24,18,5],[20,-15,-4],[-5,4,1]])
+confere("inv3", inversa(A3), Ai); confere("AAi", mul(A3,Ai), I(3))
+# passos intermediários do Gauss-Jordan
+aum = [list(A3[i]) + I(3)[i] for i in range(3)]
+aum = opl(aum,3,1,-5); confere("gj1", aum[2], [0,-4,-15,-5,0,1])
+aum = opl(aum,3,2,4); confere("gj2", aum[2], [0,0,1,-5,4,1])
+aum = opl(opl(aum,2,3,-4),1,3,-3); confere("gj3", aum[:2], [[1,2,0,16,-12,-3],[0,1,0,20,-15,-4]])
+aum = opl(aum,1,2,-2); confere("gj4", aum[0], [1,0,0,-24,18,5])
+A = M([[2,1,1],[4,-6,0],[-2,7,2]]); L = M([[1,0,0],[2,1,0],[-1,-1,1]]); U = M([[2,1,1],[0,-8,-2],[0,0,1]])
+confere("LU", mul(L,U), A)
+s = opl(opl(A,2,1,-2),3,1,1); confere("lu passo", s, M([[2,1,1],[0,-8,-2],[0,8,3]])); confere("lu U", opl(s,3,2,1), U)
+confere("LU resolve", mul(A, coluna(1,1,2)), coluna(5,-2,9)); confere("c", mul(L, coluna(5,-12,2)), coluna(5,-2,9))
+confere("PA", mul(M([[0,1],[1,0]]), M([[0,2],[1,3]])), M([[1,3],[0,2]]))
+# exercícios
+print("5.1", inversa(M([[3,4],[2,3]])), mul(inversa(M([[3,4],[2,3]])), coluna(1,2)))
+print("5.2", inversa(M([[1,1,0],[0,1,1],[1,0,1]])))
+N = M([[0,1,0],[0,0,1],[0,0,0]]); confere("5.7", inversa(M([[1,-1,0],[0,1,-1],[0,0,1]])), msoma(msoma(I(3),N),mul(N,N)))
+A8 = M([[1,2,1],[2,5,3],[1,3,4]]); s = opl(opl(A8,2,1,-2),3,1,-1); print("5.8 passo", s); s = opl(s,3,2,-1); print("U", s)
+L8 = M([[1,0,0],[2,1,0],[1,1,1]]); confere("5.8 LU", mul(L8, s), A8); print("x", mul(inversa(A8), coluna(4,11,10)))
+# 5.6: elementares de [[1,2],[3,4]]
+E1 = M([[1,0],[-3,1]]); E2 = M([[1,0],[0,F(-1,2)]]); E3 = M([[1,-2],[0,1]])
+confere("5.6", mul(E3, mul(E2, mul(E1, M([[1,2],[3,4]])))), I(2))
+print("5.6 inversas", inversa(E1), inversa(E2), inversa(E3))
+confere("5.6 produto", mul(mul(inversa(E1), inversa(E2)), inversa(E3)), M([[1,2],[3,4]]))
+confere("5.8 b", mul(M([[1,2,1],[2,5,3],[1,3,4]]), coluna(1,1,1)), coluna(4,10,8))
+fim()

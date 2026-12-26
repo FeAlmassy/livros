@@ -1,0 +1,653 @@
+\chapter{Produto escalar: comprimento, ângulo e projeção}\label{cap:produto-escalar}
+
+No capítulo anterior, vetores só sabiam ser somados e esticados. Faltava medir: qual é o \emph{tamanho} de um
+vetor? Qual é o \emph{ângulo} entre dois vetores? Quando dois vetores são \emph{perpendiculares}? Uma única
+operação responde às três perguntas: o \termo{produto escalar}. Vamos partir do teorema de Pitágoras e chegar, no
+fim do capítulo, a projeções, ao produto vetorial e às equações de retas e planos.
+
+\section{Comprimento de um vetor}
+
+Em $\R^2$, o vetor $\vet{v}=(v_1,v_2)$ é a hipotenusa de um triângulo retângulo de catetos $|v_1|$ e $|v_2|$
+(figura~\ref{fig:pitagoras}). Pelo teorema de Pitágoras, seu comprimento é $\sqrt{v_1^2+v_2^2}$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.9]
+  \plano{-0.5}{4.5}{-0.5}{4.5}
+  \draw[auxiliar] (3,0) -- (3,4);
+  \draw (2.75,0) -- (2.75,0.25) -- (3,0.25);
+  \draw[vetor,azul] (0,0) -- (3,4) node[above] {$\vet{v}=(3,4)$};
+  \node[below] at (1.5,0) {\small $v_1=3$};
+  \node[right] at (3,2) {\small $v_2=4$};
+  \node[azul,above left] at (1.5,2) {$\norma{\vet{v}}=5$};
+\end{tikzpicture}
+\caption{O comprimento de $(3,4)$ é $\sqrt{3^2+4^2}=\sqrt{25}=5$, pelo teorema de Pitágoras.}
+\label{fig:pitagoras}
+\end{figure}
+
+Em $\R^3$, usamos Pitágoras duas vezes (figura~\ref{fig:caixa}). O vetor $\vet{v}=(v_1,v_2,v_3)$ é a diagonal de
+uma caixa de lados $|v_1|$, $|v_2|$, $|v_3|$. A diagonal do chão da caixa mede $d=\sqrt{v_1^2+v_2^2}$. A
+diagonal da caixa é a hipotenusa de outro triângulo retângulo, de catetos $d$ (no chão) e $|v_3|$ (em pé), e mede
+$\sqrt{d^2+v_3^2}=\sqrt{v_1^2+v_2^2+v_3^2}$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.0,x={(-0.7cm,-0.55cm)},y={(1.1cm,0cm)},z={(0cm,0.55cm)}]
+  \def\a{2}\def\b{3}\def\c{6}
+  \draw[eixo] (0,0,0) -- (3.2,0,0) node[below left] {\small $x$};
+  \draw[eixo] (0,0,0) -- (0,4.2,0) node[right] {\small $y$};
+  \draw[eixo] (0,0,0) -- (0,0,6.8) node[above] {\small $z$};
+  \draw[comentario!60!fundopagina] (\a,0,0) -- (\a,\b,0) -- (0,\b,0);
+  \draw[comentario!60!fundopagina] (0,0,\c) -- (\a,0,\c) -- (\a,\b,\c) -- (0,\b,\c) -- cycle;
+  \draw[comentario!60!fundopagina] (\a,0,0) -- (\a,0,\c); \draw[comentario!60!fundopagina] (\a,\b,0) -- (\a,\b,\c);
+  \draw[comentario!60!fundopagina] (0,\b,0) -- (0,\b,\c);
+  \draw[acento,line width=0.9pt] (0,0,0) -- (\a,\b,0);
+  \node[acento,above right] at (1.2,1.6,0) {\small $d=\sqrt{13}$};
+  \draw[vetor,azul] (0,0,0) -- (\a,\b,\c) node[right,xshift=4pt] {$\vet{v}=(2,3,6)$};
+  \node[left] at (1,0,0) {\small 2}; \node[below] at (\a,1.5,0) {\small 3}; \node[right] at (\a,\b,3) {\small 6};
+\end{tikzpicture}
+\caption{Pitágoras duas vezes: no chão, $d^2=2^2+3^2=13$; na diagonal da caixa,
+$\norma{\vet{v}}^2=d^2+6^2=49$, e $\norma{\vet{v}}=7$.}
+\label{fig:caixa}
+\end{figure}
+
+O padrão é claro: soma dos quadrados das componentes, e a raiz. Em $\R^4$ ou $\R^{100}$ não há desenho, mas
+\emph{definimos} o comprimento pela mesma fórmula, que é a única que concorda com Pitágoras em $\R^2$ e $\R^3$.
+
+\begin{definicao}[norma]
+A \termo{norma} (ou \termo{comprimento}) de $\vet{v}=(v_1,\dots,v_n)\in\R^n$ é
+\[
+  \norma{\vet{v}} := \sqrt{v_1^2+v_2^2+\dots+v_n^2}.
+\]
+Um vetor de norma 1 é chamado \termo{unitário}.
+\end{definicao}
+
+\begin{proposicao}[propriedades da norma]\label{prop:norma}
+Para todo $\vet{v}\in\R^n$ e todo $c\in\R$:
+\begin{enumerate}[label=(\alph*)]
+  \item $\norma{\vet{v}}\ge0$, e $\norma{\vet{v}}=0$ só quando $\vet{v}=\zero$;
+  \item $\norma{c\,\vet{v}}=|c|\,\norma{\vet{v}}$.
+\end{enumerate}
+\end{proposicao}
+
+\begin{demonstracao}
+(a) A raiz quadrada é sempre $\ge0$. Se $\norma{\vet{v}}=0$, então $v_1^2+\dots+v_n^2=0$. Cada $v_i^2$ é
+$\ge0$, e uma soma de números $\ge0$ só dá zero se todos forem zero; logo, todo $v_i=0$.
+
+(b) $\norma{c\vet{v}}=\sqrt{(cv_1)^2+\dots+(cv_n)^2}=\sqrt{c^2(v_1^2+\dots+v_n^2)}=\sqrt{c^2}\,\norma{\vet{v}}
+=|c|\,\norma{\vet{v}}$. Atenção: $\sqrt{c^2}=|c|$, e não $c$; por exemplo, $\sqrt{(-3)^2}=3$.
+\end{demonstracao}
+
+A propriedade (b) dá uma receita para \termo{normalizar} um vetor, isto é, achar o vetor unitário com a mesma
+direção e sentido: se $\vet{v}\ne\zero$, o vetor $\dfrac{1}{\norma{\vet{v}}}\vet{v}$ tem norma
+$\dfrac{1}{\norma{\vet{v}}}\norma{\vet{v}}=1$.
+
+\begin{exemplo}
+Normalize $\vet{v}=(3,4)$ e $\vet{w}=(2,3,6)$.
+\solucao $\norma{\vet{v}}=5$, então o unitário é $\tfrac15(3,4)=(\tfrac35,\tfrac45)$. Conferindo:
+$\tfrac{9}{25}+\tfrac{16}{25}=1$. \checkmark\ E $\norma{\vet{w}}=\sqrt{4+9+36}=7$, com unitário
+$(\tfrac27,\tfrac37,\tfrac67)$.
+\end{exemplo}
+
+A distância entre dois pontos $P$ e $Q$ é o comprimento do deslocamento que leva um ao outro:
+$\operatorname{dist}(P,Q)=\norma{\vet{q}-\vet{p}}$. Por exemplo, de $(1,2)$ a $(4,6)$ a distância é
+$\norma{(3,4)}=5$.
+
+\section{O produto escalar}
+
+\begin{definicao}[produto escalar]
+O \termo{produto escalar} de $\vet{u}=(u_1,\dots,u_n)$ e $\vet{v}=(v_1,\dots,v_n)$ é o \emph{número}
+\[
+  \vet{u}\cdot\vet{v} := u_1v_1+u_2v_2+\dots+u_nv_n.
+\]
+Multiplica-se componente com componente e somam-se os resultados.
+\end{definicao}
+
+\begin{exemplo}
+$(1,2,3)\cdot(4,-5,6)=1\cdot4+2\cdot(-5)+3\cdot6=4-10+18=12$.
+\end{exemplo}
+
+\begin{atencao}
+O resultado do produto escalar é um \emph{número}, não um vetor (daí o nome: ``escalar''). Por isso não faz
+sentido escrever $(\vet{u}\cdot\vet{v})\cdot\vet{w}$ como produto escalar: $\vet{u}\cdot\vet{v}$ é um número, e
+um número vezes $\vet{w}$ é uma multiplicação por escalar.
+\end{atencao}
+
+A ligação com a norma é imediata: $\vet{v}\cdot\vet{v}=v_1^2+\dots+v_n^2=\norma{\vet{v}}^2$. As outras
+propriedades saem, como no capítulo anterior, das componentes.
+
+\begin{teorema}[propriedades do produto escalar]\label{teo:prop-escalar}
+Para $\vet{u},\vet{v},\vet{w}\in\R^n$ e $c\in\R$:
+\begin{enumerate}[label=(\arabic*)]
+  \item $\vet{u}\cdot\vet{v}=\vet{v}\cdot\vet{u}$;
+  \item $\vet{u}\cdot(\vet{v}+\vet{w})=\vet{u}\cdot\vet{v}+\vet{u}\cdot\vet{w}$;
+  \item $(c\,\vet{u})\cdot\vet{v}=c\,(\vet{u}\cdot\vet{v})=\vet{u}\cdot(c\,\vet{v})$;
+  \item $\vet{v}\cdot\vet{v}=\norma{\vet{v}}^2\ge0$, com igualdade só se $\vet{v}=\zero$.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+(1) $\sum u_iv_i=\sum v_iu_i$, porque $u_iv_i=v_iu_i$ para cada $i$.
+(2) $\vet{u}\cdot(\vet{v}+\vet{w})=\sum u_i(v_i+w_i)=\sum(u_iv_i+u_iw_i)=\sum u_iv_i+\sum u_iw_i$; a última
+passagem só reagrupa as parcelas de uma soma.
+(3) $\sum (cu_i)v_i=c\sum u_iv_i=\sum u_i(cv_i)$.
+(4) É a proposição~\ref{prop:norma}(a), já que $\vet{v}\cdot\vet{v}=\norma{\vet{v}}^2$.
+\end{demonstracao}
+
+Com essas regras, expandimos expressões com produto escalar como expandimos $(a+b)^2$. Esta conta vai ser usada
+três vezes neste capítulo:
+\begin{equation}\label{eq:expansao}
+\begin{aligned}
+  \norma{\vet{u}-\vet{v}}^2 &= (\vet{u}-\vet{v})\cdot(\vet{u}-\vet{v}) \\
+  &= \vet{u}\cdot\vet{u}-\vet{u}\cdot\vet{v}-\vet{v}\cdot\vet{u}+\vet{v}\cdot\vet{v}
+     && \text{\small\color{comentario}(propriedades 2 e 3)}\\
+  &= \norma{\vet{u}}^2-2\,\vet{u}\cdot\vet{v}+\norma{\vet{v}}^2
+     && \text{\small\color{comentario}(propriedades 1 e 4)}
+\end{aligned}
+\end{equation}
+Do mesmo jeito, $\norma{\vet{u}+\vet{v}}^2=\norma{\vet{u}}^2+2\,\vet{u}\cdot\vet{v}+\norma{\vet{v}}^2$.
+
+\section{O ângulo entre dois vetores}
+
+Por enquanto o produto escalar é só uma conta. O que ele significa? A resposta vem da geometria.
+
+\begin{teorema}[lei dos cossenos]\label{teo:lei-cossenos}
+Num triângulo com lados de comprimentos $a$ e $b$ formando um ângulo $\theta$ entre si, o terceiro lado $c$
+satisfaz
+\[
+  c^2=a^2+b^2-2ab\cos\theta.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Comprimentos e ângulos não mudam se movermos o triângulo, então podemos colocá-lo onde for mais cômodo: o vértice
+do ângulo $\theta$ na origem e o lado $a$ sobre o eixo $x$ (figura~\ref{fig:lei-cossenos}). O lado $a$ vai até o
+ponto $A=(a,0)$. O lado $b$ sai da origem com ângulo $\theta$ e, pela definição de seno e cosseno no círculo de raio
+$b$, termina em $B=(b\cos\theta,\;b\sin\theta)$. O terceiro lado liga $A$ a $B$; pela fórmula da distância,
+\begin{align*}
+  c^2 &= (a-b\cos\theta)^2+(0-b\sin\theta)^2 \\
+      &= a^2-2ab\cos\theta+b^2\cos^2\theta+b^2\sin^2\theta \\
+      &= a^2-2ab\cos\theta+b^2(\cos^2\theta+\sin^2\theta) = a^2+b^2-2ab\cos\theta,
+\end{align*}
+usando $\cos^2\theta+\sin^2\theta=1$. A conta vale para qualquer $\theta$ entre $0$ e $180^\circ$, agudo ou
+obtuso.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.0]
+  \plano{-0.5}{5}{-0.5}{3}
+  \coordinate (O) at (0,0); \coordinate (A) at (4.2,0); \coordinate (B) at ({3.2*cos(55)},{3.2*sin(55)});
+  \draw[line width=1pt,acento] (O) -- (A) node[midway,below] {$a$};
+  \draw[line width=1pt,verde] (O) -- (B) node[midway,above left] {$b$};
+  \draw[line width=1pt,azul] (A) -- (B) node[midway,above right] {$c$};
+  \pic[draw,angle radius=0.7cm,"$\theta$",angle eccentricity=1.4] {angle=A--O--B};
+  \node[ponto,label=below:{$A=(a,0)$}] at (A) {};
+  \node[ponto,label=above:{$B=(b\cos\theta,\,b\sin\theta)$}] at (B) {};
+  \draw[auxiliar] (B) -- ({3.2*cos(55)},0);
+\end{tikzpicture}
+\caption{A lei dos cossenos, com o triângulo colocado em posição cômoda.}
+\label{fig:lei-cossenos}
+\end{figure}
+
+Agora a ligação. Dois vetores $\vet{u}$ e $\vet{v}$ não nulos, desenhados a partir da origem, formam um triângulo
+de lados $\norma{\vet{u}}$, $\norma{\vet{v}}$ e $\norma{\vet{u}-\vet{v}}$ (o terceiro lado liga as duas pontas,
+como na figura~\ref{fig:diferenca} do capítulo anterior). Chamando de $\theta$ o ângulo entre eles, temos duas
+expressões para o mesmo número $\norma{\vet{u}-\vet{v}}^2$:
+\begin{align*}
+  \text{pela lei dos cossenos:}\quad & \norma{\vet{u}}^2+\norma{\vet{v}}^2-2\norma{\vet{u}}\norma{\vet{v}}\cos\theta,\\
+  \text{pela expansão \eqref{eq:expansao}:}\quad & \norma{\vet{u}}^2+\norma{\vet{v}}^2-2\,\vet{u}\cdot\vet{v}.
+\end{align*}
+Comparando, chegamos ao significado geométrico do produto escalar.
+
+\begin{teorema}[produto escalar e ângulo]\label{teo:angulo}
+Para vetores não nulos $\vet{u},\vet{v}$ de $\R^2$ ou $\R^3$ que formam um ângulo $\theta$,
+\[
+  \vet{u}\cdot\vet{v}=\norma{\vet{u}}\,\norma{\vet{v}}\cos\theta,
+  \qquad\text{ou seja,}\qquad
+  \cos\theta=\frac{\vet{u}\cdot\vet{v}}{\norma{\vet{u}}\,\norma{\vet{v}}}.
+\]
+\end{teorema}
+
+\begin{exemplo}
+Qual é o ângulo entre $\vet{u}=(3,1)$ e $\vet{v}=(1,2)$?
+\solucao $\vet{u}\cdot\vet{v}=3+2=5$, $\norma{\vet{u}}=\sqrt{10}$, $\norma{\vet{v}}=\sqrt5$. Então
+\[
+  \cos\theta=\frac{5}{\sqrt{10}\sqrt5}=\frac{5}{\sqrt{50}}=\frac{5}{5\sqrt2}=\frac{1}{\sqrt2},
+\]
+e $\theta=45^\circ$ (figura~\ref{fig:angulo45}).
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.0]
+  \plano{-0.5}{3.5}{-0.5}{2.5}
+  \coordinate (O) at (0,0);\coordinate (U) at (3,1);\coordinate (V) at (1,2);
+  \draw[vetor,acento] (O) -- (U) node[right] {$\vet{u}=(3,1)$};
+  \draw[vetor,verde] (O) -- (V) node[above] {$\vet{v}=(1,2)$};
+  \pic[draw,angle radius=0.9cm,"$45^\circ$",angle eccentricity=1.55] {angle=U--O--V};
+\end{tikzpicture}
+\caption{$\cos\theta=5/(\sqrt{10}\sqrt5)=1/\sqrt2$, e o ângulo é de $45^\circ$.}
+\label{fig:angulo45}
+\end{figure}
+
+O sinal do produto escalar já diz muito, sem calcular ângulo nenhum (figura~\ref{fig:sinais}): como as normas
+são positivas, $\vet{u}\cdot\vet{v}$ tem o sinal de $\cos\theta$. Positivo: ângulo agudo (os vetores ``apontam
+para o mesmo lado''). Zero: ângulo reto. Negativo: ângulo obtuso.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.8]
+  \begin{scope}
+    \draw[vetor,acento] (0,0) -- (2.5,0) node[below] {$\vet{u}$};
+    \draw[vetor,verde] (0,0) -- (1.6,1.6) node[above] {$\vet{v}$};
+    \node at (1.2,-1) {\small $\vet{u}\cdot\vet{v}>0$, agudo};
+  \end{scope}
+  \begin{scope}[xshift=5cm]
+    \draw[vetor,acento] (0,0) -- (2.5,0) node[below] {$\vet{u}$};
+    \draw[vetor,verde] (0,0) -- (0,2) node[above] {$\vet{v}$};
+    \draw (0,0.25) -- (0.25,0.25) -- (0.25,0);
+    \node at (1.2,-1) {\small $\vet{u}\cdot\vet{v}=0$, reto};
+  \end{scope}
+  \begin{scope}[xshift=10.5cm]
+    \draw[vetor,acento] (0,0) -- (2.5,0) node[below] {$\vet{u}$};
+    \draw[vetor,verde] (0,0) -- (-1.5,1.6) node[above] {$\vet{v}$};
+    \node at (0.6,-1) {\small $\vet{u}\cdot\vet{v}<0$, obtuso};
+  \end{scope}
+\end{tikzpicture}
+\caption{O sinal do produto escalar diz se o ângulo é agudo, reto ou obtuso.}
+\label{fig:sinais}
+\end{figure}
+
+\subsection{E em $\R^n$?}
+Em $\R^4$ não há desenho, então o teorema~\ref{teo:angulo} não pode ser demonstrado, mas podemos usá-lo como
+\emph{definição}: o ângulo entre $\vet{u}$ e $\vet{v}$ é o $\theta$ entre $0^\circ$ e $180^\circ$ com
+$\cos\theta=\dfrac{\vet{u}\cdot\vet{v}}{\norma{\vet{u}}\norma{\vet{v}}}$. Há um problema: um cosseno está sempre
+entre $-1$ e $1$. Se esse quociente desse, digamos, $1{,}3$, não existiria ângulo nenhum. O teorema seguinte, um
+dos mais usados de toda a matemática, garante que isso nunca acontece.
+
+\begin{teorema}[desigualdade de Cauchy--Schwarz]\label{teo:cs}
+Para quaisquer $\vet{u},\vet{v}\in\R^n$,
+\[
+  |\vet{u}\cdot\vet{v}|\le\norma{\vet{u}}\,\norma{\vet{v}},
+\]
+e a igualdade vale exatamente quando um dos vetores é múltiplo do outro.
+\end{teorema}
+
+\begin{demonstracao}
+Se $\vet{v}=\zero$, os dois lados valem 0 e não há o que provar. Suponha $\vet{v}\ne\zero$.
+
+A ideia é olhar para o vetor $\vet{u}-t\vet{v}$, em que $t$ é um número que vamos escolher. Qualquer que seja $t$,
+uma norma ao quadrado é $\ge0$. Expandindo como em \eqref{eq:expansao}:
+\[
+  0\le\norma{\vet{u}-t\vet{v}}^2=\norma{\vet{u}}^2-2t\,(\vet{u}\cdot\vet{v})+t^2\norma{\vet{v}}^2.
+\]
+O lado direito é uma parábola em $t$, que abre para cima. A melhor escolha de $t$ é a do vértice da parábola,
+$t=\dfrac{\vet{u}\cdot\vet{v}}{\norma{\vet{v}}^2}$ (a fórmula $-b/(2a)$ do ensino médio). Com esse $t$:
+\[
+  0\le\norma{\vet{u}}^2-2\frac{(\vet{u}\cdot\vet{v})^2}{\norma{\vet{v}}^2}+\frac{(\vet{u}\cdot\vet{v})^2}{\norma{\vet{v}}^2}
+   =\norma{\vet{u}}^2-\frac{(\vet{u}\cdot\vet{v})^2}{\norma{\vet{v}}^2}.
+\]
+Multiplicando por $\norma{\vet{v}}^2>0$: $(\vet{u}\cdot\vet{v})^2\le\norma{\vet{u}}^2\norma{\vet{v}}^2$. Tirando
+a raiz dos dois lados (ambos são $\ge0$), $|\vet{u}\cdot\vet{v}|\le\norma{\vet{u}}\norma{\vet{v}}$.
+
+\emph{Quando vale a igualdade?} Exatamente quando o lado direito da primeira desigualdade é zero para esse $t$, ou
+seja, $\norma{\vet{u}-t\vet{v}}=0$, ou seja (proposição~\ref{prop:norma}), $\vet{u}=t\vet{v}$. Reciprocamente, se
+$\vet{u}=c\vet{v}$, então $|\vet{u}\cdot\vet{v}|=|c|\norma{\vet{v}}^2=\norma{\vet{u}}\norma{\vet{v}}$.
+\end{demonstracao}
+
+\begin{porque}[De onde veio a ideia de olhar para $\vet{u}-t\vet{v}$?]
+Da geometria: entre todos os pontos $t\vet{v}$ da reta de $\vet{v}$, o vértice da parábola é o que fica mais
+perto de $\vet{u}$. A desigualdade diz apenas que essa menor distância ao quadrado não é negativa. Na seção de
+projeções vamos reencontrar exatamente esse $t$.
+\end{porque}
+
+\begin{exemplo}
+Para $\vet{u}=(1,2,3)$ e $\vet{v}=(4,-5,6)$: $|\vet{u}\cdot\vet{v}|=12$ e
+$\norma{\vet{u}}\norma{\vet{v}}=\sqrt{14}\sqrt{77}=\sqrt{1078}\approx32{,}8$. De fato, $12\le32{,}8$. O ângulo
+entre eles é o $\theta$ com $\cos\theta=12/\sqrt{1078}\approx0{,}365$, cerca de $68{,}6^\circ$.
+\end{exemplo}
+
+Uma consequência de Cauchy--Schwarz é a desigualdade que dá nome a ``o caminho mais curto entre dois pontos é a
+linha reta''.
+
+\begin{teorema}[desigualdade triangular]\label{teo:triangular}
+Para quaisquer $\vet{u},\vet{v}\in\R^n$, $\;\norma{\vet{u}+\vet{v}}\le\norma{\vet{u}}+\norma{\vet{v}}$.
+\end{teorema}
+
+\begin{demonstracao}
+Os dois lados são $\ge0$, então basta comparar os quadrados:
+\[
+  \norma{\vet{u}+\vet{v}}^2=\norma{\vet{u}}^2+2\,\vet{u}\cdot\vet{v}+\norma{\vet{v}}^2
+  \le\norma{\vet{u}}^2+2\norma{\vet{u}}\norma{\vet{v}}+\norma{\vet{v}}^2=(\norma{\vet{u}}+\norma{\vet{v}})^2,
+\]
+em que a desigualdade do meio é Cauchy--Schwarz ($\vet{u}\cdot\vet{v}\le|\vet{u}\cdot\vet{v}|\le\norma{\vet{u}}\norma{\vet{v}}$).
+\end{demonstracao}
+
+Na regra do triângulo (figura~\ref{fig:soma}), $\vet{u}+\vet{v}$ é um lado do triângulo e $\vet{u}$, $\vet{v}$ são
+os outros dois: um lado nunca é maior que a soma dos outros dois.
+
+\section{Ortogonalidade}
+
+\begin{definicao}[vetores ortogonais]
+Dois vetores $\vet{u},\vet{v}\in\R^n$ são \termo{ortogonais} (ou \termo{perpendiculares}) quando
+$\vet{u}\cdot\vet{v}=0$. Escrevemos $\vet{u}\perp\vet{v}$.
+\end{definicao}
+
+Em $\R^2$ e $\R^3$, pelo teorema~\ref{teo:angulo}, isso é o mesmo que formar um ângulo de $90^\circ$ (quando os
+dois são não nulos; o vetor nulo, por essa definição, é ortogonal a todos). Em $\R^n$, é a definição.
+
+\begin{exemplo}
+Os vetores $(1,2,-1)$ e $(2,-1,0)$ são ortogonais: $2-2+0=0$. Já $(1,1,1)$ e $(1,2,3)$ não são: o produto dá 6.
+\end{exemplo}
+
+\begin{teorema}[Pitágoras em $\R^n$]\label{teo:pitagoras}
+Se $\vet{u}\perp\vet{v}$, então $\norma{\vet{u}+\vet{v}}^2=\norma{\vet{u}}^2+\norma{\vet{v}}^2$.
+\end{teorema}
+
+\begin{demonstracao}
+Pela expansão, $\norma{\vet{u}+\vet{v}}^2=\norma{\vet{u}}^2+2\,\vet{u}\cdot\vet{v}+\norma{\vet{v}}^2$, e o termo
+do meio é zero.
+\end{demonstracao}
+
+Começamos o capítulo com Pitágoras para definir a norma, e ele voltou como teorema, valendo agora em qualquer
+dimensão.
+
+\section{Projeção de um vetor sobre outro}
+
+Uma pergunta que aparece em física (decompor uma força), em estatística (regressão) e em todo o resto do livro:
+dado $\vet{b}$ e uma direção $\vet{a}$, quanto de $\vet{b}$ está ``na direção de $\vet{a}$''?
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.25]
+  \coordinate (O) at (0,0); \coordinate (A) at (3,1); \coordinate (B) at (1,3);
+  \coordinate (P) at (1.8,0.6);
+  \draw[comentario!50!fundopagina] ($-0.25*(A)$) -- ($1.35*(A)$) node[right] {\small reta de $\vet{a}$};
+  \draw[vetor,acento] (O) -- (A) node[below right] {$\vet{a}=(3,1)$};
+  \draw[vetor,verde] (O) -- (B) node[above] {$\vet{b}=(1,3)$};
+  \draw[vetor,azul] (O) -- (P) node[below,yshift=-2pt] {$\vet{p}$};
+  \draw[vetor,vermelho] (P) -- (B) node[midway,right] {$\vet{b}-\vet{p}$};
+  \draw[rotate around={18.43:(P)}] ($(P)+(-0.18,0)$) -- ($(P)+(-0.18,0.18)$) -- ($(P)+(0,0.18)$);
+\end{tikzpicture}
+\caption{A projeção $\vet{p}$ de $\vet{b}$ sobre $\vet{a}$: a ``sombra'' de $\vet{b}$ na reta de $\vet{a}$. O
+que sobra, $\vet{b}-\vet{p}$, é perpendicular a $\vet{a}$.}
+\label{fig:projecao}
+\end{figure}
+
+A figura~\ref{fig:projecao} sugere a resposta: o vetor $\vet{p}$ sobre a reta de $\vet{a}$ tal que o que sobra,
+$\vet{b}-\vet{p}$, é perpendicular a $\vet{a}$. Vamos achar $\vet{p}$ e mostrar que ele é, de fato, o ponto da
+reta mais próximo de $\vet{b}$.
+
+\begin{teorema}[projeção ortogonal sobre uma reta]\label{teo:projecao}
+Seja $\vet{a}\ne\zero$. Para todo $\vet{b}$, existe um único múltiplo $\vet{p}=c\,\vet{a}$ com
+$(\vet{b}-\vet{p})\perp\vet{a}$, a saber,
+\[
+  \vet{p}=\operatorname{proj}_{\vet{a}}\vet{b}:=\frac{\vet{a}\cdot\vet{b}}{\vet{a}\cdot\vet{a}}\,\vet{a}.
+\]
+Além disso, $\vet{p}$ é o ponto da reta de $\vet{a}$ mais próximo de $\vet{b}$: para todo $t\in\R$,
+$\norma{\vet{b}-t\vet{a}}\ge\norma{\vet{b}-\vet{p}}$, com igualdade só para $t\vet{a}=\vet{p}$.
+\end{teorema}
+
+\begin{demonstracao}
+\emph{Achando $c$.} Queremos $(\vet{b}-c\vet{a})\cdot\vet{a}=0$. Pelas propriedades do produto escalar, isso é
+$\vet{b}\cdot\vet{a}-c\,(\vet{a}\cdot\vet{a})=0$. Como $\vet{a}\cdot\vet{a}=\norma{\vet{a}}^2>0$, há uma única
+solução, $c=\dfrac{\vet{a}\cdot\vet{b}}{\vet{a}\cdot\vet{a}}$.
+
+\emph{É o mais próximo.} Para qualquer $t$, escreva $\vet{b}-t\vet{a}=(\vet{b}-\vet{p})+(\vet{p}-t\vet{a})$. O
+primeiro vetor é perpendicular a $\vet{a}$; o segundo, $(c-t)\vet{a}$, é múltiplo de $\vet{a}$, logo também é
+perpendicular ao primeiro (o produto escalar dá $(c-t)\,(\vet{b}-\vet{p})\cdot\vet{a}=0$). Por Pitágoras
+(teorema~\ref{teo:pitagoras}),
+\[
+  \norma{\vet{b}-t\vet{a}}^2=\norma{\vet{b}-\vet{p}}^2+\norma{\vet{p}-t\vet{a}}^2\ge\norma{\vet{b}-\vet{p}}^2,
+\]
+com igualdade só quando $\norma{\vet{p}-t\vet{a}}=0$, isto é, $t\vet{a}=\vet{p}$.
+\end{demonstracao}
+
+\begin{exemplo}[a projeção da figura]
+Projete $\vet{b}=(1,3)$ sobre $\vet{a}=(3,1)$ e decomponha $\vet{b}$ numa parte paralela e numa parte
+perpendicular a $\vet{a}$.
+\solucao $\vet{a}\cdot\vet{b}=3+3=6$ e $\vet{a}\cdot\vet{a}=9+1=10$. Então
+\[
+  \vet{p}=\tfrac{6}{10}(3,1)=\left(\tfrac95,\tfrac35\right),\qquad
+  \vet{b}-\vet{p}=\left(1-\tfrac95,\;3-\tfrac35\right)=\left(-\tfrac45,\tfrac{12}{5}\right).
+\]
+Conferindo a perpendicularidade: $(-\tfrac45)\cdot3+\tfrac{12}5\cdot1=-\tfrac{12}5+\tfrac{12}5=0$. \checkmark\
+A decomposição é $(1,3)=\left(\tfrac95,\tfrac35\right)+\left(-\tfrac45,\tfrac{12}5\right)$.
+\end{exemplo}
+
+\begin{nota}
+O número $\dfrac{\vet{a}\cdot\vet{b}}{\norma{\vet{a}}}$ é a \termo{componente escalar} de $\vet{b}$ na direção de
+$\vet{a}$: o comprimento da sombra, com sinal negativo se o ângulo for obtuso. Quando $\vet{a}$ é unitário, a
+fórmula da projeção fica simplesmente $\vet{p}=(\vet{a}\cdot\vet{b})\,\vet{a}$. Esse é o motivo pelo qual vetores
+unitários (e, no capítulo~\capnum{ortogonalidade}, bases de vetores unitários e perpendiculares entre si) deixam
+as contas tão mais simples.
+\end{nota}
+
+\section{O produto vetorial (só em $\R^3$)}
+
+Em $\R^3$ existe uma operação a mais, muito usada em física e geometria: dados dois vetores, ela produz um terceiro
+vetor perpendicular a ambos.
+
+\begin{definicao}[produto vetorial]
+Para $\vet{u}=(u_1,u_2,u_3)$ e $\vet{v}=(v_1,v_2,v_3)$ em $\R^3$,
+\[
+  \vet{u}\times\vet{v} := (u_2v_3-u_3v_2,\;\; u_3v_1-u_1v_3,\;\; u_1v_2-u_2v_1).
+\]
+\end{definicao}
+
+A fórmula parece arbitrária, mas tem um padrão: cada componente é um ``determinante $2\times2$'' como o do
+teorema~\ref{teo:dois-vetores-plano}, feito com as \emph{outras duas} coordenadas, em ordem cíclica
+($2,3\to1$; $3,1\to2$; $1,2\to3$). No capítulo~\capnum{determinantes} veremos um jeito de lembrar dela como um
+determinante $3\times3$.
+
+\begin{exemplo}\label{ex:vetorial}
+Calcule $(1,2,3)\times(4,5,6)$.
+\solucao
+\[
+  (2\cdot6-3\cdot5,\;\;3\cdot4-1\cdot6,\;\;1\cdot5-2\cdot4)=(12-15,\;12-6,\;5-8)=(-3,\,6,\,-3).
+\]
+Conferindo a perpendicularidade: $(1,2,3)\cdot(-3,6,-3)=-3+12-9=0$ e $(4,5,6)\cdot(-3,6,-3)=-12+30-18=0$.
+\checkmark
+\end{exemplo}
+
+\begin{teorema}[propriedades do produto vetorial]\label{teo:vetorial}
+Para $\vet{u},\vet{v}\in\R^3$:
+\begin{enumerate}[label=(\arabic*)]
+  \item $\vet{u}\times\vet{v}$ é ortogonal a $\vet{u}$ e a $\vet{v}$;
+  \item $\vet{v}\times\vet{u}=-(\vet{u}\times\vet{v})$, e em particular $\vet{u}\times\vet{u}=\zero$;
+  \item (\termo{identidade de Lagrange})
+        $\norma{\vet{u}\times\vet{v}}^2=\norma{\vet{u}}^2\norma{\vet{v}}^2-(\vet{u}\cdot\vet{v})^2$;
+  \item se $\theta$ é o ângulo entre $\vet{u}$ e $\vet{v}$, então
+        $\norma{\vet{u}\times\vet{v}}=\norma{\vet{u}}\norma{\vet{v}}\sin\theta$, que é a \emph{área do
+        paralelogramo} de lados $\vet{u}$ e $\vet{v}$.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+(1) Expandindo,
+\[
+  \vet{u}\cdot(\vet{u}\times\vet{v})=u_1(u_2v_3-u_3v_2)+u_2(u_3v_1-u_1v_3)+u_3(u_1v_2-u_2v_1).
+\]
+São seis parcelas: $u_1u_2v_3-u_1u_3v_2+u_2u_3v_1-u_2u_1v_3+u_3u_1v_2-u_3u_2v_1$. Elas se cancelam aos pares
+($u_1u_2v_3$ com $-u_2u_1v_3$, e assim por diante), e a soma é 0. A conta com $\vet{v}$ é análoga.
+
+(2) Trocar $\vet{u}$ com $\vet{v}$ troca o sinal de cada componente: $v_2u_3-v_3u_2=-(u_2v_3-u_3v_2)$, etc. Com
+$\vet{v}=\vet{u}$, $\vet{u}\times\vet{u}=-(\vet{u}\times\vet{u})$, e o único vetor igual ao próprio oposto é $\zero$.
+
+(3) É uma conta direta, longa mas sem truques. O lado esquerdo é
+\[
+  (u_2v_3-u_3v_2)^2+(u_3v_1-u_1v_3)^2+(u_1v_2-u_2v_1)^2.
+\]
+Expandindo cada quadrado aparecem os seis termos $u_i^2v_j^2$ com $i\ne j$ e os termos cruzados
+$-2u_2v_3u_3v_2-2u_3v_1u_1v_3-2u_1v_2u_2v_1$. O lado direito é
+\[
+  (u_1^2+u_2^2+u_3^2)(v_1^2+v_2^2+v_3^2)-(u_1v_1+u_2v_2+u_3v_3)^2.
+\]
+O primeiro produto tem os nove termos $u_i^2v_j^2$; o quadrado subtraído tem os três termos $u_i^2v_i^2$ (que
+cancelam os três com $i=j$) e os cruzados $2u_1v_1u_2v_2+2u_1v_1u_3v_3+2u_2v_2u_3v_3$, com sinal de menos. Sobram
+exatamente os mesmos termos do lado esquerdo.
+
+(4) De (3) e do teorema~\ref{teo:angulo}:
+$\norma{\vet{u}\times\vet{v}}^2=\norma{\vet{u}}^2\norma{\vet{v}}^2(1-\cos^2\theta)=\norma{\vet{u}}^2\norma{\vet{v}}^2\sin^2\theta$,
+e $\sin\theta\ge0$ para $\theta$ entre $0^\circ$ e $180^\circ$. Quanto à área: o paralelogramo tem base
+$\norma{\vet{u}}$ e altura $\norma{\vet{v}}\sin\theta$ (figura~\ref{fig:vetorial}), e área é base vezes altura.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.1,x={(1cm,0cm)},y={(0.5cm,0.4cm)},z={(0cm,1cm)}]
+  \coordinate (O) at (0,0,0); \coordinate (U) at (3,0,0); \coordinate (V) at (1,2.5,0);
+  \coordinate (S) at (4,2.5,0);
+  \fill[azul!8!fundopagina] (O) -- (U) -- (S) -- (V) -- cycle;
+  \draw[comentario] (U) -- (S) -- (V);
+  \draw[vetor,acento] (O) -- (U) node[below] {$\vet{u}$};
+  \draw[vetor,verde] (O) -- (V) node[above left] {$\vet{v}$};
+  \draw[auxiliar] (V) -- (1,0,0);
+  \node[right] at (1,1.1,0) {\small $\norma{\vet{v}}\sin\theta$};
+  \draw[vetor,azul] (O) -- (0,0,2.6) node[above] {$\vet{u}\times\vet{v}$};
+  \pic[draw,angle radius=0.55cm,"$\theta$",angle eccentricity=1.5] {angle=U--O--V};
+\end{tikzpicture}
+\caption{$\vet{u}\times\vet{v}$ é perpendicular ao plano de $\vet{u}$ e $\vet{v}$, e seu comprimento é a área
+do paralelogramo (base $\norma{\vet{u}}$, altura $\norma{\vet{v}}\sin\theta$). O sentido segue a regra da mão
+direita: dedos de $\vet{u}$ para $\vet{v}$, polegar aponta para $\vet{u}\times\vet{v}$.}
+\label{fig:vetorial}
+\end{figure}
+
+\begin{atencao}
+O produto vetorial \emph{não} é comutativo: trocar a ordem troca o sentido. Ele também não é associativo: com
+$\vet{e}_1=(1,0,0)$ e $\vet{e}_2=(0,1,0)$, temos $(\vet{e}_1\times\vet{e}_1)\times\vet{e}_2=\zero\times\vet{e}_2=\zero$,
+mas $\vet{e}_1\times(\vet{e}_1\times\vet{e}_2)=\vet{e}_1\times(0,0,1)=(0,-1,0)$. Parênteses importam.
+\end{atencao}
+
+\begin{exemplo}[área de um triângulo no espaço]\label{ex:area}
+Calcule a área do triângulo de vértices $P=(1,0,0)$, $Q=(0,2,0)$ e $R=(0,0,3)$.
+\solucao Dois lados saindo de $P$: $\vet{u}=Q-P=(-1,2,0)$ e $\vet{v}=R-P=(-1,0,3)$. O produto vetorial é
+\[
+  \vet{u}\times\vet{v}=(2\cdot3-0\cdot0,\;\;0\cdot(-1)-(-1)\cdot3,\;\;(-1)\cdot0-2\cdot(-1))=(6,3,2),
+\]
+com norma $\sqrt{36+9+4}=7$. Essa é a área do paralelogramo; o triângulo é metade dele, com área $\tfrac72$.
+\end{exemplo}
+
+\section{Retas e planos}
+
+\subsection{Retas}
+Uma reta fica determinada por um ponto $\vet{p}$ e uma direção $\vet{d}\ne\zero$: seus pontos são
+\[
+  \vet{x}=\vet{p}+t\,\vet{d},\qquad t\in\R,
+\]
+a \termo{equação paramétrica} da reta. É a proposição~\ref{prop:segmento} do capítulo anterior sem a restrição
+$0\le t\le1$. Por exemplo, a reta por $(1,2,3)$ com direção $(2,-1,1)$ tem pontos $(1+2t,\;2-t,\;3+t)$.
+
+\subsection{Planos}
+Em $\R^3$, um plano fica determinado por um ponto $\vet{p}$ e uma direção \emph{perpendicular} a ele, o vetor
+\termo{normal} $\vet{n}\ne\zero$ (figura~\ref{fig:plano}). Um ponto $\vet{x}$ está no plano exatamente quando o
+deslocamento $\vet{x}-\vet{p}$ fica ``deitado'' no plano, isto é, é perpendicular a $\vet{n}$:
+\[
+  \vet{n}\cdot(\vet{x}-\vet{p})=0.
+\]
+Com $\vet{n}=(a,b,c)$ e $\vet{x}=(x,y,z)$, isso vira $ax+by+cz=d$, em que $d=\vet{n}\cdot\vet{p}$. Uma equação
+linear em três variáveis é, portanto, um plano, e os coeficientes formam um vetor normal a ele.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.1,x={(1cm,0cm)},y={(0.6cm,0.45cm)},z={(0cm,1cm)}]
+  \fill[azul!8!fundopagina] (-1,-1,0) -- (3,-1,0) -- (3,2.5,0) -- (-1,2.5,0) -- cycle;
+  \draw[azul!40!fundopagina] (-1,-1,0) -- (3,-1,0) -- (3,2.5,0) -- (-1,2.5,0) -- cycle;
+  \coordinate (P) at (0.5,0.5,0); \coordinate (X) at (2.3,1.6,0);
+  \node[ponto,label=below:{$\vet{p}$}] at (P) {};
+  \node[ponto,label=below right:{$\vet{x}$}] at (X) {};
+  \draw[vetor,verde] (P) -- (X) node[midway,above,sloped] {\small $\vet{x}-\vet{p}$};
+  \draw[vetor,acento] (P) -- (0.5,0.5,2.2) node[above] {$\vet{n}$};
+  \draw (0.5,0.5,0.3) -- ($(0.5,0.5,0.3)+0.18*(1.8,1.1,0)$) -- ($(0.5,0.5,0)+0.18*(1.8,1.1,0)$);
+\end{tikzpicture}
+\caption{O plano é formado pelos pontos $\vet{x}$ com $\vet{x}-\vet{p}$ perpendicular à normal $\vet{n}$.}
+\label{fig:plano}
+\end{figure}
+
+\begin{exemplo}[o plano por três pontos]\label{ex:plano}
+Ache a equação do plano que passa por $P=(1,0,0)$, $Q=(0,2,0)$ e $R=(0,0,3)$.
+\solucao Os vetores $Q-P$ e $R-P$ estão no plano, então o produto vetorial deles é normal ao plano. Do
+exemplo~\ref{ex:area}, $\vet{n}=(6,3,2)$. Com o ponto $P$: $6(x-1)+3(y-0)+2(z-0)=0$, ou seja,
+\[
+  6x+3y+2z=6.
+\]
+Conferindo os três pontos: $6\cdot1=6$, $3\cdot2=6$, $2\cdot3=6$. \checkmark
+\end{exemplo}
+
+\begin{exemplo}[onde uma reta fura um plano]
+Em que ponto a reta $(1+2t,\;2-t,\;3+t)$ encontra o plano $6x+3y+2z=6$?
+\solucao Substituímos as coordenadas da reta na equação do plano:
+$6(1+2t)+3(2-t)+2(3+t)=6$, isto é, $18+11t=6$, e $t=-\tfrac{12}{11}$. O ponto é
+\[
+  \left(1-\tfrac{24}{11},\;2+\tfrac{12}{11},\;3-\tfrac{12}{11}\right)=\left(-\tfrac{13}{11},\;\tfrac{34}{11},\;\tfrac{21}{11}\right).
+\]
+Conferindo: $6\cdot(-13)+3\cdot34+2\cdot21=-78+102+42=66$, e $66/11=6$. \checkmark
+\end{exemplo}
+
+\subsection{Distância de um ponto a um plano}
+A distância de um ponto $\vet{q}$ ao plano é medida na direção perpendicular, isto é, na direção de $\vet{n}$.
+Pegue qualquer ponto $\vet{p}$ do plano: a distância é o comprimento da projeção de $\vet{q}-\vet{p}$ sobre
+$\vet{n}$ (figura~\ref{fig:dist-plano}). Pelo teorema~\ref{teo:projecao}, esse comprimento é
+\[
+  \operatorname{dist}=\left\|\frac{\vet{n}\cdot(\vet{q}-\vet{p})}{\vet{n}\cdot\vet{n}}\,\vet{n}\right\|
+  =\frac{|\vet{n}\cdot(\vet{q}-\vet{p})|}{\norma{\vet{n}}}.
+\]
+Com $\vet{n}=(a,b,c)$ e $\vet{n}\cdot\vet{p}=d$, o numerador é $|aq_1+bq_2+cq_3-d|$: basta substituir o ponto na
+equação do plano.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.1,x={(1cm,0cm)},y={(0.6cm,0.45cm)},z={(0cm,1cm)}]
+  \fill[azul!8!fundopagina] (-1,-1,0) -- (3.5,-1,0) -- (3.5,2.5,0) -- (-1,2.5,0) -- cycle;
+  \draw[azul!40!fundopagina] (-1,-1,0) -- (3.5,-1,0) -- (3.5,2.5,0) -- (-1,2.5,0) -- cycle;
+  \coordinate (P) at (0,0.3,0); \coordinate (Q) at (2.4,1.2,2); \coordinate (F) at (2.4,1.2,0);
+  \node[ponto,label=below:{$\vet{p}$}] at (P) {};
+  \node[ponto,label=above right:{$\vet{q}$}] at (Q) {};
+  \draw[vetor,verde] (P) -- (Q) node[midway,above left] {$\vet{q}-\vet{p}$};
+  \draw[acento,line width=1pt] (F) -- (Q) node[midway,right] {\small dist};
+  \draw[auxiliar] (P) -- (F);
+  \draw[vetor,acento] (P) -- (0,0.3,1.2) node[left] {$\vet{n}$};
+\end{tikzpicture}
+\caption{A distância de $\vet{q}$ ao plano é a parte de $\vet{q}-\vet{p}$ na direção da normal.}
+\label{fig:dist-plano}
+\end{figure}
+
+\begin{exemplo}
+Qual é a distância da origem ao plano $6x+3y+2z=6$?
+\solucao $\dfrac{|6\cdot0+3\cdot0+2\cdot0-6|}{\norma{(6,3,2)}}=\dfrac{6}{7}$.
+\end{exemplo}
+
+\begin{resumo}
+\begin{itemize}
+  \item Norma: $\norma{\vet{v}}=\sqrt{v_1^2+\dots+v_n^2}$ (Pitágoras). Produto escalar:
+        $\vet{u}\cdot\vet{v}=\sum u_iv_i$, com $\vet{v}\cdot\vet{v}=\norma{\vet{v}}^2$.
+  \item Pela lei dos cossenos, $\vet{u}\cdot\vet{v}=\norma{\vet{u}}\norma{\vet{v}}\cos\theta$. Em $\R^n$ isso
+        define o ângulo, e Cauchy--Schwarz garante que $|\cos\theta|\le1$.
+  \item $\vet{u}\perp\vet{v}$ quando $\vet{u}\cdot\vet{v}=0$; vale Pitágoras em qualquer dimensão.
+  \item Projeção sobre $\vet{a}$: $\dfrac{\vet{a}\cdot\vet{b}}{\vet{a}\cdot\vet{a}}\vet{a}$, o ponto da reta mais
+        próximo de $\vet{b}$; o resto é perpendicular a $\vet{a}$.
+  \item Em $\R^3$, $\vet{u}\times\vet{v}$ é perpendicular aos dois e mede a área do paralelogramo. Plano:
+        $\vet{n}\cdot(\vet{x}-\vet{p})=0$, ou $ax+by+cz=d$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Calcule a norma de $(1,-2,2)$, de $(1,1,1,1)$ e de $(2,3,6)-(1,1,4)$. Normalize os três.
+  \item Calcule $(2,-1,3)\cdot(1,4,2)$ e o ângulo entre $(1,0)$ e $(1,\sqrt3)$.
+  \item Para que valor de $k$ os vetores $(k,2,-1)$ e $(3,k,4)$ são ortogonais?
+  \item Projete $\vet{b}=(4,2,0)$ sobre $\vet{a}=(1,1,1)$ e confira que $\vet{b}-\vet{p}$ é ortogonal a $\vet{a}$.
+  \item Verifique Cauchy--Schwarz e a desigualdade triangular para $\vet{u}=(1,1,0)$ e $\vet{v}=(0,2,2)$.
+  \item Demonstre a \termo{lei do paralelogramo}:
+        $\norma{\vet{u}+\vet{v}}^2+\norma{\vet{u}-\vet{v}}^2=2\norma{\vet{u}}^2+2\norma{\vet{v}}^2$. O que ela diz
+        sobre as diagonais e os lados de um paralelogramo?
+  \item Demonstre que $\norma{\vet{u}+\vet{v}}=\norma{\vet{u}-\vet{v}}$ se e somente se $\vet{u}\perp\vet{v}$.
+        Interprete: um paralelogramo com diagonais iguais é um retângulo.
+  \item Calcule $(2,0,1)\times(1,3,-1)$ e confira que o resultado é ortogonal aos dois vetores.
+  \item Ache a área do triângulo de vértices $(1,1,0)$, $(3,1,2)$ e $(1,4,1)$, e a equação do plano que passa
+        por eles.
+  \item Qual é a distância do ponto $(1,2,3)$ ao plano $x+2y+2z=4$?
+  \item Demonstre a \termo{desigualdade triangular inversa}:
+        $\big|\norma{\vet{u}}-\norma{\vet{v}}\big|\le\norma{\vet{u}-\vet{v}}$. (Dica: escreva
+        $\vet{u}=(\vet{u}-\vet{v})+\vet{v}$ e use o teorema~\ref{teo:triangular}.)
+\end{exercicios}

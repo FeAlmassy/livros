@@ -1,0 +1,580 @@
+\chapter{Vetores}\label{cap:vetores}
+
+Toda a álgebra linear é construída sobre uma ideia só: a de \termo{vetor}. Neste capítulo vamos ver duas maneiras
+de pensar num vetor, uma geométrica (uma seta) e uma algébrica (uma lista de números), e mostrar que elas são a
+mesma coisa vista de lados diferentes. Depois definimos as duas operações básicas, somar vetores e multiplicar um
+vetor por um número, e demonstramos as regras que elas obedecem. Essas regras são o alicerce de todo o resto do
+livro.
+
+\section{Duas ideias de vetor}
+
+\subsection{Vetor como deslocamento}
+Imagine uma formiga no ponto $A$ de uma folha quadriculada que anda 3 quadradinhos para a direita e 2 para cima,
+chegando ao ponto $B$. O que importa nesse movimento é \emph{quanto} ela andou e \emph{em que direção}, não
+\emph{de onde} ela saiu: se ela começasse em outro ponto $C$ e fizesse o mesmo movimento (3 para a direita, 2 para
+cima), diríamos que ela fez ``o mesmo deslocamento''.
+
+Um \termo{vetor}, nessa primeira ideia, é exatamente isso: um deslocamento. Desenhamos um vetor como uma seta; o
+comprimento e a direção da seta dizem tudo, e a posição em que ela é desenhada não importa.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.85]
+  \draw[grade] (0,0) grid (11,5);
+  \node[ponto,label=below left:{$A$}] (A) at (1,1) {};
+  \node[ponto,label=above right:{$B$}] (B) at (4,3) {};
+  \draw[vetor,azul] (A) -- (B) node[midway,above left] {$\vet{v}$};
+  \node[ponto,label=below left:{$C$}] (C) at (6,0.5) {};
+  \node[ponto,label=above right:{$D$}] (D) at (9,2.5) {};
+  \draw[vetor,azul] (C) -- (D) node[midway,above left] {$\vet{v}$};
+  \draw[vetor,azul] (7,2) -- (10,4) node[midway,above left] {$\vet{v}$};
+  \draw[auxiliar] (1,1) -- (4,1) node[midway,below] {\small 3} -- (4,3) node[midway,right] {\small 2};
+\end{tikzpicture}
+\caption{As três setas representam o \emph{mesmo} vetor $\vet{v}$: cada uma anda 3 para a direita e 2 para cima.
+Só o ponto de partida muda.}
+\label{fig:mesmo-vetor}
+\end{figure}
+
+\begin{porque}[Por que a posição não importa?]
+Porque estamos interessados no \emph{movimento}, não no lugar. Uma força de 10 newtons empurrando para o leste,
+uma velocidade de 60\,km/h para o norte, um ``ande 3 quadras e vire'': todas são informações de tamanho e
+direção. Separar o deslocamento do ponto de partida é o que permite somar deslocamentos, como veremos já.
+\end{porque}
+
+\subsection{Vetor como lista de números}
+O deslocamento da formiga fica completamente descrito por dois números: 3 (para a direita) e 2 (para cima).
+Escrevemos esse vetor como $\vet{v}=(3,2)$. Números negativos indicam o sentido contrário: $(-1,4)$ é
+``1 para a esquerda, 4 para cima''.
+
+Se colocarmos a origem da seta no ponto $(0,0)$ do plano cartesiano, a ponta cai exatamente no ponto $(3,2)$. Por
+isso é comum desenhar todo vetor saindo da origem: assim, vetor e ponto de chegada têm as mesmas coordenadas
+(figura~\ref{fig:coordenadas}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.85]
+  \plano{-3}{5}{-2}{4}
+  \draw[vetor,azul] (0,0) -- (3,2) node[above right] {$\vet{v}=(3,2)$};
+  \draw[auxiliar] (3,0) node[below] {\small 3} -- (3,2);
+  \draw[auxiliar] (0,2) node[left] {\small 2} -- (3,2);
+  \draw[vetor,acento] (0,0) -- (-1,3) node[above left] {$\vet{u}=(-1,3)$};
+  \draw[vetor,verde] (0,0) -- (2,-2) node[below right] {$\vet{w}=(2,-2)$};
+\end{tikzpicture}
+\caption{Desenhados a partir da origem, os vetores terminam nos pontos com as suas coordenadas.}
+\label{fig:coordenadas}
+\end{figure}
+
+A segunda ideia, a de lista de números, tem uma vantagem enorme: ela não precisa de desenho. Podemos falar de
+listas de 3, 4 ou 1000 números do mesmo jeito.
+
+\begin{definicao}[o espaço $\R^n$]
+Para um número inteiro $n\ge 1$, $\R^n$ é o conjunto de todas as listas ordenadas de $n$ números reais,
+\[
+  \vet{v}=(v_1,v_2,\dots,v_n),\qquad v_1,\dots,v_n\in\R.
+\]
+Os elementos de $\R^n$ são chamados \termo{vetores}, e os números $v_1,\dots,v_n$ são as \termo{componentes}
+(ou \termo{coordenadas}) de $\vet{v}$. Dois vetores são \termo{iguais} quando têm as mesmas componentes, na mesma
+ordem: $(v_1,\dots,v_n)=(w_1,\dots,w_n)$ quer dizer $v_1=w_1$, $v_2=w_2$, \dots, $v_n=w_n$.
+\end{definicao}
+
+A ordem importa: $(3,2)$ e $(2,3)$ são vetores diferentes (um vai mais para a direita, o outro mais para cima).
+$\R^2$ é o plano, $\R^3$ é o espaço em que vivemos. A figura~\ref{fig:r3} mostra um vetor de $\R^3$: as três
+componentes dizem quanto andar em cada um dos três eixos.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.0,x={(-0.55cm,-0.45cm)},y={(1cm,0cm)},z={(0cm,1cm)}]
+  \draw[eixo] (0,0,0) -- (3.4,0,0) node[below left] {\small $x$};
+  \draw[eixo] (0,0,0) -- (0,4.2,0) node[right] {\small $y$};
+  \draw[eixo] (0,0,0) -- (0,0,3.2) node[above] {\small $z$};
+  \draw[auxiliar] (2,0,0) node[left] {\small 2} -- (2,3,0) -- (0,3,0) node[above] {\small 3};
+  \draw[auxiliar] (2,3,0) -- (2,3,2.5);
+  \draw[auxiliar] (0,0,2.5) node[left] {\small 2{,}5} -- (2,3,2.5);
+  \node[ponto,inner sep=1pt,comentario] at (2,3,0) {};
+  \draw[vetor,azul] (0,0,0) -- (2,3,2.5) node[above right] {$\vet{v}=(2,\;3,\;2{,}5)$};
+\end{tikzpicture}
+\caption{Um vetor de $\R^3$: 2 no eixo $x$, 3 no eixo $y$, 2,5 no eixo $z$. A linha tracejada mostra o
+caminho pelas três direções.}
+\label{fig:r3}
+\end{figure}
+
+\begin{exemplo}[vetores sem geometria]
+Uma receita de bolo usa 3 xícaras de farinha, 2 de açúcar, 4 ovos e 1 xícara de leite. Podemos guardá-la como o
+vetor $\vet{r}=(3,2,4,1)\in\R^4$, combinando que a ordem é (farinha, açúcar, ovos, leite). Outra receita, de
+biscoito, é $\vet{b}=(2,1,1,0)$.
+
+Fazer as duas receitas exige $(3+2,\;2+1,\;4+1,\;1+0)=(5,3,5,1)$: somamos ingrediente com ingrediente. Fazer o
+bolo em dobro exige $(6,4,8,2)$: multiplicamos tudo por 2. Essas duas contas são exatamente as operações que
+vamos definir a seguir. Não há seta nenhuma aqui, e mesmo assim faz todo o sentido chamar $\vet{r}$ de vetor.
+\end{exemplo}
+
+\begin{nota}[Notação]
+Neste livro, vetores aparecem em \textbf{negrito} ($\vet{v}$, $\vet{w}$) e números comuns em itálico ($a$, $b$,
+$\lambda$). No caderno, onde negrito é difícil, escreva uma setinha em cima: $\vec v$. Mais à frente
+(capítulo~\capnum{produto-escalar} em diante) também escreveremos vetores em pé, como uma coluna:
+$\col{3\\2}$ é o mesmo vetor que $(3,2)$; é só outra forma de escrever a lista.
+\end{nota}
+
+\section{Somando vetores}
+
+Se a formiga anda primeiro o deslocamento $\vet{u}=(1,3)$ e depois o deslocamento $\vet{v}=(3,1)$, onde ela
+termina? Andou $1+3=4$ para a direita e $3+1=4$ para cima, ao todo. É natural definir a soma assim.
+
+\begin{definicao}[soma de vetores]
+A soma de $\vet{u}=(u_1,\dots,u_n)$ e $\vet{v}=(v_1,\dots,v_n)$, dois vetores de $\R^n$, é o vetor
+\[
+  \vet{u}+\vet{v} := (u_1+v_1,\;u_2+v_2,\;\dots,\;u_n+v_n).
+\]
+Soma-se componente com componente. Só se somam vetores com o \emph{mesmo} número de componentes:
+$(1,2)+(1,2,3)$ não está definido.
+\end{definicao}
+
+Geometricamente, somar é \emph{encadear} deslocamentos: desenhe $\vet{u}$, e a partir da ponta de $\vet{u}$
+desenhe $\vet{v}$; a soma vai do começo de $\vet{u}$ até a ponta de $\vet{v}$. Essa é a \termo{regra do
+triângulo}. Se, em vez disso, desenharmos $\vet{v}$ primeiro e depois $\vet{u}$, chegamos ao mesmo lugar: os dois
+caminhos formam um paralelogramo, e a soma é a sua diagonal (\termo{regra do paralelogramo}, figura~\ref{fig:soma}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.9]
+  \plano{-0.5}{5}{-0.5}{4.5}
+  \fill[azul!6!fundopagina] (0,0) -- (1,3) -- (4,4) -- (3,1) -- cycle;
+  \draw[vetor,acento] (0,0) -- (1,3) node[midway,left] {$\vet{u}$};
+  \draw[vetor,verde] (1,3) -- (4,4) node[midway,above] {$\vet{v}$};
+  \draw[vetor,verde!60!fundopagina,dashed] (0,0) -- (3,1) node[midway,below right] {$\vet{v}$};
+  \draw[vetor,acento!60!fundopagina,dashed] (3,1) -- (4,4) node[midway,right] {$\vet{u}$};
+  \draw[vetor,azul] (0,0) -- (4,4) node[above right] {$\vet{u}+\vet{v}=(4,4)$};
+\end{tikzpicture}
+\caption{$\vet{u}=(1,3)$ seguido de $\vet{v}=(3,1)$ (setas cheias) chega ao mesmo ponto que $\vet{v}$ seguido
+de $\vet{u}$ (setas tracejadas). A soma $(4,4)$ é a diagonal do paralelogramo.}
+\label{fig:soma}
+\end{figure}
+
+\begin{porque}[Por que a soma por componentes coincide com o desenho?]
+Na regra do triângulo, a seta $\vet{u}$ anda $u_1$ na horizontal e a seta $\vet{v}$, começando onde $\vet{u}$
+terminou, anda mais $v_1$. O deslocamento horizontal total é $u_1+v_1$. O mesmo vale na vertical (e em cada eixo,
+em $\R^3$). Logo, o desenho e a fórmula dão o mesmo vetor, sempre. A fórmula é o desenho escrito em números.
+\end{porque}
+
+\begin{exemplo}
+Calcule $(2,-1,5)+(-3,4,0)$.
+\solucao Componente por componente: $(2+(-3),\;-1+4,\;5+0)=(-1,3,5)$.
+\end{exemplo}
+
+O vetor que não sai do lugar, $\zero=(0,0,\dots,0)$, se chama \termo{vetor nulo}. Somar $\zero$ não muda nada:
+$\vet{v}+\zero=\vet{v}$. E para cada $\vet{v}=(v_1,\dots,v_n)$ existe o deslocamento que desfaz $\vet{v}$, o
+\termo{oposto} $-\vet{v}=(-v_1,\dots,-v_n)$: andar $\vet{v}$ e depois $-\vet{v}$ leva de volta ao ponto de
+partida, $\vet{v}+(-\vet{v})=\zero$.
+
+\section{Multiplicando um vetor por um número}
+
+Andar ``o dobro de $\vet{v}$'' é andar $\vet{v}$ duas vezes: $\vet{v}+\vet{v}=(2v_1,\dots,2v_n)$. Generalizamos
+para qualquer número real.
+
+\begin{definicao}[multiplicação por escalar]
+Para um número $c\in\R$ e um vetor $\vet{v}=(v_1,\dots,v_n)\in\R^n$,
+\[
+  c\,\vet{v} := (c\,v_1,\;c\,v_2,\;\dots,\;c\,v_n).
+\]
+Em álgebra linear os números são chamados \termo{escalares}, porque multiplicar por eles muda a \emph{escala} do
+vetor.
+\end{definicao}
+
+A figura~\ref{fig:escalar} mostra o efeito: $c>1$ estica, $0<c<1$ encolhe, $c<0$ inverte o sentido (e estica
+ou encolhe por $|c|$), e $c=0$ dá o vetor nulo. Em todos os casos o resultado fica na mesma reta que passa por
+$\vet{v}$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.9]
+  \plano{-3}{5}{-2}{3}
+  \draw[auxiliar,comentario!50!fundopagina] (-2.8,-1.4) -- (4.8,2.4);
+  \draw[vetor,acento] (0,0) -- (4,2);
+  \node[acento,above left] at (4,2.1) {$2\vet{v}=(4,2)$};
+  \draw[vetor,azul] (0,0) -- (2,1);
+  \node[azul,above left] at (2.1,1.15) {$\vet{v}=(2,1)$};
+  \draw[vetor,verde] (0.1,-0.2) -- (1.1,0.3);
+  \node[verde,below right] at (1.1,0.3) {$\tfrac12\vet{v}$};
+  \draw[vetor,vermelho] (0,0) -- (-2,-1);
+  \node[vermelho,left] at (-2.1,-1) {$-\vet{v}=(-2,-1)$};
+\end{tikzpicture}
+\caption{Múltiplos de $\vet{v}=(2,1)$. Todos ficam sobre a reta pontilhada que passa pela origem e por $\vet{v}$
+(a seta de $\tfrac12\vet{v}$ foi deslocada um pouco para baixo, para não ficar escondida sob $\vet{v}$).}
+\label{fig:escalar}
+\end{figure}
+
+Com a multiplicação por escalar, a subtração fica definida de graça: $\vet{u}-\vet{v} := \vet{u}+(-1)\vet{v}$.
+Componente por componente, $\vet{u}-\vet{v}=(u_1-v_1,\dots,u_n-v_n)$. Geometricamente, $\vet{u}-\vet{v}$ é a seta
+que vai da ponta de $\vet{v}$ até a ponta de $\vet{u}$ (figura~\ref{fig:diferenca}): de fato,
+$\vet{v}+(\vet{u}-\vet{v})=\vet{u}$, ou seja, partindo de $\vet{v}$ e andando $\vet{u}-\vet{v}$, chegamos a
+$\vet{u}$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.9]
+  \plano{-0.5}{5}{-0.5}{4}
+  \draw[vetor,azul] (0,0) -- (1,3) node[above,xshift=8pt] {$\vet{u}=(1,3)$};
+  \draw[vetor,verde] (0,0) -- (4,1) node[below right] {$\vet{v}=(4,1)$};
+  \draw[vetor,acento] (4,1) -- (1,3) node[midway,above right] {$\vet{u}-\vet{v}=(-3,2)$};
+\end{tikzpicture}
+\caption{A diferença $\vet{u}-\vet{v}$ liga a ponta de $\vet{v}$ à ponta de $\vet{u}$.}
+\label{fig:diferenca}
+\end{figure}
+
+\begin{atencao}
+A ordem importa na subtração: $\vet{v}-\vet{u}=(3,-2)$ é a seta oposta, da ponta de $\vet{u}$ até a ponta de
+$\vet{v}$. Um jeito de lembrar: ``$\vet{u}-\vet{v}$ \emph{chega} em $\vet{u}$''.
+\end{atencao}
+
+\begin{exemplo}
+Sejam $\vet{u}=(1,0,2)$ e $\vet{v}=(0,1,-1)$. Calcule $2\vet{u}-3\vet{v}$.
+\solucao Primeiro os múltiplos, depois a soma:
+\[
+  2\vet{u} = (2,0,4),\qquad -3\vet{v} = (0,-3,3),\qquad
+  2\vet{u}-3\vet{v} = (2+0,\;0-3,\;4+3) = (2,-3,7).
+\]
+\end{exemplo}
+
+\section{As regras do jogo}
+
+Vamos agora demonstrar as propriedades das duas operações. Elas parecem óbvias, e é justamente por isso que vale
+a pena entender de onde vêm: cada uma é herdada de uma propriedade dos números reais, aplicada componente por
+componente.
+
+\begin{teorema}[propriedades das operações]\label{teo:propriedades}
+Para quaisquer vetores $\vet{u},\vet{v},\vet{w}\in\R^n$ e quaisquer escalares $a,b\in\R$:
+\begin{enumerate}[label=(\arabic*)]
+  \item $\vet{u}+\vet{v}=\vet{v}+\vet{u}$ \hfill (comutatividade)
+  \item $(\vet{u}+\vet{v})+\vet{w}=\vet{u}+(\vet{v}+\vet{w})$ \hfill (associatividade)
+  \item $\vet{v}+\zero=\vet{v}$ \hfill (elemento neutro)
+  \item $\vet{v}+(-\vet{v})=\zero$ \hfill (oposto)
+  \item $a(b\vet{v})=(ab)\vet{v}$ \hfill (associatividade dos escalares)
+  \item $a(\vet{u}+\vet{v})=a\vet{u}+a\vet{v}$ \hfill (distributividade sobre vetores)
+  \item $(a+b)\vet{v}=a\vet{v}+b\vet{v}$ \hfill (distributividade sobre escalares)
+  \item $1\,\vet{v}=\vet{v}$ \hfill (o escalar 1 não muda nada)
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+Dois vetores são iguais quando suas componentes são iguais. Então basta olhar uma componente qualquer, a de
+número $i$ (com $i$ entre 1 e $n$), dos dois lados de cada igualdade. Escrevemos $(\vet{x})_i$ para ``a
+componente $i$ de $\vet{x}$''.
+\begin{enumerate}[label=(\arabic*)]
+  \item $(\vet{u}+\vet{v})_i=u_i+v_i=v_i+u_i=(\vet{v}+\vet{u})_i$, porque a soma de números reais é comutativa.
+  \item $((\vet{u}+\vet{v})+\vet{w})_i=(u_i+v_i)+w_i=u_i+(v_i+w_i)=(\vet{u}+(\vet{v}+\vet{w}))_i$, pela
+        associatividade da soma de números.
+  \item $(\vet{v}+\zero)_i=v_i+0=v_i$.
+  \item $(\vet{v}+(-\vet{v}))_i=v_i+(-v_i)=0$, que é a componente $i$ de $\zero$.
+  \item $(a(b\vet{v}))_i=a\,(b\,v_i)=(ab)\,v_i=((ab)\vet{v})_i$, pela associatividade da multiplicação de números.
+  \item $(a(\vet{u}+\vet{v}))_i=a(u_i+v_i)=a u_i+a v_i=(a\vet{u}+a\vet{v})_i$, pela distributividade dos números.
+  \item $((a+b)\vet{v})_i=(a+b)v_i=a v_i+b v_i=(a\vet{v}+b\vet{v})_i$, idem.
+  \item $(1\,\vet{v})_i=1\cdot v_i=v_i$.
+\end{enumerate}
+Como a componente $i$ era qualquer uma, as igualdades valem em todas as componentes, e portanto valem para os
+vetores.
+\end{demonstracao}
+
+\begin{porque}[Por que demonstrar coisas tão óbvias?]
+Por dois motivos. Primeiro, porque nem toda operação ``natural'' tem essas propriedades: a subtração não é
+comutativa ($\vet{u}-\vet{v}\ne\vet{v}-\vet{u}$), e veremos no capítulo de matrizes uma multiplicação que também
+não é. Segundo, porque essas oito regras vão virar a \emph{definição} de espaço vetorial no
+capítulo~\capnum{espacos}: tudo o que demonstrarmos usando só elas valerá automaticamente para polinômios,
+funções, matrizes e qualquer outro objeto que as obedeça.
+\end{porque}
+
+Com essas regras, podemos manipular expressões com vetores como manipulamos expressões com números: tirar
+parênteses, juntar termos parecidos, passar um termo para o outro lado.
+
+\begin{exemplo}[resolvendo uma equação vetorial]
+Encontre o vetor $\vet{x}\in\R^2$ tal que $3\vet{x}+(1,2)=(7,-4)$.
+\solucao Somamos $-(1,2)$ dos dois lados (o oposto anula $(1,2)$ pela regra 4) e depois multiplicamos por
+$\tfrac13$ (regras 5 e 8 garantem que $\tfrac13(3\vet{x})=\vet{x}$):
+\begin{align*}
+  3\vet{x} &= (7,-4)-(1,2)=(6,-6),\\
+  \vet{x} &= \tfrac13(6,-6) = (2,-2).
+\end{align*}
+Conferindo: $3(2,-2)+(1,2)=(6,-6)+(1,2)=(7,-4)$. \checkmark
+\end{exemplo}
+
+Duas consequências pequenas, que usaremos muitas vezes:
+
+\begin{proposicao}\label{prop:zero}
+Para todo $\vet{v}\in\R^n$ e todo $c\in\R$: $0\,\vet{v}=\zero$ e $c\,\zero=\zero$. Além disso, se
+$c\,\vet{v}=\zero$, então $c=0$ ou $\vet{v}=\zero$.
+\end{proposicao}
+
+\begin{demonstracao}
+As duas primeiras afirmações saem direto das componentes: $(0\,\vet{v})_i=0\cdot v_i=0$ e $(c\,\zero)_i=c\cdot 0=0$.
+
+Para a terceira, suponha $c\,\vet{v}=\zero$, ou seja, $c\,v_i=0$ para todo $i$. Se $c=0$, acabou. Se $c\ne0$,
+podemos dividir cada igualdade $c\,v_i=0$ por $c$ e obter $v_i=0$ para todo $i$, isto é, $\vet{v}=\zero$.
+\end{demonstracao}
+
+\section{Combinações lineares}
+
+Esta é a ideia mais importante do capítulo. Juntando as duas operações, podemos formar vetores como
+$3\vet{u}+\vet{v}$, $2\vet{u}-5\vet{v}$, $\tfrac12\vet{u}+\tfrac12\vet{v}$\dots
+
+\begin{definicao}[combinação linear]
+Uma \termo{combinação linear} dos vetores $\vet{v}_1,\vet{v}_2,\dots,\vet{v}_k$ (todos em $\R^n$) é qualquer
+vetor da forma
+\[
+  c_1\vet{v}_1+c_2\vet{v}_2+\dots+c_k\vet{v}_k,
+\]
+em que $c_1,\dots,c_k$ são números reais, chamados \termo{coeficientes} da combinação.
+\end{definicao}
+
+A pergunta que vai nos acompanhar pelo livro inteiro é: \emph{dado um vetor $\vet{b}$, ele é combinação linear
+de $\vet{v}_1,\dots,\vet{v}_k$? E com quais coeficientes?}
+
+\begin{exemplo}[achando os coeficientes]\label{ex:coeficientes}
+É possível escrever $\vet{b}=(7,5)$ como combinação linear de $\vet{u}=(2,1)$ e $\vet{v}=(1,2)$?
+\solucao Procuramos números $a$ e $b$ com $a(2,1)+b(1,2)=(7,5)$. O lado esquerdo é $(2a+b,\;a+2b)$, e dois
+vetores são iguais quando as componentes são iguais. Então precisamos resolver
+\[
+  \begin{cases} 2a+b=7\\ a+2b=5 \end{cases}
+\]
+Da primeira equação, $b=7-2a$. Substituindo na segunda: $a+2(7-2a)=5$, ou seja, $14-3a=5$, e $a=3$. Então
+$b=7-6=1$. Resposta: $(7,5)=3(2,1)+1(1,2)$. Conferindo: $(6,3)+(1,2)=(7,5)$. \checkmark
+
+A figura~\ref{fig:combinacao} mostra o significado: andando 3 vezes $\vet{u}$ e depois 1 vez $\vet{v}$, chegamos
+a $\vet{b}$. A grade inclinada é formada pelas combinações com coeficientes inteiros.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.8]
+  \plano{-0.5}{8.5}{-0.5}{6}
+  \begin{scope}\clip (-0.5,-0.5) rectangle (8.5,6);
+  \foreach \a in {0,...,4} \draw[azul!25!fundopagina,line width=0.5pt] ($\a*(2,1)$) -- ($\a*(2,1)+2.5*(1,2)$);
+  \foreach \b in {0,...,2} \draw[azul!25!fundopagina,line width=0.5pt] ($\b*(1,2)$) -- ($\b*(1,2)+4*(2,1)$);
+  \end{scope}
+  \draw[vetor,acento] (0,0) -- (2,1) node[midway,below right] {$\vet{u}$};
+  \draw[vetor,acento] (2,1) -- (4,2);
+  \draw[vetor,acento] (4,2) -- (6,3) node[midway,below right] {$\vet{u}$};
+  \draw[vetor,verde] (6,3) -- (7,5) node[midway,right] {$\vet{v}$};
+  \draw[vetor,azul] (0,0) -- (7,5) node[above right] {$\vet{b}=(7,5)$};
+\end{tikzpicture}
+\caption{$(7,5)=3\vet{u}+\vet{v}$, com $\vet{u}=(2,1)$ e $\vet{v}=(1,2)$: três passos de $\vet{u}$ e um de
+$\vet{v}$.}
+\label{fig:combinacao}
+\end{figure}
+
+Às vezes a resposta é ``não''.
+
+\begin{exemplo}[quando não dá]\label{ex:nao-da}
+É possível escrever $(3,1)$ como combinação linear de $\vet{u}=(1,2)$ e $\vet{v}=(2,4)$?
+\solucao Queremos $a(1,2)+b(2,4)=(3,1)$, isto é,
+\[
+  \begin{cases} a+2b=3\\ 2a+4b=1 \end{cases}
+\]
+Multiplicando a primeira equação por 2, obtemos $2a+4b=6$. Mas a segunda diz que $2a+4b=1$. A mesma expressão
+não pode valer 6 e 1 ao mesmo tempo: o sistema \emph{não tem solução}, e $(3,1)$ não é combinação linear de
+$\vet{u}$ e $\vet{v}$.
+
+O motivo geométrico: $\vet{v}=2\vet{u}$, então os dois vetores estão na mesma reta, e qualquer combinação
+$a\vet{u}+b\vet{v}=(a+2b)\vet{u}$ é um múltiplo de $\vet{u}$, presa nessa reta. O vetor $(3,1)$ está fora dela
+(figura~\ref{fig:reta}).
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.8]
+  \plano{-1.5}{4}{-1.5}{5}
+  \draw[azul!40!fundopagina,line width=2.5pt] (-0.75,-1.5) -- (2.5,5) node[right,azul] {\small todas as combinações de $\vet{u}$ e $\vet{v}$};
+  \draw[vetor,verde] (0,0) -- (2,4) node[left] {$\vet{v}=(2,4)$};
+  \draw[vetor,acento] (0,0) -- (1,2) node[left] {$\vet{u}$};
+  \draw[vetor,vermelho] (0,0) -- (3,1) node[right] {$(3,1)$};
+\end{tikzpicture}
+\caption{Como $\vet{v}=2\vet{u}$, toda combinação de $\vet{u}$ e $\vet{v}$ cai na reta azul. O vetor $(3,1)$
+não está nela.}
+\label{fig:reta}
+\end{figure}
+
+Os dois exemplos mostram as duas situações que existem no plano:
+\begin{itemize}
+  \item As combinações de \emph{um} vetor não nulo $\vet{u}$ (os múltiplos $c\,\vet{u}$) formam uma \emph{reta}
+        pela origem.
+  \item As combinações de dois vetores que \emph{não} estão na mesma reta preenchem o \emph{plano inteiro}: todo
+        vetor de $\R^2$ é alcançado. (No exemplo~\ref{ex:coeficientes}, a grade inclinada cobre o plano todo, se
+        deixarmos os coeficientes serem quaisquer números, e não só inteiros.)
+\end{itemize}
+
+Vamos demonstrar a segunda afirmação, porque o argumento é o protótipo de muitos que virão.
+
+\begin{teorema}\label{teo:dois-vetores-plano}
+Sejam $\vet{u}=(u_1,u_2)$ e $\vet{v}=(v_1,v_2)$ vetores de $\R^2$ com $u_1v_2-u_2v_1\neq0$. Então todo vetor
+$\vet{b}=(b_1,b_2)$ é combinação linear de $\vet{u}$ e $\vet{v}$, de um único jeito:
+\[
+  \vet{b}=a\,\vet{u}+c\,\vet{v},\qquad a=\frac{b_1v_2-b_2v_1}{u_1v_2-u_2v_1},\qquad c=\frac{u_1b_2-u_2b_1}{u_1v_2-u_2v_1}.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Queremos $a$ e $c$ com $a(u_1,u_2)+c(v_1,v_2)=(b_1,b_2)$, isto é,
+\[
+  \text{(I)}\;\; u_1a+v_1c=b_1,\qquad\qquad \text{(II)}\;\; u_2a+v_2c=b_2.
+\]
+\emph{Eliminando $c$}: multiplicamos (I) por $v_2$ e (II) por $v_1$ e subtraímos:
+\[
+  (u_1v_2-u_2v_1)\,a = b_1v_2-b_2v_1.
+\]
+\emph{Eliminando $a$}: multiplicamos (II) por $u_1$ e (I) por $u_2$ e subtraímos:
+\[
+  (u_1v_2-u_2v_1)\,c = u_1b_2-u_2b_1.
+\]
+Como $u_1v_2-u_2v_1\neq0$, podemos dividir, e obtemos os valores do enunciado. Isso mostra duas coisas ao mesmo
+tempo. \emph{Unicidade}: qualquer solução $(a,c)$ precisa ter esses valores, porque eles foram deduzidos das
+equações. \emph{Existência}: falta conferir que esses valores de fato satisfazem (I) e (II). Substituindo em (I):
+\[
+  u_1\frac{b_1v_2-b_2v_1}{D}+v_1\frac{u_1b_2-u_2b_1}{D}
+  =\frac{u_1b_1v_2-u_1b_2v_1+u_1v_1b_2-u_2v_1b_1}{D}=\frac{b_1(u_1v_2-u_2v_1)}{D}=b_1,
+\]
+em que $D=u_1v_2-u_2v_1$. A conta para (II) é idêntica (faça!).
+\end{demonstracao}
+
+O número $u_1v_2-u_2v_1$ que apareceu é o \termo{determinante} do par $\vet{u},\vet{v}$, e ele terá um capítulo
+inteiro (capítulo~\capnum{determinantes}). Por enquanto, note o que ele mede: $u_1v_2-u_2v_1=0$ exatamente quando
+um vetor é múltiplo do outro (exercício~\ref{exe:det-zero}). No exemplo~\ref{ex:coeficientes},
+$D=2\cdot2-1\cdot1=3$, e a fórmula dá $a=(7\cdot2-5\cdot1)/3=3$ e $c=(2\cdot5-1\cdot7)/3=1$, como achamos. No
+exemplo~\ref{ex:nao-da}, $D=1\cdot4-2\cdot2=0$, e o teorema não se aplica.
+
+\begin{atencao}
+O teorema não diz que, quando $D=0$, \emph{nenhum} vetor é combinação de $\vet{u}$ e $\vet{v}$. Os vetores da
+reta azul da figura~\ref{fig:reta} são, e de infinitos jeitos: $(2,4)=2\vet{u}+0\vet{v}=0\vet{u}+1\vet{v}=\dots$
+Quando $D=0$, ou não há solução, ou há infinitas. Essa dicotomia, ``nenhuma, uma ou infinitas'', vai reaparecer
+no capítulo~\capnum{sistemas} para sistemas de qualquer tamanho.
+\end{atencao}
+
+\section{Geometria com vetores}
+
+As operações deste capítulo já bastam para demonstrar fatos de geometria plana, muitas vezes com menos trabalho
+que os métodos do ensino médio. A chave é descrever pontos por vetores: o ponto $P$ é identificado com o vetor
+$\vet{p}$ que vai da origem até $P$, e o deslocamento de $P$ até $Q$ é $\vet{q}-\vet{p}$.
+
+\begin{proposicao}[pontos de um segmento]\label{prop:segmento}
+Os pontos do segmento que vai de $P$ a $Q$ são exatamente os vetores
+\[
+  \vet{p}+t(\vet{q}-\vet{p})=(1-t)\vet{p}+t\vet{q},\qquad 0\le t\le 1.
+\]
+O valor $t=\tfrac12$ dá o \termo{ponto médio}, $\tfrac12(\vet{p}+\vet{q})$.
+\end{proposicao}
+
+\begin{demonstracao}
+Partimos de $P$ e andamos uma fração $t$ do deslocamento $\vet{q}-\vet{p}$ que leva até $Q$. Com $t=0$ ficamos em
+$P$; com $t=1$ chegamos a $Q$; os valores intermediários percorrem o segmento, porque $t(\vet{q}-\vet{p})$ tem a
+mesma direção de $\vet{q}-\vet{p}$ e uma fração $t$ do seu tamanho. A segunda forma vem de distribuir:
+$\vet{p}+t\vet{q}-t\vet{p}=(1-t)\vet{p}+t\vet{q}$.
+\end{demonstracao}
+
+\begin{exemplo}
+Ache o ponto médio de $P=(1,1)$ e $Q=(5,3)$, e o ponto que fica a um quarto do caminho de $P$ para $Q$.
+\solucao Ponto médio: $\tfrac12\big((1,1)+(5,3)\big)=\tfrac12(6,4)=(3,2)$. Um quarto do caminho:
+$(1,1)+\tfrac14\big((5,3)-(1,1)\big)=(1,1)+\tfrac14(4,2)=(1,1)+(1,\tfrac12)=(2,\tfrac32)$.
+\end{exemplo}
+
+\begin{teorema}[as diagonais de um paralelogramo se cortam ao meio]
+Em todo paralelogramo, as duas diagonais se cruzam no ponto médio de cada uma.
+\end{teorema}
+
+\begin{demonstracao}
+Coloque um vértice do paralelogramo na origem $O$ e chame de $\vet{u}$ e $\vet{v}$ os vetores dos dois lados que
+saem de $O$ (figura~\ref{fig:diagonais}). Os vértices são $O=\zero$, $\vet{u}$, $\vet{v}$ e $\vet{u}+\vet{v}$
+(regra do paralelogramo). Uma diagonal vai de $\zero$ a $\vet{u}+\vet{v}$; seu ponto médio é
+$\tfrac12(\vet{u}+\vet{v})$. A outra vai de $\vet{u}$ a $\vet{v}$; seu ponto médio é $\tfrac12(\vet{u}+\vet{v})$.
+É o mesmo ponto! Logo, as diagonais passam por ele, e ele é o meio de cada uma.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.9]
+  \coordinate (O) at (0,0); \coordinate (U) at (4,0.6); \coordinate (V) at (1.3,2.6);
+  \coordinate (S) at ($(U)+(V)$); \coordinate (M) at ($0.5*(S)$);
+  \fill[azul!6!fundopagina] (O) -- (U) -- (S) -- (V) -- cycle;
+  \draw[vetor,acento] (O) -- (U) node[midway,below] {$\vet{u}$};
+  \draw[vetor,verde] (O) -- (V) node[midway,left] {$\vet{v}$};
+  \draw[comentario] (U) -- (S) -- (V);
+  \draw[azul,line width=0.8pt] (O) -- (S); \draw[azul,line width=0.8pt] (U) -- (V);
+  \node[ponto,label=below left:{$O$}] at (O) {};
+  \node[ponto,label=above right:{$\vet{u}+\vet{v}$}] at (S) {};
+  \node[ponto,azul,label={[azul]right:{$\tfrac12(\vet{u}+\vet{v})$}}] at (M) {};
+\end{tikzpicture}
+\caption{As duas diagonais têm o mesmo ponto médio, $\tfrac12(\vet{u}+\vet{v})$.}
+\label{fig:diagonais}
+\end{figure}
+
+\begin{teorema}[o baricentro de um triângulo]\label{teo:baricentro}
+Num triângulo de vértices $\vet{a}$, $\vet{b}$, $\vet{c}$, as três medianas (os segmentos que ligam cada vértice ao
+ponto médio do lado oposto) passam pelo ponto $\vet{g}=\tfrac13(\vet{a}+\vet{b}+\vet{c})$, que fica a dois terços
+de cada mediana, a partir do vértice.
+\end{teorema}
+
+\begin{demonstracao}
+A mediana que sai de $\vet{a}$ vai até o ponto médio do lado oposto, $\vet{m}=\tfrac12(\vet{b}+\vet{c})$. Pela
+proposição~\ref{prop:segmento}, o ponto a dois terços do caminho ($t=\tfrac23$) é
+\[
+  \tfrac13\vet{a}+\tfrac23\vet{m}=\tfrac13\vet{a}+\tfrac23\cdot\tfrac12(\vet{b}+\vet{c})
+  =\tfrac13(\vet{a}+\vet{b}+\vet{c}).
+\]
+A expressão final não muda se trocarmos os papéis de $\vet{a}$, $\vet{b}$ e $\vet{c}$ (a soma é comutativa). Então
+a mesma conta, feita para a mediana que sai de $\vet{b}$ ou de $\vet{c}$, dá o mesmo ponto $\vet{g}$. As três
+medianas passam por ele.
+\end{demonstracao}
+
+\begin{exemplo}
+No triângulo de vértices $(0,0)$, $(6,0)$ e $(3,6)$, o baricentro é $\tfrac13(0+6+3,\;0+0+6)=(3,2)$. A mediana
+que sai de $(3,6)$ vai ao ponto médio $(3,0)$ do lado de baixo; de fato, $(3,2)$ está nela, a dois terços do
+caminho: $(3,6)+\tfrac23\big((3,0)-(3,6)\big)=(3,6)+(0,-4)=(3,2)$ (figura~\ref{fig:baricentro}).
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.65]
+  \plano{-0.5}{7}{-0.5}{6.5}
+  \coordinate (A) at (0,0); \coordinate (B) at (6,0); \coordinate (C) at (3,6);
+  \fill[azul!6!fundopagina] (A) -- (B) -- (C) -- cycle;
+  \draw[line width=0.8pt] (A) -- (B) -- (C) -- cycle;
+  \draw[auxiliar] (A) -- ($0.5*(B)+0.5*(C)$);
+  \draw[auxiliar] (B) -- ($0.5*(A)+0.5*(C)$);
+  \draw[auxiliar] (C) -- ($0.5*(A)+0.5*(B)$);
+  \node[ponto,acento,label={[acento]right:{$\vet{g}=(3,2)$}}] at (3,2) {};
+  \node[below left] at (A) {\small $(0,0)$}; \node[below right] at (B) {\small $(6,0)$};
+  \node[above] at (C) {\small $(3,6)$};
+\end{tikzpicture}
+\caption{As três medianas (tracejadas) se encontram no baricentro.}
+\label{fig:baricentro}
+\end{figure}
+
+\begin{resumo}
+\begin{itemize}
+  \item Um vetor de $\R^n$ é uma lista de $n$ números; em $\R^2$ e $\R^3$, é também uma seta (um deslocamento),
+        que pode ser desenhada a partir de qualquer ponto.
+  \item Soma e multiplicação por escalar são feitas componente por componente. Somar é encadear setas;
+        multiplicar por $c$ estica, encolhe ou inverte.
+  \item As oito propriedades do teorema~\ref{teo:propriedades} vêm das propriedades dos números reais e
+        permitem fazer contas com vetores como se faz com números.
+  \item Uma combinação linear é $c_1\vet{v}_1+\dots+c_k\vet{v}_k$. Decidir se $\vet{b}$ é combinação de certos
+        vetores é resolver um sistema de equações. No plano, dois vetores que não estão na mesma reta geram tudo
+        (teorema~\ref{teo:dois-vetores-plano}).
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Sejam $\vet{u}=(2,-1)$ e $\vet{v}=(-1,3)$. Calcule $\vet{u}+\vet{v}$, $\vet{u}-\vet{v}$,
+        $3\vet{u}+2\vet{v}$ e desenhe os quatro vetores (incluindo $\vet{u}$ e $\vet{v}$) num mesmo plano.
+  \item Calcule $4(1,0,-2,3)-2(0,5,1,-1)+(3,3,3,3)$.
+  \item Resolva a equação vetorial $2\vet{x}-(4,1,0)=5\vet{x}+(2,-2,6)$.
+  \item Escreva $(1,8)$ como combinação linear de $(1,2)$ e $(-1,1)$. Confira a resposta com a fórmula do
+        teorema~\ref{teo:dois-vetores-plano}.
+  \item O vetor $(2,6)$ é combinação linear de $(1,3)$ e $(-2,-6)$? E o vetor $(1,0)$? Justifique.
+  \item Para que valores de $k$ o vetor $(k,4)$ é múltiplo de $(2,k)$?
+  \item\label{exe:det-zero} Mostre que, para $\vet{u}=(u_1,u_2)$ e $\vet{v}=(v_1,v_2)$ não nulos, $u_1v_2-u_2v_1=0$ se e somente
+        se um deles é múltiplo do outro. (Dica: se $u_1\ne0$, tente $c=v_1/u_1$.)
+  \item Ache o ponto que divide o segmento de $P=(-2,1)$ a $Q=(4,10)$ na razão $1:2$ (isto é, a um terço do
+        caminho de $P$ para $Q$).
+  \item Demonstre, usando vetores, que o segmento que liga os pontos médios de dois lados de um triângulo é
+        paralelo ao terceiro lado e tem a metade do seu comprimento. (Dica: com vértices $\vet{a},\vet{b},\vet{c}$,
+        calcule $\tfrac12(\vet{a}+\vet{c})-\tfrac12(\vet{a}+\vet{b})$.)
+  \item Demonstre que a regra ``$-(-\vet{v})=\vet{v}$'' vale para todo $\vet{v}\in\R^n$, de dois jeitos: pelas
+        componentes, e usando só as oito propriedades do teorema~\ref{teo:propriedades} (sem olhar componentes).
+\end{exercicios}

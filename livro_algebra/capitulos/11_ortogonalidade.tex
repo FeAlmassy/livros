@@ -1,0 +1,381 @@
+\chapter{Ortogonalidade: projeções, Gram--Schmidt e QR}\label{cap:ortogonalidade}
+
+Bases ortogonais são as mais confortáveis que existem. Coordenadas viram produtos escalares, inversas viram
+transpostas, e projeções viram somas simples. Este capítulo mostra como projetar sobre qualquer subespaço, como
+transformar uma base qualquer numa base ortonormal (Gram--Schmidt) e o que isso diz sobre matrizes ($A=QR$). Ele
+também cumpre a promessa do capítulo~\ref{cap:posto}: os pares de subespaços fundamentais são complementos
+ortogonais.
+
+\section{Conjuntos ortogonais e ortonormais}
+
+\begin{definicao}
+Vetores $\vet{q}_1,\dots,\vet{q}_k$ são \termo{ortogonais} se $\vet{q}_i\cdot\vet{q}_j=0$ sempre que $i\ne j$. São
+\termo{ortonormais} se, além disso, cada um é unitário: $\vet{q}_i\cdot\vet{q}_j=0$ para $i\ne j$ e
+$\vet{q}_i\cdot\vet{q}_i=1$.
+\end{definicao}
+
+\begin{proposicao}[ortogonais são independentes]\label{prop:ortogonais-indep}
+Vetores ortogonais e não nulos são linearmente independentes.
+\end{proposicao}
+
+\begin{demonstracao}
+Suponha $c_1\vet{q}_1+\cdots+c_k\vet{q}_k=\zero$. Faça o produto escalar dos dois lados com $\vet{q}_i$. Todos os
+termos $c_j\,\vet{q}_j\cdot\vet{q}_i$ com $j\ne i$ se anulam, e sobra $c_i\,\vet{q}_i\cdot\vet{q}_i=0$. Como
+$\vet{q}_i\cdot\vet{q}_i=\norma{\vet{q}_i}^2>0$, vem $c_i=0$. Isso vale para todo $i$.
+\end{demonstracao}
+
+O mesmo truque, fazer o produto escalar com $\vet{q}_i$ para isolar um coeficiente, dá as coordenadas numa base
+ortonormal sem resolver sistema nenhum.
+
+\begin{teorema}[coordenadas numa base ortonormal]\label{teo:coord-ortonormal}
+Se $\vet{q}_1,\dots,\vet{q}_n$ é uma base ortonormal de $\R^n$, então, para todo $\vet{x}$,
+\[
+  \vet{x}=(\vet{x}\cdot\vet{q}_1)\vet{q}_1+(\vet{x}\cdot\vet{q}_2)\vet{q}_2+\cdots+(\vet{x}\cdot\vet{q}_n)\vet{q}_n.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Escreva $\vet{x}=c_1\vet{q}_1+\cdots+c_n\vet{q}_n$ (é base). Fazendo o produto escalar com $\vet{q}_i$, todos os
+termos somem menos um, e $\vet{x}\cdot\vet{q}_i=c_i$.
+\end{demonstracao}
+
+\begin{exemplo}\label{ex:ortonormal3}
+Os vetores $\vet{q}_1=\tfrac13(1,2,2)$, $\vet{q}_2=\tfrac13(2,1,-2)$ e $\vet{q}_3=\tfrac13(2,-2,1)$ são ortonormais.
+Por exemplo, $\vet{q}_1\cdot\vet{q}_2=\tfrac19(2+2-4)=0$ e $\vet{q}_1\cdot\vet{q}_1=\tfrac19(1+4+4)=1$. Para
+$\vet{x}=(3,3,0)$: $\vet{x}\cdot\vet{q}_1=3$, $\vet{x}\cdot\vet{q}_2=3$ e $\vet{x}\cdot\vet{q}_3=0$. Então
+$\vet{x}=3\vet{q}_1+3\vet{q}_2$. Confira: $(1,2,2)+(2,1,-2)=(3,3,0)$.
+\end{exemplo}
+
+\section{Matrizes ortogonais}
+
+Coloque vetores ortonormais nas colunas de uma matriz $Q$. A entrada $(i,j)$ de $Q\T Q$ é (linha $i$ de $Q\T$)
+$\cdot$ (coluna $j$ de $Q$) $=\vet{q}_i\cdot\vet{q}_j$. Então colunas ortonormais significam exatamente
+\[
+  Q\T Q=I.
+\]
+
+\begin{definicao}[matriz ortogonal]
+Uma matriz \emph{quadrada} $Q$ com colunas ortonormais é uma \termo{matriz ortogonal}. Para ela, $Q\T Q=I$, e pelo
+corolário~\ref{cor:um-lado} também $QQ\T=I$: a inversa é a transposta, $Q^{-1}=Q\T$.
+\end{definicao}
+
+O nome é tradicional, embora ``ortonormal'' fosse mais exato. Exemplos: as rotações $R_\theta$, as reflexões
+$2\vet{u}\vet{u}\T-I$ com $\vet{u}$ unitário, e as matrizes de permutação.
+
+\begin{teorema}[matrizes ortogonais preservam tudo]\label{teo:Q-preserva}
+Se $Q\T Q=I$ (mesmo que $Q$ não seja quadrada), então, para todos $\vet{x},\vet{y}$,
+\[
+  (Q\vet{x})\cdot(Q\vet{y})=\vet{x}\cdot\vet{y}\qquad\text{e}\qquad\norma{Q\vet{x}}=\norma{\vet{x}}.
+\]
+Comprimentos e ângulos não mudam. Se $Q$ é quadrada, $\det Q=\pm1$.
+\end{teorema}
+
+\begin{demonstracao}
+$(Q\vet{x})\cdot(Q\vet{y})=(Q\vet{x})\T(Q\vet{y})=\vet{x}\T Q\T Q\vet{y}=\vet{x}\T\vet{y}$. Com $\vet{y}=\vet{x}$,
+sai a igualdade das normas. Para o determinante: $1=\det I=\det(Q\T Q)=\det Q\T\det Q=(\det Q)^2$.
+\end{demonstracao}
+
+Geometricamente, uma matriz ortogonal é um \emph{movimento rígido} que fixa a origem: ela gira, ou gira e espelha,
+mas nunca estica nem entorta. O sinal do determinante distingue os dois casos: $+1$ para as rotações e $-1$ quando há
+espelhamento.
+
+\section{Complemento ortogonal}
+
+\begin{definicao}[complemento ortogonal]
+Para um subespaço $V$ de $\R^n$, o \termo{complemento ortogonal} $V^\perp$ é o conjunto de todos os vetores
+perpendiculares a todos os vetores de $V$.
+\end{definicao}
+
+$V^\perp$ é subespaço: se $\vet{w}_1$ e $\vet{w}_2$ são perpendiculares a todo $\vet{v}\in V$, então
+$(\vet{w}_1+\vet{w}_2)\cdot\vet{v}=0$ e $(c\vet{w}_1)\cdot\vet{v}=0$. Para conferir que $\vet{w}\in V^\perp$, basta
+testar uma lista geradora de $V$, porque um vetor perpendicular a cada gerador é perpendicular a toda combinação
+deles. A demonstração do teorema~\ref{teo:quatro-ortogonais} diz exatamente isso:
+\[
+  \nuc A=\mathcal{C}(A\T)^\perp,
+\]
+pois $A\vet{x}=\zero$ diz que $\vet{x}$ é perpendicular a cada linha de $A$, e essas linhas geram $\mathcal{C}(A\T)$.
+
+\begin{teorema}[decomposição ortogonal]\label{teo:decomposicao}
+Seja $V$ um subespaço de $\R^n$ de dimensão $k$. Então:
+\begin{enumerate}[label=(\alph*)]
+  \item $\dim V^\perp=n-k$;
+  \item todo $\vet{x}\in\R^n$ se escreve de um único jeito como $\vet{x}=\vet{v}+\vet{w}$, com $\vet{v}\in V$ e
+        $\vet{w}\in V^\perp$;
+  \item $(V^\perp)^\perp=V$.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+(a) Ponha uma base de $V$ nas linhas de uma matriz $A$, de tamanho $k\times n$ e posto $k$. Então $V=\mathcal{C}(A\T)$
+e $V^\perp=\nuc A$, que tem dimensão $n-k$ (teorema~\ref{teo:posto-nulidade}).
+
+(b) Primeiro, $V\cap V^\perp=\{\zero\}$: um vetor nos dois é perpendicular a si mesmo, e $\vet{v}\cdot\vet{v}=0$
+força $\vet{v}=\zero$. Agora junte uma base $\vet{v}_1,\dots,\vet{v}_k$ de $V$ e uma base
+$\vet{w}_1,\dots,\vet{w}_{n-k}$ de $V^\perp$. Essa lista é independente. Se $\sum a_i\vet{v}_i+\sum b_j\vet{w}_j=\zero$,
+o vetor $\sum a_i\vet{v}_i=-\sum b_j\vet{w}_j$ está em $V$ e em $V^\perp$, logo é $\zero$, e todos os coeficientes são
+nulos. São $n$ vetores independentes em $\R^n$, então formam uma base. Todo $\vet{x}$ é combinação deles, e
+$\vet{x}=(\text{parte com os }\vet{v}_i)+(\text{parte com os }\vet{w}_j)$. Para a unicidade, se
+$\vet{v}+\vet{w}=\vet{v}'+\vet{w}'$, então $\vet{v}-\vet{v}'=\vet{w}'-\vet{w}$ está em $V\cap V^\perp$, e é $\zero$.
+
+(c) Todo vetor de $V$ é perpendicular a todo vetor de $V^\perp$, então $V\subseteq(V^\perp)^\perp$. Por (a) aplicado
+duas vezes, $\dim(V^\perp)^\perp=n-(n-k)=k=\dim V$. Pelo corolário~\ref{cor:subespaco-dim}, os dois são iguais.
+\end{demonstracao}
+
+Aplicado a $V=\mathcal{C}(A\T)$, o teorema completa a imagem do capítulo~\ref{cap:posto}. Em $\R^n$, o espaço das
+linhas e o núcleo são complementos ortogonais um do outro. Em $\R^m$, o espaço das colunas e o núcleo à esquerda
+também. Um vetor perpendicular a todas as linhas de $A$ \emph{está} no núcleo, e não há nenhum outro.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.1]
+  \draw[grade] (-2.5,-1.5) grid (3.5,3);
+  \draw[eixo] (-2.5,0) -- (3.6,0); \draw[eixo] (0,-1.5) -- (0,3.1);
+  \draw[azul,line width=1.2pt] (-2.5,-1.25) -- (3.5,1.75) node[above left] {$V$};
+  \draw[acento,line width=1.2pt] (0.75,-1.5) -- (-1.5,3) node[right] {$V^\perp$};
+  \draw[vetor] (0,0) -- (1,2.5) node[above right] {$\vet{x}$};
+  \draw[vetor,azul] (0,0) -- (2,1) node[below right] {$\vet{v}$};
+  \draw[vetor,acento] (0,0) -- (-1,2) node[left] {$\vet{w}$};
+  \draw[auxiliar] (2,1) -- (1,2.5) -- (-1,2);
+  \draw ($(0,0)!0.25cm!(2,1)$) -- ++($(0,0)!0.25cm!(-1,2)$) -- ($(0,0)!0.25cm!(-1,2)$);
+\end{tikzpicture}
+\caption{Decomposição ortogonal: todo $\vet{x}$ é, de um único jeito, a soma de uma parte $\vet{v}$ em $V$ com uma
+parte $\vet{w}$ em $V^\perp$. A parte $\vet{v}$ é a projeção de $\vet{x}$ sobre $V$.}
+\label{fig:decomposicao}
+\end{figure}
+
+\section{Projeção sobre um subespaço}
+
+A parte $\vet{v}$ da decomposição é a \termo{projeção ortogonal} de $\vet{x}$ sobre $V$. Como calculá-la? Suponha
+que $V=\mathcal{C}(A)$, com as colunas $\vet{a}_1,\dots,\vet{a}_n$ de $A$ independentes (uma base de $V$). Queremos
+um vetor $\vet{p}=A\hat{\vet{x}}$ de $V$ tal que o erro $\vet{e}=\vet{b}-\vet{p}$ esteja em $V^\perp$. Pelo que vimos,
+$V^\perp=\mathcal{C}(A)^\perp=\nuc A\T$. Então a condição é
+\[
+  A\T(\vet{b}-A\hat{\vet{x}})=\zero,\qquad\text{ou seja,}\qquad A\T A\,\hat{\vet{x}}=A\T\vet{b}.
+\]
+Essas são as \termo{equações normais}. Para resolvê-las, precisamos que $A\T A$ seja inversível.
+
+\begin{proposicao}\label{prop:ATA}
+$\nuc(A\T A)=\nuc A$. Em particular, se as colunas de $A$ são independentes, a matriz quadrada $A\T A$ é inversível.
+\end{proposicao}
+
+\begin{demonstracao}
+Se $A\vet{x}=\zero$, então $A\T A\vet{x}=\zero$. Reciprocamente, se $A\T A\vet{x}=\zero$, multiplique à esquerda por
+$\vet{x}\T$: $0=\vet{x}\T A\T A\vet{x}=(A\vet{x})\cdot(A\vet{x})=\norma{A\vet{x}}^2$, então $A\vet{x}=\zero$. Se as
+colunas de $A$ são independentes, $\nuc A=\{\zero\}$, logo $\nuc(A\T A)=\{\zero\}$, e a matriz quadrada $A\T A$ é
+inversível (teorema~\ref{teo:inversiveis}).
+\end{demonstracao}
+
+\begin{teorema}[projeção sobre $\mathcal{C}(A)$]\label{teo:projecao-subespaco}
+Se as colunas de $A$ são independentes, a projeção de $\vet{b}$ sobre $\mathcal{C}(A)$ é
+\[
+  \vet{p}=A\hat{\vet{x}},\quad\hat{\vet{x}}=(A\T A)^{-1}A\T\vet{b},\qquad\text{ou seja,}\qquad
+  \vet{p}=P\vet{b}\quad\text{com}\quad P=A(A\T A)^{-1}A\T.
+\]
+$\vet{p}$ é o ponto de $\mathcal{C}(A)$ mais próximo de $\vet{b}$: $\norma{\vet{b}-\vet{p}}<\norma{\vet{b}-\vet{y}}$
+para todo $\vet{y}\in\mathcal{C}(A)$ com $\vet{y}\ne\vet{p}$. A matriz $P$ satisfaz $P^2=P$ e $P\T=P$.
+\end{teorema}
+
+\begin{demonstracao}
+A fórmula vem das equações normais. Para a proximidade, tome $\vet{y}\in\mathcal{C}(A)$ e escreva
+$\vet{b}-\vet{y}=(\vet{b}-\vet{p})+(\vet{p}-\vet{y})$. A primeira parcela está em $\mathcal{C}(A)^\perp$, e a segunda,
+diferença de dois vetores de $\mathcal{C}(A)$, está em $\mathcal{C}(A)$. Elas são perpendiculares, e por Pitágoras
+(teorema~\ref{teo:pitagoras}),
+\[
+  \norma{\vet{b}-\vet{y}}^2=\norma{\vet{b}-\vet{p}}^2+\norma{\vet{p}-\vet{y}}^2>\norma{\vet{b}-\vet{p}}^2
+\]
+se $\vet{y}\ne\vet{p}$. Por fim, $P^2=A(A\T A)^{-1}(A\T A)(A\T A)^{-1}A\T=P$ e, como $(A\T A)\T=A\T A$,
+$P\T=A\big((A\T A)^{-1}\big)\T A\T=P$.
+\end{demonstracao}
+
+$P^2=P$ diz que projetar duas vezes é o mesmo que projetar uma. $P\T=P$ diz que a projeção é \emph{ortogonal}. Quando
+$A$ tem uma única coluna $\vet{a}$, $A\T A$ é o número $\vet{a}\cdot\vet{a}$, e a fórmula vira
+$P=\vet{a}\vet{a}\T/(\vet{a}\cdot\vet{a})$, a projeção sobre uma reta do capítulo~\ref{cap:produto-escalar}.
+
+\begin{exemplo}[projeção num plano de $\R^3$]\label{ex:projecao-plano}
+Projete $\vet{b}=(6,0,0)$ no plano gerado por $(1,1,1)$ e $(0,1,2)$. Com
+$A=\left[\begin{smallmatrix}1&0\\1&1\\1&2\end{smallmatrix}\right]$:
+\[
+  A\T A=\begin{bmatrix}3&3\\3&5\end{bmatrix},\qquad A\T\vet{b}=\col{6\\0},\qquad
+  \hat{\vet{x}}=\frac16\begin{bmatrix}5&-3\\-3&3\end{bmatrix}\col{6\\0}=\col{5\\-3}.
+\]
+Então $\vet{p}=5(1,1,1)-3(0,1,2)=(5,2,-1)$ e o erro é $\vet{e}=\vet{b}-\vet{p}=(1,-2,1)$. Confira que o erro é
+perpendicular ao plano: $(1,-2,1)\cdot(1,1,1)=0$ e $(1,-2,1)\cdot(0,1,2)=0$. A distância de $\vet{b}$ ao plano é
+$\norma{\vet{e}}=\sqrt6$. A matriz de projeção é
+\[
+  P=A(A\T A)^{-1}A\T=\frac16\begin{bmatrix}5&2&-1\\2&2&2\\-1&2&5\end{bmatrix},
+\]
+e de fato $P(6,0,0)=(5,2,-1)$.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x={(1cm,0cm)},y={(0.55cm,0.35cm)},z={(0cm,1cm)},scale=1.25]
+  \fill[azul!15!fundopagina] (-1.5,-1.2,0) -- (3.8,-1.2,0) -- (3.8,2.6,0) -- (-1.5,2.6,0) -- cycle;
+  \draw[azul!60!fundopagina] (-1.5,-1.2,0) -- (3.8,-1.2,0) -- (3.8,2.6,0) -- (-1.5,2.6,0) -- cycle;
+  \node[azul] at (3.3,2.2,0) {$\mathcal{C}(A)$};
+  \coordinate (O) at (0,0,0); \coordinate (p) at (2.6,1.2,0); \coordinate (b) at (2.6,1.2,2.2);
+  \draw[vetor] (O) -- (b) node[above] {$\vet{b}$};
+  \draw[vetor,azul] (O) -- (p) node[below right] {$\vet{p}=A\hat{\vet{x}}$};
+  \draw[vetor,acento] (p) -- (b) node[midway,right] {$\vet{e}=\vet{b}-\vet{p}$};
+  \draw ($(p)+(0,0,0.25)$) -- ($(p)+(-0.25,0,0.25)$) -- ($(p)+(-0.25,0,0)$);
+  \draw[vetor,gray] (O) -- (1.2,-0.6,0) node[below] {$\vet{a}_1$};
+  \draw[vetor,gray] (O) -- (-0.4,1.6,0) node[left] {$\vet{a}_2$};
+  \fill (O) circle (1.2pt);
+\end{tikzpicture}
+\caption{A projeção de $\vet{b}$ sobre o espaço das colunas: $\vet{p}$ está no plano e o erro $\vet{e}$ é
+perpendicular a ele, ou seja, a cada coluna $\vet{a}_i$. É isso que dizem as equações normais
+$A\T(\vet{b}-A\hat{\vet{x}})=\zero$.}
+\label{fig:projecao-plano}
+\end{figure}
+
+\begin{proposicao}[projeção com base ortonormal]\label{prop:projecao-Q}
+Se as colunas de $Q$ ($m\times n$) são ortonormais, a projeção sobre $\mathcal{C}(Q)$ é
+\[
+  P=QQ\T,\qquad P\vet{b}=(\vet{b}\cdot\vet{q}_1)\vet{q}_1+\cdots+(\vet{b}\cdot\vet{q}_n)\vet{q}_n.
+\]
+\end{proposicao}
+
+\begin{demonstracao}
+Na fórmula do teorema, $Q\T Q=I$, então $P=Q I^{-1}Q\T=QQ\T$. Pela maneira 4 de ver o produto,
+$QQ\T=\sum\vet{q}_i\vet{q}_i\T$, e $\vet{q}_i\vet{q}_i\T\vet{b}=(\vet{b}\cdot\vet{q}_i)\vet{q}_i$.
+\end{demonstracao}
+
+Com uma base ortonormal, a projeção sobre o subespaço é a soma das projeções sobre cada reta $\vet{q}_i$, sem
+inversa nenhuma. Isso motiva o que vem a seguir: transformar uma base qualquer numa base ortonormal.
+
+\section{Gram--Schmidt}
+
+A ideia cabe numa frase: \emph{pegue cada vetor e tire dele as partes que apontam nas direções já construídas}.
+O que sobra é perpendicular a elas, e depois basta dividir pelo comprimento.
+
+\begin{teorema}[processo de Gram--Schmidt]\label{teo:gram-schmidt}
+Sejam $\vet{a}_1,\dots,\vet{a}_n$ independentes. Defina, para $k=1,\dots,n$,
+\[
+  \vet{v}_k=\vet{a}_k-(\vet{a}_k\cdot\vet{q}_1)\vet{q}_1-\cdots-(\vet{a}_k\cdot\vet{q}_{k-1})\vet{q}_{k-1},
+  \qquad\vet{q}_k=\frac{\vet{v}_k}{\norma{\vet{v}_k}}.
+\]
+Então $\vet{q}_1,\dots,\vet{q}_n$ são ortonormais e, para cada $k$, geram o mesmo subespaço que
+$\vet{a}_1,\dots,\vet{a}_k$.
+\end{teorema}
+
+\begin{demonstracao}
+Por indução em $k$. Para $k=1$, $\vet{v}_1=\vet{a}_1\ne\zero$ e $\vet{q}_1$ é unitário, gerando a mesma reta.
+Suponha que $\vet{q}_1,\dots,\vet{q}_{k-1}$ são ortonormais e geram o mesmo que $\vet{a}_1,\dots,\vet{a}_{k-1}$.
+
+\emph{$\vet{v}_k$ é perpendicular aos anteriores.} Para $i<k$, ao calcular $\vet{v}_k\cdot\vet{q}_i$, os termos com
+$\vet{q}_j\cdot\vet{q}_i$ para $j\ne i$ somem, e sobra
+$\vet{a}_k\cdot\vet{q}_i-(\vet{a}_k\cdot\vet{q}_i)(\vet{q}_i\cdot\vet{q}_i)=0$.
+
+\emph{$\vet{v}_k\ne\zero$.} Se fosse zero, $\vet{a}_k$ seria combinação de $\vet{q}_1,\dots,\vet{q}_{k-1}$, logo de
+$\vet{a}_1,\dots,\vet{a}_{k-1}$, contra a independência. Então $\vet{q}_k$ está bem definido e é unitário.
+
+\emph{Mesmo subespaço.} $\vet{q}_k$ é combinação de $\vet{a}_k$ e dos $\vet{q}_i$ anteriores, logo dos
+$\vet{a}_1,\dots,\vet{a}_k$. Reciprocamente,
+$\vet{a}_k=\norma{\vet{v}_k}\vet{q}_k+\sum_{i<k}(\vet{a}_k\cdot\vet{q}_i)\vet{q}_i$ é combinação dos
+$\vet{q}_1,\dots,\vet{q}_k$.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.5]
+  \draw[grade] (-0.5,-0.3) grid[step=0.5] (3.2,2.2);
+  \draw[vetor,gray] (0,0) -- (3,0) node[below] {$\vet{a}_1$};
+  \draw[vetor,azul] (0,0) -- (1,0) node[above] {$\vet{q}_1$};
+  \draw[vetor] (0,0) -- (2,2) node[above right] {$\vet{a}_2$};
+  \draw[vetor,gray!70!fundopagina] (0,0) -- (2,0);
+  \node[gray,below,font=\small] at (1.3,0) {$(\vet{a}_2\cdot\vet{q}_1)\vet{q}_1$};
+  \draw[vetor,acento] (2,0) -- (2,2) node[midway,right] {$\vet{v}_2=\vet{a}_2-(\vet{a}_2\cdot\vet{q}_1)\vet{q}_1$};
+  \draw[vetor,acento] (0,0) -- (0,1) node[left] {$\vet{q}_2$};
+  \draw[auxiliar] (0,2) -- (2,2);
+  \draw (2,0.2) -| (1.8,0);
+\end{tikzpicture}
+\caption{Um passo de Gram--Schmidt: de $\vet{a}_2$, tira-se a sombra $(\vet{a}_2\cdot\vet{q}_1)\vet{q}_1$ sobre
+$\vet{q}_1$. O que sobra, $\vet{v}_2$, é perpendicular a $\vet{q}_1$; dividido pelo comprimento, dá $\vet{q}_2$.}
+\label{fig:gram-schmidt}
+\end{figure}
+
+\begin{exemplo}[Gram--Schmidt em $\R^3$]\label{ex:gram-schmidt}
+Sejam $\vet{a}_1=(1,1,0)$, $\vet{a}_2=(1,0,1)$ e $\vet{a}_3=(0,1,1)$.
+\begin{itemize}
+  \item $\vet{q}_1=\tfrac1{\sqrt2}(1,1,0)$.
+  \item $\vet{a}_2\cdot\vet{q}_1=\tfrac1{\sqrt2}$, então
+        $\vet{v}_2=(1,0,1)-\tfrac12(1,1,0)=(\tfrac12,-\tfrac12,1)$. Como $\norma{\vet{v}_2}^2=\tfrac32$,
+        $\vet{q}_2=\tfrac1{\sqrt6}(1,-1,2)$.
+  \item $\vet{a}_3\cdot\vet{q}_1=\tfrac1{\sqrt2}$ e $\vet{a}_3\cdot\vet{q}_2=\tfrac1{\sqrt6}$, então
+        $\vet{v}_3=(0,1,1)-\tfrac12(1,1,0)-\tfrac16(1,-1,2)=(-\tfrac23,\tfrac23,\tfrac23)$. Como
+        $\norma{\vet{v}_3}=\tfrac2{\sqrt3}$, $\vet{q}_3=\tfrac1{\sqrt3}(-1,1,1)$.
+\end{itemize}
+Confira: $(1,1,0)\cdot(1,-1,2)=0$, $(1,1,0)\cdot(-1,1,1)=0$ e $(1,-1,2)\cdot(-1,1,1)=0$.
+\end{exemplo}
+
+Um truque de conta: como só a direção de $\vet{v}_k$ importa, pode-se multiplicá-lo por qualquer número antes de
+normalizar (foi o que fizemos ao trocar $(\tfrac12,-\tfrac12,1)$ por $(1,-1,2)$). Isso evita frações.
+
+\section{A fatoração \texorpdfstring{$A=QR$}{A=QR}}
+
+Gram--Schmidt, lido ao contrário, é uma fatoração. Na demonstração vimos que
+\[
+  \vet{a}_k=(\vet{a}_k\cdot\vet{q}_1)\vet{q}_1+\cdots+(\vet{a}_k\cdot\vet{q}_{k-1})\vet{q}_{k-1}+\norma{\vet{v}_k}\vet{q}_k:
+\]
+cada $\vet{a}_k$ só usa $\vet{q}_1,\dots,\vet{q}_k$. Em forma de matrizes:
+
+\begin{teorema}[$A=QR$]\label{teo:QR}
+Se $A$ ($m\times n$) tem colunas independentes, então $A=QR$, em que $Q$ ($m\times n$) tem colunas ortonormais e
+$R$ ($n\times n$) é triangular superior com diagonal positiva. As entradas são $r_{ij}=\vet{q}_i\cdot\vet{a}_j$ para
+$i<j$, $r_{kk}=\norma{\vet{v}_k}$, e $r_{ij}=0$ para $i>j$. Como $Q\T Q=I$, vale $R=Q\T A$.
+\end{teorema}
+
+\begin{demonstracao}
+A coluna $k$ de $QR$ é $Q$ vezes a coluna $k$ de $R$, ou seja, $\sum_{i\le k}r_{ik}\vet{q}_i$, que é $\vet{a}_k$ pela
+igualdade acima. Multiplicando $A=QR$ à esquerda por $Q\T$, vem $Q\T A=R$.
+\end{demonstracao}
+
+\begin{exemplo}
+No exemplo~\ref{ex:gram-schmidt}:
+\[
+  \begin{bmatrix}1&1&0\\1&0&1\\0&1&1\end{bmatrix}
+  =\begin{bmatrix}\frac1{\sqrt2}&\frac1{\sqrt6}&-\frac1{\sqrt3}\\[2pt]
+    \frac1{\sqrt2}&-\frac1{\sqrt6}&\frac1{\sqrt3}\\[2pt] 0&\frac2{\sqrt6}&\frac1{\sqrt3}\end{bmatrix}
+   \begin{bmatrix}\sqrt2&\frac1{\sqrt2}&\frac1{\sqrt2}\\[2pt] 0&\sqrt{\tfrac32}&\frac1{\sqrt6}\\[2pt]
+    0&0&\frac2{\sqrt3}\end{bmatrix}.
+\]
+Os números de $R$ são os que apareceram nas contas: os produtos escalares fora da diagonal e os comprimentos dos
+$\vet{v}_k$ na diagonal.
+\end{exemplo}
+
+Com $A=QR$, as equações normais ficam mais simples: $A\T A=R\T Q\T QR=R\T R$, e
+$R\T R\hat{\vet{x}}=R\T Q\T\vet{b}$ vira, cancelando a inversível $R\T$, o sistema triangular
+$R\hat{\vet{x}}=Q\T\vet{b}$, resolvido de baixo para cima. Esse é o modo usual de resolver os problemas de mínimos
+quadrados do próximo capítulo.
+
+\begin{resumo}
+\begin{itemize}
+  \item Ortogonais e não nulos $\Rightarrow$ independentes. Numa base ortonormal, a coordenada é $\vet{x}\cdot\vet{q}_i$.
+  \item $Q\T Q=I$: preserva comprimentos e ângulos. Se é quadrada, $Q^{-1}=Q\T$ e $\det Q=\pm1$.
+  \item $\dim V^\perp=n-\dim V$, $\vet{x}=\vet{v}+\vet{w}$ de modo único, e $(V^\perp)^\perp=V$.
+        $\nuc A=\mathcal{C}(A\T)^\perp$.
+  \item Projeção sobre $\mathcal{C}(A)$: $A\T A\hat{\vet{x}}=A\T\vet{b}$, $P=A(A\T A)^{-1}A\T$, $P^2=P=P\T$. Com
+        base ortonormal, $P=QQ\T$.
+  \item Gram--Schmidt: tire as sombras sobre os anteriores e normalize. Resultado: $A=QR$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Verifique que $\tfrac13(1,2,2)$, $\tfrac13(2,1,-2)$ e $\tfrac13(2,-2,1)$ formam uma matriz ortogonal $Q$.
+        Escreva $(3,0,3)$ nessa base.
+  \item Ache uma base do complemento ortogonal de $V=\ger\{(1,1,1)\}$ em $\R^3$.
+  \item Projete $\vet{b}=(1,2,3)$ sobre a reta de $(1,1,1)$ e sobre o plano $x+y+z=0$. Some as duas projeções. O que
+        acontece, e por quê?
+  \item Mostre que o produto de duas matrizes ortogonais é ortogonal, e que a inversa de uma ortogonal é ortogonal.
+  \item Ache a matriz de projeção sobre o espaço das colunas de
+        $A=\left[\begin{smallmatrix}1&0\\0&1\\1&1\end{smallmatrix}\right]$.
+  \item Aplique Gram--Schmidt a $\vet{a}_1=(3,4)$ e $\vet{a}_2=(2,1)$, e escreva $A=QR$.
+  \item Ache $A=QR$ para $A=\left[\begin{smallmatrix}1&3\\2&3\\2&0\end{smallmatrix}\right]$. (Dica:
+        exemplo~\ref{ex:ortonormal3}.)
+  \item Mostre que, se $P$ é uma matriz de projeção ($P^2=P=P\T$), então $I-P$ também é, e que $P(I-P)=0$. Sobre que
+        subespaço $I-P$ projeta, quando $P$ projeta sobre $\mathcal{C}(A)$?
+  \item Ache, por projeção, a distância de $\vet{b}=(0,0,3)$ ao plano gerado por $(1,0,1)$ e $(0,1,1)$. Confira com a
+        fórmula da distância a um plano do capítulo~\ref{cap:produto-escalar}.
+  \item Mostre que, se $Q$ é ortogonal $n\times n$ e $\vet{x}\ne\zero$, então $Q\vet{x}\ne\zero$. Dê uma razão
+        geométrica e uma algébrica.
+\end{exercicios}

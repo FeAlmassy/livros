@@ -1,0 +1,297 @@
+\chapter{Matrizes simétricas e formas quadráticas}\label{cap:simetricas}
+
+Entre todas as matrizes, as simétricas ($A\T=A$) são as mais bem comportadas. Seus autovalores são sempre reais,
+seus autovetores podem ser escolhidos perpendiculares e elas são sempre diagonalizáveis. Isso é o \emph{teorema
+espectral}, provavelmente o teorema mais importante da álgebra linear aplicada. Elas aparecem em toda parte: $A\T A$ é
+simétrica, as matrizes de covariância da estatística são simétricas, e toda expressão do segundo grau em várias
+variáveis, como $2x^2+2xy+2y^2$, esconde uma matriz simétrica. Este capítulo prova o teorema e usa-o para entender
+essas expressões.
+
+\section{Autovalores reais e autovetores ortogonais}
+
+Precisamos de um fato sobre números complexos. O \termo{conjugado} de $z=a+bi$ é $\bar z=a-bi$. Valem
+$\overline{zw}=\bar z\,\bar w$ e $\overline{z+w}=\bar z+\bar w$ (confira multiplicando), e
+\[
+  \bar zz=(a-bi)(a+bi)=a^2+b^2\ge0,
+\]
+com igualdade só para $z=0$. Um número é real exatamente quando é igual ao seu conjugado. Para um vetor complexo
+$\vet{x}$, $\bar{\vet{x}}$ é o vetor dos conjugados, e $\bar{\vet{x}}\T\vet{x}=\sum\bar x_ix_i=\sum|x_i|^2>0$ se
+$\vet{x}\ne\zero$.
+
+\begin{teorema}[autovalores reais]\label{teo:autovalores-reais}
+Todos os autovalores de uma matriz real simétrica são reais.
+\end{teorema}
+
+\begin{demonstracao}
+Seja $A\vet{x}=\lambda\vet{x}$, com $\vet{x}\ne\zero$ possivelmente complexo. Multiplique à esquerda por
+$\bar{\vet{x}}\T$:
+\[
+  \bar{\vet{x}}\T A\vet{x}=\lambda\,\bar{\vet{x}}\T\vet{x}.
+\]
+O número $\bar{\vet{x}}\T\vet{x}$ é real e positivo. Vamos ver que $s=\bar{\vet{x}}\T A\vet{x}$ também é real. Como
+$A$ é real, o conjugado de $s$ é $\vet{x}\T A\bar{\vet{x}}$. Esse é um número, igual ao seu transposto:
+$(\vet{x}\T A\bar{\vet{x}})\T=\bar{\vet{x}}\T A\T\vet{x}=\bar{\vet{x}}\T A\vet{x}=s$, usando $A\T=A$. Então $\bar s=s$,
+e $s$ é real. Logo $\lambda=s/(\bar{\vet{x}}\T\vet{x})$ é real.
+\end{demonstracao}
+
+Sendo $\lambda$ real, $A-\lambda I$ é uma matriz real singular, e seu núcleo tem vetores \emph{reais} não nulos.
+Então também os autovetores podem ser tomados reais.
+
+\begin{teorema}[autovetores ortogonais]\label{teo:autovetores-ortogonais}
+Se $A$ é simétrica, autovetores associados a autovalores distintos são perpendiculares.
+\end{teorema}
+
+\begin{demonstracao}
+Sejam $A\vet{x}=\lambda\vet{x}$ e $A\vet{y}=\mu\vet{y}$, com $\lambda\ne\mu$. Calcule $\vet{x}\T A\vet{y}$ de dois
+jeitos. Por um lado, $\vet{x}\T(A\vet{y})=\mu\,\vet{x}\T\vet{y}$. Por outro, como $A\T=A$,
+$\vet{x}\T A\vet{y}=(A\vet{x})\T\vet{y}=\lambda\,\vet{x}\T\vet{y}$. Então $(\lambda-\mu)\,\vet{x}\T\vet{y}=0$, e como
+$\lambda\ne\mu$, $\vet{x}\cdot\vet{y}=0$.
+\end{demonstracao}
+
+Compare com os exemplos dos capítulos anteriores. Os autovetores $(1,1)$ e $(1,-1)$ da simétrica
+$\left[\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right]$ são perpendiculares (figura~\ref{fig:autovetores}). Os
+autovetores $(1,1)$ e $(1,-2)$ da não simétrica $\left[\begin{smallmatrix}4&1\\2&3\end{smallmatrix}\right]$ não são.
+
+\section{O teorema espectral}
+
+\begin{teorema}[teorema espectral]\label{teo:espectral}
+Toda matriz real simétrica $A$ se escreve como
+\[
+  A=Q\Lambda Q\T,
+\]
+com $Q$ ortogonal (colunas $\vet{q}_1,\dots,\vet{q}_n$ ortonormais, que são autovetores) e $\Lambda$ diagonal real
+(os autovalores). Equivalentemente, $\R^n$ tem uma base ortonormal formada por autovetores de $A$.
+\end{teorema}
+
+\begin{demonstracao}
+Por indução em $n$. Para $n=1$, $A=[a]=[1][a][1]$. Suponha o resultado para ordem $n-1$ e seja $A$ simétrica de
+ordem $n$.
+
+Pelo teorema fundamental da álgebra, $A$ tem um autovalor $\lambda_1$. Pelo teorema~\ref{teo:autovalores-reais}, ele
+é real, e há um autovetor real, que normalizamos: $\vet{q}_1$, com $\norma{\vet{q}_1}=1$. Complete $\vet{q}_1$ até
+uma base de $\R^n$ e aplique Gram--Schmidt, começando por $\vet{q}_1$, que não muda. O resultado é uma matriz
+ortogonal $Q_1=[\vet{q}_1\ \cdots]$. Considere $B=Q_1\T AQ_1$:
+\begin{itemize}
+  \item $B$ é simétrica: $B\T=Q_1\T A\T Q_1=B$.
+  \item A primeira coluna de $B$ é $Q_1\T A\vet{q}_1=\lambda_1Q_1\T\vet{q}_1=\lambda_1\vet{e}_1$, porque
+        $Q_1\T\vet{q}_1$ são os produtos escalares de $\vet{q}_1$ com as colunas de $Q_1$.
+  \item Sendo simétrica, a primeira linha de $B$ também é $(\lambda_1,0,\dots,0)$.
+\end{itemize}
+Então $B=\left[\begin{smallmatrix}\lambda_1&\zero\T\\\zero&A_2\end{smallmatrix}\right]$, com $A_2$ simétrica de ordem
+$n-1$. Pela hipótese de indução, $A_2=Q_2\Lambda_2Q_2\T$. Ponha
+$Q=Q_1\left[\begin{smallmatrix}1&\zero\T\\\zero&Q_2\end{smallmatrix}\right]$, um produto de ortogonais, logo
+ortogonal. Pelo produto em blocos (teorema~\ref{teo:blocos}),
+\[
+  Q\T AQ=\begin{bmatrix}1&\zero\T\\\zero&Q_2\T\end{bmatrix}B\begin{bmatrix}1&\zero\T\\\zero&Q_2\end{bmatrix}
+  =\begin{bmatrix}\lambda_1&\zero\T\\\zero&Q_2\T A_2Q_2\end{bmatrix}
+  =\begin{bmatrix}\lambda_1&\zero\T\\\zero&\Lambda_2\end{bmatrix}=\Lambda.
+\]
+Logo $A=Q\Lambda Q\T$. As colunas de $Q$ são autovetores, porque $AQ=Q\Lambda$.
+\end{demonstracao}
+
+Repare no que a demonstração \emph{não} precisou: ela não supôs autovalores distintos. Uma matriz simétrica nunca
+tem o ``defeito'' do exemplo~\ref{ex:jordan}. Quando há autovalor repetido, o autoespaço tem a dimensão certa, e
+basta escolher nele uma base ortonormal, por Gram--Schmidt.
+
+\begin{proposicao}[soma de projeções]\label{prop:soma-projecoes}
+Se $A=Q\Lambda Q\T$, então
+\[
+  A=\lambda_1\vet{q}_1\vet{q}_1\T+\lambda_2\vet{q}_2\vet{q}_2\T+\cdots+\lambda_n\vet{q}_n\vet{q}_n\T.
+\]
+Toda matriz simétrica é uma combinação de projeções sobre retas perpendiculares, com os autovalores como pesos.
+\end{proposicao}
+
+\begin{demonstracao}
+$Q\Lambda$ tem colunas $\lambda_i\vet{q}_i$. Pela maneira 4 de ver o produto, $(Q\Lambda)Q\T$ é a soma dos produtos
+(coluna $i$ de $Q\Lambda$)(linha $i$ de $Q\T$) $=\lambda_i\vet{q}_i\vet{q}_i\T$.
+\end{demonstracao}
+
+\begin{exemplo}[$2\times2$]\label{ex:espectral2}
+Para $A=\left[\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right]$, com $\vet{q}_1=\tfrac1{\sqrt2}(1,1)$ e
+$\vet{q}_2=\tfrac1{\sqrt2}(1,-1)$:
+\[
+  \begin{bmatrix}2&1\\1&2\end{bmatrix}
+  =3\cdot\frac12\begin{bmatrix}1&1\\1&1\end{bmatrix}+1\cdot\frac12\begin{bmatrix}1&-1\\-1&1\end{bmatrix}.
+\]
+Confira somando: $\frac12\left[\begin{smallmatrix}3+1&3-1\\3-1&3+1\end{smallmatrix}\right]=A$.
+\end{exemplo}
+
+\begin{exemplo}[autovalor repetido]\label{ex:espectral3}
+Para $A=\left[\begin{smallmatrix}2&1&1\\1&2&1\\1&1&2\end{smallmatrix}\right]$ (exemplo~\ref{ex:auto3}), $\lambda=4$ dá
+$\vet{q}_1=\frac1{\sqrt3}(1,1,1)$. O autovalor 1 tem como autoespaço o plano $x_1+x_2+x_3=0$. A base $(1,-1,0)$,
+$(1,0,-1)$ não é ortogonal, mas Gram--Schmidt dentro do plano conserta isso:
+$(1,0,-1)-\tfrac12(1,-1,0)=(\tfrac12,\tfrac12,-1)$, proporcional a $(1,1,-2)$. Então
+\[
+  Q=\begin{bmatrix}\frac1{\sqrt3}&\frac1{\sqrt2}&\frac1{\sqrt6}\\[2pt]\frac1{\sqrt3}&-\frac1{\sqrt2}&\frac1{\sqrt6}\\[2pt]
+  \frac1{\sqrt3}&0&-\frac2{\sqrt6}\end{bmatrix},\qquad\Lambda=\begin{bmatrix}4&&\\&1&\\&&1\end{bmatrix},
+\]
+e as três colunas de $Q$ são perpendiculares duas a duas. As duas últimas também são perpendiculares à primeira,
+como garante o teorema~\ref{teo:autovetores-ortogonais}.
+\end{exemplo}
+
+\section{Formas quadráticas}
+
+\begin{definicao}[forma quadrática]
+A \termo{forma quadrática} de uma matriz simétrica $A$ é a função $q(\vet{x})=\vet{x}\T A\vet{x}$.
+\end{definicao}
+
+Em $\R^2$, com $A=\left[\begin{smallmatrix}a&b\\b&c\end{smallmatrix}\right]$,
+\[
+  \vet{x}\T A\vet{x}=\begin{bmatrix}x&y\end{bmatrix}\col{ax+by\\bx+cy}=ax^2+2bxy+cy^2.
+\]
+Todo polinômio homogêneo do segundo grau é desse tipo: os quadrados vão para a diagonal e cada termo cruzado é
+dividido ao meio entre as duas posições simétricas. Por exemplo, $2x^2+2xy+2y^2$ corresponde a
+$\left[\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right]$.
+
+O teorema espectral elimina os termos cruzados. Nas coordenadas da base de autovetores, $\vet{c}=Q\T\vet{x}$, ou
+seja, $\vet{x}=Q\vet{c}$, temos
+\[
+  \vet{x}\T A\vet{x}=\vet{c}\T Q\T AQ\vet{c}=\vet{c}\T\Lambda\vet{c}=\lambda_1c_1^2+\lambda_2c_2^2+\cdots+\lambda_nc_n^2.
+\]
+Os \termo{eixos principais} da forma são as direções dos autovetores. Como $Q$ é ortogonal, essa mudança de
+coordenadas é só uma rotação (talvez com espelhamento) e não deforma nada.
+
+\begin{exemplo}[uma elipse inclinada]\label{ex:elipse}
+A curva $2x^2+2xy+2y^2=1$ é $3c_1^2+c_2^2=1$ nos eixos $\vet{q}_1=\frac1{\sqrt2}(1,1)$ e $\vet{q}_2=\frac1{\sqrt2}(1,-1)$.
+É uma elipse com semieixo $1/\sqrt3$ na direção de $(1,1)$ e semieixo $1$ na direção de $(1,-1)$
+(figura~\ref{fig:conicas}, à esquerda). Quanto maior o autovalor, mais curto o semieixo: é na direção de $\lambda=3$
+que a forma cresce mais rápido.
+\end{exemplo}
+
+\begin{exemplo}[uma hipérbole]\label{ex:hiperbole}
+A curva $x^2+4xy+y^2=1$ vem de $\left[\begin{smallmatrix}1&2\\2&1\end{smallmatrix}\right]$, com autovalores 3 e $-1$ e
+os mesmos eixos. Nesses eixos ela é $3c_1^2-c_2^2=1$, uma hipérbole (figura~\ref{fig:conicas}, à direita). Os sinais
+dos autovalores decidem o tipo da curva.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.5]
+  \begin{scope}
+    \draw[grade,step=0.5] (-1.5,-1.5) grid (1.5,1.5);
+    \draw[eixo] (-1.5,0) -- (1.6,0) node[right] {$x$}; \draw[eixo] (0,-1.5) -- (0,1.6) node[above] {$y$};
+    \draw[auxiliar] (-1.3,-1.3) -- (1.3,1.3); \draw[auxiliar] (-1.3,1.3) -- (1.3,-1.3);
+    \draw[azul,line width=1.2pt,rotate=45] (0,0) ellipse ({1/sqrt(3)} and 1);
+    \draw[vetor,acento] (0,0) -- ({0.577*0.7071},{0.577*0.7071}) node[midway,above left,font=\small,inner sep=1pt] {$\frac1{\sqrt3}$};
+    \draw[vetor,acento] (0,0) -- (0.7071,-0.7071) node[midway,below left,font=\small] {$1$};
+    \node[azul,font=\small] at (0,-1.8) {$2x^2+2xy+2y^2=1$};
+  \end{scope}
+  \begin{scope}[xshift=4cm]
+    \draw[grade,step=0.5] (-1.5,-1.5) grid (1.5,1.5);
+    \draw[eixo] (-1.5,0) -- (1.6,0) node[right] {$x$}; \draw[eixo] (0,-1.5) -- (0,1.6) node[above] {$y$};
+    \draw[auxiliar] (-1.3,-1.3) -- (1.3,1.3); \draw[auxiliar] (-1.3,1.3) -- (1.3,-1.3);
+    \begin{scope}[rotate=45]
+      \clip[rotate=-45] (-1.5,-1.5) rectangle (1.5,1.5);
+      \draw[azul,line width=1.2pt,domain=-1.75:1.75,samples=60] plot ({cosh(\x)/sqrt(3)},{sinh(\x)});
+      \draw[azul,line width=1.2pt,domain=-1.75:1.75,samples=60] plot ({-cosh(\x)/sqrt(3)},{sinh(\x)});
+    \end{scope}
+    \node[azul,font=\small] at (0,-1.8) {$x^2+4xy+y^2=1$};
+  \end{scope}
+\end{tikzpicture}
+\caption{À esquerda, autovalores 3 e 1: uma elipse com eixos nas direções dos autovetores (tracejado), semieixos
+$1/\sqrt3$ e $1$. À direita, autovalores 3 e $-1$: uma hipérbole com os mesmos eixos.}
+\label{fig:conicas}
+\end{figure}
+
+\section{Matrizes positivas definidas}
+
+\begin{definicao}
+Uma matriz simétrica $A$ é \termo{positiva definida} se $\vet{x}\T A\vet{x}>0$ para todo $\vet{x}\ne\zero$, e
+\termo{positiva semidefinida} se $\vet{x}\T A\vet{x}\ge0$ para todo $\vet{x}$.
+\end{definicao}
+
+Geometricamente, a forma quadrática de uma positiva definida é uma ``tigela'' com fundo na origem. Ela só cresce, em
+qualquer direção que se ande. Esse é o tipo de função que se sabe minimizar, e por isso essas matrizes aparecem em
+otimização, em estatística e em física (energia).
+
+\begin{teorema}[testes de positividade]\label{teo:positiva}
+Para $A$ simétrica, são equivalentes:
+\begin{enumerate}[label=(\alph*)]
+  \item $A$ é positiva definida;
+  \item todos os autovalores de $A$ são positivos;
+  \item $A=R\T R$ para alguma matriz $R$ (não necessariamente quadrada) de colunas independentes.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+(a)$\Rightarrow$(b): se $A\vet{q}=\lambda\vet{q}$ com $\norma{\vet{q}}=1$, então
+$0<\vet{q}\T A\vet{q}=\lambda\vet{q}\T\vet{q}=\lambda$.
+
+(b)$\Rightarrow$(a): nas coordenadas $\vet{c}=Q\T\vet{x}$, $\vet{x}\T A\vet{x}=\sum\lambda_ic_i^2$. Se
+$\vet{x}\ne\zero$, então $\vet{c}\ne\zero$ ($Q$ é inversível), algum $c_i^2>0$, e a soma é positiva.
+
+(b)$\Rightarrow$(c): seja $\sqrt\Lambda$ a diagonal com os $\sqrt{\lambda_i}$, e $R=\sqrt\Lambda\,Q\T$, que é
+inversível. Então $R\T R=Q\sqrt\Lambda\sqrt\Lambda Q\T=Q\Lambda Q\T=A$.
+
+(c)$\Rightarrow$(a): $\vet{x}\T R\T R\vet{x}=\norma{R\vet{x}}^2\ge0$, e só é zero se $R\vet{x}=\zero$, o que, com
+colunas independentes, força $\vet{x}=\zero$.
+\end{demonstracao}
+
+O mesmo argumento mostra que $A$ é positiva \emph{semi}definida se e somente se todos os autovalores são $\ge0$, se e
+somente se $A=R\T R$ para alguma $R$. Em particular, \emph{toda matriz $A\T A$ é positiva semidefinida}, e é definida
+quando as colunas de $A$ são independentes. Isso volta no próximo capítulo.
+
+Para $2\times2$, há um teste ainda mais rápido, que sai de \emph{completar quadrados}. Se $a\ne0$,
+\[
+  ax^2+2bxy+cy^2=a\Big(x+\frac bay\Big)^2+\frac{ac-b^2}a\,y^2.
+\]
+Os dois coeficientes, $a$ e $(ac-b^2)/a$, são os pivôs da eliminação em
+$\left[\begin{smallmatrix}a&b\\b&c\end{smallmatrix}\right]$. A forma é positiva para todo $(x,y)\ne\zero$ se e somente
+se os dois coeficientes são positivos (tome $y=0$ para ver que $a>0$ é necessário, e $x=-by/a$ para o outro):
+\[
+  \left[\begin{smallmatrix}a&b\\b&c\end{smallmatrix}\right]\text{ é positiva definida}\iff a>0\ \text{e}\ ac-b^2>0.
+\]
+Por exemplo, $\left[\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right]$ é ($2>0$, $4-1>0$), e
+$\left[\begin{smallmatrix}1&2\\2&1\end{smallmatrix}\right]$ não é ($1-4<0$), de acordo com os autovalores 3, 1 e 3,
+$-1$.
+
+\section{Máximo e mínimo de uma forma quadrática}
+
+\begin{teorema}[quociente de Rayleigh]\label{teo:rayleigh}
+Sejam $\lambda_{\max}$ e $\lambda_{\min}$ o maior e o menor autovalor da simétrica $A$. Para todo vetor unitário
+$\vet{x}$,
+\[
+  \lambda_{\min}\le\vet{x}\T A\vet{x}\le\lambda_{\max},
+\]
+e os extremos são atingidos nos autovetores correspondentes.
+\end{teorema}
+
+\begin{demonstracao}
+Com $\vet{c}=Q\T\vet{x}$, temos $\norma{\vet{c}}=\norma{\vet{x}}=1$ (teorema~\ref{teo:Q-preserva}), ou seja,
+$\sum c_i^2=1$. Então $\vet{x}\T A\vet{x}=\sum\lambda_ic_i^2$ é uma média ponderada dos autovalores, com pesos
+$c_i^2\ge0$ que somam 1. Uma média fica entre o menor e o maior dos valores, e atinge o maior quando todo o peso
+está nele, isto é, quando $\vet{x}$ é o autovetor correspondente.
+\end{demonstracao}
+
+Para $2x^2+2xy+2y^2$ no círculo unitário, o máximo é 3, em $\pm\frac1{\sqrt2}(1,1)$, e o mínimo é 1, em
+$\pm\frac1{\sqrt2}(1,-1)$. Este teorema é o ponto de partida da SVD: a direção em que $\norma{A\vet{x}}^2=\vet{x}\T A\T A\vet{x}$
+é máxima é o autovetor dominante de $A\T A$.
+
+\begin{resumo}
+\begin{itemize}
+  \item Simétrica: autovalores reais, autovetores de autovalores distintos perpendiculares.
+  \item Teorema espectral: $A=Q\Lambda Q\T=\sum\lambda_i\vet{q}_i\vet{q}_i\T$, sempre, mesmo com autovalores repetidos.
+  \item Forma quadrática $\vet{x}\T A\vet{x}$; nos eixos principais, $\sum\lambda_ic_i^2$, sem termos cruzados.
+  \item Positiva definida $\iff$ autovalores $>0$ $\iff$ $A=R\T R$ com colunas independentes. Em $2\times2$: $a>0$ e
+        $ac-b^2>0$.
+  \item No círculo unitário, $\vet{x}\T A\vet{x}$ varia entre $\lambda_{\min}$ e $\lambda_{\max}$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Escreva $A=\left[\begin{smallmatrix}3&4\\4&-3\end{smallmatrix}\right]$ como $Q\Lambda Q\T$.
+  \item Escreva $\left[\begin{smallmatrix}1&2\\2&4\end{smallmatrix}\right]$ como $Q\Lambda Q\T$ e como soma de
+        projeções. Por que aparece só uma parcela?
+  \item Quais são positivas definidas? $\left[\begin{smallmatrix}2&-1\\-1&2\end{smallmatrix}\right]$,
+        $\left[\begin{smallmatrix}1&2\\2&1\end{smallmatrix}\right]$, $\left[\begin{smallmatrix}1&1\\1&1\end{smallmatrix}\right]$,
+        $\left[\begin{smallmatrix}2&3\\3&5\end{smallmatrix}\right]$.
+  \item Para que valores de $b$ a matriz $\left[\begin{smallmatrix}1&b\\b&4\end{smallmatrix}\right]$ é positiva definida?
+  \item Identifique as curvas $x^2+xy+y^2=1$, $x^2+6xy+y^2=1$ e $x^2+2xy+y^2=1$.
+  \item Mostre que $A\T A$ é positiva semidefinida para qualquer $A$, e positiva definida se e somente se as colunas
+        de $A$ são independentes.
+  \item Ache o máximo e o mínimo de $5x^2+4xy+2y^2$ no círculo $x^2+y^2=1$, e onde eles ocorrem.
+  \item Mostre que, se $A$ é positiva definida, então $A^{-1}$ também é.
+  \item Ache a matriz simétrica com autovalores 2 e 4, sabendo que $(1,1)$ é autovetor de 2.
+  \item Mostre que, se $A=Q\Lambda Q\T$ com $Q$ ortogonal e $\Lambda$ diagonal, então $A$ é simétrica. (Isso é a
+        recíproca do teorema espectral.)
+\end{exercicios}

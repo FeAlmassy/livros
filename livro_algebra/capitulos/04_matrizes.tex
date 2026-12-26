@@ -1,0 +1,718 @@
+\chapter{Matrizes e suas operações}\label{cap:matrizes}
+
+No capítulo anterior, matriz foi só uma tabela para guardar os coeficientes de um sistema. Neste capítulo ela vira
+um objeto de verdade, com operações próprias: soma, multiplicação por número, produto por vetor, produto de
+matrizes, transposta, traço, potências, e ainda o produto entrada a entrada (de Hadamard), o produto de Kronecker e
+o produto em blocos. Para cada operação vamos ver a definição, de onde ela vem, exemplos com números, e as regras
+que ela obedece ou \emph{não} obedece, com demonstração.
+
+\section{O que é uma matriz}
+
+\begin{definicao}[matriz]
+Uma \termo{matriz} $m\times n$ (lê-se ``$m$ por $n$'') é uma tabela retangular de números com $m$ linhas e $n$
+colunas. O número na linha $i$ e coluna $j$ é a \termo{entrada} $(i,j)$, escrita $a_{ij}$:
+\[
+  A=\begin{bmatrix} a_{11}&a_{12}&\cdots&a_{1n}\\ a_{21}&a_{22}&\cdots&a_{2n}\\ \vdots&\vdots&\ddots&\vdots\\ a_{m1}&a_{m2}&\cdots&a_{mn} \end{bmatrix}.
+\]
+Escrevemos também $A=[a_{ij}]$. Quando $m=n$, a matriz é \termo{quadrada} de ordem $n$. O primeiro índice é
+sempre o da linha; o segundo, o da coluna.
+\end{definicao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.62]
+  \fill[azul!12!fundopagina,rounded corners=2pt] (-0.1,-1.9) rectangle (4.1,-1.1);
+  \fill[verde!14!fundopagina,rounded corners=2pt] (2.1,0.1) rectangle (2.9,-3.1);
+  \fill[acento!35!fundopagina,rounded corners=2pt] (2.1,-1.9) rectangle (2.9,-1.1);
+  \foreach \i in {0,1,2} \foreach \j in {0,1,2,3} \node[font=\small] at (\j+0.5,-\i-0.5) {$a_{\the\numexpr\i+1\relax\the\numexpr\j+1\relax}$};
+  \draw[line width=0.8pt] (0.15,0.2) -- (-0.1,0.2) -- (-0.1,-3.2) -- (0.15,-3.2);
+  \draw[line width=0.8pt] (3.85,0.2) -- (4.1,0.2) -- (4.1,-3.2) -- (3.85,-3.2);
+  \node[azul,left,font=\small] at (-0.4,-1.5) {linha 2 $\rightarrow$};
+  \node[verde,above,font=\small] at (2.5,0.3) {coluna 3};
+  \node[acento,right,font=\small] at (4.6,-1.5) {$\leftarrow$ cruzamento: entrada $a_{23}$};
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror}] (0,-3.5) -- (4,-3.5) node[midway,below=6pt,font=\small] {$n=4$ colunas};
+  \draw[decorate,decoration={brace,amplitude=5pt}] (-3.6,-3) -- (-3.6,0) node[midway,left=6pt,font=\small] {$m=3$ linhas};
+\end{tikzpicture}
+\caption{Uma matriz $3\times4$. A entrada $a_{23}$ está no cruzamento da linha 2 com a coluna 3.}
+\label{fig:entrada}
+\end{figure}
+
+Cada linha de uma matriz $m\times n$ é um vetor de $\R^n$, e cada coluna é um vetor de $\R^m$. Um vetor de $\R^n$
+pode ser visto como uma matriz $n\times1$ (uma \termo{matriz coluna}); a partir de agora, sempre que um vetor
+aparecer numa conta com matrizes, ele será uma coluna.
+
+\begin{exemplo}[uma matriz no dia a dia]\label{ex:lojas}
+Duas lojas vendem três produtos. A matriz $Q$ guarda quantas unidades cada loja vendeu de cada produto:
+\[
+  Q=\begin{bmatrix} 10&5&2\\ 4&8&6 \end{bmatrix}
+  \qquad\begin{array}{l}\leftarrow\text{loja 1}\\ \leftarrow\text{loja 2}\end{array}
+\]
+com colunas na ordem (caderno, caneta, mochila). A entrada $q_{23}=6$ diz que a loja 2 vendeu 6 mochilas. Se os
+preços são $\vet{p}=(3,2,5)$, a receita de cada loja é ``quantidade vezes preço, somado nos produtos'':
+loja 1: $10\cdot3+5\cdot2+2\cdot5=50$; loja 2: $4\cdot3+8\cdot2+6\cdot5=58$. Cada receita é o produto escalar de
+uma linha de $Q$ com $\vet{p}$. Essa conta é o produto de matriz por vetor da seção~\ref{sec:matriz-vetor}.
+\end{exemplo}
+
+\section{Igualdade, soma e multiplicação por número}
+
+\begin{definicao}
+Duas matrizes são \termo{iguais} quando têm o mesmo tamanho e as mesmas entradas. Para matrizes $A=[a_{ij}]$ e
+$B=[b_{ij}]$ do mesmo tamanho e um número $c$:
+\[
+  A+B:=[a_{ij}+b_{ij}],\qquad cA:=[c\,a_{ij}].
+\]
+A \termo{matriz nula} $0$ tem todas as entradas iguais a zero, e $-A:=(-1)A$.
+\end{definicao}
+
+\begin{exemplo}
+\[
+  \begin{bmatrix} 1&-2&0\\ 3&4&5 \end{bmatrix}+2\begin{bmatrix} 0&1&1\\ -1&0&2 \end{bmatrix}
+  =\begin{bmatrix} 1&-2&0\\ 3&4&5 \end{bmatrix}+\begin{bmatrix} 0&2&2\\ -2&0&4 \end{bmatrix}
+  =\begin{bmatrix} 1&0&2\\ 1&4&9 \end{bmatrix}.
+\]
+Somar matrizes de tamanhos diferentes não está definido.
+\end{exemplo}
+
+Essas operações são as mesmas dos vetores do capítulo~\capnum{vetores}, feitas numa tabela em vez de numa lista.
+Por isso elas obedecem às mesmas regras.
+
+\begin{proposicao}\label{prop:soma-matrizes}
+A soma e a multiplicação por número de matrizes $m\times n$ obedecem às oito propriedades do
+teorema~\ref{teo:propriedades} (com a matriz nula no papel de $\zero$).
+\end{proposicao}
+
+\begin{demonstracao}
+A demonstração do teorema~\ref{teo:propriedades} olhava uma componente de cada vez. Aqui, olhe uma entrada
+$(i,j)$ de cada vez: por exemplo, $(A+B)_{ij}=a_{ij}+b_{ij}=b_{ij}+a_{ij}=(B+A)_{ij}$. As outras sete são idênticas,
+trocando ``componente $i$'' por ``entrada $(i,j)$''.
+\end{demonstracao}
+
+\section{Matriz vezes vetor}\label{sec:matriz-vetor}
+
+Esta é a operação central do livro. Ela pode ser definida de dois jeitos, um por linhas e outro por colunas, e o
+fato de os dois darem o mesmo resultado é a primeira coisa a entender.
+
+\begin{definicao}[produto de matriz por vetor]
+Seja $A$ uma matriz $m\times n$ com colunas $\vet{a}_1,\dots,\vet{a}_n$ (vetores de $\R^m$), e seja
+$\vet{x}=(x_1,\dots,x_n)\in\R^n$. O produto $A\vet{x}$ é o vetor de $\R^m$
+\[
+  A\vet{x}:=x_1\vet{a}_1+x_2\vet{a}_2+\dots+x_n\vet{a}_n,
+\]
+a combinação linear das colunas de $A$ com os coeficientes dados por $\vet{x}$. O número de componentes de
+$\vet{x}$ precisa ser igual ao número de \emph{colunas} de $A$.
+\end{definicao}
+
+\begin{proposicao}[leitura por linhas]\label{prop:linhas}
+A componente $i$ de $A\vet{x}$ é o produto escalar da linha $i$ de $A$ com $\vet{x}$:
+\[
+  (A\vet{x})_i=a_{i1}x_1+a_{i2}x_2+\dots+a_{in}x_n=\sum_{j=1}^n a_{ij}x_j.
+\]
+\end{proposicao}
+
+\begin{demonstracao}
+A componente $i$ da coluna $\vet{a}_j$ é $a_{ij}$. Então a componente $i$ de
+$x_1\vet{a}_1+\dots+x_n\vet{a}_n$ é $x_1a_{i1}+\dots+x_na_{in}$, que é o produto escalar da linha
+$(a_{i1},\dots,a_{in})$ com $\vet{x}$.
+\end{demonstracao}
+
+\begin{exemplo}[as duas leituras]\label{ex:Ax}
+Calcule $A\vet{x}$ para $A=\begin{bmatrix} 1&2&0\\ 3&-1&4 \end{bmatrix}$ e $\vet{x}=\col{2\\1\\-1}$.
+\solucao \emph{Por linhas:} $1\cdot2+2\cdot1+0\cdot(-1)=4$ e $3\cdot2+(-1)\cdot1+4\cdot(-1)=1$.
+\emph{Por colunas:}
+\[
+  2\col{1\\3}+1\col{2\\-1}+(-1)\col{0\\4}=\col{2+2+0\\6-1-4}=\col{4\\1}.
+\]
+As duas dão $A\vet{x}=\col{4\\1}$, como garante a proposição.
+\end{exemplo}
+
+Com esse produto, o sistema linear inteiro do capítulo anterior cabe numa equação:
+\[
+  \begin{cases} a_{11}x_1+\dots+a_{1n}x_n=b_1\\ \quad\vdots\\ a_{m1}x_1+\dots+a_{mn}x_n=b_m \end{cases}
+  \qquad\Longleftrightarrow\qquad A\vet{x}=\vet{b}.
+\]
+A leitura por linhas é a das equações (cada uma, um produto escalar); a leitura por colunas é a da
+proposição~\ref{prop:colunas} (o lado direito como combinação das colunas). No exemplo~\ref{ex:lojas}, o vetor de
+receitas é $Q\vet{p}=(50,58)$.
+
+\begin{proposicao}[o produto é linear]\label{prop:Ax-linear}
+Para $A$ de tamanho $m\times n$, vetores $\vet{x},\vet{y}\in\R^n$ e um número $c$:
+\[
+  A(\vet{x}+\vet{y})=A\vet{x}+A\vet{y},\qquad A(c\,\vet{x})=c\,(A\vet{x}).
+\]
+\end{proposicao}
+
+\begin{demonstracao}
+Pela definição e pelas propriedades das operações com vetores:
+$A(\vet{x}+\vet{y})=\sum_j(x_j+y_j)\vet{a}_j=\sum_jx_j\vet{a}_j+\sum_jy_j\vet{a}_j=A\vet{x}+A\vet{y}$, e
+$A(c\vet{x})=\sum_j(cx_j)\vet{a}_j=c\sum_jx_j\vet{a}_j=cA\vet{x}$.
+\end{demonstracao}
+
+\subsection{Uma matriz transforma o plano}
+Uma matriz $2\times2$ leva cada vetor do plano em outro vetor do plano: $\vet{x}\mapsto A\vet{x}$. Pela leitura por
+colunas, $A\col{1\\0}$ é a primeira coluna de $A$ e $A\col{0\\1}$ é a segunda: \emph{as colunas dizem para onde vão
+os dois vetores básicos}, e o resto vem por combinação linear. A figura~\ref{fig:casinha} mostra o que três matrizes
+fazem com uma casinha. O capítulo~\capnum{transformacoes} desenvolve essa ideia.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.55]
+  \def\casa{(0,0) -- (1,0) -- (1,1) -- (0.5,1.6) -- (0,1) -- cycle}
+  \begin{scope}
+    \plano{-1.5}{2.5}{-0.5}{2.5}
+    \fill[azul!25!fundopagina] \casa; \draw[azul,line width=1pt] \casa;
+    \node[font=\small,align=center] at (0.5,-1.9) {\\original};
+  \end{scope}
+  \begin{scope}[xshift=6.2cm]
+    \plano{-1.5}{2.5}{-0.5}{2.5}
+    \begin{scope}[cm={1,0,1,1,(0,0)}] \fill[acento!25!fundopagina] \casa; \draw[acento,line width=1pt] \casa; \end{scope}
+    \node[font=\small,align=center] at (0.5,-2.2) {$\begin{bmatrix}1&1\\0&1\end{bmatrix}$\\cisalhamento};
+  \end{scope}
+  \begin{scope}[xshift=12.4cm]
+    \plano{-1.5}{2.5}{-0.5}{2.5}
+    \begin{scope}[cm={0,1,-1,0,(0,0)}] \fill[verde!25!fundopagina] \casa; \draw[verde,line width=1pt] \casa; \end{scope}
+    \node[font=\small,align=center] at (0.5,-2.2) {$\begin{bmatrix}0&-1\\1&0\end{bmatrix}$\\rotação de $90^\circ$};
+  \end{scope}
+  \begin{scope}[xshift=18.6cm]
+    \plano{-1.5}{2.5}{-0.5}{2.5}
+    \begin{scope}[cm={2,0,0,0.5,(0,0)}] \fill[vermelho!25!fundopagina] \casa; \draw[vermelho,line width=1pt] \casa; \end{scope}
+    \node[font=\small,align=center] at (0.5,-2.2) {$\begin{bmatrix}2&0\\0&\frac12\end{bmatrix}$\\estica e achata};
+  \end{scope}
+\end{tikzpicture}
+\caption{Três matrizes aplicadas a todos os pontos de uma casinha. Retas continuam retas e a origem fica parada:
+é a marca das transformações lineares.}
+\label{fig:casinha}
+\end{figure}
+
+\section{Produto de matrizes}
+
+Se $B$ transforma $\vet{x}$ em $B\vet{x}$, e depois $A$ transforma $B\vet{x}$ em $A(B\vet{x})$, existe uma única
+matriz que faz as duas coisas de uma vez? O produto $AB$ é definido exatamente para ser essa matriz.
+
+\begin{definicao}[produto de matrizes]
+Seja $A$ uma matriz $m\times n$ e $B$ uma matriz $n\times p$, com colunas $\vet{b}_1,\dots,\vet{b}_p$. O produto
+$AB$ é a matriz $m\times p$ cujas colunas são $A\vet{b}_1,\dots,A\vet{b}_p$:
+\[
+  AB:=\begin{bmatrix} A\vet{b}_1 & A\vet{b}_2 & \cdots & A\vet{b}_p \end{bmatrix}.
+\]
+O produto só existe quando o número de colunas de $A$ é igual ao número de linhas de $B$.
+\end{definicao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.5]
+  \draw[comentario] (0,0) rectangle (4,-3); \node at (2,-3.6) {\small $A$: $m\times n$};
+  \draw[comentario] (5.6,1) rectangle (8.1,-3); \node at (6.85,-3.6) {\small $B$: $n\times p$};
+  \draw[comentario] (9.5,0) rectangle (12,-3); \node at (10.75,-3.6) {\small $AB$: $m\times p$};
+  \fill[azul!25!fundopagina] (0,-1) rectangle (4,-1.8); \node[azul,left,font=\small] at (0,-1.4) {linha $i$};
+  \fill[verde!25!fundopagina] (6.6,1) rectangle (7.4,-3); \node[verde,above,font=\small] at (7,1) {coluna $j$};
+  \fill[acento!60!fundopagina] (10.5,-1) rectangle (11.3,-1.8);
+  \node[acento,right,font=\small,align=left] at (12.4,-1.4) {entrada $(i,j)$ $=$\\ linha $i$ de $A$ $\cdot$ coluna $j$ de $B$};
+  \node at (8.8,-1.4) {$=$};
+  \draw[decorate,decoration={brace,amplitude=4pt}] (0,0.3) -- (4,0.3) node[midway,above=4pt,font=\scriptsize] {$n$};
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror}] (5.4,1) -- (5.4,-3) node[midway,left=3pt,font=\scriptsize] {$n$};
+\end{tikzpicture}
+\caption{A entrada $(i,j)$ de $AB$ combina a linha $i$ de $A$ com a coluna $j$ de $B$. As duas têm $n$ números:
+por isso as dimensões ``de dentro'' precisam ser iguais, e as ``de fora'' dão o tamanho do resultado.}
+\label{fig:produto}
+\end{figure}
+
+Pela proposição~\ref{prop:linhas}, a entrada $i$ da coluna $A\vet{b}_j$ é o produto escalar da linha $i$ de $A$ com
+$\vet{b}_j$. Isso dá a regra prática (figura~\ref{fig:produto}):
+\begin{equation}\label{eq:produto}
+  (AB)_{ij}=a_{i1}b_{1j}+a_{i2}b_{2j}+\dots+a_{in}b_{nj}=\sum_{k=1}^n a_{ik}b_{kj}.
+\end{equation}
+
+\begin{exemplo}[um produto completo]\label{ex:AB}
+Calcule $AB$ e $BA$ para
+$A=\begin{bmatrix} 1&2&0\\ 3&-1&4 \end{bmatrix}$ ($2\times3$) e
+$B=\begin{bmatrix} 2&1\\ 0&3\\ 1&-2 \end{bmatrix}$ ($3\times2$).
+\solucao $AB$ é $2\times2$. Cada entrada é ``linha de $A$ vezes coluna de $B$'':
+\[
+  AB=\begin{bmatrix}
+     1\cdot2+2\cdot0+0\cdot1 & 1\cdot1+2\cdot3+0\cdot(-2)\\
+     3\cdot2+(-1)\cdot0+4\cdot1 & 3\cdot1+(-1)\cdot3+4\cdot(-2)
+  \end{bmatrix}
+  =\begin{bmatrix} 2&7\\ 10&-8 \end{bmatrix}.
+\]
+$BA$ também existe (as dimensões de dentro são $2$ e $2$), mas é $3\times3$:
+\[
+  BA=\begin{bmatrix} 5&3&4\\ 9&-3&12\\ -5&4&-8 \end{bmatrix}.
+\]
+Por exemplo, a entrada $(3,1)$ de $BA$ é a linha 3 de $B$, $(1,-2)$, vezes a coluna 1 de $A$, $(1,3)$:
+$1-6=-5$. $AB$ e $BA$ nem têm o mesmo tamanho.
+\end{exemplo}
+
+\begin{teorema}[o produto é a composição]\label{teo:composicao}
+Para $A$ de tamanho $m\times n$, $B$ de tamanho $n\times p$ e todo $\vet{x}\in\R^p$:
+$\;(AB)\vet{x}=A(B\vet{x})$.
+\end{teorema}
+
+\begin{demonstracao}
+Pela leitura por colunas, $B\vet{x}=x_1\vet{b}_1+\dots+x_p\vet{b}_p$. Pela linearidade
+(proposição~\ref{prop:Ax-linear}),
+\[
+  A(B\vet{x})=x_1A\vet{b}_1+\dots+x_pA\vet{b}_p,
+\]
+que é a combinação das colunas de $AB$ (as colunas $A\vet{b}_j$) com coeficientes $x_1,\dots,x_p$, ou seja,
+$(AB)\vet{x}$.
+\end{demonstracao}
+
+\begin{porque}[Por que não definir o produto entrada a entrada?]
+Esse produto existe (seção~\ref{sec:hadamard}), mas não serve para compor transformações nem para escrever
+sistemas. A definição ``linha vezes coluna'' parece estranha à primeira vista, mas é a única que faz o
+teorema~\ref{teo:composicao} valer. Todo o resto vem daí.
+\end{porque}
+
+\subsection{Quatro maneiras de ver o produto}
+O mesmo produto $AB$ pode ser calculado de quatro maneiras, todas úteis:
+\begin{enumerate}
+  \item \textbf{Entrada por entrada:} $(AB)_{ij}=$ (linha $i$ de $A$) $\cdot$ (coluna $j$ de $B$).
+  \item \textbf{Por colunas:} a coluna $j$ de $AB$ é $A$ vezes a coluna $j$ de $B$ (é a definição). Cada coluna de
+        $AB$ é uma combinação das colunas de $A$.
+  \item \textbf{Por linhas:} a linha $i$ de $AB$ é (linha $i$ de $A$) vezes $B$, isto é,
+        $a_{i1}(\text{linha 1 de }B)+\dots+a_{in}(\text{linha }n\text{ de }B)$. Cada linha de $AB$ é uma combinação
+        das linhas de $B$.
+  \item \textbf{Coluna vezes linha:} $AB=\vet{a}_1\vet{r}_1+\vet{a}_2\vet{r}_2+\dots+\vet{a}_n\vet{r}_n$, em que
+        $\vet{a}_k$ é a coluna $k$ de $A$ e $\vet{r}_k$ a linha $k$ de $B$. Cada parcela $\vet{a}_k\vet{r}_k$ é uma
+        matriz $m\times p$ inteira (o \termo{produto externo} da seção~\ref{sec:externo}).
+\end{enumerate}
+
+\begin{demonstracao}[Demonstração das maneiras 3 e 4]
+(3) A entrada $j$ de $a_{i1}\vet{r}_1+\dots+a_{in}\vet{r}_n$ é $a_{i1}b_{1j}+\dots+a_{in}b_{nj}$, que é
+$(AB)_{ij}$ pela fórmula \eqref{eq:produto}.
+(4) A entrada $(i,j)$ de $\vet{a}_k\vet{r}_k$ é $a_{ik}b_{kj}$ (componente $i$ da coluna vezes componente $j$ da
+linha). Somando em $k$, obtemos $\sum_ka_{ik}b_{kj}=(AB)_{ij}$.
+\end{demonstracao}
+
+\section{As regras do produto, e as que faltam}
+
+\begin{teorema}[propriedades do produto]\label{teo:prop-produto}
+Sempre que os tamanhos permitem as operações:
+\begin{enumerate}[label=(\arabic*)]
+  \item $(AB)C=A(BC)$ \hfill (associatividade)
+  \item $A(B+C)=AB+AC$ e $(A+B)C=AC+BC$ \hfill (distributividade)
+  \item $c(AB)=(cA)B=A(cB)$ para todo número $c$
+  \item $I_mA=A=AI_n$ para $A$ de tamanho $m\times n$, em que a \termo{matriz identidade} $I_n$ é a matriz
+        $n\times n$ com 1 na diagonal e 0 fora dela.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+(1) Pelo teorema~\ref{teo:composicao}, aplicado duas vezes de cada lado, para todo vetor $\vet{x}$:
+\[
+  ((AB)C)\vet{x}=(AB)(C\vet{x})=A(B(C\vet{x}))\qquad\text{e}\qquad (A(BC))\vet{x}=A((BC)\vet{x})=A(B(C\vet{x})).
+\]
+Duas matrizes que dão o mesmo resultado para todo $\vet{x}$ são iguais: basta tomar $\vet{x}=\vet{e}_j$ (o vetor com
+1 na posição $j$ e 0 nas outras), porque $M\vet{e}_j$ é a coluna $j$ de $M$. Então as colunas coincidem.
+
+Uma demonstração direta, sem o teorema, também é instrutiva. A entrada $(i,j)$ de $(AB)C$ é
+$\sum_k(AB)_{ik}c_{kj}=\sum_k\sum_l a_{il}b_{lk}c_{kj}$, e a de $A(BC)$ é
+$\sum_la_{il}(BC)_{lj}=\sum_l\sum_k a_{il}b_{lk}c_{kj}$. São as mesmas parcelas $a_{il}b_{lk}c_{kj}$, uma para cada
+par $(l,k)$, somadas em ordens diferentes (por linhas ou por colunas de uma tabela de parcelas), e uma soma finita
+não depende da ordem.
+
+(2) Entrada $(i,j)$: $\sum_ka_{ik}(b_{kj}+c_{kj})=\sum_ka_{ik}b_{kj}+\sum_ka_{ik}c_{kj}$; a outra é igual.
+(3) $\sum_k c\,a_{ik}b_{kj}$ pode ter o $c$ colocado em qualquer um dos fatores.
+(4) A coluna $j$ de $I_m$ é $\vet{e}_j$, então $I_m\vet{x}=x_1\vet{e}_1+\dots+x_m\vet{e}_m=\vet{x}$ para todo
+$\vet{x}$, e cada coluna de $A$ fica igual. Do outro lado, a coluna $j$ de $AI_n$ é $A\vet{e}_j$, a coluna $j$ de $A$.
+\end{demonstracao}
+
+A associatividade é o que permite escrever $ABC$ sem parênteses. Agora, as regras que \emph{não} valem.
+
+\begin{atencao}[Atenção: o produto não é comutativo]
+Mesmo para matrizes quadradas do mesmo tamanho, em geral $AB\ne BA$:
+\[
+  \begin{bmatrix}1&1\\0&1\end{bmatrix}\begin{bmatrix}1&0\\1&1\end{bmatrix}=\begin{bmatrix}2&1\\1&1\end{bmatrix},
+  \qquad
+  \begin{bmatrix}1&0\\1&1\end{bmatrix}\begin{bmatrix}1&1\\0&1\end{bmatrix}=\begin{bmatrix}1&1\\1&2\end{bmatrix}.
+\]
+Geometricamente: cisalhar e depois girar não é o mesmo que girar e depois cisalhar. Por isso, ao multiplicar os dois
+lados de uma igualdade por uma matriz, multiplique \emph{do mesmo lado}: de $X=Y$ segue $AX=AY$, mas não $AX=YA$.
+\end{atencao}
+
+\begin{atencao}[Atenção: produto zero sem fator zero]
+Com números, $ab=0$ obriga $a=0$ ou $b=0$. Com matrizes, não:
+\[
+  \begin{bmatrix}1&1\\1&1\end{bmatrix}\begin{bmatrix}1&-1\\-1&1\end{bmatrix}=\begin{bmatrix}0&0\\0&0\end{bmatrix}.
+\]
+Consequência: não se pode ``cancelar''. Se $A=\left[\begin{smallmatrix}1&1\\1&1\end{smallmatrix}\right]$, então
+$AC=AD$ com $C=I$ e $D=\left[\begin{smallmatrix}2&-1\\-1&2\end{smallmatrix}\right]$ (confira: $AD=A$), sem que $C=D$.
+Cancelar só é permitido quando a matriz tem inversa (capítulo~\capnum{inversa}).
+\end{atencao}
+
+\section{A transposta}
+
+\begin{definicao}[transposta]
+A \termo{transposta} de uma matriz $A$ de tamanho $m\times n$ é a matriz $A\T$ de tamanho $n\times m$ obtida
+trocando linhas por colunas: $(A\T)_{ij}=a_{ji}$.
+\end{definicao}
+
+\begin{exemplo}
+$\begin{bmatrix} 1&2&0\\ 3&-1&4 \end{bmatrix}\T=\begin{bmatrix} 1&3\\ 2&-1\\ 0&4 \end{bmatrix}$. A primeira linha
+virou a primeira coluna. Um vetor coluna transposto vira uma linha: $\col{1\\2}\T=\begin{bmatrix}1&2\end{bmatrix}$.
+\end{exemplo}
+
+Com a transposta, o produto escalar vira um produto de matrizes: para $\vet{u},\vet{v}\in\R^n$ (colunas),
+$\vet{u}\T\vet{v}$ é uma matriz $1\times1$ cuja única entrada é $u_1v_1+\dots+u_nv_n=\vet{u}\cdot\vet{v}$.
+Identificando uma matriz $1\times1$ com o seu número, $\vet{u}\cdot\vet{v}=\vet{u}\T\vet{v}$.
+
+\begin{teorema}[propriedades da transposta]\label{teo:transposta}
+\begin{enumerate*}[label=(\arabic*)]
+  \item $(A\T)\T=A$;\quad
+  \item $(A+B)\T=A\T+B\T$;\quad
+  \item $(cA)\T=cA\T$;\quad
+  \item $(AB)\T=B\T A\T$.
+\end{enumerate*}
+\end{teorema}
+
+\begin{demonstracao}
+(1)--(3) são diretas, entrada por entrada; por exemplo, $((A\T)\T)_{ij}=(A\T)_{ji}=a_{ij}$.
+
+(4) Se $A$ é $m\times n$ e $B$ é $n\times p$, os dois lados são $p\times m$. Entrada $(i,j)$:
+\[
+  ((AB)\T)_{ij}=(AB)_{ji}=\sum_{k}a_{jk}b_{ki}=\sum_k b_{ki}a_{jk}=\sum_k (B\T)_{ik}(A\T)_{kj}=(B\T A\T)_{ij}.
+\]
+\end{demonstracao}
+
+\begin{atencao}
+A ordem se inverte: $(AB)\T=B\T A\T$, e não $A\T B\T$ (que nem sempre existe: no exemplo~\ref{ex:AB}, $A\T$ é
+$3\times2$ e $B\T$ é $2\times3$, então $A\T B\T$ é $3\times3$, enquanto $(AB)\T$ é $2\times2$). É como calçar meia
+e sapato: para desfazer, tira-se primeiro o sapato.
+\end{atencao}
+
+Uma consequência que vai ser muito usada nos capítulos de ortogonalidade: para todo $\vet{x}\in\R^n$,
+$\vet{y}\in\R^m$ e $A$ de tamanho $m\times n$,
+\begin{equation}\label{eq:transposta-escalar}
+  (A\vet{x})\cdot\vet{y}=(A\vet{x})\T\vet{y}=\vet{x}\T A\T\vet{y}=\vet{x}\cdot(A\T\vet{y}).
+\end{equation}
+A transposta é a matriz que ``passa para o outro lado'' de um produto escalar.
+
+\section{Potências e polinômios de matrizes}
+
+Para $A$ quadrada, $A^2=AA$, $A^3=AAA$, e em geral $A^k$ é o produto de $k$ fatores iguais a $A$ (pela
+associatividade, não importa como agrupar). Convenciona-se $A^0=I$. Valem $A^jA^k=A^{j+k}$ e $(A^j)^k=A^{jk}$,
+porque os dois lados são produtos do mesmo número de fatores $A$.
+
+\begin{exemplo}[uma rotação]\label{ex:rotacao}
+$R=\begin{bmatrix}0&-1\\1&0\end{bmatrix}$ gira o plano $90^\circ$ no sentido anti-horário
+(figura~\ref{fig:casinha}). Então $R^2$ deve girar $180^\circ$, que leva cada vetor no seu oposto, e $R^4$ deve dar
+uma volta completa. De fato:
+\[
+  R^2=\begin{bmatrix}0&-1\\1&0\end{bmatrix}\begin{bmatrix}0&-1\\1&0\end{bmatrix}=\begin{bmatrix}-1&0\\0&-1\end{bmatrix}=-I,
+  \qquad R^4=(R^2)^2=(-I)^2=I.
+\]
+\end{exemplo}
+
+\begin{exemplo}[uma matriz nilpotente]
+Para $N=\begin{bmatrix}0&1&0\\0&0&1\\0&0&0\end{bmatrix}$:
+$\;N^2=\begin{bmatrix}0&0&1\\0&0&0\\0&0&0\end{bmatrix}$ e $N^3=0$. Uma matriz com alguma potência nula é chamada
+\termo{nilpotente}. (Mais um exemplo de que, com matrizes, um produto pode dar zero sem que os fatores sejam zero.)
+\end{exemplo}
+
+\begin{atencao}
+Os produtos notáveis do ensino médio dependem da comutatividade. Com matrizes,
+$(A+B)^2=A^2+AB+BA+B^2$, que só é igual a $A^2+2AB+B^2$ quando $AB=BA$.
+\end{atencao}
+
+\section{O traço}
+
+\begin{definicao}[traço]
+O \termo{traço} de uma matriz quadrada é a soma das entradas da diagonal: $\tr A:=a_{11}+a_{22}+\dots+a_{nn}$.
+\end{definicao}
+
+\begin{proposicao}[propriedades do traço]\label{prop:traco}
+$\tr(A+B)=\tr A+\tr B$, $\;\tr(cA)=c\tr A$, $\;\tr(A\T)=\tr A$ e, sempre que $AB$ e $BA$ existem,
+\[
+  \tr(AB)=\tr(BA),
+\]
+mesmo quando $AB\ne BA$ (e mesmo quando os dois produtos têm tamanhos diferentes).
+\end{proposicao}
+
+\begin{demonstracao}
+As três primeiras são imediatas. Para a última, com $A$ de tamanho $m\times n$ e $B$ de tamanho $n\times m$:
+\[
+  \tr(AB)=\sum_{i=1}^m(AB)_{ii}=\sum_{i=1}^m\sum_{k=1}^n a_{ik}b_{ki},\qquad
+  \tr(BA)=\sum_{k=1}^n(BA)_{kk}=\sum_{k=1}^n\sum_{i=1}^m b_{ki}a_{ik}.
+\]
+As duas somas têm as mesmas $mn$ parcelas $a_{ik}b_{ki}$, em ordens diferentes.
+\end{demonstracao}
+
+\begin{exemplo}
+No exemplo~\ref{ex:AB}, $AB$ é $2\times2$ e $BA$ é $3\times3$, mas $\tr(AB)=2+(-8)=-6$ e
+$\tr(BA)=5+(-3)+(-8)=-6$.
+\end{exemplo}
+
+\section{Matrizes especiais}
+
+Algumas formas de matriz aparecem tanto que têm nome. A figura~\ref{fig:formatos} resume o formato de cada uma.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.32]
+  \newcommand{\quadro}[3]{%
+    \begin{scope}[xshift=#1cm]
+      \foreach \i in {0,...,3} \foreach \j in {0,...,3} {
+        \pgfmathtruncatemacro{\cheio}{#2}
+        \ifnum\cheio=1 \fill[azul!55!fundopagina] (\j+0.08,-\i-0.92) rectangle (\j+0.92,-\i-0.08);
+        \else \fill[comentario!12!fundopagina] (\j+0.08,-\i-0.92) rectangle (\j+0.92,-\i-0.08); \fi}
+      \node[font=\scriptsize,align=center] at (2,-5.4) {#3};
+    \end{scope}}
+  \quadro{0}{\i==\j}{diagonal\\\phantom{x}}
+  \quadro{6.5}{\i<=\j}{triangular\\superior}
+  \quadro{13}{\i>=\j}{triangular\\inferior}
+  \quadro{19.5}{1}{simétrica\\$a_{ij}=a_{ji}$}
+  \quadro{26}{abs(\i-\j)<=1}{tridiagonal\\\phantom{x}}
+\end{tikzpicture}
+\caption{Formatos de matrizes especiais $4\times4$. Azul: entradas que podem ser diferentes de zero; cinza: zeros.}
+\label{fig:formatos}
+\end{figure}
+
+\paragraph{Diagonal.} $D$ é \termo{diagonal} quando $d_{ij}=0$ para $i\ne j$; escrevemos
+$D=\operatorname{diag}(d_1,\dots,d_n)$. Multiplicar por uma diagonal é simples: $DA$ multiplica a linha $i$ de $A$
+por $d_i$, e $AD$ multiplica a coluna $j$ de $A$ por $d_j$ (pelas maneiras 3 e 2 de ver o produto). O produto de
+diagonais é diagonal, com $\operatorname{diag}(d_i)\operatorname{diag}(e_i)=\operatorname{diag}(d_ie_i)$, e
+diagonais comutam entre si.
+
+\begin{proposicao}[triangulares]\label{prop:triangular}
+O produto de duas matrizes triangulares superiores de mesma ordem é triangular superior, e a sua diagonal é o
+produto das diagonais: $(AB)_{ii}=a_{ii}b_{ii}$. O mesmo vale para triangulares inferiores.
+\end{proposicao}
+
+\begin{demonstracao}
+Triangular superior quer dizer $a_{ik}=0$ sempre que $i>k$. Seja $i>j$. Na soma $(AB)_{ij}=\sum_ka_{ik}b_{kj}$,
+cada parcela tem $a_{ik}=0$ (se $k<i$) ou $b_{kj}=0$ (se $k\ge i>j$, pois então $k>j$). Logo $(AB)_{ij}=0$. Na
+diagonal, $(AB)_{ii}=\sum_ka_{ik}b_{ki}$: para $k<i$, $a_{ik}=0$; para $k>i$, $b_{ki}=0$; sobra só $k=i$. Para
+triangulares inferiores, transponha: $(AB)\T=B\T A\T$ é produto de superiores.
+\end{demonstracao}
+
+\paragraph{Simétrica e antissimétrica.} $A$ é \termo{simétrica} quando $A\T=A$ ($a_{ij}=a_{ji}$: a matriz é um
+espelho em torno da diagonal) e \termo{antissimétrica} quando $A\T=-A$ (o que força zeros na diagonal, já que
+$a_{ii}=-a_{ii}$).
+
+\begin{proposicao}\label{prop:simetrica}
+(a) Para qualquer matriz $A$ (de qualquer tamanho), $A\T A$ e $AA\T$ são simétricas.
+(b) Toda matriz quadrada é, de um único jeito, a soma de uma simétrica com uma antissimétrica:
+$A=\tfrac12(A+A\T)+\tfrac12(A-A\T)$.
+\end{proposicao}
+
+\begin{demonstracao}
+(a) $(A\T A)\T=A\T(A\T)\T=A\T A$, pelo teorema~\ref{teo:transposta}; o mesmo para $AA\T$.
+(b) $\big(\tfrac12(A+A\T)\big)\T=\tfrac12(A\T+A)$: simétrica. $\big(\tfrac12(A-A\T)\big)\T=\tfrac12(A\T-A)
+=-\tfrac12(A-A\T)$: antissimétrica. E a soma das duas é $A$. Unicidade: se $A=S+K=S'+K'$ (simétricas $S,S'$ e
+antissimétricas $K,K'$), então $S-S'=K'-K$ é ao mesmo tempo simétrica e antissimétrica; uma matriz assim satisfaz
+$M=M\T=-M$, logo $M=0$.
+\end{demonstracao}
+
+\begin{exemplo}
+$\begin{bmatrix}1&4\\2&3\end{bmatrix}=\begin{bmatrix}1&3\\3&3\end{bmatrix}+\begin{bmatrix}0&1\\-1&0\end{bmatrix}$.
+\end{exemplo}
+
+\paragraph{Outras famílias.} Algumas que vão aparecer adiante, com o capítulo em que têm papel principal:
+\begin{itemize}
+  \item \termo{ortogonal}: $Q\T Q=I$, isto é, as colunas são vetores unitários e perpendiculares entre si; a rotação
+        $R$ do exemplo~\ref{ex:rotacao} é ortogonal (confira!). Capítulo~\capnum{ortogonalidade}.
+  \item \termo{de permutação}: a identidade com as linhas trocadas de ordem; multiplicar $PA$ troca as linhas de $A$
+        na mesma ordem. Capítulo~\capnum{inversa}.
+  \item \termo{idempotente}: $P^2=P$. Aplicar duas vezes é o mesmo que aplicar uma; as projeções são assim.
+        Capítulo~\capnum{ortogonalidade}.
+  \item \termo{nilpotente}: alguma potência é zero, como $N$ acima.
+\end{itemize}
+
+\section{O produto externo}\label{sec:externo}
+
+\begin{definicao}[produto externo]
+Para $\vet{u}\in\R^m$ e $\vet{v}\in\R^n$ (colunas), o \termo{produto externo} é a matriz $m\times n$
+$\vet{u}\vet{v}\T$, de entradas $(\vet{u}\vet{v}\T)_{ij}=u_iv_j$.
+\end{definicao}
+
+\begin{exemplo}
+$\col{1\\2\\3}\begin{bmatrix}4&5\end{bmatrix}=\begin{bmatrix}4&5\\8&10\\12&15\end{bmatrix}$. Cada linha é múltiplo
+de $(4,5)$ e cada coluna é múltiplo de $(1,2,3)$.
+\end{exemplo}
+
+Compare: $\vet{u}\T\vet{v}$ (produto \emph{interno}, ou escalar) é um número; $\vet{u}\vet{v}\T$ (produto
+\emph{externo}) é uma matriz inteira. A maneira 4 de ver o produto diz que toda matriz $AB$ é uma soma de produtos
+externos. No capítulo~\capnum{svd} veremos que toda matriz se escreve como uma soma de produtos externos
+especialmente bem escolhidos, e que guardar só as primeiras parcelas comprime a matriz.
+
+\section{Matrizes em blocos}
+
+Uma matriz grande pode ser cortada, por linhas horizontais e verticais, em \termo{blocos} menores. Por exemplo,
+\[
+  M=\left[\begin{array}{cc|cc} 1&0&1&2\\ 0&1&3&4\\\hline 0&0&1&0\\ 0&0&0&1 \end{array}\right]
+  =\begin{bmatrix} I&X\\ 0&I \end{bmatrix},\qquad X=\begin{bmatrix}1&2\\3&4\end{bmatrix}.
+\]
+
+\begin{teorema}[produto em blocos]\label{teo:blocos}
+Se $A$ e $B$ são divididas em blocos de modo que as colunas de $A$ sejam cortadas nos mesmos lugares que as linhas
+de $B$, então $AB$ pode ser calculado como se os blocos fossem números (respeitando a ordem dos produtos):
+\[
+  \begin{bmatrix} A_{11}&A_{12}\\ A_{21}&A_{22} \end{bmatrix}
+  \begin{bmatrix} B_{11}&B_{12}\\ B_{21}&B_{22} \end{bmatrix}
+  =\begin{bmatrix} A_{11}B_{11}+A_{12}B_{21} & A_{11}B_{12}+A_{12}B_{22}\\ A_{21}B_{11}+A_{22}B_{21} & A_{21}B_{12}+A_{22}B_{22} \end{bmatrix},
+\]
+e o mesmo para qualquer número de blocos.
+\end{teorema}
+
+\begin{demonstracao}
+Olhe uma entrada $(i,j)$ que caia, digamos, no bloco de cima à esquerda. Ela é $\sum_ka_{ik}b_{kj}$, uma soma
+sobre todos os $k$. Separe os índices $k$ em dois grupos: os que caem nas colunas do primeiro bloco de $A$ (e,
+portanto, nas linhas do primeiro bloco de $B$, porque os cortes coincidem) e os do segundo. A soma sobre o primeiro
+grupo é a entrada correspondente de $A_{11}B_{11}$; a sobre o segundo, a de $A_{12}B_{21}$. As outras posições são
+iguais.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.5]
+  \fill[azul!20!fundopagina] (0,0) rectangle (2,-2); \fill[azul!40!fundopagina] (2,0) rectangle (5,-2);
+  \fill[comentario!10!fundopagina] (0,-2) rectangle (5,-4);
+  \draw (0,0) rectangle (5,-4); \draw[dashed] (2,0) -- (2,-4); \draw[dashed] (0,-2) -- (5,-2);
+  \node at (1,-1) {\small $A_{11}$}; \node at (3.5,-1) {\small $A_{12}$};
+  \node at (1,-3) {\small $A_{21}$}; \node at (3.5,-3) {\small $A_{22}$};
+  \begin{scope}[xshift=6.5cm,yshift=0.5cm]
+    \fill[verde!20!fundopagina] (0,0) rectangle (2.5,-2); \fill[verde!40!fundopagina] (0,-2) rectangle (2.5,-5);
+    \fill[comentario!10!fundopagina] (2.5,0) rectangle (4,-5);
+    \draw (0,0) rectangle (4,-5); \draw[dashed] (2.5,0) -- (2.5,-5); \draw[dashed] (0,-2) -- (4,-2);
+    \node at (1.25,-1) {\small $B_{11}$}; \node at (1.25,-3.5) {\small $B_{21}$};
+    \node at (3.25,-1) {\small $B_{12}$}; \node at (3.25,-3.5) {\small $B_{22}$};
+  \end{scope}
+  \node[right,font=\small,align=left] at (11.3,-1.5) {bloco $(1,1)$ de $AB$ $=$\\ $A_{11}B_{11}+A_{12}B_{21}$};
+  \draw[decorate,decoration={brace,amplitude=3pt}] (0,0.2) -- (2,0.2) node[midway,above=2pt,font=\scriptsize] {2};
+  \draw[decorate,decoration={brace,amplitude=3pt}] (2,0.2) -- (5,0.2) node[midway,above=2pt,font=\scriptsize] {3};
+  \draw[decorate,decoration={brace,amplitude=3pt,mirror}] (6.3,0.5) -- (6.3,-1.5) node[midway,left=2pt,font=\scriptsize] {2};
+  \draw[decorate,decoration={brace,amplitude=3pt,mirror}] (6.3,-1.5) -- (6.3,-4.5) node[midway,left=2pt,font=\scriptsize] {3};
+\end{tikzpicture}
+\caption{Para multiplicar em blocos, os cortes das colunas de $A$ (2 e 3) precisam coincidir com os cortes das
+linhas de $B$ (2 e 3). Os blocos sombreados entram no bloco $(1,1)$ do produto.}
+\label{fig:blocos}
+\end{figure}
+
+\begin{exemplo}
+Para $M=\begin{bmatrix} I&X\\ 0&I \end{bmatrix}$ acima,
+$M^2=\begin{bmatrix} I\cdot I+X\cdot0 & I\cdot X+X\cdot I\\ 0\cdot I+I\cdot0 & 0\cdot X+I\cdot I \end{bmatrix}
+=\begin{bmatrix} I&2X\\ 0&I \end{bmatrix}$, isto é,
+$M^2=\left[\begin{array}{cc|cc} 1&0&2&4\\ 0&1&6&8\\\hline 0&0&1&0\\ 0&0&0&1 \end{array}\right]$, sem fazer as
+64 multiplicações da conta $4\times4$.
+\end{exemplo}
+
+\section{Dois produtos a mais: Hadamard e Kronecker}\label{sec:hadamard}
+
+\begin{definicao}[produto de Hadamard]
+Para $A$ e $B$ do mesmo tamanho, o \termo{produto de Hadamard} (ou produto entrada a entrada) é
+$A\circ B:=[a_{ij}b_{ij}]$.
+\end{definicao}
+
+\begin{exemplo}
+$\begin{bmatrix}1&2\\3&4\end{bmatrix}\circ\begin{bmatrix}5&6\\7&8\end{bmatrix}=\begin{bmatrix}5&12\\21&32\end{bmatrix}$,
+enquanto o produto usual é $\begin{bmatrix}1&2\\3&4\end{bmatrix}\begin{bmatrix}5&6\\7&8\end{bmatrix}=\begin{bmatrix}19&22\\43&50\end{bmatrix}$.
+\end{exemplo}
+
+Por ser feito entrada a entrada, o produto de Hadamard herda tudo dos números: é comutativo ($A\circ B=B\circ A$),
+associativo, distributivo sobre a soma, e o seu elemento neutro é a matriz cheia de uns (não a identidade). Ele
+aparece em estatística, processamento de imagens (aplicar uma máscara) e redes neurais.
+
+\begin{definicao}[produto de Kronecker]
+Para $A$ de tamanho $m\times n$ e $B$ de tamanho $p\times q$, o \termo{produto de Kronecker} $A\otimes B$ é a
+matriz $mp\times nq$ formada por blocos $a_{ij}B$:
+\[
+  A\otimes B:=\begin{bmatrix} a_{11}B&\cdots&a_{1n}B\\ \vdots&\ddots&\vdots\\ a_{m1}B&\cdots&a_{mn}B \end{bmatrix}.
+\]
+\end{definicao}
+
+\begin{exemplo}
+\[
+  \begin{bmatrix}1&2\\3&4\end{bmatrix}\otimes\begin{bmatrix}0&1\\1&0\end{bmatrix}
+  =\left[\begin{array}{cc|cc} 0&1&0&2\\ 1&0&2&0\\\hline 0&3&0&4\\ 3&0&4&0 \end{array}\right].
+\]
+\end{exemplo}
+
+\begin{proposicao}[produto misto]\label{prop:kronecker}
+Sempre que os produtos $AC$ e $BD$ existem, $(A\otimes B)(C\otimes D)=(AC)\otimes(BD)$.
+\end{proposicao}
+
+\begin{demonstracao}
+Multiplique em blocos (teorema~\ref{teo:blocos}); os cortes coincidem porque cada bloco de $A\otimes B$ tem as
+colunas de $B$ e cada bloco de $C\otimes D$ tem as linhas de $D$. O bloco $(i,j)$ do produto é
+\[
+  \sum_k(a_{ik}B)(c_{kj}D)=\Big(\sum_ka_{ik}c_{kj}\Big)BD=(AC)_{ij}\,BD,
+\]
+que é exatamente o bloco $(i,j)$ de $(AC)\otimes(BD)$.
+\end{demonstracao}
+
+O produto de Kronecker não é comutativo ($A\otimes B$ e $B\otimes A$ têm as mesmas entradas, em posições
+diferentes). Ele aparece quando um problema tem duas ``direções'' independentes: imagens (linhas e colunas),
+equações em grades bidimensionais e computação quântica.
+
+\section{Uma aplicação: contando caminhos num grafo}
+
+Um \termo{grafo} é um conjunto de pontos (vértices) ligados por linhas (arestas). A \termo{matriz de adjacência} de
+um grafo com $n$ vértices é a matriz $n\times n$ com $a_{ij}=1$ se há aresta entre $i$ e $j$, e $a_{ij}=0$ se não.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.3]
+  \node[circle,draw,line width=0.8pt,fill=azul!10!fundopagina,minimum size=7mm] (1) at (0,1.5) {1};
+  \node[circle,draw,line width=0.8pt,fill=azul!10!fundopagina,minimum size=7mm] (2) at (1.8,1.5) {2};
+  \node[circle,draw,line width=0.8pt,fill=azul!10!fundopagina,minimum size=7mm] (3) at (1.8,0) {3};
+  \node[circle,draw,line width=0.8pt,fill=azul!10!fundopagina,minimum size=7mm] (4) at (0,0) {4};
+  \draw[line width=1pt] (1) -- (2) -- (3) -- (4) -- (1) -- (3);
+  \node[right] at (3,0.75) {$A=\begin{bmatrix}0&1&1&1\\1&0&1&0\\1&1&0&1\\1&0&1&0\end{bmatrix}$};
+\end{tikzpicture}
+\caption{Um grafo com 4 vértices e 5 arestas, e sua matriz de adjacência (simétrica, porque as arestas não têm
+sentido).}
+\label{fig:grafo}
+\end{figure}
+
+\begin{teorema}\label{teo:caminhos}
+A entrada $(i,j)$ de $A^2$ é o número de caminhos de comprimento 2 (duas arestas) do vértice $i$ ao vértice $j$.
+Mais geralmente, a entrada $(i,j)$ de $A^k$ conta os caminhos de comprimento $k$.
+\end{teorema}
+
+\begin{demonstracao}
+$(A^2)_{ij}=\sum_k a_{ik}a_{kj}$. A parcela $a_{ik}a_{kj}$ vale 1 quando há aresta de $i$ a $k$ \emph{e} de $k$ a
+$j$, isto é, quando $i\to k\to j$ é um caminho de comprimento 2, e vale 0 caso contrário. A soma conta os vértices
+intermediários $k$ possíveis, um por caminho. Para $A^k$, use indução: $(A^{k})_{ij}=\sum_l(A^{k-1})_{il}a_{lj}$,
+e cada caminho de comprimento $k$ de $i$ a $j$ é um caminho de comprimento $k-1$ de $i$ até algum $l$ seguido da
+aresta de $l$ a $j$.
+\end{demonstracao}
+
+\begin{exemplo}
+Para o grafo da figura~\ref{fig:grafo},
+\[
+  A^2=\begin{bmatrix}3&1&2&1\\1&2&1&2\\2&1&3&1\\1&2&1&2\end{bmatrix}.
+\]
+A entrada $(2,4)$ vale 2: os caminhos $2\to1\to4$ e $2\to3\to4$. A diagonal dá o número de arestas de cada vértice
+(ir e voltar por uma aresta é um caminho de comprimento 2): o vértice 1 tem 3 arestas.
+\end{exemplo}
+
+\begin{resumo}
+\begin{itemize}
+  \item $A\vet{x}$ é a combinação das colunas de $A$ com coeficientes $\vet{x}$; por linhas, cada componente é um
+        produto escalar. Um sistema é $A\vet{x}=\vet{b}$.
+  \item $AB$ tem colunas $A\vet{b}_j$; $(AB)_{ij}=$ linha $i$ $\cdot$ coluna $j$. Ele representa ``aplicar $B$,
+        depois $A$''. É associativo e distributivo, mas \emph{não} comutativo, e $AB=0$ não obriga $A=0$ ou $B=0$.
+  \item $(AB)\T=B\T A\T$; $\vet{u}\cdot\vet{v}=\vet{u}\T\vet{v}$; $(A\vet{x})\cdot\vet{y}=\vet{x}\cdot(A\T\vet{y})$.
+  \item $\tr(AB)=\tr(BA)$. Produto externo $\vet{u}\vet{v}\T$; produto em blocos; Hadamard (entrada a entrada) e
+        Kronecker (blocos $a_{ij}B$).
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Calcule $2A-3B$ para $A=\begin{bmatrix}1&0&-1\\2&3&1\end{bmatrix}$ e $B=\begin{bmatrix}0&2&1\\-1&1&0\end{bmatrix}$.
+  \item Calcule $\begin{bmatrix}2&-1\\0&3\\1&1\end{bmatrix}\col{4\\-2}$ pelas duas leituras.
+  \item Calcule $AB$ e $BA$ para $A=\begin{bmatrix}1&2\\3&4\end{bmatrix}$ e $B=\begin{bmatrix}0&1\\-1&2\end{bmatrix}$.
+  \item Para $A=\begin{bmatrix}1&2&3\end{bmatrix}$ ($1\times3$) e $B=\col{4\\5\\6}$, calcule $AB$ e $BA$. Quais são
+        os tamanhos?
+  \item Ache todas as matrizes $2\times2$ que comutam com $\begin{bmatrix}1&1\\0&1\end{bmatrix}$.
+  \item Mostre que $(A+B)^2=A^2+2AB+B^2$ se e somente se $AB=BA$.
+  \item Calcule $\begin{bmatrix}1&1\\0&1\end{bmatrix}^n$ para $n=2,3,4$, adivinhe a fórmula geral e demonstre-a
+        por indução.
+  \item Mostre que, se $A$ é simétrica, então $B\T AB$ é simétrica para toda $B$ (de tamanho compatível).
+  \item Mostre que não existem matrizes $A,B$ de ordem $n$ com $AB-BA=I$. (Dica: traço.)
+  \item Escreva $\begin{bmatrix}2&5&-1\\1&0&3\\7&-3&4\end{bmatrix}$ como soma de uma simétrica e uma antissimétrica.
+  \item Calcule $\begin{bmatrix}1&-1\\2&0\end{bmatrix}\otimes\begin{bmatrix}1&2\end{bmatrix}$ e
+        $\begin{bmatrix}1&2\end{bmatrix}\otimes\begin{bmatrix}1&-1\\2&0\end{bmatrix}$.
+  \item No grafo da figura~\ref{fig:grafo}, quantos caminhos de comprimento 3 vão do vértice 1 ao vértice 2? Liste-os
+        e confira com $A^3$.
+\end{exercicios}

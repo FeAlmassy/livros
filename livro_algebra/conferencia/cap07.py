@@ -1,0 +1,17 @@
+import sys, os; sys.path.insert(0, os.path.dirname(__file__))
+from comum import *
+A = M([[1,0],[0,1],[1,1]]); confere("C(A) b", mul(A, coluna(2,3)), coluna(2,3,5))
+R, piv = rref([r + [F(1)] for r in [[F(1),F(0)],[F(0),F(1)],[F(1),F(1)]]]); confere("(1,1,1) fora", 2 in piv, True)
+A = M([[1,3,1,2],[2,6,4,8],[0,0,2,4]])
+s = opl(A,2,1,-2); confere("p1", s, M([[1,3,1,2],[0,0,2,4],[0,0,2,4]])); s = opl(s,3,2,-1)
+R, piv = rref(A); confere("rref", (R, piv), (M([[1,3,0,0],[0,0,1,2],[0,0,0,0]]), [0,2]))
+confere("s1", mul(A, coluna(-3,1,0,0)), coluna(0,0,0)); confere("s2", mul(A, coluna(0,0,-2,1)), coluna(0,0,0))
+confere("inv soma", det(msoma(I(2), M([[0,1],[1,0]]))), 0)
+# exercícios
+R, piv = rref(M([[1,1,1],[0,1,2]]) and T(M([[1,1,1],[0,1,2],[1,4,7]]))); print("7.4 (1,4,7):", piv)
+R, piv = rref(T(M([[1,1,1],[0,1,2],[1,0,0]]))); print("7.4 (1,0,0):", piv)
+print("7.6 A", rref(M([[1,2,-1],[2,4,-2]])))
+B = M([[1,2,0,1],[0,0,1,3],[1,2,1,4]]); print("7.6 B", rref(B))
+confere("7.6 B s1", mul(B, coluna(-2,1,0,0)), coluna(0,0,0)); confere("7.6 B s2", mul(B, coluna(-1,0,-3,1)), coluna(0,0,0))
+print("7.7", rref(M([[1,2,1,0,0],[2,4,0,1,0],[0,1,0,0,1]])))
+fim()

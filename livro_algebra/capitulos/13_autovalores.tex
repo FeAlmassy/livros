@@ -1,0 +1,310 @@
+\chapter{Autovalores e autovetores}\label{cap:autovalores}
+
+Uma matriz $A$ leva vetores em vetores, e em geral muda a direção deles. Mas quase toda matriz quadrada tem algumas
+direções especiais, que ela apenas estica, encolhe ou inverte. Nessas direções, $A$ age como um simples número. São
+os \emph{autovetores}, e os números são os \emph{autovalores}. No exemplo~\ref{ex:base-certa} encontramos dois deles
+por adivinhação. Este capítulo ensina a encontrá-los sistematicamente e prova as propriedades básicas. O seguinte
+mostra por que eles simplificam tudo.
+
+\section{A equação \texorpdfstring{$A\vet{x}=\lambda\vet{x}$}{Ax = lambda x}}
+
+\begin{definicao}[autovalor e autovetor]
+Seja $A$ quadrada de ordem $n$. Um número $\lambda$ é um \termo{autovalor} de $A$ se existe um vetor
+$\vet{x}\ne\zero$ com
+\[
+  A\vet{x}=\lambda\vet{x}.
+\]
+Um tal $\vet{x}$ é um \termo{autovetor} associado a $\lambda$.
+\end{definicao}
+
+A exigência $\vet{x}\ne\zero$ é essencial, porque $A\zero=\lambda\zero$ vale para qualquer $\lambda$. Os prefixos
+vêm do alemão \emph{eigen}, ``próprio'': também se diz valor próprio e vetor próprio.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=1.05]
+  \draw[grade] (-3,-3) grid (3,3);
+  \draw[eixo] (-3.1,0) -- (3.2,0); \draw[eixo] (0,-3.1) -- (0,3.2);
+  \draw[gray] (0,0) circle (1);
+  \draw[azul!60!fundopagina,dashed,domain=0:360,samples=90] plot ({2*cos(\x)+sin(\x)},{cos(\x)+2*sin(\x)});
+  \foreach \a in {0,90,180,270,22.5,112.5,202.5,292.5}{
+    \draw[vetor,gray!70!fundopagina] (0,0) -- ({cos(\a)},{sin(\a)});
+    \draw[vetor,azul] (0,0) -- ({2*cos(\a)+sin(\a)},{cos(\a)+2*sin(\a)});}
+  \foreach \a/\k in {45/3,225/3,135/1,315/1}{
+    \draw[vetor,acento,line width=1.3pt] (0,0) -- ({\k*cos(\a)},{\k*sin(\a)});}
+  \node[acento,font=\small,above right] at (2.1,2.1) {$A\vet{x}=3\vet{x}$};
+  \node[acento,font=\small,above left] at (-0.7,0.7) {$A\vet{x}=\vet{x}$};
+\end{tikzpicture}
+\caption{Vetores unitários $\vet{x}$ (cinza, no círculo) e suas imagens $A\vet{x}$ (azul, na elipse tracejada) para
+$A=\left[\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right]$. Quase todos mudam de direção. Os autovetores (laranja)
+não mudam: na diagonal $(1,1)$ são esticados por 3, na diagonal $(1,-1)$ ficam como estão.}
+\label{fig:autovetores}
+\end{figure}
+
+\begin{exemplo}[três casos geométricos]\label{ex:auto-geometricos}
+\begin{enumerate}[label=(\alph*)]
+  \item \emph{Projeção} sobre uma reta $L$ (exemplo~\ref{ex:projecao-reta}). Os vetores de $L$ ficam parados: são
+        autovetores com $\lambda=1$. Os vetores perpendiculares a $L$ vão para $\zero$: são autovetores com
+        $\lambda=0$.
+  \item \emph{Reflexão} na reta $L$. Os vetores de $L$ ficam parados ($\lambda=1$), e os perpendiculares são
+        invertidos ($\lambda=-1$).
+  \item \emph{Rotação} de $90^\circ$. Todo vetor não nulo muda de direção, e não há autovetor real nenhum. Veremos
+        que os autovalores existem, mas são números complexos.
+\end{enumerate}
+\end{exemplo}
+
+\begin{proposicao}[autoespaço]\label{prop:autoespaco}
+Os autovetores associados a $\lambda$, junto com o vetor nulo, formam o subespaço $\nuc(A-\lambda I)$, chamado de
+\termo{autoespaço} de $\lambda$.
+\end{proposicao}
+
+\begin{demonstracao}
+$A\vet{x}=\lambda\vet{x}$ equivale a $A\vet{x}-\lambda I\vet{x}=\zero$, ou seja, a $(A-\lambda I)\vet{x}=\zero$. O
+conjunto das soluções é um núcleo, logo um subespaço (proposição~\ref{prop:nucleo}).
+\end{demonstracao}
+
+\section{O polinômio característico}
+
+\begin{teorema}[equação característica]\label{teo:caracteristica}
+$\lambda$ é autovalor de $A$ se e somente se
+\[
+  \det(A-\lambda I)=0.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+$\lambda$ é autovalor $\iff$ $(A-\lambda I)\vet{x}=\zero$ tem solução não nula $\iff$ $A-\lambda I$ não é inversível
+(teorema~\ref{teo:inversiveis}) $\iff$ $\det(A-\lambda I)=0$ (teorema~\ref{teo:det-inversivel}).
+\end{demonstracao}
+
+O problema, que tinha duas incógnitas entrelaçadas ($\lambda$ e $\vet{x}$), separou-se em dois passos:
+\begin{enumerate}
+  \item ache os $\lambda$ resolvendo $\det(A-\lambda I)=0$, uma equação numa variável só;
+  \item para cada $\lambda$, ache os autovetores resolvendo o sistema homogêneo $(A-\lambda I)\vet{x}=\zero$.
+\end{enumerate}
+
+\begin{proposicao}[é um polinômio]\label{prop:polinomio-car}
+$p(\lambda)=\det(A-\lambda I)$ é um polinômio de grau $n$ em $\lambda$, chamado \termo{polinômio característico}. Seu
+termo de maior grau é $(-1)^n\lambda^n$, o coeficiente de $\lambda^{n-1}$ é $(-1)^{n-1}\tr A$ e o termo constante é
+$\det A$.
+\end{proposicao}
+
+\begin{demonstracao}
+Pela definição de Leibniz, $\det(A-\lambda I)$ é uma soma de produtos de $n$ entradas de $A-\lambda I$. Cada entrada
+é um número ou um número menos $\lambda$ (as da diagonal), então cada parcela é um polinômio de grau no máximo $n$.
+
+Uma parcela com permutação $\sigma$ diferente da identidade usa \emph{no máximo $n-2$} entradas da diagonal. De fato,
+se $\sigma(i)\ne i$ para algum $i$, então a coluna $i$ é usada por outra linha $j$, com $\sigma(j)=i\ne j$. As
+linhas $i$ e $j$ ficam fora da diagonal. Então essas parcelas têm grau no máximo $n-2$, e os termos em $\lambda^n$
+e $\lambda^{n-1}$ vêm só da parcela da identidade,
+\[
+  (a_{11}-\lambda)(a_{22}-\lambda)\cdots(a_{nn}-\lambda)
+  =(-\lambda)^n+(-\lambda)^{n-1}(a_{11}+\cdots+a_{nn})+\cdots,
+\]
+o que dá os dois primeiros coeficientes. O termo constante é $p(0)=\det(A-0I)=\det A$.
+\end{demonstracao}
+
+Para uma matriz $2\times2$, isso diz tudo:
+\[
+  \det\begin{bmatrix}a-\lambda&b\\c&d-\lambda\end{bmatrix}=\lambda^2-(a+d)\lambda+(ad-bc)=\lambda^2-(\tr A)\lambda+\det A.
+\]
+
+\begin{exemplo}[uma matriz $2\times2$]\label{ex:auto2}
+Seja $A=\left[\begin{smallmatrix}4&1\\2&3\end{smallmatrix}\right]$. Com $\tr A=7$ e $\det A=10$,
+\[
+  p(\lambda)=\lambda^2-7\lambda+10=(\lambda-2)(\lambda-5),
+\]
+e os autovalores são $\lambda_1=5$ e $\lambda_2=2$ (figura~\ref{fig:polinomio}).
+\begin{itemize}
+  \item $\lambda=5$: $A-5I=\left[\begin{smallmatrix}-1&1\\2&-2\end{smallmatrix}\right]$. A primeira linha dá
+        $-x+y=0$, e $\vet{x}_1=(1,1)$. Confira: $A(1,1)=(5,5)$.
+  \item $\lambda=2$: $A-2I=\left[\begin{smallmatrix}2&1\\2&1\end{smallmatrix}\right]$. Daí $2x+y=0$, e
+        $\vet{x}_2=(1,-2)$. Confira: $A(1,-2)=(2,-4)$.
+\end{itemize}
+Repare que $A-\lambda I$ sempre ficou com linhas proporcionais. Tinha de ficar, porque o determinante é zero. Se
+você calcular e as linhas \emph{não} ficarem proporcionais, há um erro no $\lambda$.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=0.9cm,y=0.45cm]
+  \draw[grade] (-0.5,-3) grid (7.5,11);
+  \draw[eixo] (-0.5,0) -- (7.7,0) node[right] {$\lambda$};
+  \draw[eixo] (0,-3) -- (0,11.5) node[above] {$p(\lambda)$};
+  \draw[azul,line width=1.2pt,domain=-0.05:7.05,samples=60] plot (\x,{\x*\x-7*\x+10});
+  \fill[acento] (2,0) circle (2.5pt) node[below left] {$2$};
+  \fill[acento] (5,0) circle (2.5pt) node[below right] {$5$};
+  \node[azul,font=\small,left] at (6.3,8) {$\lambda^2-7\lambda+10$};
+  \fill (0,10) circle (1.8pt); \node[left,font=\small] at (-0.1,10) {$10=\det A$};
+\end{tikzpicture}
+\caption{O polinômio característico de $\left[\begin{smallmatrix}4&1\\2&3\end{smallmatrix}\right]$. Os autovalores
+são as raízes. O valor em $\lambda=0$ é o determinante, e a soma das raízes é o traço.}
+\label{fig:polinomio}
+\end{figure}
+
+\begin{exemplo}[uma matriz $3\times3$ com autovalor repetido]\label{ex:auto3}
+Seja $A=\left[\begin{smallmatrix}2&1&1\\1&2&1\\1&1&2\end{smallmatrix}\right]$. Escreva $A=I+J$, com $J$ a matriz de
+uns. Para $J$, é fácil: $J(1,1,1)=(3,3,3)$, e $J\vet{x}=\zero$ sempre que $x_1+x_2+x_3=0$. Então
+\begin{itemize}
+  \item $A(1,1,1)=(1,1,1)+(3,3,3)=4(1,1,1)$, e $\lambda=4$ tem o autovetor $(1,1,1)$;
+  \item se $x_1+x_2+x_3=0$, $A\vet{x}=\vet{x}$, e $\lambda=1$ tem como autoespaço o plano $x_1+x_2+x_3=0$, de
+        dimensão 2, com base $(1,-1,0)$, $(1,0,-1)$.
+\end{itemize}
+Pelo caminho oficial: $\det(A-\lambda I)=(1-\lambda)^2(4-\lambda)$, de modo que o autovalor 1 aparece duas vezes como
+raiz. Confira com a proposição: $1+1+4=6=\tr A$ e $1\cdot1\cdot4=4=\det A$.
+\end{exemplo}
+
+\begin{proposicao}[triangulares]\label{prop:auto-triangular}
+Os autovalores de uma matriz triangular são as entradas da diagonal.
+\end{proposicao}
+
+\begin{demonstracao}
+$A-\lambda I$ também é triangular, com diagonal $a_{ii}-\lambda$. Pela propriedade (D6) do
+teorema~\ref{teo:prop-det}, $\det(A-\lambda I)=(a_{11}-\lambda)\cdots(a_{nn}-\lambda)$, que se anula exatamente nos
+$a_{ii}$.
+\end{demonstracao}
+
+\begin{atencao}
+A eliminação \emph{muda} os autovalores. A forma escalonada de $A$ é triangular, mas a sua diagonal não tem
+relação com os autovalores de $A$. Não há atalho: é preciso resolver $\det(A-\lambda I)=0$.
+\end{atencao}
+
+\section{Quantos autovalores? Os complexos}
+
+Um polinômio de grau $n$ tem no máximo $n$ raízes reais, mas pode não ter nenhuma: $\lambda^2+1$ não se anula para
+$\lambda$ real. Para que toda matriz tenha autovalores, precisamos dos \termo{números complexos} $a+bi$, em que $i$
+é um número com $i^2=-1$. Eles se somam e multiplicam como polinômios em $i$, trocando $i^2$ por $-1$. Por exemplo,
+$(1+2i)(3-i)=3-i+6i-2i^2=5+5i$.
+
+\begin{teorema}[teorema fundamental da álgebra]\label{teo:fundamental}
+Todo polinômio de grau $n\ge1$, com coeficientes complexos, se fatora como $c(\lambda-\lambda_1)\cdots(\lambda-\lambda_n)$
+com $\lambda_1,\dots,\lambda_n$ complexos, não necessariamente distintos.
+\end{teorema}
+
+A demonstração está na seção~\ref{sec:tfa} do apêndice. Ela é mais longa que as do resto do livro, porque usa,
+além de álgebra, uma propriedade dos números reais (a completude), mas não precisa de nada além do que está lá.
+Consequência: toda matriz $n\times n$
+tem exatamente $n$ autovalores complexos, contados com repetição, e
+\[
+  p(\lambda)=(\lambda_1-\lambda)(\lambda_2-\lambda)\cdots(\lambda_n-\lambda).
+\]
+O número de vezes que $\lambda_i$ aparece nessa fatoração é a sua \termo{multiplicidade algébrica}.
+
+\begin{exemplo}[a rotação]\label{ex:auto-rotacao}
+Para $R=\left[\begin{smallmatrix}0&-1\\1&0\end{smallmatrix}\right]$, $p(\lambda)=\lambda^2+1=(\lambda-i)(\lambda+i)$,
+e os autovalores são $\pm i$. Para $\lambda=i$, um autovetor é $(1,-i)$: $R(1,-i)=(i,1)=i(1,-i)$, porque $i\cdot(-i)=1$.
+Multiplicar por $i$ é ``girar $90^\circ$'' no mundo dos complexos. Por isso, a rotação, que não tem direção real
+invariante, tem autovalores imaginários.
+\end{exemplo}
+
+\begin{teorema}[soma e produto dos autovalores]\label{teo:traco-det}
+Se $\lambda_1,\dots,\lambda_n$ são os autovalores de $A$, contados com multiplicidade, então
+\[
+  \lambda_1+\lambda_2+\cdots+\lambda_n=\tr A\qquad\text{e}\qquad\lambda_1\lambda_2\cdots\lambda_n=\det A.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Compare duas expressões de $p(\lambda)$: a fatoração $(\lambda_1-\lambda)\cdots(\lambda_n-\lambda)$ e a
+proposição~\ref{prop:polinomio-car}. Na fatoração, o termo constante ($\lambda=0$) é $\lambda_1\cdots\lambda_n$. O
+coeficiente de $\lambda^{n-1}$ sai escolhendo $-\lambda$ em $n-1$ fatores e $\lambda_i$ no restante:
+$(-1)^{n-1}(\lambda_1+\cdots+\lambda_n)$. Igualando aos coeficientes da proposição, saem as duas igualdades.
+\end{demonstracao}
+
+É o teste mais rápido para conferir contas: no exemplo~\ref{ex:auto2}, $5+2=7=4+3$ e $5\cdot2=10=12-2$.
+Em particular, \emph{$A$ é inversível se e somente se $0$ não é autovalor}, porque $\det A$ é o produto dos
+autovalores.
+
+\section{Propriedades}
+
+\begin{proposicao}[funções de $A$]\label{prop:funcoes-A}
+Se $A\vet{x}=\lambda\vet{x}$, então, com o mesmo autovetor $\vet{x}$:
+\begin{enumerate}[label=(\alph*)]
+  \item $A^k\vet{x}=\lambda^k\vet{x}$ para todo $k\ge1$;
+  \item $(A+cI)\vet{x}=(\lambda+c)\vet{x}$;
+  \item se $A$ é inversível, $A^{-1}\vet{x}=\lambda^{-1}\vet{x}$.
+\end{enumerate}
+\end{proposicao}
+
+\begin{demonstracao}
+(a) Por indução: $A^{k+1}\vet{x}=A(A^k\vet{x})=A(\lambda^k\vet{x})=\lambda^kA\vet{x}=\lambda^{k+1}\vet{x}$.
+(b) $(A+cI)\vet{x}=\lambda\vet{x}+c\vet{x}$. (c) Como $A$ é inversível, $\lambda\ne0$; aplicando $A^{-1}$ aos dois
+lados de $A\vet{x}=\lambda\vet{x}$, vem $\vet{x}=\lambda A^{-1}\vet{x}$, e divide-se por $\lambda$.
+\end{demonstracao}
+
+\begin{atencao}
+Os autovalores de $A+B$ e de $AB$ \emph{não} são, em geral, somas ou produtos dos autovalores de $A$ e de $B$. A
+proposição funcionou porque $A$, $A^k$, $I$ e $A^{-1}$ têm os mesmos autovetores. Duas matrizes quaisquer não têm.
+\end{atencao}
+
+\begin{proposicao}\label{prop:mesmos-autovalores}
+$A$ e $A\T$ têm os mesmos autovalores. Matrizes semelhantes têm o mesmo polinômio característico, logo os mesmos
+autovalores.
+\end{proposicao}
+
+\begin{demonstracao}
+Por (D7), $\det(A\T-\lambda I)=\det((A-\lambda I)\T)=\det(A-\lambda I)$. Para $B=P^{-1}AP$:
+$B-\lambda I=P^{-1}AP-\lambda P^{-1}P=P^{-1}(A-\lambda I)P$. Pelo teorema~\ref{teo:det-produto}, os determinantes
+são iguais.
+\end{demonstracao}
+
+Os \emph{autovetores} de $A$ e de $A\T$, porém, em geral são diferentes. E se $B=P^{-1}AP$ e $A\vet{x}=\lambda\vet{x}$,
+então $B(P^{-1}\vet{x})=P^{-1}A\vet{x}=\lambda P^{-1}\vet{x}$: os autovetores de $B$ são os de $A$ traduzidos para a
+nova base.
+
+\begin{teorema}[autovalores distintos dão autovetores independentes]\label{teo:distintos-indep}
+Se $\vet{x}_1,\dots,\vet{x}_k$ são autovetores associados a autovalores $\lambda_1,\dots,\lambda_k$ \emph{distintos},
+então eles são linearmente independentes.
+\end{teorema}
+
+\begin{demonstracao}
+Por indução em $k$. Para $k=1$, um vetor não nulo é independente. Suponha o resultado para $k-1$ e seja
+\[
+  c_1\vet{x}_1+c_2\vet{x}_2+\cdots+c_k\vet{x}_k=\zero.\tag{$*$}
+\]
+Aplique $A$: $c_1\lambda_1\vet{x}_1+\cdots+c_k\lambda_k\vet{x}_k=\zero$. Subtraia $\lambda_k$ vezes $(*)$:
+\[
+  c_1(\lambda_1-\lambda_k)\vet{x}_1+\cdots+c_{k-1}(\lambda_{k-1}-\lambda_k)\vet{x}_{k-1}=\zero.
+\]
+O último termo sumiu. Pela hipótese de indução, todos os coeficientes são nulos. Como $\lambda_i\ne\lambda_k$, isso
+dá $c_1=\cdots=c_{k-1}=0$. Então $(*)$ vira $c_k\vet{x}_k=\zero$, e $c_k=0$.
+\end{demonstracao}
+
+\begin{exemplo}[poucos autovetores]\label{ex:jordan}
+$A=\left[\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right]$ é triangular, com autovalor 1 de multiplicidade
+algébrica 2. Mas $A-I=\left[\begin{smallmatrix}0&1\\0&0\end{smallmatrix}\right]$ tem núcleo de dimensão 1, gerado
+por $(1,0)$. Só há uma direção de autovetores. A dimensão do autoespaço é a \termo{multiplicidade geométrica}. Aqui
+ela vale 1 e a algébrica vale 2. Geometricamente, $A$ é um cisalhamento: só o eixo $x$ fica no lugar. O próximo
+capítulo mostra que é exatamente esse ``defeito'' que impede uma matriz de ser diagonalizável.
+\end{exemplo}
+
+\begin{resumo}
+\begin{itemize}
+  \item $A\vet{x}=\lambda\vet{x}$, $\vet{x}\ne\zero$. Autoespaço: $\nuc(A-\lambda I)$.
+  \item Autovalores: raízes de $p(\lambda)=\det(A-\lambda I)$, polinômio de grau $n$. Em $2\times2$:
+        $\lambda^2-(\tr A)\lambda+\det A$.
+  \item Triangular: autovalores na diagonal. A eliminação muda os autovalores.
+  \item Com complexos, há $n$ autovalores. Sua soma é $\tr A$ e seu produto é $\det A$.
+  \item $A^k$, $A+cI$, $A^{-1}$: autovalores $\lambda^k$, $\lambda+c$, $1/\lambda$, com os mesmos autovetores.
+  \item $A$, $A\T$ e as semelhantes a $A$ têm os mesmos autovalores. Autovalores distintos dão autovetores
+        independentes.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Ache autovalores e autovetores de $\left[\begin{smallmatrix}1&2\\2&1\end{smallmatrix}\right]$.
+  \item Ache autovalores e autovetores de $\left[\begin{smallmatrix}5&-2\\6&-2\end{smallmatrix}\right]$.
+  \item Ache autovalores e autovetores de $\left[\begin{smallmatrix}1&2&3\\0&4&5\\0&0&6\end{smallmatrix}\right]$.
+  \item Ache os autovalores e um autovetor complexo de $R_\theta$ (exemplo~\ref{ex:rotacao-theta}).
+        (Dica: $(\cos\theta-\lambda)^2+\sin^2\theta=0$.)
+  \item Mostre com um exemplo $2\times2$ que $A$ e $A\T$ podem ter autovetores diferentes.
+  \item Quais podem ser os autovalores de $A$ se $A^2=A$? E se $A^2=I$? E se $A^3=0$?
+  \item Use traço e determinante para achar os autovalores de $\left[\begin{smallmatrix}6&-1\\2&3\end{smallmatrix}\right]$.
+  \item Para $A=\left[\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right]$, calcule $A^{10}(1,1)$ e $A^{10}(1,-1)$ sem
+        multiplicar matrizes. Depois, calcule $A^{10}(1,0)$. (Dica: escreva $(1,0)$ como combinação de autovetores.)
+  \item Mostre que, se todas as colunas de $A$ somam 1, então $\lambda=1$ é autovalor. (Dica: olhe para $A\T(1,\dots,1)$.)
+        Ache os autovalores e o autovetor de $\lambda=1$ de
+        $\left[\begin{smallmatrix}0{,}8&0{,}3\\0{,}2&0{,}7\end{smallmatrix}\right]$.
+  \item Mostre que, se $A$ é $n\times n$ e $\vet{x}$ é autovetor de $A$ e também de $B$, então $\vet{x}$ é autovetor
+        de $AB$ e de $A+B$.
+\end{exercicios}

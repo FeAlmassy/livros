@@ -1,0 +1,323 @@
+\chapter{Independência, base e dimensão}\label{cap:base}
+
+Uma reta pela origem é ``uma dimensão'', e um plano, ``duas''. Este capítulo transforma essa intuição numa
+definição precisa e a demonstra. A ideia central é a de \emph{base}: um conjunto de vetores que gera o espaço sem
+nenhum desperdício. O teorema principal diz que todas as bases de um espaço têm o mesmo número de vetores, e esse
+número é a \emph{dimensão}. A demonstração usa só o teorema~\ref{teo:mais-incognitas}, sobre sistemas homogêneos
+com mais incógnitas que equações.
+
+\section{Independência linear}
+
+\begin{definicao}[independência linear]
+Os vetores $\vet{v}_1,\dots,\vet{v}_k$ de um espaço $V$ são \termo{linearmente independentes} quando a única
+combinação deles que dá zero é a trivial:
+\[
+  c_1\vet{v}_1+\dots+c_k\vet{v}_k=\zero\quad\Longrightarrow\quad c_1=\dots=c_k=0.
+\]
+Caso contrário, isto é, se existe uma combinação igual a $\zero$ com algum $c_i\ne0$, eles são
+\termo{linearmente dependentes}.
+\end{definicao}
+
+\begin{proposicao}[dependência = redundância]\label{prop:redundancia}
+Os vetores $\vet{v}_1,\dots,\vet{v}_k$ ($k\ge2$) são dependentes se e somente se algum deles é combinação dos
+outros. Nesse caso, retirar esse vetor não muda o espaço gerado.
+\end{proposicao}
+
+\begin{demonstracao}
+Se $c_1\vet{v}_1+\dots+c_k\vet{v}_k=\zero$ com, digamos, $c_j\ne0$, isole $\vet{v}_j$:
+$\vet{v}_j=-\sum_{i\ne j}\frac{c_i}{c_j}\vet{v}_i$. Reciprocamente, se $\vet{v}_j=\sum_{i\ne j}a_i\vet{v}_i$, então
+$\sum_{i\ne j}a_i\vet{v}_i-1\cdot\vet{v}_j=\zero$ é uma combinação nula com o coeficiente $-1\ne0$.
+
+Para a segunda parte, qualquer combinação dos $k$ vetores vira uma combinação dos outros $k-1$: basta trocar
+$\vet{v}_j$ pela sua expressão em termos deles.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.62]
+  \begin{scope}
+    \plano{-0.5}{3.5}{-0.5}{2.8}
+    \draw[vetor,azul] (0,0) -- (2,1) node[right,font=\small] {$\vet{u}$};
+    \draw[vetor,acento] (0,0) -- (1,2) node[above,font=\small] {$\vet{v}$};
+    \node[font=\small,align=center] at (1.5,-1.6) {independentes:\\ geram o plano};
+  \end{scope}
+  \begin{scope}[xshift=6cm]
+    \plano{-0.5}{3.5}{-0.5}{2.8}
+    \draw[auxiliar] (-0.4,-0.2) -- (3.4,1.7);
+    \draw[vetor,azul] (0,0) -- (1.2,0.6) node[below right,font=\small] {$\vet{u}$};
+    \draw[vetor,acento] (0,0) -- (3,1.5) node[above,font=\small] {$\vet{v}=2{,}5\,\vet{u}$};
+    \node[font=\small,align=center] at (1.5,-1.6) {dependentes:\\ geram só uma reta};
+  \end{scope}
+  \begin{scope}[xshift=12cm]
+    \plano{-0.5}{3.5}{-0.5}{2.8}
+    \draw[vetor,azul] (0,0) -- (2,0) node[below,font=\small] {$\vet{u}$};
+    \draw[vetor,acento] (0,0) -- (0,2) node[left,font=\small] {$\vet{v}$};
+    \draw[vetor,verde] (0,0) -- (2.4,1.8) node[right,font=\small] {$\vet{w}$};
+    \node[font=\small,align=center] at (1.5,-1.6) {três vetores em $\R^2$:\\ sempre dependentes};
+  \end{scope}
+\end{tikzpicture}
+\caption{Em $\R^2$, dois vetores são independentes exatamente quando não são paralelos. Três vetores em $\R^2$ são
+sempre dependentes (teorema~\ref{teo:troca}): o terceiro é combinação dos outros.}
+\label{fig:independencia}
+\end{figure}
+
+\begin{exemplo}\label{ex:indep}
+(a) Dois vetores são dependentes se e somente se um é múltiplo do outro (são paralelos, ou um deles é $\zero$).
+Isso é a proposição com $k=2$.
+
+(b) $(1,2,3)$, $(4,5,6)$ e $(7,8,9)$ são dependentes: $(7,8,9)=2(4,5,6)-(1,2,3)$. Os três estão num mesmo plano pela
+origem. Já $(1,0,1)$, $(0,1,1)$ e $(1,1,0)$ são independentes, como mostra o teste a seguir.
+
+(c) Qualquer lista que contenha $\zero$ é dependente: $1\cdot\zero=\zero$.
+\end{exemplo}
+
+Para vetores de $\R^m$, a independência é uma pergunta sobre um sistema homogêneo. Coloque os vetores como colunas
+de uma matriz $A$. Uma combinação $c_1\vet{v}_1+\dots+c_k\vet{v}_k$ é $A\vet{c}$, então:
+
+\begin{teorema}[teste da independência]\label{teo:teste-indep}
+As colunas de $A$ são linearmente independentes $\iff$ $\nuc A=\{\zero\}$ $\iff$ todas as colunas da forma
+escalonada de $A$ têm pivô. Se $A$ é quadrada, isso equivale a $\det A\ne0$.
+\end{teorema}
+
+\begin{demonstracao}
+A primeira equivalência é a definição reescrita: ``$A\vet{c}=\zero\Rightarrow\vet{c}=\zero$''. A segunda é o
+teorema~\ref{teo:especiais}: o núcleo é $\{\zero\}$ exatamente quando não há variáveis livres. A última é o
+teorema~\ref{teo:inversiveis} junto com o teorema~\ref{teo:det-inversivel}.
+\end{demonstracao}
+
+Para $(1,0,1)$, $(0,1,1)$ e $(1,1,0)$: $\det\left[\begin{smallmatrix}1&0&1\\0&1&1\\1&1&0\end{smallmatrix}\right]
+=1(0-1)-0+1(0-1)=-2\ne0$. São independentes.
+
+\section{O lema da troca}
+
+Este é o resultado-chave do capítulo. A demonstração é curta, mas é o lugar em que a teoria de sistemas entra na
+teoria dos espaços.
+
+\begin{teorema}[mais vetores que geradores]\label{teo:troca}
+Se $V$ é gerado por $m$ vetores, então qualquer lista de $n>m$ vetores de $V$ é linearmente dependente.
+\end{teorema}
+
+\begin{demonstracao}
+Sejam $\vet{v}_1,\dots,\vet{v}_m$ geradores de $V$ e $\vet{w}_1,\dots,\vet{w}_n$ vetores de $V$, com $n>m$. Cada
+$\vet{w}_j$ é combinação dos geradores:
+\[
+  \vet{w}_j=a_{1j}\vet{v}_1+a_{2j}\vet{v}_2+\dots+a_{mj}\vet{v}_m,\qquad j=1,\dots,n.
+\]
+Os coeficientes formam uma matriz $A=[a_{ij}]$ de tamanho $m\times n$, com mais colunas que linhas. Pelo
+teorema~\ref{teo:mais-incognitas}, o sistema homogêneo $A\vet{c}=\zero$ tem uma solução $\vet{c}\ne\zero$. Então
+\[
+  \sum_{j=1}^nc_j\vet{w}_j=\sum_{j=1}^nc_j\sum_{i=1}^ma_{ij}\vet{v}_i=\sum_{i=1}^m\Big(\underbrace{\sum_{j=1}^na_{ij}c_j}_{(A\vet{c})_i=0}\Big)\vet{v}_i=\zero,
+\]
+com algum $c_j\ne0$. Os $\vet{w}_j$ são dependentes.
+\end{demonstracao}
+
+Note que $V$ pode ser qualquer espaço vetorial, de polinômios, de matrizes ou de funções. O sistema linear aparece
+só nos \emph{coeficientes}.
+
+\section{Base e dimensão}
+
+\begin{definicao}[base]
+Uma \termo{base} de um espaço vetorial $V$ é uma lista de vetores de $V$ que é linearmente independente e gera $V$.
+\end{definicao}
+
+\begin{exemplo}[bases padrão]\label{ex:bases-padrao}
+\begin{enumerate}[label=(\alph*)]
+  \item $\vet{e}_1,\dots,\vet{e}_n$ é uma base de $\R^n$, a \termo{base canônica}. Ela gera, porque
+        $(x_1,\dots,x_n)=x_1\vet{e}_1+\dots+x_n\vet{e}_n$. E é independente, porque essa combinação só é $\zero$ se
+        todos os $x_i$ são zero.
+  \item $1,t,t^2,\dots,t^n$ é uma base de $\mathcal{P}_n$. Gera por definição. É independente porque um polinômio
+        $c_0+c_1t+\dots+c_nt^n$ é o polinômio nulo exatamente quando todos os coeficientes são zero.
+  \item As $mn$ matrizes $E_{ij}$ (com 1 na posição $(i,j)$ e zeros no resto) formam uma base de $\R^{m\times n}$.
+\end{enumerate}
+\end{exemplo}
+
+\begin{teorema}[todas as bases têm o mesmo tamanho]\label{teo:dimensao}
+Se $\vet{v}_1,\dots,\vet{v}_m$ e $\vet{w}_1,\dots,\vet{w}_n$ são duas bases de $V$, então $m=n$.
+\end{teorema}
+
+\begin{demonstracao}
+Os $\vet{v}_i$ geram $V$ e os $\vet{w}_j$ são independentes. Pelo teorema~\ref{teo:troca}, não pode ser $n>m$.
+Trocando os papéis (os $\vet{w}_j$ geram e os $\vet{v}_i$ são independentes), não pode ser $m>n$. Logo $m=n$.
+\end{demonstracao}
+
+\begin{definicao}[dimensão]
+A \termo{dimensão} de $V$, escrita $\dim V$, é o número de vetores de qualquer base de $V$. Por convenção,
+$\dim\{\zero\}=0$ (a lista vazia é a base). Se $V$ tem uma base finita, $V$ tem \termo{dimensão finita}.
+\end{definicao}
+
+Pelo exemplo~\ref{ex:bases-padrao}: $\dim\R^n=n$, $\dim\mathcal{P}_n=n+1$ e $\dim\R^{m\times n}=mn$. Uma reta pela
+origem tem dimensão 1 (base: um vetor diretor), e um plano pela origem gerado por dois vetores não paralelos tem
+dimensão 2.
+
+\begin{exemplo}
+As matrizes simétricas $2\times2$ são as $\left[\begin{smallmatrix}a&b\\b&c\end{smallmatrix}\right]=
+a\left[\begin{smallmatrix}1&0\\0&0\end{smallmatrix}\right]+b\left[\begin{smallmatrix}0&1\\1&0\end{smallmatrix}\right]
++c\left[\begin{smallmatrix}0&0\\0&1\end{smallmatrix}\right]$. Essas três matrizes geram o subespaço e são
+independentes (a combinação só é a matriz nula se $a=b=c=0$). A dimensão é 3.
+\end{exemplo}
+
+\section{Coordenadas}
+
+\begin{teorema}[coordenadas são únicas]\label{teo:coordenadas}
+Se $\vet{v}_1,\dots,\vet{v}_n$ é uma base de $V$, todo $\vet{x}\in V$ se escreve de um \emph{único} jeito como
+$\vet{x}=c_1\vet{v}_1+\dots+c_n\vet{v}_n$.
+\end{teorema}
+
+\begin{demonstracao}
+Existe pelo menos um jeito, porque a base gera $V$. Se houvesse dois, $\sum c_i\vet{v}_i=\sum d_i\vet{v}_i$,
+subtraindo teríamos $\sum(c_i-d_i)\vet{v}_i=\zero$. Pela independência, $c_i=d_i$ para todo $i$.
+\end{demonstracao}
+
+Os números $c_1,\dots,c_n$ são as \termo{coordenadas} de $\vet{x}$ na base $\mathcal{B}=(\vet{v}_1,\dots,\vet{v}_n)$,
+e escrevemos $[\vet{x}]_{\mathcal{B}}=(c_1,\dots,c_n)\in\R^n$. Uma base transforma qualquer espaço de dimensão $n$
+numa cópia de $\R^n$: o polinômio $1+2t-t^2$ tem coordenadas $(1,2,-1)$ na base $1,t,t^2$, e somar polinômios é
+somar coordenadas.
+
+\begin{exemplo}[uma base inclinada]\label{ex:base-inclinada}
+Em $\R^2$, $\vet{v}_1=(1,1)$ e $\vet{v}_2=(1,-1)$ formam uma base (não são paralelos). As coordenadas de
+$\vet{x}=(3,1)$ nessa base resolvem $c_1+c_2=3$, $c_1-c_2=1$: são $c_1=2$ e $c_2=1$. Ou seja, $(3,1)=2(1,1)+1(1,-1)$
+e $[\vet{x}]_{\mathcal{B}}=(2,1)$. Na base canônica, as coordenadas de $\vet{x}$ são $(3,1)$. O vetor é o mesmo, e
+as coordenadas dependem da base (figura~\ref{fig:coordenadas}). O capítulo~\capnum{transformacoes} ensina a passar de
+uma base para outra.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.9]
+  \begin{scope}
+    \clip (-1.3,-2.3) rectangle (4.3,3.3);
+    \foreach \k in {-4,...,4} {
+      \draw[grade,azul!35!fundopagina] ($\k*(1,-1)+(-4,-4)$) -- ($\k*(1,-1)+(4,4)$);
+      \draw[grade,azul!35!fundopagina] ($\k*(1,1)+(-4,4)$) -- ($\k*(1,1)+(4,-4)$); }
+  \end{scope}
+  \draw[eixo] (-1.3,0) -- (4.3,0) node[right] {$x$}; \draw[eixo] (0,-2.3) -- (0,3.3) node[above] {$y$};
+  \draw[vetor,azul] (0,0) -- (1,1) node[above left,font=\small] {$\vet{v}_1$};
+  \draw[vetor,azul] (0,0) -- (1,-1) node[below right,font=\small] {$\vet{v}_2$};
+  \draw[auxiliar,acento] (0,0) -- (2,2) -- (3,1);
+  \draw[vetor,acento,line width=1.2pt] (0,0) -- (3,1) node[right,font=\small] {$\vet{x}=(3,1)$};
+  \node[acento,font=\small] at (1.6,2.35) {$2\vet{v}_1$};
+  \node[acento,font=\small] at (2.85,1.7) {$+\vet{v}_2$};
+\end{tikzpicture}
+\caption{A grade da base $\vet{v}_1=(1,1)$, $\vet{v}_2=(1,-1)$. Para chegar a $\vet{x}=(3,1)$, andam-se 2 passos de
+$\vet{v}_1$ e 1 de $\vet{v}_2$: as coordenadas nessa base são $(2,1)$.}
+\label{fig:coordenadas}
+\end{figure}
+
+\section{Completar e reduzir}
+
+Os dois teoremas a seguir dizem que toda lista geradora pode ser \emph{reduzida} a uma base e toda lista
+independente pode ser \emph{completada} até uma base.
+
+\begin{teorema}\label{teo:reduzir-completar}
+Seja $V$ de dimensão finita $n$.
+\begin{enumerate}[label=(\alph*)]
+  \item Toda lista que gera $V$ contém uma base de $V$.
+  \item Toda lista independente em $V$ pode ser completada até uma base de $V$.
+  \item Uma lista de exatamente $n$ vetores de $V$ é base se for independente, ou se gerar $V$: uma das duas
+        propriedades garante a outra.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+(a) Se a lista é dependente, pela proposição~\ref{prop:redundancia} algum vetor é combinação dos outros e pode ser
+retirado sem mudar o espaço gerado. Repita enquanto a lista for dependente. Como a lista é finita, o processo
+para, e o que sobra é independente e ainda gera $V$.
+
+(b) Seja $\vet{u}_1,\dots,\vet{u}_k$ independente. Se ela gera $V$, já é base. Senão, existe $\vet{w}\in V$ fora de
+$\ger\{\vet{u}_1,\dots,\vet{u}_k\}$, e a lista $\vet{u}_1,\dots,\vet{u}_k,\vet{w}$ continua independente. De fato,
+numa combinação nula $\sum c_i\vet{u}_i+d\vet{w}=\zero$, se fosse $d\ne0$, $\vet{w}$ seria combinação dos
+$\vet{u}_i$. Então $d=0$, e daí todos os $c_i=0$. Repita. Pelo teorema~\ref{teo:troca}, uma lista independente em
+$V$ (gerado pelos $n$ vetores de uma base) tem no máximo $n$ vetores. Então o processo para, e ele só para quando a
+lista gera $V$.
+
+(c) Se os $n$ vetores são independentes e não gerassem $V$, o passo de (b) daria $n+1$ vetores independentes, contra
+o teorema~\ref{teo:troca}. Se geram $V$ e fossem dependentes, (a) retiraria algum e daria uma base com menos de $n$
+vetores, contra o teorema~\ref{teo:dimensao}.
+\end{demonstracao}
+
+\begin{corolario}[subespaços]\label{cor:subespaco-dim}
+Se $W$ é subespaço de $V$, com $\dim V=n$, então $W$ tem dimensão finita e $\dim W\le n$. Se $\dim W=n$, então
+$W=V$.
+\end{corolario}
+
+\begin{demonstracao}
+Se $W=\{\zero\}$, não há nada a fazer. Senão, comece com um vetor não nulo de $W$ e aplique o processo de (b)
+\emph{dentro de $W$}: enquanto a lista independente não gerar $W$, acrescente um vetor de $W$ fora do espaço
+gerado. As listas são independentes em $V$, então têm no máximo $n$ vetores, e o processo para com uma base de $W$
+de no máximo $n$ vetores. Se essa base tem $n$ vetores, por (c) ela também é base de $V$, e $W=V$.
+\end{demonstracao}
+
+Isso classifica os subespaços de $\R^3$, como prometido no capítulo~\capnum{espacos}. Eles têm dimensão 0
+($\{\zero\}$), 1 (gerados por um vetor: retas pela origem), 2 (gerados por dois vetores independentes: planos pela
+origem) ou 3 (o próprio $\R^3$).
+
+\section{Bases para \texorpdfstring{$\mathcal{C}(A)$}{C(A)} e \texorpdfstring{$\nuc A$}{Nuc A}}
+
+\begin{teorema}[bases a partir da eliminação]\label{teo:bases-CA-NA}
+Seja $A$ uma matriz $m\times n$ com forma escalonada reduzida $R$, com $r$ pivôs.
+\begin{enumerate}[label=(\alph*)]
+  \item As colunas de $A$ nas posições dos pivôs (as colunas \emph{de $A$}, não as de $R$) formam uma base de
+        $\mathcal{C}(A)$. Logo $\dim\mathcal{C}(A)=r$.
+  \item As $n-r$ soluções especiais formam uma base de $\nuc A$. Logo $\dim\nuc A=n-r$.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+(a) A observação-chave é que as operações de linha \emph{não mudam as relações lineares entre as colunas}. Uma
+relação $c_1\vet{a}_1+\dots+c_n\vet{a}_n=\zero$ é o mesmo que $A\vet{c}=\zero$, que tem as mesmas soluções que
+$R\vet{c}=\zero$. Então ``tais colunas de $A$ são independentes'' e ``a coluna $j$ de $A$ é tal combinação de outras
+colunas'' valem exatamente quando valem as afirmações correspondentes para $R$.
+
+Em $R$, as colunas de pivô são vetores canônicos $\vet{e}_1,\dots,\vet{e}_r$ distintos, então são independentes.
+Cada coluna sem pivô tem zeros abaixo da linha $r$, e por isso é combinação de $\vet{e}_1,\dots,\vet{e}_r$, ou seja,
+das colunas de pivô. Pela observação, o mesmo vale em $A$: as colunas de pivô de $A$ são independentes e cada outra
+coluna é combinação delas. Pela proposição~\ref{prop:redundancia}, retirar as colunas sem pivô não muda o espaço
+gerado. As colunas de pivô geram $\mathcal{C}(A)$.
+
+(b) As soluções especiais geram $\nuc A$ (teorema~\ref{teo:especiais}). Para a independência, olhe as coordenadas
+livres. Na combinação $t_1\vet{s}_1+\dots+t_{n-r}\vet{s}_{n-r}$, a $j$-ésima variável livre vale $t_j$. Se a
+combinação é $\zero$, todos os $t_j$ são zero.
+\end{demonstracao}
+
+\begin{exemplo}\label{ex:base-CA}
+Para a matriz do exemplo~\ref{ex:nucleo}, $A=\left[\begin{smallmatrix}1&3&1&2\\2&6&4&8\\0&0&2&4\end{smallmatrix}\right]$,
+com $R=\left[\begin{smallmatrix}1&3&0&0\\0&0&1&2\\0&0&0&0\end{smallmatrix}\right]$, os pivôs estão nas colunas 1
+e 3. Uma base de $\mathcal{C}(A)$ é $(1,2,0)$, $(1,4,2)$, as colunas 1 e 3 \emph{de $A$}. As relações de $R$
+($\text{col}_2=3\,\text{col}_1$ e $\text{col}_4=2\,\text{col}_3$) valem em $A$: $(3,6,0)=3(1,2,0)$ e
+$(2,8,4)=2(1,4,2)$. Atenção: as colunas de $R$ geram \emph{outro} espaço, o plano $z=0$, que não contém a coluna $(1,4,2)$ de $A$.
+Por isso a base vem das colunas de $A$. Temos
+$\dim\mathcal{C}(A)=2$ e $\dim\nuc A=4-2=2$.
+\end{exemplo}
+
+\begin{resumo}
+\begin{itemize}
+  \item Independentes: só a combinação trivial dá $\zero$. Dependentes: algum vetor é combinação dos outros.
+        Colunas de $A$ independentes $\iff\nuc A=\{\zero\}\iff$ pivô em toda coluna.
+  \item Lema da troca: num espaço gerado por $m$ vetores, mais de $m$ vetores são dependentes. A prova usa o
+        teorema~\ref{teo:mais-incognitas}.
+  \item Base = independente + gera. Todas as bases têm o mesmo tamanho, que é a dimensão: $\dim\R^n=n$,
+        $\dim\mathcal{P}_n=n+1$, $\dim\R^{m\times n}=mn$.
+  \item Coordenadas numa base são únicas. Listas geradoras se reduzem a bases, e listas independentes se completam.
+        Com $n$ vetores em dimensão $n$, independente $\iff$ gera.
+  \item $\dim\mathcal{C}(A)=r$ (base: colunas de pivô de $A$); $\dim\nuc A=n-r$ (base: soluções especiais).
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Decida se são independentes: (a) $(1,2),(3,6)$; (b) $(1,1,0),(0,1,1),(1,0,-1)$; (c) $(1,2,0),(0,1,2),(2,0,1)$;
+        (d) $(1,2,3,4),(2,3,4,5),(3,4,5,6)$.
+  \item Mostre que, se $\vet{u},\vet{v},\vet{w}$ são independentes, então $\vet{u}+\vet{v}$, $\vet{v}+\vet{w}$,
+        $\vet{u}+\vet{w}$ também são.
+  \item Os polinômios $1+t$, $1-t$, $t^2$ formam uma base de $\mathcal{P}_2$? Ache as coordenadas de $3+t+2t^2$ nessa
+        base.
+  \item Ache uma base e a dimensão do plano $x-2y+3z=0$ de $\R^3$.
+  \item Ache a dimensão do subespaço de $\R^{3\times3}$ formado pelas matrizes antissimétricas e exiba uma base.
+  \item Complete $(1,1,0)$, $(0,1,1)$ até uma base de $\R^3$.
+  \item Ache bases de $\mathcal{C}(A)$ e de $\nuc A$ para $A=\begin{bmatrix}1&2&0&1\\2&4&1&4\\3&6&1&5\end{bmatrix}$.
+  \item Mostre que, se $\vet{v}_1,\dots,\vet{v}_k$ são independentes e $\vet{v}_{k+1}$ não está no espaço gerado
+        por eles, então $\vet{v}_1,\dots,\vet{v}_{k+1}$ são independentes. (É o passo da demonstração de (b);
+        escreva-o com cuidado.)
+  \item Em $\R^4$, sejam $U=\ger\{(1,0,1,0),(0,1,0,1)\}$ e $W=\ger\{(1,1,1,1),(1,0,0,0)\}$. Ache $\dim(U+W)$.
+  \item Mostre que $\mathcal{P}$ (todos os polinômios, de qualquer grau) não tem dimensão finita. (Dica: se tivesse
+        dimensão $n$, os $n+1$ polinômios $1,t,\dots,t^n$ seriam dependentes.)
+\end{exercicios}

@@ -1,0 +1,283 @@
+\chapter{Diagonalização}\label{cap:diagonalizacao}
+
+Matrizes diagonais são as mais simples que existem. Multiplicá-las, elevá-las a potências ou invertê-las é trabalhar
+entrada por entrada. A grande ideia deste capítulo é que muitas matrizes \emph{são} diagonais, desde que olhadas na
+base certa, a base de autovetores. Com isso, calcular $A^{100}$ fica tão fácil quanto calcular $5^{100}$. Daí saem
+uma fórmula fechada para os números de Fibonacci e o comportamento a longo prazo de processos que evoluem passo a
+passo.
+
+\section{\texorpdfstring{$A=X\Lambda X^{-1}$}{A = X Lambda X inversa}}
+
+\begin{teorema}[diagonalização]\label{teo:diagonalizacao}
+Seja $A$ de ordem $n$. Se $A$ tem $n$ autovetores independentes $\vet{x}_1,\dots,\vet{x}_n$, com autovalores
+$\lambda_1,\dots,\lambda_n$, e $X=[\vet{x}_1\ \cdots\ \vet{x}_n]$, então
+\[
+  A=X\Lambda X^{-1},\qquad\Lambda=\begin{bmatrix}\lambda_1&&\\&\ddots&\\&&\lambda_n\end{bmatrix}.
+\]
+Reciprocamente, se $A=X\Lambda X^{-1}$ com $\Lambda$ diagonal e $X$ inversível, as colunas de $X$ são autovetores
+independentes, e as entradas de $\Lambda$ são os autovalores correspondentes. Nesse caso, $A$ é
+\termo{diagonalizável}.
+\end{teorema}
+
+\begin{demonstracao}
+Compare $AX$ e $X\Lambda$ coluna por coluna. A coluna $j$ de $AX$ é $A\vet{x}_j$. A coluna $j$ de $X\Lambda$ é $X$
+vezes a coluna $j$ de $\Lambda$, que é $\lambda_j\vet{e}_j$, logo vale $\lambda_j\vet{x}_j$. Então
+\[
+  AX=X\Lambda\iff A\vet{x}_j=\lambda_j\vet{x}_j\text{ para todo }j.
+\]
+Se as colunas de $X$ são independentes, $X$ é inversível, e $AX=X\Lambda$ equivale a $A=X\Lambda X^{-1}$.
+\end{demonstracao}
+
+Na linguagem do capítulo~\ref{cap:transformacoes}, $X^{-1}AX=\Lambda$ diz que a matriz de $A$ na base de autovetores
+é diagonal. A figura~\ref{fig:tres-passos} lê a fórmula da direita para a esquerda, em três passos.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small,caixa/.style={draw,rounded corners,minimum width=2.4cm,minimum height=1cm,align=center,fill=azul!8!fundopagina}]
+  \node[caixa] (x) at (0,0) {$\vet{x}$\\ (base padrão)};
+  \node[caixa] (c) at (4,0) {$X^{-1}\vet{x}$\\ (coordenadas\\ nos autovetores)};
+  \node[caixa] (l) at (8,0) {$\Lambda X^{-1}\vet{x}$\\ (cada coordenada\\ vezes seu $\lambda$)};
+  \node[caixa] (a) at (12,0) {$A\vet{x}$\\ (base padrão)};
+  \draw[-{Stealth},thick] (x) -- node[above] {$X^{-1}$} (c);
+  \draw[-{Stealth},thick,acento] (c) -- node[above] {$\Lambda$} (l);
+  \draw[-{Stealth},thick] (l) -- node[above] {$X$} (a);
+  \draw[-{Stealth},thick,azul] (x.south) to[bend right=18] node[below] {$A=X\Lambda X^{-1}$} (a.south);
+\end{tikzpicture}
+\caption{$A=X\Lambda X^{-1}$ em três passos: traduza para a base de autovetores, estique cada coordenada pelo seu
+autovalor e traduza de volta. Só o passo do meio faz alguma coisa; os outros dois são mudança de nome.}
+\label{fig:tres-passos}
+\end{figure}
+
+\begin{exemplo}\label{ex:diag2}
+Para $A=\left[\begin{smallmatrix}4&1\\2&3\end{smallmatrix}\right]$ (exemplo~\ref{ex:auto2}), os autovetores $(1,1)$ e
+$(1,-2)$ têm autovalores 5 e 2. Então
+\[
+  \begin{bmatrix}4&1\\2&3\end{bmatrix}
+  =\underbrace{\begin{bmatrix}1&1\\1&-2\end{bmatrix}}_{X}
+   \underbrace{\begin{bmatrix}5&0\\0&2\end{bmatrix}}_{\Lambda}
+   \underbrace{\frac13\begin{bmatrix}2&1\\1&-1\end{bmatrix}}_{X^{-1}}.
+\]
+Confira: $X\Lambda=\left[\begin{smallmatrix}5&2\\5&-4\end{smallmatrix}\right]$, e
+$\frac13\left[\begin{smallmatrix}5&2\\5&-4\end{smallmatrix}\right]\left[\begin{smallmatrix}2&1\\1&-1\end{smallmatrix}\right]
+=\frac13\left[\begin{smallmatrix}12&3\\6&9\end{smallmatrix}\right]=A$.
+\end{exemplo}
+
+\begin{corolario}\label{cor:distintos-diag}
+Se $A$ ($n\times n$) tem $n$ autovalores distintos, $A$ é diagonalizável.
+\end{corolario}
+
+\begin{demonstracao}
+Escolha um autovetor para cada autovalor. Pelo teorema~\ref{teo:distintos-indep}, os $n$ autovetores são
+independentes.
+\end{demonstracao}
+
+A ordem das colunas de $X$ é livre, desde que a de $\Lambda$ acompanhe, e cada autovetor pode ser multiplicado por
+qualquer número não nulo. A diagonalização não é única, mas $\Lambda$ é única a menos da ordem.
+
+\section{Potências}
+
+\begin{teorema}[potências de uma matriz diagonalizável]\label{teo:potencias}
+Se $A=X\Lambda X^{-1}$, então, para todo $k\ge1$,
+\[
+  A^k=X\Lambda^kX^{-1},\qquad\Lambda^k=\begin{bmatrix}\lambda_1^k&&\\&\ddots&\\&&\lambda_n^k\end{bmatrix}.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+$A^2=X\Lambda X^{-1}X\Lambda X^{-1}=X\Lambda^2X^{-1}$, porque o $X^{-1}X$ do meio vira $I$. Em geral, por indução,
+$A^{k+1}=A^kA=X\Lambda^kX^{-1}X\Lambda X^{-1}=X\Lambda^{k+1}X^{-1}$. E $\Lambda^k$ é diagonal com as potências, pela
+proposição~\ref{prop:triangular}.
+\end{demonstracao}
+
+\begin{exemplo}[todas as potências de uma vez]
+Para a matriz do exemplo~\ref{ex:diag2},
+\[
+  A^k=\begin{bmatrix}1&1\\1&-2\end{bmatrix}\begin{bmatrix}5^k&0\\0&2^k\end{bmatrix}\frac13\begin{bmatrix}2&1\\1&-1\end{bmatrix}
+  =\frac13\begin{bmatrix}2\cdot5^k+2^k&5^k-2^k\\2\cdot5^k-2\cdot2^k&5^k+2\cdot2^k\end{bmatrix}.
+\]
+Para $k=1$, isso dá $\frac13\left[\begin{smallmatrix}12&3\\6&9\end{smallmatrix}\right]=A$. Para $k=3$, dá
+$\frac13\left[\begin{smallmatrix}258&117\\234&141\end{smallmatrix}\right]=\left[\begin{smallmatrix}86&39\\78&47\end{smallmatrix}\right]$,
+sem multiplicar matriz nenhuma. Para $k$ grande, o termo $5^k$ domina, e $A^k$ fica praticamente igual a
+$\frac{5^k}3\left[\begin{smallmatrix}2&1\\2&1\end{smallmatrix}\right]$, uma matriz de posto 1 que aponta na direção do
+autovetor $(1,1)$.
+\end{exemplo}
+
+\section{Fibonacci}
+
+Os números de Fibonacci começam com $F_0=0$ e $F_1=1$, e cada um é a soma dos dois anteriores:
+\[
+  0,\ 1,\ 1,\ 2,\ 3,\ 5,\ 8,\ 13,\ 21,\ 34,\ 55,\ \dots\qquad F_{k+2}=F_{k+1}+F_k.
+\]
+Quanto vale $F_{100}$? Somar cem vezes é trabalhoso. A álgebra linear dá uma fórmula.
+
+O truque é guardar dois números consecutivos num vetor, $\vet{u}_k=(F_{k+1},F_k)$. Então
+\[
+  \vet{u}_{k+1}=\col{F_{k+2}\\F_{k+1}}=\col{F_{k+1}+F_k\\F_{k+1}}=\begin{bmatrix}1&1\\1&0\end{bmatrix}\col{F_{k+1}\\F_k}
+  =A\vet{u}_k,
+\]
+e portanto $\vet{u}_k=A^k\vet{u}_0$, com $\vet{u}_0=(1,0)$. Uma recorrência de segunda ordem virou uma de primeira
+ordem com matrizes.
+
+\begin{teorema}[fórmula de Binet]\label{teo:binet}
+Sejam $\varphi=\frac{1+\sqrt5}2$ e $\psi=\frac{1-\sqrt5}2$. Para todo $k\ge0$,
+\[
+  F_k=\frac{\varphi^k-\psi^k}{\sqrt5}.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+O polinômio característico de $A=\left[\begin{smallmatrix}1&1\\1&0\end{smallmatrix}\right]$ é $\lambda^2-\lambda-1$
+(traço 1, determinante $-1$). As raízes são $\varphi$ e $\psi$, distintas, e valem $\varphi+\psi=1$ e $\varphi\psi=-1$.
+Para $\lambda=\varphi$, a segunda linha de $A-\varphi I$ é $(1,-\varphi)$, então $\vet{x}_1=(\varphi,1)$ é
+autovetor. Do mesmo modo, $\vet{x}_2=(\psi,1)$.
+
+Escreva $\vet{u}_0=(1,0)$ como combinação dos autovetores: $(1,0)=c_1(\varphi,1)+c_2(\psi,1)$. A segunda coordenada
+dá $c_2=-c_1$, e a primeira dá $c_1(\varphi-\psi)=1$. Como $\varphi-\psi=\sqrt5$, vem $c_1=1/\sqrt5$. Pela
+proposição~\ref{prop:funcoes-A},
+\[
+  \vet{u}_k=A^k\vet{u}_0=c_1\varphi^k\vet{x}_1+c_2\psi^k\vet{x}_2=\frac1{\sqrt5}\big(\varphi^k(\varphi,1)-\psi^k(\psi,1)\big).
+\]
+A segunda coordenada de $\vet{u}_k$ é $F_k$, e ela vale $(\varphi^k-\psi^k)/\sqrt5$.
+\end{demonstracao}
+
+É notável que uma expressão com $\sqrt5$ dê sempre um número inteiro. Confira para $k=2$:
+$\varphi^2-\psi^2=(\varphi+\psi)(\varphi-\psi)=1\cdot\sqrt5$, e $F_2=1$. Como $|\psi|\approx0{,}618<1$, o termo
+$\psi^k$ some rapidamente, e $F_k$ é o inteiro mais próximo de $\varphi^k/\sqrt5$. Por exemplo,
+$\varphi^{10}/\sqrt5\approx55{,}004$, e $F_{10}=55$. A razão $F_{k+1}/F_k$ tende a $\varphi\approx1{,}618$, a razão
+áurea: a longo prazo, $\vet{u}_k$ aponta na direção do autovetor dominante $(\varphi,1)$.
+
+\section{Processos que evoluem passo a passo}
+
+O que fizemos com Fibonacci funciona para qualquer $\vet{u}_{k+1}=A\vet{u}_k$ com $A$ diagonalizável. Escreva o
+estado inicial na base de autovetores, $\vet{u}_0=c_1\vet{x}_1+\cdots+c_n\vet{x}_n$, isto é,
+$\vet{c}=X^{-1}\vet{u}_0$. Então
+\[
+  \vet{u}_k=A^k\vet{u}_0=c_1\lambda_1^k\vet{x}_1+c_2\lambda_2^k\vet{x}_2+\cdots+c_n\lambda_n^k\vet{x}_n.
+\]
+Cada componente evolui sozinha, multiplicada pelo seu autovalor a cada passo. A longo prazo:
+\begin{itemize}
+  \item componentes com $|\lambda|<1$ morrem;
+  \item componentes com $|\lambda|>1$ explodem;
+  \item componentes com $\lambda=1$ ficam paradas.
+\end{itemize}
+
+\begin{exemplo}[migração entre duas cidades]\label{ex:markov}
+Todo ano, 20\% dos moradores da cidade 1 mudam para a cidade 2, e 30\% dos da cidade 2 mudam para a cidade 1. Se
+$\vet{u}_k$ guarda as frações da população nas duas cidades,
+\[
+  \vet{u}_{k+1}=\begin{bmatrix}0{,}8&0{,}3\\0{,}2&0{,}7\end{bmatrix}\vet{u}_k.
+\]
+Pelo exercício~13.9, os autovalores são 1 e $\frac12$, com autovetores $(3,2)$ e $(1,-1)$. Se no começo todos
+moram na cidade 1, $\vet{u}_0=(1,0)=\frac15(3,2)+\frac25(1,-1)$, e
+\[
+  \vet{u}_k=\frac15\col{3\\2}+\frac25\left(\frac12\right)^k\col{1\\-1}\ \longrightarrow\ \col{0{,}6\\0{,}4}.
+\]
+A população se estabiliza com 60\% na cidade 1 e 40\% na cidade 2, qualquer que seja o começo (a parte com
+$\lambda=\frac12$ sempre morre). O vetor $(0{,}6;\,0{,}4)$ é o \termo{estado estacionário}: o autovetor de
+$\lambda=1$, normalizado para somar 1. Matrizes assim, de entradas não negativas e colunas que somam 1, são as
+\termo{matrizes de Markov} (figura~\ref{fig:markov}).
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=0.85cm,y=4cm]
+  \draw[grade,ystep=0.2,xstep=1] (0,0) grid (8,1);
+  \draw[eixo] (0,0) -- (8.4,0) node[right] {$k$ (anos)};
+  \draw[eixo] (0,0) -- (0,1.1);
+  \foreach \y/\r in {0.2/0{,}2,0.4/0{,}4,0.6/0{,}6,0.8/0{,}8,1/1} \node[left,font=\small] at (0,\y) {$\r$};
+  \draw[auxiliar] (0,0.6) -- (8,0.6); \draw[auxiliar] (0,0.4) -- (8,0.4);
+  \draw[azul,line width=1.1pt] plot[mark=*,mark size=1.6pt] coordinates
+    {(0,1) (1,0.8) (2,0.7) (3,0.65) (4,0.625) (5,0.6125) (6,0.60625) (7,0.603125) (8,0.6015625)};
+  \draw[acento,line width=1.1pt] plot[mark=*,mark size=1.6pt] coordinates
+    {(0,0) (1,0.2) (2,0.3) (3,0.35) (4,0.375) (5,0.3875) (6,0.39375) (7,0.396875) (8,0.3984375)};
+  \node[azul,font=\small,above] at (6.5,0.62) {cidade 1 $\to0{,}6$};
+  \node[acento,font=\small,below] at (6.5,0.38) {cidade 2 $\to0{,}4$};
+\end{tikzpicture}
+\caption{As frações da população do exemplo~\ref{ex:markov} ao longo dos anos. A distância ao estado estacionário
+cai pela metade a cada ano, porque o outro autovalor é $\frac12$.}
+\label{fig:markov}
+\end{figure}
+
+\section{Quando uma matriz não é diagonalizável}
+
+O exemplo~\ref{ex:jordan} mostrou que $\left[\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right]$ tem um autovalor
+duplo, mas só uma direção de autovetores. Não há dois autovetores independentes, logo não há $X$ inversível, e a
+matriz não é diagonalizável. Esse é o único obstáculo, como mostram os dois resultados a seguir.
+
+\begin{proposicao}[geométrica $\le$ algébrica]\label{prop:geo-alg}
+Para todo autovalor $\lambda_0$ de $A$, a multiplicidade geométrica (a dimensão de $\nuc(A-\lambda_0I)$) é no máximo
+a multiplicidade algébrica (quantas vezes $\lambda_0$ é raiz de $p(\lambda)$).
+\end{proposicao}
+
+\begin{demonstracao}
+Seja $g$ a multiplicidade geométrica e $\vet{x}_1,\dots,\vet{x}_g$ uma base do autoespaço. Complete-a até uma base
+$\vet{x}_1,\dots,\vet{x}_n$ de $\R^n$ (teorema~\ref{teo:reduzir-completar}) e seja $P$ a matriz com esses vetores
+nas colunas. Na base nova, as $g$ primeiras colunas de $B=P^{-1}AP$ são $\lambda_0\vet{e}_1,\dots,\lambda_0\vet{e}_g$,
+porque $A\vet{x}_j=\lambda_0\vet{x}_j$. Então
+\[
+  B-\lambda I=\begin{bmatrix}(\lambda_0-\lambda)I_g&\ast\\0&C-\lambda I\end{bmatrix}
+\]
+para alguma matriz $C$. Expandindo o determinante pela primeira coluna (teorema~\ref{teo:laplace}), que só tem a
+entrada $\lambda_0-\lambda$, sai o fator $(\lambda_0-\lambda)$ e sobra uma matriz do mesmo formato com $g-1$ no lugar
+de $g$. Repetindo $g$ vezes, $\det(B-\lambda I)=(\lambda_0-\lambda)^g\det(C-\lambda I)$. Como $A$ e $B$ têm o mesmo
+polinômio característico (proposição~\ref{prop:mesmos-autovalores}), $\lambda_0$ é raiz de $p$ pelo menos $g$ vezes.
+\end{demonstracao}
+
+\begin{teorema}[critério de diagonalização]\label{teo:criterio-diag}
+Uma matriz $A$ ($n\times n$) cujos autovalores são todos reais é diagonalizável (com $X$ e $\Lambda$ reais) se e
+somente se, para cada autovalor, a multiplicidade geométrica é igual à algébrica.
+\end{teorema}
+
+\begin{demonstracao}
+Sejam $\mu_1,\dots,\mu_s$ os autovalores distintos, com multiplicidades algébricas $a_i$ e geométricas $g_i$. Como o
+polinômio tem grau $n$ e todas as raízes reais, $a_1+\cdots+a_s=n$.
+
+\emph{Se $g_i=a_i$ para todo $i$:} junte as bases dos $s$ autoespaços, num total de $\sum g_i=n$ vetores. Eles são
+independentes. Numa combinação nula, agrupe os termos de cada autoespaço: $\vet{w}_1+\cdots+\vet{w}_s=\zero$, com
+$\vet{w}_i$ no autoespaço de $\mu_i$. Os $\vet{w}_i$ não nulos seriam autovetores de autovalores distintos com soma
+zero, o que o teorema~\ref{teo:distintos-indep} proíbe. Então cada $\vet{w}_i=\zero$, e como cada grupo é uma base,
+todos os coeficientes são nulos. São $n$ autovetores independentes, e o teorema~\ref{teo:diagonalizacao} se aplica.
+
+\emph{Se $A=X\Lambda X^{-1}$:} $A$ e $\Lambda$ são semelhantes, logo têm o mesmo polinômio característico, e $\mu_i$
+aparece exatamente $a_i$ vezes na diagonal de $\Lambda$. As $a_i$ colunas correspondentes de $X$ são autovetores
+independentes de $\mu_i$, então $g_i\ge a_i$. Com a proposição, $g_i=a_i$.
+\end{demonstracao}
+
+No exemplo~\ref{ex:auto3}, o autovalor duplo 1 tem autoespaço de dimensão 2 (o plano $x_1+x_2+x_3=0$), e a matriz é
+diagonalizável. Em $\left[\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right]$, o autovalor duplo tem autoespaço de
+dimensão 1, e a matriz não é. Repetir autovalores não é o problema; o problema é faltar autovetor.
+
+\begin{nota}
+Matrizes não diagonalizáveis existem, mas são raras: uma perturbação minúscula nas entradas em geral separa os
+autovalores repetidos e torna a matriz diagonalizável. Para elas, existe um substituto da forma diagonal, a
+\emph{forma de Jordan}, que está além deste livro. O próximo capítulo mostra uma família enorme de matrizes que são
+\emph{sempre} diagonalizáveis, e com autovetores perpendiculares: as simétricas.
+\end{nota}
+
+\begin{resumo}
+\begin{itemize}
+  \item $n$ autovetores independentes $\iff$ $A=X\Lambda X^{-1}$ (autovetores nas colunas de $X$, autovalores em
+        $\Lambda$).
+  \item $n$ autovalores distintos $\Rightarrow$ diagonalizável.
+  \item $A^k=X\Lambda^kX^{-1}$. Recorrência $\vet{u}_{k+1}=A\vet{u}_k$:
+        $\vet{u}_k=\sum c_i\lambda_i^k\vet{x}_i$, com $\vet{c}=X^{-1}\vet{u}_0$.
+  \item Fibonacci: $F_k=(\varphi^k-\psi^k)/\sqrt5$. Markov: o autovetor de $\lambda=1$ é o estado estacionário.
+  \item Diagonalizável $\iff$ multiplicidade geométrica $=$ algébrica para cada autovalor.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Diagonalize $A=\left[\begin{smallmatrix}1&2\\2&1\end{smallmatrix}\right]$.
+  \item Use o exercício anterior para obter uma fórmula para $A^k$.
+  \item Quais são diagonalizáveis? $\left[\begin{smallmatrix}2&1\\0&2\end{smallmatrix}\right]$,
+        $\left[\begin{smallmatrix}2&0\\0&2\end{smallmatrix}\right]$, $\left[\begin{smallmatrix}2&1\\0&3\end{smallmatrix}\right]$.
+  \item Diagonalize $\left[\begin{smallmatrix}2&1&1\\1&2&1\\1&1&2\end{smallmatrix}\right]$ (exemplo~\ref{ex:auto3}).
+  \item Os números de Lucas são $L_0=2$, $L_1=1$, $L_{k+2}=L_{k+1}+L_k$. Mostre que $L_k=\varphi^k+\psi^k$.
+  \item Se $A=X\Lambda X^{-1}$ e $A$ é inversível, mostre que $A^{-1}=X\Lambda^{-1}X^{-1}$.
+  \item Ache uma fórmula para $G_k$, em que $G_0=0$, $G_1=1$ e $G_{k+2}=G_{k+1}+2G_k$.
+  \item Ache a matriz com autovalores 1 e 2 e autovetores $(1,0)$ e $(1,1)$, respectivamente.
+  \item Ache o estado estacionário de $\vet{u}_{k+1}=\left[\begin{smallmatrix}0{,}9&0{,}2\\0{,}1&0{,}8\end{smallmatrix}\right]\vet{u}_k$
+        e o outro autovalor.
+  \item Mostre que, se $A$ é diagonalizável e todos os autovalores têm $|\lambda|<1$, então cada entrada de $A^k$ tende
+        a zero quando $k$ cresce.
+\end{exercicios}

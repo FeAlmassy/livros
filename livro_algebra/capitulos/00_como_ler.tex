@@ -1,0 +1,84 @@
+\chapter*{Como ler este livro}
+\addcontentsline{toc}{chapter}{Como ler este livro}
+\markboth{Como ler este livro}{Como ler este livro}
+
+Este livro ensina álgebra linear a partir do zero. Ele foi escrito para quem está cursando (ou vai cursar) a
+disciplina na faculdade e quer entender \emph{de onde vem} cada regra, e não só decorar como fazer a conta.
+
+\section*{O que você precisa saber antes}
+Só a matemática do ensino médio:
+\begin{itemize}
+  \item fazer contas com frações, resolver equações do primeiro e do segundo grau;
+  \item o teorema de Pitágoras e o básico de seno e cosseno num triângulo retângulo;
+  \item ler um gráfico no plano cartesiano (eixos $x$ e $y$, pontos $(x,y)$).
+\end{itemize}
+Não usamos cálculo (derivadas e integrais), e tudo é demonstrado. Uma única demonstração precisa de uma
+propriedade dos números reais que vai um pouco além do resto do livro: a do teorema fundamental da álgebra, usada
+no capítulo de autovalores. Ela fica separada, no fim do apêndice~A, e pode ser deixada para depois sem prejuízo.
+O mesmo apêndice revisa as poucas ferramentas extras que aparecem: o símbolo de somatório $\sum$, a demonstração
+por indução, os números complexos e os polinômios.
+
+\section*{Como o livro é organizado}
+Cada capítulo mistura cinco tipos de bloco, sempre com a mesma cara:
+
+\begin{definicao}[exemplo de definição]
+Uma \termo{definição} dá nome a uma ideia. Ela não se demonstra: é um combinado sobre o que uma palavra quer dizer.
+\end{definicao}
+
+\begin{teorema}[exemplo de teorema]
+Um \termo{teorema} (ou uma \termo{proposição}, que é um teorema menor) é uma afirmação que \emph{precisa ser
+demonstrada}. Todo teorema deste livro vem seguido da demonstração.
+\end{teorema}
+
+\begin{demonstracao}
+A demonstração é o argumento que mostra por que o teorema é verdadeiro, partindo só de definições e de fatos já
+demonstrados antes. Ela aparece com esta barra à esquerda e termina com um quadradinho.
+\end{demonstracao}
+
+\begin{exemplo}[exemplo de exemplo]
+Os exemplos têm números concretos e são resolvidos passo a passo, do jeito que você faria numa prova.
+\solucao Cada passo da conta tem a justificativa ao lado, em cinza, quando ela não é óbvia.
+\end{exemplo}
+
+\begin{atencao}
+As caixas amarelas apontam erros comuns. As azuis (\emph{Por quê?}) respondem às perguntas que costumam
+aparecer na primeira leitura.
+\end{atencao}
+
+A numeração é única dentro do capítulo: a Definição~1.3 vem antes do Exemplo~1.4, que vem antes do Teorema~1.5.
+Assim, qualquer citação (``pelo Teorema~2.7'') se acha folheando em ordem.
+
+\section*{Sobre as demonstrações}
+Uma demonstração não é um ritual; é a resposta para ``como eu sei que isso vale \emph{sempre}, e não só nos
+exemplos que testei?''. Para ler uma demonstração:
+\begin{enumerate}
+  \item Separe o que é dado (a \termo{hipótese}) do que se quer mostrar (a \termo{tese}).
+  \item Leia com lápis e papel. Se um passo não estiver claro, faça-o com números pequenos.
+  \item No fim, pergunte-se em que lugar cada hipótese foi usada. Se uma hipótese não foi usada, ou o teorema vale
+        sem ela, ou você não entendeu algum passo.
+\end{enumerate}
+
+\section*{Notação}
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Símbolo & Significado \\
+\midrule
+$\R$ & o conjunto dos números reais \\
+$x\in\R$ & ``$x$ pertence a $\R$'': $x$ é um número real \\
+$\R^n$ & listas de $n$ números reais (capítulo~\capnum{vetores}) \\
+$\vet{v}$, $\vet{w}$ & vetores (em negrito); no caderno, escreva $\vec v$ \\
+$a,b,c,\lambda$ & números (os \termo{escalares}) \\
+$\Rightarrow$ & ``implica'': se o lado esquerdo vale, o direito também vale \\
+$\Leftrightarrow$ & ``se e somente se'': os dois lados valem juntos ou falham juntos \\
+$:=$ & ``é definido como'' \\
+$\sum_{i=1}^n a_i$ & $a_1+a_2+\dots+a_n$ (apêndice~A) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section*{Exercícios}
+Cada capítulo termina com exercícios, das contas diretas às pequenas demonstrações. As respostas estão no
+apêndice~B. Todas as contas do livro, dos exemplos e das respostas, foram conferidas no computador com aritmética
+exata (frações, sem arredondamento); o computador não aparece no texto, mas nenhum número foi escrito sem
+conferência.

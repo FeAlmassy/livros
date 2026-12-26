@@ -1,0 +1,288 @@
+\chapter{Posto e os quatro subespaços}\label{cap:posto}
+
+Uma matriz $A$ de tamanho $m\times n$ tem dois subespaços que já conhecemos, $\mathcal{C}(A)\subseteq\R^m$ e
+$\nuc A\subseteq\R^n$, e mais dois que vêm da transposta: o espaço das linhas e o núcleo de $A\T$. Este capítulo
+mostra que as dimensões dos quatro são controladas por um único número, o \emph{posto}, e que eles se encaixam aos
+pares, perpendiculares entre si. Essa é a ``imagem completa'' de uma matriz, e ela volta em todos os capítulos
+seguintes, até a SVD.
+
+\section{O espaço das linhas e o posto}
+
+\begin{definicao}[os quatro subespaços]
+Para $A$ de tamanho $m\times n$:
+\begin{itemize}
+  \item o \termo{espaço das colunas} $\mathcal{C}(A)\subseteq\R^m$, gerado pelas colunas;
+  \item o \termo{núcleo} $\nuc A\subseteq\R^n$, as soluções de $A\vet{x}=\zero$;
+  \item o \termo{espaço das linhas} $\mathcal{C}(A\T)\subseteq\R^n$, gerado pelas linhas de $A$ (as colunas de $A\T$);
+  \item o \termo{núcleo à esquerda} $\nuc A\T\subseteq\R^m$, os $\vet{y}$ com $A\T\vet{y}=\zero$, isto é, com
+        $\vet{y}\T A=\zero\T$.
+\end{itemize}
+\end{definicao}
+
+\begin{proposicao}[as operações de linha não mudam o espaço das linhas]\label{prop:linhas-invariantes}
+Se $B$ é obtida de $A$ por operações elementares de linha, então $\mathcal{C}(B\T)=\mathcal{C}(A\T)$.
+\end{proposicao}
+
+\begin{demonstracao}
+Cada linha de $B$ é combinação das linhas de $A$. Numa troca ou multiplicação por $c\ne0$ isso é claro; em
+$L_i\leftarrow L_i+cL_j$, a nova linha é a combinação $L_i+cL_j$. Então o espaço das linhas de $B$ está contido no de
+$A$. Como cada operação pode ser desfeita por outra operação elementar, o espaço das linhas de $A$ está contido no de
+$B$ pelo mesmo argumento.
+\end{demonstracao}
+
+Atenção ao contraste com o teorema~\ref{teo:bases-CA-NA}: as operações de linha \emph{mudam} o espaço das colunas
+(só preservam as relações entre as colunas), mas \emph{não} mudam o espaço das linhas.
+
+\begin{teorema}[posto das linhas = posto das colunas]\label{teo:posto}
+Seja $R$ a forma escalonada reduzida de $A$, com $r$ pivôs. As $r$ linhas não nulas de $R$ formam uma base do
+espaço das linhas de $A$. Portanto
+\[
+  \dim\mathcal{C}(A\T)=r=\dim\mathcal{C}(A).
+\]
+Esse número comum é o \termo{posto} de $A$, escrito $\posto A$. Em particular, $\posto A\T=\posto A$.
+\end{teorema}
+
+\begin{demonstracao}
+Pela proposição, $\mathcal{C}(A\T)=\mathcal{C}(R\T)$, gerado pelas linhas de $R$. As linhas nulas não contribuem, e
+sobram as $r$ linhas não nulas. Elas são independentes. Olhe a coluna de pivô da linha $i$: nela, a linha $i$ tem
+1 e todas as outras linhas têm 0. Numa combinação $\sum_ic_i(\text{linha }i)=\zero$, essa coordenada vale $c_i$, então
+todo $c_i=0$. Logo $\dim\mathcal{C}(A\T)=r$, e pelo teorema~\ref{teo:bases-CA-NA} também $\dim\mathcal{C}(A)=r$.
+\end{demonstracao}
+
+É um fato surpreendente: numa matriz $3\times100$ de posto 2, entre as 100 colunas (vetores de $\R^3$) há exatamente
+duas independentes, porque entre as 3 linhas (vetores de $\R^{100}$) há exatamente duas independentes. Uma coisa
+obriga a outra.
+
+\begin{teorema}[posto e nulidade]\label{teo:posto-nulidade}
+Para $A$ de tamanho $m\times n$,
+\[
+  \posto A+\dim\nuc A=n,\qquad \posto A+\dim\nuc A\T=m.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+A primeira igualdade é o teorema~\ref{teo:bases-CA-NA}: $r$ variáveis básicas e $n-r$ livres, uma solução especial
+para cada livre. A segunda é a primeira aplicada a $A\T$, que tem $m$ colunas e posto $r$.
+\end{demonstracao}
+
+A primeira igualdade tem uma leitura física. Das $n$ ``direções de entrada'' de $\R^n$, $\dim\nuc A$ são
+\emph{apagadas} por $A$ (vão para $\zero$), e as que sobram, $r$ delas, chegam ao espaço das colunas.
+
+\section{As dimensões e as bases dos quatro}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{llll}
+  \textbf{subespaço} & \textbf{mora em} & \textbf{dimensão} & \textbf{base, a partir de $EA=R$}\\\hline
+  espaço das linhas $\mathcal{C}(A\T)$ & $\R^n$ & $r$ & linhas não nulas de $R$\\
+  núcleo $\nuc A$ & $\R^n$ & $n-r$ & soluções especiais\\
+  espaço das colunas $\mathcal{C}(A)$ & $\R^m$ & $r$ & colunas de pivô \emph{de $A$}\\
+  núcleo à esquerda $\nuc A\T$ & $\R^m$ & $m-r$ & últimas $m-r$ linhas de $E$
+\end{tabular}
+\end{center}
+
+Só falta justificar a última linha da tabela. Na eliminação, $EA=R$, em que $E$ é o produto das matrizes elementares
+usadas (inversível, $m\times m$). As últimas $m-r$ linhas de $R$ são nulas, e a linha $i$ de $R$ é (linha $i$ de
+$E$)$\cdot A$. Então cada uma das últimas $m-r$ linhas $\vet{y}\T$ de $E$ satisfaz $\vet{y}\T A=\zero\T$, ou seja,
+está em $\nuc A\T$. Elas são independentes, porque as linhas de uma matriz inversível são independentes (se uma
+combinação das linhas de $E$ fosse nula, $\vet{c}\T E=\zero\T$, então $\vet{c}=(E\T)^{-1}\zero=\zero$). São $m-r$
+vetores independentes num espaço de dimensão $m-r$, então formam uma base (teorema~\ref{teo:reduzir-completar}(c)).
+
+Na prática, para achar $E$, escalona-se $[A\,|\,I]$, como no Gauss--Jordan: o resultado é $[R\,|\,E]$.
+
+\begin{exemplo}[os quatro subespaços de uma matriz $3\times4$]\label{ex:quatro}
+Para $A=\begin{bmatrix}1&3&1&2\\2&6&4&8\\0&0&2&4\end{bmatrix}$ (exemplos~\ref{ex:nucleo} e~\ref{ex:base-CA}),
+$m=3$, $n=4$ e $r=2$.
+\begin{itemize}
+  \item $\mathcal{C}(A\T)$, dimensão 2 em $\R^4$: base $(1,3,0,0)$, $(0,0,1,2)$ (as linhas não nulas de $R$).
+  \item $\nuc A$, dimensão $4-2=2$ em $\R^4$: base $(-3,1,0,0)$, $(0,0,-2,1)$.
+  \item $\mathcal{C}(A)$, dimensão 2 em $\R^3$: base $(1,2,0)$, $(1,4,2)$.
+  \item $\nuc A\T$, dimensão $3-2=1$ em $\R^3$. Na eliminação, a terceira linha virou $L_3-(L_2-2L_1)=2L_1-L_2+L_3$,
+        que se anulou. Então $\vet{y}=(2,-1,1)$, e de fato $2(1,3,1,2)-(2,6,4,8)+(0,0,2,4)=\zero$.
+\end{itemize}
+Confira as perpendicularidades da próxima seção. $(1,3,0,0)\cdot(-3,1,0,0)=0$, $(0,0,1,2)\cdot(0,0,-2,1)=0$ e os
+produtos cruzados também dão 0. E $(2,-1,1)\cdot(1,2,0)=0$, $(2,-1,1)\cdot(1,4,2)=2-4+2=0$.
+\end{exemplo}
+
+\section{Os pares perpendiculares}
+
+\begin{teorema}[ortogonalidade dos quatro subespaços]\label{teo:quatro-ortogonais}
+Todo vetor de $\nuc A$ é perpendicular a todo vetor do espaço das linhas $\mathcal{C}(A\T)$. Todo vetor de
+$\nuc A\T$ é perpendicular a todo vetor de $\mathcal{C}(A)$.
+\end{teorema}
+
+\begin{demonstracao}
+Se $A\vet{x}=\zero$, a componente $i$ de $A\vet{x}$ é (linha $i$ de $A$)$\cdot\vet{x}=0$. Então $\vet{x}$ é
+perpendicular a cada linha, e portanto a cada combinação das linhas:
+$(\sum c_i\,\text{linha}_i)\cdot\vet{x}=\sum c_i(\text{linha}_i\cdot\vet{x})=0$. A segunda afirmação é a primeira
+aplicada a $A\T$, cujas linhas são as colunas de $A$.
+\end{demonstracao}
+
+Mais ainda: as dimensões somam o total ($r+(n-r)=n$ em $\R^n$, e $r+(m-r)=m$ em $\R^m$). O
+capítulo~\capnum{ortogonalidade} mostra que isso faz de cada par um \emph{complemento ortogonal}. Todo vetor de
+$\R^n$ se escreve, de um único jeito, como (vetor do espaço das linhas) $+$ (vetor do núcleo). A
+figura~\ref{fig:quatro} resume a imagem completa.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.75,font=\small]
+  \fill[azul!18!fundopagina,draw=azul,line width=0.8pt] (0,0) rectangle (3.6,2.8);
+  \fill[acento!15!fundopagina,draw=acento,line width=0.8pt] (0,0) rectangle (-3.2,-2.4);
+  \draw (0.3,0) |- (0,0.3);
+  \node[azul,align=center] at (1.8,1.75) {espaço das\\ linhas $\mathcal{C}(A\T)$\\ dim $r$};
+  \node[acento,align=center] at (-1.6,-0.95) {núcleo\\ $\nuc A$\\ dim $n-r$};
+  \node[font=\normalsize] at (0.3,3.3) {$\R^n$};
+  \begin{scope}[xshift=10.5cm]
+    \fill[azul!18!fundopagina,draw=azul,line width=0.8pt] (0,0) rectangle (-3.6,2.8);
+    \fill[verde!15!fundopagina,draw=verde,line width=0.8pt] (0,0) rectangle (3.9,-2.4);
+    \draw (-0.3,0) |- (0,0.3);
+    \node[azul,align=center] at (-1.8,1.75) {espaço das\\ colunas $\mathcal{C}(A)$\\ dim $r$};
+    \node[verde,align=center] at (1.95,-0.95) {núcleo à\\ esquerda $\nuc A\T$\\ dim $m-r$};
+    \node[font=\normalsize] at (-0.3,3.3) {$\R^m$};
+  \end{scope}
+  \fill (3.0,0.45) circle (1.8pt) node[below,font=\small] {$\vet{x}_r$};
+  \fill (-0.6,-2.0) circle (1.8pt) node[left,font=\small] {$\vet{x}_n$};
+  \fill (7.5,0.45) circle (1.8pt);
+  \draw[-{Stealth},line width=1pt,azul] (3.1,0.45) -- node[above] {$A\vet{x}_r=A\vet{x}$} (7.4,0.45);
+  \draw[-{Stealth},line width=1pt,acento] (-0.5,-2.05) to[bend right=12] node[below] {$A\vet{x}_n=\zero$} (10.45,-0.08);
+\end{tikzpicture}
+\caption{A imagem completa. Em $\R^n$, o espaço das linhas e o núcleo são perpendiculares e têm dimensões $r$ e
+$n-r$; em $\R^m$, o mesmo vale para o espaço das colunas e o núcleo à esquerda. Um vetor
+$\vet{x}=\vet{x}_r+\vet{x}_n$ é levado por $A$ em $A\vet{x}_r$: a parte do núcleo é apagada.}
+\label{fig:quatro}
+\end{figure}
+
+\begin{exemplo}[uma reta perpendicular a um plano]
+Para $A=\begin{bmatrix}1&2&-1\\2&4&-2\end{bmatrix}$, as linhas são paralelas e $r=1$. O espaço das linhas é a reta
+gerada por $(1,2,-1)$, e o núcleo é o plano $x+2y-z=0$, de dimensão $3-1=2$. A reta é exatamente a direção normal
+do plano (figura~\ref{fig:reta-plano}). No outro lado, $\mathcal{C}(A)$ é a reta de $(1,2)$ em $\R^2$, e $\nuc A\T$
+é a reta perpendicular, gerada por $(2,-1)$.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x={(-0.55cm,-0.4cm)},y={(1cm,0cm)},z={(0cm,0.9cm)},scale=1.2]
+  % plano x+2y-z=0: z = x+2y, parametrizado por (1,0,1) e (0,1,2) é inclinado; usamos base (-2,1,0),(1,0,1)
+  \coordinate (P1) at ($1.4*(-2,1,0)+1.4*(1,0,1)$);
+  \coordinate (P2) at ($1.4*(-2,1,0)-1.4*(1,0,1)$);
+  \coordinate (P3) at ($-1.4*(-2,1,0)-1.4*(1,0,1)$);
+  \coordinate (P4) at ($-1.4*(-2,1,0)+1.4*(1,0,1)$);
+  \fill[acento!15!fundopagina,opacity=0.9] (P1) -- (P2) -- (P3) -- (P4) -- cycle;
+  \draw[acento!70!fundopagina] (P1) -- (P2) -- (P3) -- (P4) -- cycle;
+  \draw[eixo] (0,0,0) -- (2.4,0,0) node[below left] {$x$};
+  \draw[eixo] (0,0,0) -- (0,3,0) node[right] {$y$};
+  \draw[eixo] (0,0,0) -- (0,0,2.2) node[above] {$z$};
+  \draw[azul,line width=1.3pt] ($-0.9*(1,2,-1)$) -- ($1.1*(1,2,-1)$) node[right,font=\small] {espaço das linhas};
+  \draw[vetor,azul] (0,0,0) -- (1,2,-1);
+  \draw[vetor,acento] (0,0,0) -- (-2,1,0) node[above,font=\small] {$(-2,1,0)$};
+  \draw[vetor,acento] (0,0,0) -- (1,0,1) node[below left,font=\small] {$(1,0,1)$};
+  \node[acento,font=\small] at ($-1.0*(-2,1,0)+0.2*(1,0,1)$) {núcleo};
+\end{tikzpicture}
+\caption{Para $A=\left[\begin{smallmatrix}1&2&-1\\2&4&-2\end{smallmatrix}\right]$, o núcleo é o plano $x+2y-z=0$ e
+o espaço das linhas é a reta normal a ele, gerada por $(1,2,-1)$.}
+\label{fig:reta-plano}
+\end{figure}
+
+\section{Matrizes de posto 1 e a fatoração \texorpdfstring{$A=CR$}{A=CR}}
+
+\begin{proposicao}[posto 1]\label{prop:posto1}
+Uma matriz tem posto 1 se e somente se é um produto externo $\vet{u}\vet{v}\T$ com $\vet{u}\ne\zero$ e
+$\vet{v}\ne\zero$.
+\end{proposicao}
+
+\begin{demonstracao}
+As colunas de $\vet{u}\vet{v}\T$ são $v_1\vet{u},\dots,v_n\vet{u}$: todas múltiplas de $\vet{u}$, e pelo menos uma
+não nula. Então o espaço das colunas é a reta de $\vet{u}$, e o posto é 1. Reciprocamente, se $\posto A=1$, o espaço
+das colunas tem uma base com um vetor $\vet{u}$. Cada coluna é $v_j\vet{u}$ para algum número $v_j$, e
+$A=[v_1\vet{u}\ \cdots\ v_n\vet{u}]=\vet{u}\vet{v}\T$.
+\end{demonstracao}
+
+\begin{teorema}[$A=CR$]\label{teo:CR}
+Seja $C$ a matriz $m\times r$ das colunas de pivô de $A$ e seja $R_0$ a matriz $r\times n$ das linhas não nulas da
+forma escalonada reduzida. Então $A=CR_0$. Em consequência, toda matriz de posto $r$ é soma de $r$ matrizes de posto 1.
+\end{teorema}
+
+\begin{demonstracao}
+Compare coluna por coluna. A coluna $j$ de $CR_0$ é $C$ vezes a coluna $j$ de $R_0$, ou seja, a combinação das
+colunas de pivô de $A$ com os coeficientes da coluna $j$ de $R_0$. Na coluna $j$ de $R$, esses coeficientes dizem
+como a coluna $j$ de $R$ se escreve com as colunas de pivô de $R$ (que são $\vet{e}_1,\dots,\vet{e}_r$). Como as
+operações de linha preservam as relações entre colunas (demonstração do teorema~\ref{teo:bases-CA-NA}), a mesma
+combinação das colunas de pivô de $A$ dá a coluna $j$ de $A$. Para a última frase, use a maneira 4 de ver o produto:
+$CR_0=\sum_{k=1}^r(\text{coluna }k\text{ de }C)(\text{linha }k\text{ de }R_0)$, uma soma de $r$ produtos externos.
+\end{demonstracao}
+
+\begin{exemplo}
+Para a matriz do exemplo~\ref{ex:quatro},
+\[
+  \begin{bmatrix}1&3&1&2\\2&6&4&8\\0&0&2&4\end{bmatrix}
+  =\begin{bmatrix}1&1\\2&4\\0&2\end{bmatrix}\begin{bmatrix}1&3&0&0\\0&0&1&2\end{bmatrix}
+  =\col{1\\2\\0}\begin{bmatrix}1&3&0&0\end{bmatrix}+\col{1\\4\\2}\begin{bmatrix}0&0&1&2\end{bmatrix}.
+\]
+Doze números guardados como $6+8=14$; numa matriz $1000\times1000$ de posto 2, seriam um milhão de números guardados
+como $2\cdot2000=4000$. O capítulo~\capnum{svd} leva essa ideia ao limite.
+\end{exemplo}
+
+\section{O posto e os sistemas}
+
+O posto decide existência e unicidade de soluções de uma vez. Lembre que $A\vet{x}=\vet{b}$ tem solução se e
+somente se $\vet{b}\in\mathcal{C}(A)$, e que a solução, quando existe, é única se e somente se $\nuc A=\{\zero\}$.
+
+\begin{teorema}[os quatro casos]\label{teo:quatro-casos}
+Para $A$ de tamanho $m\times n$ e posto $r$ (sempre $r\le m$ e $r\le n$):
+\begin{enumerate}[label=(\alph*)]
+  \item $r=m=n$ (quadrada, posto cheio): $A$ é inversível, e há exatamente uma solução para cada $\vet{b}$.
+  \item $r=n<m$ (posto cheio nas colunas, ``alta''): $\nuc A=\{\zero\}$; há zero ou uma solução.
+  \item $r=m<n$ (posto cheio nas linhas, ``larga''): $\mathcal{C}(A)=\R^m$; há infinitas soluções para cada $\vet{b}$.
+  \item $r<m$ e $r<n$: há zero ou infinitas soluções, conforme $\vet{b}$.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+$r\le m$ porque há no máximo um pivô por linha, e $r\le n$ porque há no máximo um por coluna. Se $r=n$, não há
+variáveis livres e $\nuc A=\{\zero\}$, então a solução é única quando existe. Se $r=m$, $\mathcal{C}(A)$ é um
+subespaço de $\R^m$ de dimensão $m$, logo é $\R^m$ inteiro (corolário~\ref{cor:subespaco-dim}), e há solução para
+todo $\vet{b}$. Se $r<n$, há variável livre, e uma solução, quando existe, vem acompanhada de infinitas. Se $r<m$,
+$\mathcal{C}(A)\ne\R^m$, e para algum $\vet{b}$ não há solução. Combinando as quatro observações, saem os quatro
+casos. Em (a), o teorema~\ref{teo:inversiveis} dá a inversibilidade.
+\end{demonstracao}
+
+O caso (b) é o dos problemas com mais equações que incógnitas, como ajustar uma reta a muitos pontos: em geral não
+há solução, e o capítulo~\capnum{minimos-quadrados} ensina a achar a ``melhor''. O caso (c) é o de menos equações
+que incógnitas: infinitas soluções, e o capítulo~\capnum{pseudoinversa} ensina a escolher a ``menor''.
+
+\begin{proposicao}[posto do produto]\label{prop:posto-produto}
+$\posto(AB)\le\posto A$ e $\posto(AB)\le\posto B$.
+\end{proposicao}
+
+\begin{demonstracao}
+Toda coluna de $AB$ é $A$ vezes uma coluna de $B$, então está em $\mathcal{C}(A)$. Logo $\mathcal{C}(AB)\subseteq
+\mathcal{C}(A)$, e pelo corolário~\ref{cor:subespaco-dim}, $\posto(AB)\le\posto A$. Para a outra desigualdade,
+transponha: $\posto(AB)=\posto(B\T A\T)\le\posto B\T=\posto B$, usando a primeira parte e o teorema~\ref{teo:posto}.
+\end{demonstracao}
+
+\begin{resumo}
+\begin{itemize}
+  \item Os quatro subespaços de $A$ ($m\times n$): $\mathcal{C}(A\T)$ e $\nuc A$ em $\R^n$; $\mathcal{C}(A)$ e
+        $\nuc A\T$ em $\R^m$.
+  \item Posto das linhas $=$ posto das colunas $=r$. As dimensões são $r$, $n-r$, $r$, $m-r$.
+  \item $\nuc A\perp\mathcal{C}(A\T)$ e $\nuc A\T\perp\mathcal{C}(A)$.
+  \item Posto 1 $\iff$ $\vet{u}\vet{v}\T$. $A=CR_0$: toda matriz de posto $r$ é soma de $r$ matrizes de posto 1.
+  \item $r=n$: no máximo uma solução; $r=m$: sempre há solução; $\posto(AB)\le\min(\posto A,\posto B)$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Ache o posto e bases dos quatro subespaços de $\begin{bmatrix}1&2&1\\2&4&3\\3&6&4\end{bmatrix}$.
+  \item Uma matriz $5\times8$ tem posto 3. Quais as dimensões dos quatro subespaços?
+  \item É possível uma matriz $3\times3$ ter espaço das linhas e núcleo iguais? E uma $2\times2$? (Dica: um vetor
+        perpendicular a si mesmo é nulo.)
+  \item Escreva $\begin{bmatrix}2&4&6\\3&6&9\end{bmatrix}$ como $\vet{u}\vet{v}\T$.
+  \item Ache a fatoração $A=CR_0$ de $\begin{bmatrix}1&2&0&3\\2&4&1&8\\1&2&1&5\end{bmatrix}$.
+  \item Mostre que $\posto(A+B)\le\posto A+\posto B$. (Dica: $\mathcal{C}(A+B)\subseteq\mathcal{C}(A)+\mathcal{C}(B)$.)
+  \item Mostre que $\nuc(A\T A)=\nuc A$. (Se $A\T A\vet{x}=\zero$, calcule $\vet{x}\T A\T A\vet{x}=\norma{A\vet{x}}^2$.)
+        Conclua que $\posto(A\T A)=\posto A$.
+  \item Para que valores de $k$ a matriz $\begin{bmatrix}1&k&1\\k&1&1\\1&1&k\end{bmatrix}$ tem posto 1, 2 ou 3?
+  \item Se $A$ é $m\times n$ e $A\vet{x}=\vet{b}$ tem solução para todo $\vet{b}$, o que se pode dizer de $m$, $n$ e
+        $\posto A$? E se a solução, quando existe, é sempre única?
+  \item Mostre que, se $A$ é $m\times n$ com $m<n$, então $A\T A$ (de ordem $n$) não é inversível.
+\end{exercicios}

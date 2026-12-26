@@ -1,0 +1,27 @@
+import sys, os; sys.path.insert(0, os.path.dirname(__file__))
+from comum import *
+confere("área", (det(M([[3,1],[1,2]])), det(M([[1,3],[2,1]]))), (5,-5))
+confere("inv", [inversoes(p) for p in ((2,0,1),(2,1,0),(0,1,2))], [2,3,0])
+A = M([[2,1,3],[0,-1,4],[1,2,0]]); confere("det3", det(A), -9)
+A4 = M([[1,2,0,1],[2,5,1,3],[0,1,3,2],[1,3,2,4]]); confere("det4", det(A4), 3)
+s = opl(opl(A4,2,1,-2),4,1,-1); confere("p1", s, M([[1,2,0,1],[0,1,1,1],[0,1,3,2],[0,1,2,3]]))
+s = opl(opl(s,3,2,-1),4,2,-1); confere("p2", s, M([[1,2,0,1],[0,1,1,1],[0,0,2,1],[0,0,1,2]]))
+s = opl(s,4,3,F(-1,2)); confere("p3", s[3], [0,0,0,F(3,2)])
+confere("produto", det(mul(M([[1,2],[3,4]]), M([[0,1],[-1,2]]))), det(M([[1,2],[3,4]]))*det(M([[0,1],[-1,2]])))
+confere("prod mat", mul(M([[1,2],[3,4]]), M([[0,1],[-1,2]])), M([[-2,5],[-4,11]]))
+confere("laplace L2", -0*det(M([[1,3],[2,0]])) + (-1)*det(M([[2,3],[1,0]])) - 4*det(M([[2,1],[1,2]])), -9)
+u,v = (1,2,3),(4,5,6); confere("vol", det(M([u,v,[1,0,2]])), -9); confere("coplanar", det(M([u,v,[7,8,9]])), 0)
+b = [F(1),F(-6),F(5)]; confere("Ax=b", mul(A, coluna(1,2,-1)), coluna(1,-6,5))
+confere("cramer", [det(troca_coluna(A,j,b)) for j in range(3)], [-9,-18,9])
+# adjunta
+def cof(A,i,j): return (-1)**(i+j)*det([[A[r][c] for c in range(len(A)) if c!=j] for r in range(len(A)) if r!=i])
+adj = [[cof(A,j,i) for j in range(3)] for i in range(3)]; confere("adj", mul(A,adj), mesc(-9,I(3)))
+# exercícios
+print("6.1", det(M([[4,-3],[2,5]])), det(M([[1,0,2],[3,1,-1],[0,2,4]])))
+confere("6.2", det(M([[0,1,2,1],[1,0,1,2],[2,1,0,1],[1,2,1,1]])), 4)
+Ac = M([[1,1,0],[0,1,1],[1,0,1]]); bc = [F(3),F(5),F(4)]
+print("6.8", [det(troca_coluna(Ac,j,bc))/det(Ac) for j in range(3)])
+print("6.9", det(M([[1,1,0],[0,1,1],[1,0,1]])), F(abs(det(M([[3,1],[1,4]])))),2)
+for k in (1,-1,2,0): print("6.10 k=",k, det(M([[1,1,1],[1,k,1],[1,1,k*k]])))
+x1,x2,x3 = F(2),F(-1),F(5); confere("vandermonde", det(M([[1,x1,x1**2],[1,x2,x2**2],[1,x3,x3**2]])), (x2-x1)*(x3-x1)*(x3-x2))
+fim()

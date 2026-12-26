@@ -1,0 +1,423 @@
+\chapter{Transformações lineares}\label{cap:transformacoes}
+
+No capítulo~\ref{cap:matrizes} vimos matrizes girando, esticando e entortando uma casinha. Este capítulo inverte o
+ponto de vista. Começamos pela \emph{ação}, uma regra que leva vetores em vetores respeitando somas e múltiplos, e
+mostramos que toda ação desse tipo em $\R^n$ \emph{é} uma matriz. Em seguida, aprendemos a trocar de base, e
+descobrimos que uma mesma transformação pode ter uma matriz complicada numa base e uma matriz diagonal noutra. Essa
+descoberta é a porta de entrada dos autovalores.
+
+\section{Definição e exemplos}
+
+\begin{definicao}[transformação linear]
+Sejam $V$ e $W$ espaços vetoriais. Uma função $T\colon V\to W$ é uma \termo{transformação linear} se, para todos
+$\vet{u},\vet{v}\in V$ e todo número $c$,
+\[
+  T(\vet{u}+\vet{v})=T(\vet{u})+T(\vet{v})\qquad\text{e}\qquad T(c\vet{u})=c\,T(\vet{u}).
+\]
+\end{definicao}
+
+As duas condições juntas dizem que $T$ \emph{preserva combinações lineares}:
+\[
+  T(c_1\vet{v}_1+\cdots+c_k\vet{v}_k)=c_1T(\vet{v}_1)+\cdots+c_kT(\vet{v}_k),
+\]
+o que se prova aplicando a primeira condição $k-1$ vezes e depois a segunda em cada parcela. Tomando $c=0$ na
+segunda condição, vem $T(\zero)=T(0\vet{u})=0\,T(\vet{u})=\zero$. \emph{Toda transformação linear leva o zero no
+zero.}
+
+\begin{exemplo}[transformações lineares]\label{ex:lineares}
+\begin{enumerate}[label=(\alph*)]
+  \item Para qualquer matriz $A$ de tamanho $m\times n$, $T(\vet{x})=A\vet{x}$ é linear de $\R^n$ em $\R^m$
+        (proposição~\ref{prop:Ax-linear}).
+  \item A derivada $D\colon P_n\to P_n$, $D(p)=p'$, é linear: $(p+q)'=p'+q'$ e $(cp)'=cp'$. Para quem não viu
+        derivada: $D(a_0+a_1x+\cdots+a_nx^n)=a_1+2a_2x+\cdots+na_nx^{n-1}$, e a linearidade se confere coeficiente a
+        coeficiente.
+  \item A transposição $A\mapsto A\T$ é linear de $\R^{m\times n}$ em $\R^{n\times m}$ (teorema~\ref{teo:transposta}).
+  \item O traço $A\mapsto\tr A$ é linear de $\R^{n\times n}$ em $\R$ (proposição~\ref{prop:traco}).
+\end{enumerate}
+\end{exemplo}
+
+\begin{exemplo}[funções que não são lineares]
+\begin{enumerate}[label=(\alph*)]
+  \item A translação $T(x,y)=(x+1,y)$ não é linear, porque $T(0,0)=(1,0)\ne\zero$.
+  \item $T(x,y)=(x^2,y)$ leva o zero no zero, mas $T(2,0)=(4,0)\ne2\,T(1,0)=(2,0)$.
+  \item O determinante $A\mapsto\det A$, para $n\ge2$, não é linear: $\det(2I)=2^n\ne2\det I$.
+\end{enumerate}
+\end{exemplo}
+
+\section{Toda transformação linear de \texorpdfstring{$\R^n$}{Rn} em \texorpdfstring{$\R^m$}{Rm} é uma matriz}
+
+\begin{teorema}[a matriz de uma transformação]\label{teo:matriz-T}
+Seja $T\colon\R^n\to\R^m$ linear. Então existe uma única matriz $A$, de tamanho $m\times n$, com $T(\vet{x})=A\vet{x}$
+para todo $\vet{x}$. Suas colunas são as imagens dos vetores da base padrão:
+\[
+  A=\begin{bmatrix}T(\vet{e}_1)&T(\vet{e}_2)&\cdots&T(\vet{e}_n)\end{bmatrix}.
+\]
+Essa é a \termo{matriz canônica} de $T$.
+\end{teorema}
+
+\begin{demonstracao}
+Todo $\vet{x}=(x_1,\dots,x_n)$ é a combinação $x_1\vet{e}_1+\cdots+x_n\vet{e}_n$. Como $T$ preserva combinações,
+\[
+  T(\vet{x})=x_1T(\vet{e}_1)+\cdots+x_nT(\vet{e}_n)=A\vet{x},
+\]
+pela leitura de $A\vet{x}$ como combinação das colunas. Para a unicidade, se $B\vet{x}=T(\vet{x})$ para todo
+$\vet{x}$, então a coluna $j$ de $B$ é $B\vet{e}_j=T(\vet{e}_j)$, igual à coluna $j$ de $A$.
+\end{demonstracao}
+
+O teorema dá uma receita: \emph{para achar a matriz, pergunte para onde vão $\vet{e}_1,\dots,\vet{e}_n$}. Uma
+transformação linear fica inteiramente determinada pelo que faz numa base. Vamos aplicar a receita às
+transformações geométricas mais importantes do plano.
+
+\begin{exemplo}[rotação]\label{ex:rotacao-theta}
+A rotação $R_\theta$ de ângulo $\theta$ em torno da origem, no sentido anti-horário, é linear: girar um
+paralelogramo inteiro leva a diagonal da soma na diagonal da soma girada, e girar um vetor esticado é esticar o vetor
+girado. Pela figura~\ref{fig:rotacao}, $\vet{e}_1=(1,0)$ vai para $(\cos\theta,\sin\theta)$ e $\vet{e}_2=(0,1)$, que
+está $90^\circ$ à frente, vai para $(-\sin\theta,\cos\theta)$. Logo
+\[
+  R_\theta=\begin{bmatrix}\cos\theta&-\sin\theta\\ \sin\theta&\cos\theta\end{bmatrix}.
+\]
+Para $\theta=90^\circ$, isso dá a matriz $\left[\begin{smallmatrix}0&-1\\1&0\end{smallmatrix}\right]$ do
+exemplo~\ref{ex:rotacao}.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=2.4]
+  \draw[grade] (-1.1,-0.2) grid[step=0.5] (1.3,1.2);
+  \draw[eixo] (-1.15,0) -- (1.35,0); \draw[eixo] (0,-0.2) -- (0,1.25);
+  \draw[auxiliar] (1,0) arc (0:180:1);
+  \draw[vetor,gray] (0,0) -- (1,0) node[below right] {$\vet{e}_1$};
+  \draw[vetor,gray] (0,0) -- (0,1) node[above right] {$\vet{e}_2$};
+  \draw[vetor,azul] (0,0) -- (0.866,0.5) node[right] {$(\cos\theta,\sin\theta)$};
+  \draw[vetor,acento] (0,0) -- (-0.5,0.866) node[above left] {$(-\sin\theta,\cos\theta)$};
+  \draw[auxiliar] (0.866,0) -- (0.866,0.5);
+  \draw[auxiliar] (-0.5,0) -- (-0.5,0.866);
+  \draw[azul] (0.32,0) arc (0:30:0.32); \node[azul] at (0.42,0.11) {$\theta$};
+  \draw[acento] (0,0.32) arc (90:120:0.32); \node[acento] at (-0.1,0.42) {$\theta$};
+  \node[below,font=\small] at (0.866,0) {$\cos\theta$};
+  \node[below,font=\small] at (-0.5,0) {$-\sin\theta$};
+\end{tikzpicture}
+\caption{A rotação de ângulo $\theta$ leva $\vet{e}_1$ em $(\cos\theta,\sin\theta)$ e $\vet{e}_2$ em
+$(-\sin\theta,\cos\theta)$. Essas são as colunas da matriz $R_\theta$.}
+\label{fig:rotacao}
+\end{figure}
+
+\begin{exemplo}[projeção sobre uma reta]\label{ex:projecao-reta}
+Seja $\vet{u}$ um vetor unitário. A projeção sobre a reta de $\vet{u}$ é $P\vet{x}=(\vet{x}\cdot\vet{u})\vet{u}$
+(capítulo~\ref{cap:produto-escalar}). Escrevendo $\vet{x}\cdot\vet{u}=\vet{u}\T\vet{x}$, vem
+$P\vet{x}=\vet{u}(\vet{u}\T\vet{x})=(\vet{u}\vet{u}\T)\vet{x}$, ou seja,
+\[
+  P=\vet{u}\vet{u}\T,
+\]
+uma matriz de posto 1. Para a reta $y=x/2$, de direção $(2,1)$, o vetor unitário é $\vet{u}=(2,1)/\sqrt5$ e
+\[
+  P=\frac15\begin{bmatrix}4&2\\2&1\end{bmatrix}.
+\]
+Confira: $P(2,1)=\tfrac15(10,5)=(2,1)$, pois quem está na reta fica parado; e $P(-1,2)=\tfrac15(0,0)=\zero$, pois
+quem é perpendicular à reta some.
+\end{exemplo}
+
+\begin{exemplo}[reflexão em torno de uma reta]\label{ex:reflexao}
+Para refletir $\vet{x}$ na reta, ande de $\vet{x}$ até sua projeção $P\vet{x}$ e depois ande a mesma distância de
+novo: $H\vet{x}=\vet{x}+2(P\vet{x}-\vet{x})=(2P-I)\vet{x}$. Para a reta $y=x/2$:
+\[
+  H=2P-I=\frac15\begin{bmatrix}3&4\\4&-3\end{bmatrix}.
+\]
+Confira: $H(2,1)=\tfrac15(10,5)=(2,1)$, e $H(-1,2)=\tfrac15(5,-10)=(1,-2)$, o oposto.
+\end{exemplo}
+
+\begin{exemplo}[cisalhamento e dilatação]
+O cisalhamento horizontal $S=\left[\begin{smallmatrix}1&k\\0&1\end{smallmatrix}\right]$ deixa $\vet{e}_1$ parado e
+leva $\vet{e}_2$ em $(k,1)$: cada ponto anda na horizontal uma distância proporcional à sua altura. A dilatação
+$\left[\begin{smallmatrix}a&0\\0&b\end{smallmatrix}\right]$ estica o eixo $x$ por $a$ e o eixo $y$ por $b$.
+\end{exemplo}
+
+A figura~\ref{fig:transformacoes} mostra quatro delas agindo sobre a letra F. A letra foi escolhida porque não tem
+simetria: dá para ver quando ela foi espelhada.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.8]
+  \def\letraF{(0,0) -- (0,2) -- (1.2,2) -- (1.2,1.6) -- (0.4,1.6) -- (0.4,1.15) -- (1,1.15) -- (1,0.75) -- (0.4,0.75) -- (0.4,0) -- cycle}
+  \newcommand{\painelF}[7]{%
+    \begin{scope}[xshift=#1cm,yshift=#2cm]
+      \draw[grade] (-2,-2) grid (2.5,2.5);
+      \draw[eixo] (-2,0) -- (2.6,0); \draw[eixo] (0,-2) -- (0,2.6);
+      \fill[gray!25!fundopagina] \letraF; \draw[gray] \letraF;
+      \begin{scope}[cm={#3,#4,#5,#6,(0,0)}]
+        \fill[azul!35!fundopagina,opacity=0.85] \letraF; \draw[azul,line width=1pt] \letraF;
+      \end{scope}
+      \node[font=\small] at (0.25,-2.45) {#7};
+    \end{scope}}
+  \painelF{0}{0}{0.866}{0.5}{-0.5}{0.866}{rotação de $30^\circ$}
+  \painelF{6.2}{0}{0.6}{0.8}{0.8}{-0.6}{reflexão na reta $y=x/2$}
+  \painelF{0}{-5.4}{0.8}{0.4}{0.4}{0.2}{projeção na reta $y=x/2$}
+  \painelF{6.2}{-5.4}{1}{0}{0.8}{1}{cisalhamento, $k=0{,}8$}
+  \draw[acento,thick] (6.2-2,-1) -- (6.2+2.5,1.25);
+  \draw[acento,thick] (-2,-5.4-1) -- (2.5,-5.4+1.25);
+  \draw[auxiliar] (1.2,-5.4+2) -- (1.76,-5.4+0.88); \draw[auxiliar] (0,-5.4+2) -- (0.8,-5.4+0.4);
+  \draw[azul,line width=3pt] (0,-5.4) -- (1.76,-5.4+0.88);
+\end{tikzpicture}
+\caption{Quatro transformações lineares agindo sobre a letra F (cinza: original; azul: imagem). Na reflexão, o F
+aparece espelhado. Na projeção, o F inteiro é esmagado sobre a reta. No cisalhamento, as horizontais continuam
+horizontais.}
+\label{fig:transformacoes}
+\end{figure}
+
+\section{Composição, fórmulas de soma e inversa}
+
+Pelo teorema~\ref{teo:composicao}, aplicar $B$ e depois $A$ é multiplicar por $AB$. Na linguagem deste capítulo, a
+matriz da composta $T_A\circ T_B$ é o produto $AB$. Uma consequência bonita:
+
+\begin{proposicao}[fórmulas de soma de ângulos]\label{prop:soma-angulos}
+Para quaisquer ângulos $\alpha$ e $\beta$,
+\[
+  \cos(\alpha+\beta)=\cos\alpha\cos\beta-\sin\alpha\sin\beta,\qquad
+  \sin(\alpha+\beta)=\sin\alpha\cos\beta+\cos\alpha\sin\beta.
+\]
+\end{proposicao}
+
+\begin{demonstracao}
+Girar $\beta$ e depois $\alpha$ é girar $\alpha+\beta$, então $R_\alpha R_\beta=R_{\alpha+\beta}$. Calcule o lado
+esquerdo:
+\[
+  \begin{bmatrix}\cos\alpha&-\sin\alpha\\ \sin\alpha&\cos\alpha\end{bmatrix}
+  \begin{bmatrix}\cos\beta&-\sin\beta\\ \sin\beta&\cos\beta\end{bmatrix}
+  =\begin{bmatrix}\cos\alpha\cos\beta-\sin\alpha\sin\beta&\cdots\\
+   \sin\alpha\cos\beta+\cos\alpha\sin\beta&\cdots\end{bmatrix}.
+\]
+A primeira coluna de $R_{\alpha+\beta}$ é $(\cos(\alpha+\beta),\sin(\alpha+\beta))$. Igualando as primeiras colunas,
+saem as duas fórmulas.
+\end{demonstracao}
+
+A geometria fez a trigonometria: as fórmulas de soma, que no colégio parecem coisa para decorar, são só a regra do
+produto de matrizes aplicada a duas rotações.
+
+\begin{proposicao}[a inversa de uma transformação linear é linear]\label{prop:T-inversa}
+Se $T\colon V\to W$ é linear e bijetora (cada $\vet{w}\in W$ é imagem de exatamente um $\vet{v}\in V$), a inversa
+$T^{-1}\colon W\to V$ também é linear. Em $\R^n$, a matriz de $T^{-1}$ é $A^{-1}$.
+\end{proposicao}
+
+\begin{demonstracao}
+Sejam $\vet{w}_1,\vet{w}_2\in W$, com $\vet{v}_i=T^{-1}(\vet{w}_i)$. Por linearidade,
+$T(\vet{v}_1+\vet{v}_2)=\vet{w}_1+\vet{w}_2$. Então $\vet{v}_1+\vet{v}_2$ é \emph{o} vetor levado em
+$\vet{w}_1+\vet{w}_2$, ou seja, $T^{-1}(\vet{w}_1+\vet{w}_2)=T^{-1}(\vet{w}_1)+T^{-1}(\vet{w}_2)$. O caso do
+múltiplo é igual. Em $\R^n$, se $B$ é a matriz de $T^{-1}$, as compostas $T\circ T^{-1}$ e $T^{-1}\circ T$ são a
+identidade, então $AB=BA=I$.
+\end{demonstracao}
+
+Por exemplo, $R_\theta^{-1}=R_{-\theta}$ (desgirar), e como $\cos(-\theta)=\cos\theta$ e
+$\sin(-\theta)=-\sin\theta$, a inversa de $R_\theta$ é a sua transposta. E $H^{-1}=H$: refletir duas vezes volta ao
+começo.
+
+\section{Núcleo e imagem}
+
+\begin{definicao}
+Para $T\colon V\to W$ linear, o \termo{núcleo} é $\nuc T=\{\vet{v}\in V: T(\vet{v})=\zero\}$, e a \termo{imagem} é
+$\im T=\{T(\vet{v}):\vet{v}\in V\}$.
+\end{definicao}
+
+Quando $T(\vet{x})=A\vet{x}$, esses são exatamente $\nuc A$ e $\mathcal{C}(A)$. A mesma demonstração da
+proposição~\ref{prop:nucleo} mostra que $\nuc T$ é subespaço de $V$. A imagem é subespaço de $W$:
+$T(\vet{u})+T(\vet{v})=T(\vet{u}+\vet{v})$ e $cT(\vet{u})=T(c\vet{u})$ estão na imagem.
+
+\begin{proposicao}[injetora $\iff$ núcleo trivial]\label{prop:injetora}
+$T$ é \termo{injetora} (vetores diferentes têm imagens diferentes) se e somente se $\nuc T=\{\zero\}$.
+\end{proposicao}
+
+\begin{demonstracao}
+$T(\vet{u})=T(\vet{v})$ equivale a $T(\vet{u}-\vet{v})=\zero$, isto é, a $\vet{u}-\vet{v}\in\nuc T$. Se o núcleo
+só tem o zero, isso força $\vet{u}=\vet{v}$. Se o núcleo tem um $\vet{n}\ne\zero$, então $T(\vet{n})=T(\zero)$ com
+$\vet{n}\ne\zero$, e $T$ não é injetora.
+\end{demonstracao}
+
+\begin{teorema}[teorema do núcleo e da imagem]\label{teo:nucleo-imagem}
+Se $V$ tem dimensão finita e $T\colon V\to W$ é linear, então
+\[
+  \dim V=\dim\nuc T+\dim\im T.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Tome uma base $\vet{n}_1,\dots,\vet{n}_k$ de $\nuc T$ e complete-a até uma base
+$\vet{n}_1,\dots,\vet{n}_k,\vet{v}_1,\dots,\vet{v}_p$ de $V$ (teorema~\ref{teo:reduzir-completar}), de modo que
+$\dim V=k+p$. Vamos mostrar que $T(\vet{v}_1),\dots,T(\vet{v}_p)$ é base de $\im T$.
+
+\emph{Geram.} Todo vetor de $V$ é $\sum a_i\vet{n}_i+\sum b_j\vet{v}_j$, e sua imagem é
+$\sum a_iT(\vet{n}_i)+\sum b_jT(\vet{v}_j)=\sum b_jT(\vet{v}_j)$, porque $T(\vet{n}_i)=\zero$.
+
+\emph{São independentes.} Se $\sum b_jT(\vet{v}_j)=\zero$, então $T(\sum b_j\vet{v}_j)=\zero$, e
+$\sum b_j\vet{v}_j$ está no núcleo. Logo $\sum b_j\vet{v}_j=\sum a_i\vet{n}_i$ para certos $a_i$, e
+$\sum a_i\vet{n}_i-\sum b_j\vet{v}_j=\zero$. Como a lista toda é base de $V$, todos os coeficientes são nulos, em
+particular os $b_j$. Então $\dim\im T=p=\dim V-k$.
+\end{demonstracao}
+
+Para $T(\vet{x})=A\vet{x}$, esse é o teorema~\ref{teo:posto-nulidade} de novo. A vantagem desta versão é valer em
+qualquer espaço. Para a derivada $D\colon P_3\to P_3$, o núcleo são as constantes (dimensão 1), e a imagem é $P_2$
+(dimensão 3). De fato, $4=1+3$.
+
+\begin{corolario}\label{cor:injetora-sobrejetora}
+Se $\dim V=\dim W$ é finita, $T\colon V\to W$ linear é injetora se e somente se é sobrejetora ($\im T=W$).
+\end{corolario}
+
+\begin{demonstracao}
+Injetora $\iff\dim\nuc T=0\iff\dim\im T=\dim V=\dim W\iff\im T=W$. O último passo usa o
+corolário~\ref{cor:subespaco-dim}: um subespaço com a dimensão do espaço todo é o espaço todo.
+\end{demonstracao}
+
+\section{A matriz de uma transformação numa base qualquer}
+
+Numa base, todo vetor vira uma lista de números, as suas coordenadas (teorema~\ref{teo:coordenadas}). Se
+$\mathcal{B}=(\vet{b}_1,\dots,\vet{b}_n)$ é base de $V$ e $\vet{v}=c_1\vet{b}_1+\cdots+c_n\vet{b}_n$, escrevemos
+$[\vet{v}]_{\mathcal{B}}=(c_1,\dots,c_n)$. Com isso, até transformações entre espaços de polinômios ganham matrizes.
+
+\begin{teorema}[matriz numa base]\label{teo:matriz-base}
+Seja $T\colon V\to W$ linear, com $\mathcal{B}=(\vet{b}_1,\dots,\vet{b}_n)$ base de $V$ e $\mathcal{C}$ base de $W$.
+Seja $[T]$ a matriz cuja coluna $j$ é $[T(\vet{b}_j)]_{\mathcal{C}}$. Então, para todo $\vet{v}\in V$,
+\[
+  [T(\vet{v})]_{\mathcal{C}}=[T]\,[\vet{v}]_{\mathcal{B}}.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Se $[\vet{v}]_{\mathcal{B}}=(c_1,\dots,c_n)$, então $T(\vet{v})=\sum c_jT(\vet{b}_j)$. Tomar coordenadas preserva
+somas e múltiplos (as coordenadas de uma soma são as somas das coordenadas, pela unicidade do
+teorema~\ref{teo:coordenadas}). Então $[T(\vet{v})]_{\mathcal{C}}=\sum c_j[T(\vet{b}_j)]_{\mathcal{C}}$, a
+combinação das colunas de $[T]$ com os pesos $c_j$, que é $[T][\vet{v}]_{\mathcal{B}}$.
+\end{demonstracao}
+
+\begin{exemplo}[a matriz da derivada]\label{ex:derivada}
+Em $P_2$, com a base $1,x,x^2$, a derivada faz $D(1)=0$, $D(x)=1$ e $D(x^2)=2x$. As coordenadas dessas imagens são
+$(0,0,0)$, $(1,0,0)$ e $(0,2,0)$, que são as colunas de
+\[
+  [D]=\begin{bmatrix}0&1&0\\0&0&2\\0&0&0\end{bmatrix}.
+\]
+Para $p=3+5x+4x^2$, temos $[D](3,5,4)=(5,8,0)$, ou seja, $p'=5+8x$. A matriz é estritamente triangular, e
+$[D]^3=0$, porque derivar três vezes um polinômio de grau 2 dá zero.
+\end{exemplo}
+
+\section{Mudança de base}
+
+Em $\R^n$, seja $\mathcal{B}=(\vet{b}_1,\dots,\vet{b}_n)$ uma base e $P=[\vet{b}_1\ \cdots\ \vet{b}_n]$ a matriz com
+esses vetores nas colunas. Ela é inversível, pelo teorema~\ref{teo:inversiveis}, porque suas colunas são
+independentes. Por definição de coordenadas, $\vet{x}=c_1\vet{b}_1+\cdots+c_n\vet{b}_n=P[\vet{x}]_{\mathcal{B}}$.
+Então:
+\[
+  \vet{x}=P\,[\vet{x}]_{\mathcal{B}}\qquad\text{e}\qquad[\vet{x}]_{\mathcal{B}}=P^{-1}\vet{x}.
+\]
+$P$ traduz da base $\mathcal{B}$ para a base padrão, e $P^{-1}$ traduz de volta. No exemplo~\ref{ex:base-inclinada},
+$P=\left[\begin{smallmatrix}1&1\\1&-1\end{smallmatrix}\right]$ e $P^{-1}(3,1)=\tfrac12(4,2)=(2,1)$, como lá.
+
+\begin{teorema}[mudança de base]\label{teo:mudanca-base}
+Se $T(\vet{x})=A\vet{x}$ em $\R^n$ e $P$ tem nas colunas uma base $\mathcal{B}$, a matriz de $T$ na base
+$\mathcal{B}$ (usada na saída e na chegada) é
+\[
+  [T]_{\mathcal{B}}=P^{-1}AP.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Leia $P^{-1}AP$ da direita para a esquerda, aplicado a $[\vet{x}]_{\mathcal{B}}$. $P$ traduz as coordenadas para
+$\vet{x}$; $A$ aplica a transformação, dando $A\vet{x}$; $P^{-1}$ traduz o resultado para coordenadas em
+$\mathcal{B}$. Então $P^{-1}AP[\vet{x}]_{\mathcal{B}}=[A\vet{x}]_{\mathcal{B}}$ para todo $\vet{x}$, que é a
+propriedade que define $[T]_{\mathcal{B}}$ pelo teorema~\ref{teo:matriz-base}.
+\end{demonstracao}
+
+\begin{exemplo}[na base certa, a matriz fica diagonal]\label{ex:base-certa}
+Seja $A=\left[\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right]$. Na base padrão, $A$ mistura as coordenadas. Mas
+repare que $A(1,1)=(3,3)=3(1,1)$ e $A(1,-1)=(1,-1)$. Na base $\vet{b}_1=(1,1)$, $\vet{b}_2=(1,-1)$, $A$ só estica
+$\vet{b}_1$ por 3 e deixa $\vet{b}_2$ como está (figura~\ref{fig:base-certa}). Pelo teorema:
+\[
+  P^{-1}AP=\frac12\begin{bmatrix}1&1\\1&-1\end{bmatrix}\begin{bmatrix}2&1\\1&2\end{bmatrix}
+  \begin{bmatrix}1&1\\1&-1\end{bmatrix}
+  =\frac12\begin{bmatrix}1&1\\1&-1\end{bmatrix}\begin{bmatrix}3&1\\3&-1\end{bmatrix}
+  =\begin{bmatrix}3&0\\0&1\end{bmatrix}.
+\]
+Vetores como $\vet{b}_1$ e $\vet{b}_2$, que $A$ apenas multiplica por um número, são os \emph{autovetores}, e os
+números 3 e 1 são os \emph{autovalores}. Como achá-los sem adivinhar é o assunto do
+capítulo~\capnum{autovalores}.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.85]
+  \begin{scope}
+    \draw[grade] (-1.5,-1.5) grid (3.5,3.5);
+    \draw[eixo] (-1.5,0) -- (3.6,0); \draw[eixo] (0,-1.5) -- (0,3.6);
+    \fill[gray!25!fundopagina] (0,0) rectangle (1,1); \draw[gray] (0,0) rectangle (1,1);
+    \fill[azul!25!fundopagina,opacity=0.85] (0,0) -- (2,1) -- (3,3) -- (1,2) -- cycle;
+    \draw[azul,line width=1pt] (0,0) -- (2,1) -- (3,3) -- (1,2) -- cycle;
+    \draw[vetor,azul] (0,0) -- (2,1) node[right] {$A\vet{e}_1$};
+    \draw[vetor,azul] (0,0) -- (1,2) node[above left] {$A\vet{e}_2$};
+    \node[font=\small] at (1,-2) {base padrão: $A$ entorta};
+  \end{scope}
+  \begin{scope}[xshift=7.5cm]
+    \draw[grade] (-1.5,-1.5) grid (3.5,3.5);
+    \draw[eixo] (-1.5,0) -- (3.6,0); \draw[eixo] (0,-1.5) -- (0,3.6);
+    \draw[auxiliar] (-1.5,-1.5) -- (3.5,3.5); \draw[auxiliar] (-1.5,1.5) -- (1.5,-1.5);
+    \fill[gray!25!fundopagina] (0,0) -- (1,1) -- (2,0) -- (1,-1) -- cycle;
+    \draw[gray] (0,0) -- (1,1) -- (2,0) -- (1,-1) -- cycle;
+    \fill[azul!25!fundopagina,opacity=0.85] (0,0) -- (3,3) -- (4,2) -- (1,-1) -- cycle;
+    \draw[azul,line width=1pt] (0,0) -- (3,3) -- (4,2) -- (1,-1) -- cycle;
+    \draw[vetor,acento] (0,0) -- (3,3) node[above left] {$A\vet{b}_1=3\vet{b}_1$};
+    \draw[vetor,gray] (0,0) -- (1,1) node[pos=0.55,above left] {$\vet{b}_1$};
+    \draw[vetor,acento] (0,0) -- (1,-1) node[below right] {$A\vet{b}_2=\vet{b}_2$};
+    \node[font=\small] at (1,-2) {base $\vet{b}_1,\vet{b}_2$: $A$ só estica};
+  \end{scope}
+\end{tikzpicture}
+\caption{A mesma matriz $A=\left[\begin{smallmatrix}2&1\\1&2\end{smallmatrix}\right]$ vista em duas bases. Na base
+padrão, o quadrado vira um paralelogramo torto. Na base $(1,1)$, $(1,-1)$, o quadrado inclinado vira um retângulo:
+um lado esticado por 3, o outro intacto.}
+\label{fig:base-certa}
+\end{figure}
+
+\begin{definicao}[matrizes semelhantes]
+Duas matrizes quadradas $A$ e $B$ são \termo{semelhantes} se $B=P^{-1}AP$ para alguma $P$ inversível. Pelo teorema,
+são semelhantes exatamente as matrizes que representam a mesma transformação em bases diferentes.
+\end{definicao}
+
+\begin{proposicao}[o que não muda com a base]\label{prop:semelhantes}
+Matrizes semelhantes têm o mesmo determinante, o mesmo traço e o mesmo posto.
+\end{proposicao}
+
+\begin{demonstracao}
+Pelo teorema~\ref{teo:det-produto},
+$\det(P^{-1}AP)=\det P^{-1}\det A\det P=\det A$, porque $\det P^{-1}\det P=\det(P^{-1}P)=1$. Pela
+proposição~\ref{prop:traco}, $\tr(P^{-1}(AP))=\tr((AP)P^{-1})=\tr A$. Para o posto, pela
+proposição~\ref{prop:posto-produto}, $\posto(P^{-1}AP)\le\posto A$, e também
+$\posto A=\posto(P(P^{-1}AP)P^{-1})\le\posto(P^{-1}AP)$.
+\end{demonstracao}
+
+No exemplo~\ref{ex:base-certa}: $\det A=4-1=3=3\cdot1$ e $\tr A=4=3+1$. Determinante e traço são propriedades
+\emph{da transformação}, não da base em que ela foi escrita. Geometricamente, o determinante é o fator de área, e
+mudar de base não muda o quanto as áreas crescem.
+
+\begin{resumo}
+\begin{itemize}
+  \item Linear: preserva somas e múltiplos; leva $\zero$ em $\zero$.
+  \item $T\colon\R^n\to\R^m$ linear tem matriz $A=[T(\vet{e}_1)\ \cdots\ T(\vet{e}_n)]$.
+  \item Rotação $R_\theta$; projeção $\vet{u}\vet{u}\T$; reflexão $2\vet{u}\vet{u}\T-I$; composição é produto.
+  \item Injetora $\iff\nuc T=\{\zero\}$; $\dim V=\dim\nuc T+\dim\im T$.
+  \item Numa base: coluna $j$ de $[T]$ são as coordenadas de $T(\vet{b}_j)$. Mudança de base: $P^{-1}AP$.
+  \item Semelhantes têm mesmos $\det$, $\tr$ e posto. Na base certa, a matriz pode ficar diagonal.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Quais são lineares? (a) $T(x,y)=(x+y,2x)$; (b) $T(x,y)=(x+1,y)$; (c) $T(x,y)=(|x|,y)$;
+        (d) $T(x,y,z)=(x-z,0)$.
+  \item Ache a matriz canônica de $T(x,y,z)=(x+2y,\,3y-z)$.
+  \item Seja $R$ a rotação de $90^\circ$ e $F$ a reflexão no eixo $x$. Calcule as matrizes de $R\circ F$ e de
+        $F\circ R$. Que transformações são essas?
+  \item Use $R_\theta R_\theta=R_{2\theta}$ para obter as fórmulas de $\cos2\theta$ e $\sin2\theta$.
+  \item Ache a matriz da projeção sobre a reta de $(1,3)$ e verifique que $P^2=P$. Por que isso era de esperar?
+  \item Mostre que a reflexão $H=2P-I$ satisfaz $H^2=I$, sempre que $P^2=P$.
+  \item Ache a matriz da derivada em $P_3$, na base $1,x,x^2,x^3$. Qual é a quarta potência dela? Quais são o
+        núcleo e a imagem?
+  \item Seja $T\colon P_2\to P_2$, $T(p)(x)=p(x+1)$. Ache $[T]$ na base $1,x,x^2$ e a matriz da inversa,
+        $p(x)\mapsto p(x-1)$. Confira que o produto das duas é $I$.
+  \item Para $A=\left[\begin{smallmatrix}1&2\\0&3\end{smallmatrix}\right]$ e a base $\vet{b}_1=(1,0)$,
+        $\vet{b}_2=(1,1)$, calcule $P^{-1}AP$.
+  \item Mostre que $\left[\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right]$ e $I$ não são semelhantes, embora
+        tenham o mesmo determinante, o mesmo traço e o mesmo posto.
+\end{exercicios}

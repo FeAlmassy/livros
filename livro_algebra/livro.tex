@@ -1,0 +1,54 @@
+\documentclass[11pt,twoside,openany]{book}
+\input{estilo.tex}
+
+\begin{document}
+
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{4cm}
+{\fontsize{34}{40}\selectfont\bfseries\color{acento} Álgebra Linear\par}
+\vspace{0.3cm}
+{\fontsize{22}{28}\selectfont\bfseries\color{azul} do Zero\par}
+\vspace{1cm}
+{\Large Vetores, matrizes, autovalores, SVD e pseudoinversa,\\ com tudo demonstrado e contas feitas à mão\par}
+\vspace{1cm}
+{\large Um complemento a \emph{Computação Científica do Zero}\par}
+\vfill
+{\large Dezembro de 2026\par}
+\end{titlepage}
+
+\tableofcontents
+
+\input{capitulos/00_como_ler.tex}
+
+\mainmatter
+\part{Vetores}
+\input{capitulos/01_vetores.tex}
+\input{capitulos/02_produto_escalar.tex}
+\part{Matrizes e sistemas}
+\input{capitulos/03_sistemas.tex}
+\input{capitulos/04_matrizes.tex}
+\input{capitulos/05_inversa.tex}
+\input{capitulos/06_determinantes.tex}
+\part{Espaços vetoriais}
+\input{capitulos/07_espacos.tex}
+\input{capitulos/08_base.tex}
+\input{capitulos/09_posto.tex}
+\input{capitulos/10_transformacoes.tex}
+\part{Ortogonalidade}
+\input{capitulos/11_ortogonalidade.tex}
+\input{capitulos/12_minimos_quadrados.tex}
+\part{Autovalores}
+\input{capitulos/13_autovalores.tex}
+\input{capitulos/14_diagonalizacao.tex}
+\input{capitulos/15_simetricas.tex}
+\part{Decomposições}
+\input{capitulos/16_svd.tex}
+\input{capitulos/17_pseudoinversa.tex}
+
+\appendix
+\input{capitulos/a_ferramentas.tex}
+\input{capitulos/b_respostas.tex}
+
+\end{document}
