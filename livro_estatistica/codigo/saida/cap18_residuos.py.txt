@@ -1,0 +1,3 @@
+dp dos resíduos, metade de baixo: 54.2
+dp dos resíduos, metade de cima:  69.3
+média dos resíduos: 8.93e-14

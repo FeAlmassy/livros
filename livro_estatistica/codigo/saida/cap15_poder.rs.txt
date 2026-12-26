@@ -1,0 +1,5 @@
+n =  20: simulado 0.148
+n =  50: simulado 0.336
+n = 100: simulado 0.569
+n = 175: simulado 0.793
+n = 300: simulado 0.955

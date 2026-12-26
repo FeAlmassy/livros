@@ -1,0 +1,323 @@
+\chapter{Probabilidade condicional, independência e Bayes}\label{cap:condicional}
+
+Probabilidades mudam quando aprendemos alguma coisa. A chance de um paciente ter progressão alta da doença é 50\% (pela
+definição de ``alta'' do capítulo~\capnum{duas-variaveis}). Mas, se soubermos que ele é obeso, ela sobe para 80\%. A
+chance de um e-mail ser spam muda quando vemos a palavra ``grátis'' no assunto. A de chover muda quando o céu fecha.
+Este capítulo dá nome e regras a essa atualização. A peça central é a \termo{probabilidade condicional}, e o resultado
+mais importante é o \termo{teorema de Bayes}, que está por trás de testes diagnósticos, filtros de spam e de toda a
+estatística bayesiana.
+
+\section{Probabilidade condicional}
+
+Saber que um evento $B$ ocorreu elimina todos os resultados fora de $B$. O espaço amostral \emph{encolhe} para $B$
+(figura~\ref{fig:condicional}). A pergunta ``qual a chance de $A$?'' vira ``que fração de $B$ também está em $A$?''.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+  \begin{scope}
+    \draw[comentario,line width=0.7pt,rounded corners=4pt] (0,0) rectangle (5,3);
+    \node[comentario,font=\small] at (4.65,0.3) {$\Omega$};
+    \draw[azul,line width=1pt] (1.8,1.5) circle (1.0); \draw[acento,line width=1pt] (3.0,1.5) circle (1.0);
+    \node[azul,font=\small\bfseries] at (0.6,2.6) {$A$}; \node[acento,font=\small\bfseries] at (4.2,2.6) {$B$};
+    \node[font=\small,align=center] at (2.5,-0.45) {antes: tudo é possível};
+  \end{scope}
+  \draw[-{Stealth[length=3mm]},line width=1pt,comentario] (5.4,1.5) -- node[above,font=\small] {sei que} node[below,font=\small] {$B$ ocorreu} (7.2,1.5);
+  \begin{scope}[shift={(7.6,0)}]
+    \draw[comentario!40!fundopagina,line width=0.7pt,rounded corners=4pt,dashed] (0,0) rectangle (5,3);
+    \fill[acento!8!fundopagina] (3.0,1.5) circle (1.0);
+    \begin{scope}\clip (3.0,1.5) circle (1.0); \fill[verde!40!fundopagina] (1.8,1.5) circle (1.0);\end{scope}
+    \draw[azul!40!fundopagina,line width=0.8pt,dashed] (1.8,1.5) circle (1.0);
+    \draw[acento,line width=1.2pt] (3.0,1.5) circle (1.0);
+    \node[acento,font=\small\bfseries] at (4.2,2.6) {$B$};
+    \draw[comentario,{Stealth[length=2mm]}-] (2.3,1.2) -- (1.2,0.45) node[below left=-2pt,font=\scriptsize] {$A\cap B$};
+    \node[font=\small,align=center] at (2.5,-0.45) {depois: só $B$ é possível};
+  \end{scope}
+\end{tikzpicture}
+\caption{Condicionar em $B$ joga fora tudo o que está fora de $B$. Dentro do novo ``mundo'' $B$, a parte em que $A$
+também ocorre é $A\cap B$ (em verde). $\Prob(A\dado B)$ é a fração de $B$ ocupada por ela.}
+\label{fig:condicional}
+\end{figure}
+
+\begin{definicao}[probabilidade condicional]
+Se $\Prob(B)>0$, a \termo{probabilidade condicional} de $A$ dado $B$ é
+\[
+  \Prob(A\dado B)=\frac{\Prob(A\cap B)}{\Prob(B)}.
+\]
+Lê-se ``probabilidade de $A$ dado $B$''.
+\end{definicao}
+
+Dividir por $\Prob(B)$ faz o novo mundo ter probabilidade total 1: $\Prob(B\dado B)=1$. É possível verificar que
+$\Prob(\,\cdot\dado B)$ obedece aos três axiomas, ou seja, é uma probabilidade de verdade, e todas as regras do capítulo
+anterior valem para ela. Por exemplo, $\Prob(A^c\dado B)=1-\Prob(A\dado B)$.
+
+\begin{exemplo}[um dado]\label{ex:dado-condicional}
+Lance um dado. Sabendo que saiu par, qual a chance de ter saído mais que 4? Com $A=\{5,6\}$ e $B=\{2,4,6\}$:
+$\Prob(A\cap B)=\Prob(\{6\})=1/6$ e $\Prob(B)=3/6$. Logo $\Prob(A\dado B)=(1/6)/(3/6)=1/3$. Direto: dos três pares,
+só o 6 é maior que 4.
+\end{exemplo}
+
+Com dados, a probabilidade condicional é exatamente a frequência condicional das tabelas de contingência: filtramos as
+linhas em que $B$ ocorreu e calculamos a fração em que $A$ ocorreu. No \code{pandas}, \code{alta[obeso].mean()} faz
+isso numa linha.
+
+\comparar{cap06_condicional}
+
+As duas contas dão 0,798, o mesmo valor do capítulo~\capnum{duas-variaveis}: 79,8\% dos obesos têm progressão alta. O
+Rust define um pequeno contador, \code{conta}, que recebe uma condição sobre o índice da linha e conta quantas linhas a
+satisfazem. As últimas linhas da saída servem à próxima seção.
+
+\begin{atencao}[$\Prob(A\dado B)$ não é $\Prob(B\dado A)$]
+A probabilidade de um jogador profissional de basquete ser alto é enorme. A probabilidade de uma pessoa alta ser
+jogadora profissional de basquete é minúscula. Trocar uma pela outra é um dos erros mais comuns e mais graves do
+raciocínio com probabilidades. Ele aparece em tribunais (``a chance de o DNA coincidir por acaso é de 1 em um milhão,
+então a chance de o réu ser inocente é de 1 em um milhão'') e em diagnósticos médicos, como veremos.
+\end{atencao}
+
+\subsection{A regra do produto}
+
+Multiplicando os dois lados da definição por $\Prob(B)$, obtemos a \termo{regra do produto}:
+\[
+  \Prob(A\cap B)=\Prob(B)\,\Prob(A\dado B)=\Prob(A)\,\Prob(B\dado A).
+\]
+Ela calcula a chance de duas coisas acontecerem em sequência: a chance da primeira, vezes a chance da segunda
+\emph{sabendo} que a primeira aconteceu. Com mais eventos, o padrão continua:
+$\Prob(A\cap B\cap C)=\Prob(A)\,\Prob(B\dado A)\,\Prob(C\dado A\cap B)$.
+
+\begin{exemplo}[dois ases]\label{ex:ases}
+Tire duas cartas de um baralho, sem devolver a primeira. A chance de a primeira ser ás é $4/52$. Sabendo que foi, sobram
+3 ases em 51 cartas. Então $\Prob(\text{dois ases})=\frac4{52}\cdot\frac3{51}=\frac{12}{2652}=\frac1{221}\approx0{,}0045$.
+O problema do aniversário do capítulo anterior era uma regra do produto com 23 fatores.
+\end{exemplo}
+
+\section{Independência}
+
+Às vezes, saber que $B$ ocorreu não muda nada sobre $A$: $\Prob(A\dado B)=\Prob(A)$. Saber o resultado de um dado não
+muda a chance de outro dado dar 6. Pela regra do produto, isso equivale a $\Prob(A\cap B)=\Prob(A)\Prob(B)$, uma forma
+que é simétrica e vale mesmo quando $\Prob(B)=0$. Por isso, é ela que se usa como definição.
+
+\begin{definicao}[eventos independentes]
+$A$ e $B$ são \termo{independentes} quando $\Prob(A\cap B)=\Prob(A)\,\Prob(B)$. Vários eventos $A_1,\dots,A_n$ são
+independentes quando essa regra vale para qualquer subcoleção deles: a probabilidade de qualquer grupo deles ocorrer
+junto é o produto das probabilidades.
+\end{definicao}
+
+Nos pacientes, a última parte da saída mostra que $\Prob(\text{obeso}\dado\text{sexo 1})=0{,}230$ e
+$\Prob(\text{obeso}\dado\text{sexo 2})=0{,}217$, ambos perto de $\Prob(\text{obeso})=0{,}224$. Saber o sexo quase não
+muda a chance de obesidade, e os dois eventos são aproximadamente independentes nesses dados. Já obesidade e
+progressão alta estão longe disso: $0{,}798$ é muito diferente de $0{,}5$. Decidir se uma diferença como a de $0{,}230$
+para $0{,}217$ é real ou só acaso da amostra é tarefa dos testes de hipóteses (capítulo~\capnum{testes}).
+
+\begin{exemplo}[pelo menos um 6]\label{ex:quatro-dados}
+Lance um dado 4 vezes. Os lançamentos são independentes, e cada um tem chance $5/6$ de não dar 6. Pela independência,
+$\Prob(\text{nenhum }6)=(5/6)^4\approx0{,}482$, e $\Prob(\text{pelo menos um }6)=1-0{,}482=0{,}518$. É o exercício
+5.8, agora com a independência explícita. Esse cálculo, feito no século XVII por Pascal e Fermat a pedido de um jogador,
+o Chevalier de Méré, é um dos marcos do início da teoria.
+\end{exemplo}
+
+\begin{atencao}[Disjuntos não é o mesmo que independentes]
+Eventos disjuntos com probabilidade positiva \emph{nunca} são independentes. Se $A$ e $B$ não podem ocorrer juntos,
+saber que $B$ ocorreu diz tudo sobre $A$: ele \emph{não} ocorreu. Em fórmulas, $\Prob(A\cap B)=0$, mas
+$\Prob(A)\Prob(B)>0$.
+\end{atencao}
+
+\begin{porque}[Por que a independência importa tanto]
+Quase todos os métodos estatísticos supõem que as observações são independentes: o resultado de um paciente não
+influencia o de outro. Com essa hipótese, a probabilidade de uma amostra inteira é o produto das probabilidades de cada
+observação, e é esse produto que torna as contas possíveis (capítulo~\capnum{verossimilhanca}). Quando a hipótese
+falha, como em séries temporais, em alunos da mesma turma ou em medidas repetidas no mesmo paciente, os métodos
+padrão dão respostas confiantes demais.
+\end{porque}
+
+\section{A lei da probabilidade total}
+
+Muitas vezes é fácil calcular a chance de $A$ dentro de cada caso possível, mas não diretamente. Se os casos
+$B_1,\dots,B_k$ formam uma \termo{partição} de $\Omega$ (são disjuntos e cobrem tudo, como na
+figura~\ref{fig:particao}), o evento $A$ se divide nas partes $A\cap B_1,\dots,A\cap B_k$, que são disjuntas.
+
+\begin{teorema}[lei da probabilidade total]
+Se $B_1,\dots,B_k$ formam uma partição de $\Omega$ com $\Prob(B_i)>0$, então
+\[
+  \Prob(A)=\sum_{i=1}^k\Prob(A\dado B_i)\,\Prob(B_i).
+\]
+\end{teorema}
+
+\begin{demonstracao}
+As partes $A\cap B_i$ são disjuntas e sua união é $A$. Pelo axioma (A3), $\Prob(A)=\sum\Prob(A\cap B_i)$, e pela regra
+do produto, $\Prob(A\cap B_i)=\Prob(A\dado B_i)\Prob(B_i)$.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+  \draw[comentario,line width=0.7pt] (0,0) rectangle (7,3);
+  \draw[comentario,line width=0.7pt] (2.2,0) -- (2.2,3) (4.4,0) -- (4.4,3);
+  \node[font=\small,comentario] at (1.1,2.7) {$B_1$}; \node[font=\small,comentario] at (3.3,2.7) {$B_2$};
+  \node[font=\small,comentario] at (5.7,2.7) {$B_3$};
+  \begin{scope}\clip (0,0) rectangle (7,3);
+    \fill[azul!25!fundopagina,opacity=0.9] (3.6,1.3) ellipse (2.9 and 0.85);
+  \end{scope}
+  \draw[azul,line width=1pt] (3.6,1.3) ellipse (2.9 and 0.85);
+  \node[azul,font=\small\bfseries] at (6.75,0.3) {$A$};
+  \node[font=\scriptsize] at (1.5,1.3) {$A\cap B_1$}; \node[font=\scriptsize] at (3.3,1.3) {$A\cap B_2$};
+  \node[font=\scriptsize] at (5.4,1.3) {$A\cap B_3$};
+\end{tikzpicture}
+\caption{Uma partição de $\Omega$ em três casos. O evento $A$ é cortado em três pedaços disjuntos, e $\Prob(A)$ é a
+soma das probabilidades dos pedaços.}
+\label{fig:particao}
+\end{figure}
+
+A lei da probabilidade total é uma média ponderada: a chance de $A$ é a média das chances de $A$ em cada caso, com pesos
+iguais às chances dos casos. No paradoxo de Simpson (capítulo~\capnum{duas-variaveis}), a taxa total de sucesso de cada
+tratamento era exatamente isso: a média das taxas por tamanho de pedra, com pesos diferentes para A e B.
+
+\section{O teorema de Bayes}
+
+Bayes é a ferramenta para \emph{inverter} uma condicional: sabemos $\Prob(B\dado A)$ e queremos $\Prob(A\dado B)$.
+
+\begin{teorema}[teorema de Bayes]
+Se $\Prob(A)>0$ e $\Prob(B)>0$,
+\[
+  \Prob(A\dado B)=\frac{\Prob(B\dado A)\,\Prob(A)}{\Prob(B)},
+\]
+e, pela lei da probabilidade total, $\Prob(B)=\Prob(B\dado A)\Prob(A)+\Prob(B\dado A^c)\Prob(A^c)$.
+\end{teorema}
+
+\begin{demonstracao}
+Pela regra do produto, escrita dos dois jeitos, $\Prob(A\dado B)\Prob(B)=\Prob(A\cap B)=\Prob(B\dado A)\Prob(A)$.
+Divida por $\Prob(B)$.
+\end{demonstracao}
+
+A prova tem uma linha, mas o teorema muda o jeito de pensar. Leia $A$ como uma hipótese (``o paciente está doente'') e
+$B$ como uma evidência (``o teste deu positivo''). Então:
+\begin{itemize}
+  \item $\Prob(A)$ é a \termo{probabilidade a priori}: o quanto acreditávamos na hipótese \emph{antes} da evidência;
+  \item $\Prob(B\dado A)$ é a \termo{verossimilhança}: quão provável é a evidência se a hipótese for verdadeira;
+  \item $\Prob(A\dado B)$ é a \termo{probabilidade a posteriori}: o quanto acreditamos \emph{depois} da evidência.
+\end{itemize}
+Bayes diz como passar da priori para a posteriori: multiplique pela verossimilhança e normalize.
+
+\subsection{O teste diagnóstico}
+
+Uma doença atinge 1\% da população. Um teste para ela tem \termo{sensibilidade} de 99\% (dá positivo em 99\% dos
+doentes) e \termo{especificidade} de 95\% (dá negativo em 95\% dos sadios, e portanto positivo, por engano, em 5\%).
+Uma pessoa faz o teste e dá positivo. Qual a chance de ela estar doente?
+
+A maioria das pessoas, inclusive muitos médicos em estudos sobre o tema, responde algo perto de 95\% ou 99\%. A
+resposta certa é 17\%. Com $D$ = ``doente'' e $+$ = ``teste positivo'':
+\[
+  \Prob(+)=\underbrace{0{,}99\cdot0{,}01}_{\text{doente e positivo}}+\underbrace{0{,}05\cdot0{,}99}_{\text{sadio e positivo}}
+  =0{,}0099+0{,}0495=0{,}0594,
+\]
+\[
+  \Prob(D\dado+)=\frac{0{,}0099}{0{,}0594}\approx0{,}167.
+\]
+
+O motivo fica claro com \emph{frequências naturais} (figura~\ref{fig:diagnostico}). Pense em 1000 pessoas. Dez estão
+doentes, e praticamente todas dão positivo. Das 990 sadias, 5\% também dão positivo: cerca de 50. São 60 positivos, e
+só 10 deles estão doentes. A doença é tão rara que os falsos positivos, vindos de um grupo enorme de sadios, são muito
+mais numerosos que os verdadeiros.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=0.27cm,y=0.27cm]
+  % 1000 pessoas: 40 colunas x 25 linhas. Doentes: 10 primeiros; falsos positivos: 50 seguintes.
+  \foreach \k in {0,...,999} {
+    \pgfmathtruncatemacro\c{mod(\k,40)}
+    \pgfmathtruncatemacro\l{div(\k,40)}
+    \ifnum\k<10 \def\cor{vermelho}\else\ifnum\k<60 \def\cor{amarelo}\else\def\cor{comentario!25!fundopagina}\fi\fi
+    \fill[\cor] (\c,-\l) rectangle (\c+0.78,-\l+0.78);
+  }
+  \begin{scope}[shift={(42,0)},every node/.style={font=\small,anchor=west}]
+    \fill[vermelho] (0,-1.2) rectangle (0.78,-0.42); \node at (1.2,-0.8) {doentes, teste $+$: 10};
+    \fill[amarelo] (0,-3.7) rectangle (0.78,-2.92); \node at (1.2,-3.3) {sadios, teste $+$: 50};
+    \fill[comentario!25!fundopagina] (0,-6.2) rectangle (0.78,-5.42); \node at (1.2,-5.8) {sadios, teste $-$: 940};
+    \node[align=left] at (0,-11) {Entre os 60 positivos,\\ só 10 estão doentes:\\ $10/60\approx17\%$.};
+  \end{scope}
+\end{tikzpicture}
+\caption{Mil pessoas, cada uma representada por um quadradinho. Os 10 doentes (vermelhos) dão quase todos positivo. Dos
+990 sadios, cerca de 50 (amarelos) também dão. Um positivo é muito mais provavelmente um sadio azarado do que um
+doente. (O exemplo arredonda 9,9 para 10 e 49,5 para 50.)}
+\label{fig:diagnostico}
+\end{figure}
+
+O programa faz a conta pela fórmula e confere simulando um milhão de pessoas.
+
+\comparar{cap06_diagnostico}
+
+A simulação do Python sorteia tudo de uma vez: um vetor de um milhão de doentes ou não, e outro de números uniformes que
+decidem o resultado do teste. A função \code{np.where} escolhe, para cada pessoa, a regra certa (doente: positivo com
+chance 0,99; sadio: positivo com chance 0,05). Em Rust, um laço faz o mesmo, pessoa por pessoa. Os dois chegam a
+cerca de 59\,000 positivos, dos quais cerca de 9\,800 estão doentes: os mesmos 17\%.
+
+\begin{porque}[O que fazer com um positivo, então?]
+Repetir o teste. A posteriori de um teste vira a priori do seguinte. Depois do primeiro positivo, a chance de doença é
+$0{,}167$. Aplicando Bayes de novo com essa priori (e supondo os dois testes independentes, dado o estado da pessoa), um
+segundo positivo leva a chance para cerca de 80\%. É assim que a evidência se acumula, e é exatamente o que a
+estatística bayesiana faz com dados (capítulo~\capnum{bayes}). Em ciência de dados, o mesmo raciocínio vale para
+qualquer classificador de um evento raro: fraude, defeito, doença. Com uma taxa de base pequena, mesmo um modelo
+``99\% preciso'' produz mais alarmes falsos que verdadeiros (capítulo~\capnum{validacao}).
+\end{porque}
+
+\section{O problema de Monty Hall}
+
+Num programa de televisão, há três portas. Atrás de uma há um carro, e atrás das outras duas, nada. Você escolhe uma
+porta. O apresentador, que sabe onde está o carro, abre uma das outras duas, sempre uma vazia, e oferece a troca pela
+porta que sobrou. Vale a pena trocar?
+
+Quase todo mundo acha que não faz diferença: sobram duas portas, então 50\% cada. A resposta certa é que trocar ganha
+com probabilidade $2/3$. O argumento mais curto não usa fórmula nenhuma: quem \emph{não} troca ganha só quando acertou
+de primeira, o que acontece com chance $1/3$. Quem troca ganha exatamente quando errou de primeira, porque o
+apresentador eliminou a outra porta vazia e a que sobra é a do carro. Errar de primeira tem chance $2/3$.
+
+\comparar{cap06_monty}
+
+O Python usa o argumento acima direto: trocar ganha quando \code{escolha != premio}. O Rust simula o programa ao pé da
+letra, com o apresentador abrindo uma porta e o jogador trocando, e chega ao mesmo $2/3$. A simulação literal é a melhor
+forma de convencer alguém que não acredita no argumento.
+
+\begin{nota}
+O ponto sutil é que o apresentador \emph{não} abre uma porta ao acaso: ele usa a informação de onde está o carro. A
+porta que ele deixa fechada carrega essa informação. Se ele abrisse uma porta ao acaso e, por sorte, ela estivesse
+vazia, aí sim as duas portas restantes teriam 50\% cada (exercício 9).
+\end{nota}
+
+\begin{resumo}
+\begin{itemize}
+  \item $\Prob(A\dado B)=\Prob(A\cap B)/\Prob(B)$: a fração de $B$ em que $A$ também ocorre. Nos dados, é filtrar as
+        linhas de $B$ e calcular a frequência de $A$.
+  \item $\Prob(A\dado B)$ e $\Prob(B\dado A)$ são coisas diferentes.
+  \item Regra do produto: $\Prob(A\cap B)=\Prob(B)\Prob(A\dado B)$.
+  \item $A$ e $B$ são \emph{independentes} quando $\Prob(A\cap B)=\Prob(A)\Prob(B)$, ou seja, quando saber de um não
+        muda a chance do outro. Disjuntos não são independentes.
+  \item Probabilidade total: $\Prob(A)=\sum_i\Prob(A\dado B_i)\Prob(B_i)$, uma média ponderada pelos casos.
+  \item Bayes: $\Prob(A\dado B)=\Prob(B\dado A)\Prob(A)/\Prob(B)$. A posteriori é a priori vezes a verossimilhança,
+        normalizada.
+  \item Com eventos raros, até testes muito bons produzem mais falsos positivos que verdadeiros. Pense em frequências
+        naturais: ``de cada 1000 pessoas\dots''.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Com dois dados, qual a probabilidade de a soma ser 8, sabendo que o primeiro deu 3? E sabendo que pelo menos um
+        deu 3?
+  \item Uma urna tem 5 bolas vermelhas e 3 azuis. Tiram-se duas, sem reposição. Qual a probabilidade de as duas serem
+        vermelhas? E de serem de cores diferentes?
+  \item Mostre que, se $A$ e $B$ são independentes, então $A$ e $B^c$ também são.
+  \item Lançam-se duas moedas. Sejam $A$ = ``a primeira dá cara'', $B$ = ``a segunda dá cara'' e $C$ = ``as duas dão o
+        mesmo resultado''. Mostre que quaisquer dois desses eventos são independentes, mas os três juntos não são.
+  \item Uma fábrica tem três máquinas, que produzem 50\%, 30\% e 20\% das peças, com taxas de defeito de 1\%, 2\% e
+        5\%. Qual a fração de peças com defeito? Se uma peça tem defeito, qual a chance de ter vindo da terceira
+        máquina?
+  \item No teste diagnóstico do capítulo, calcule $\Prob(D\dado+)$ para prevalências de 0,1\%, 10\% e 50\%. O que
+        acontece com o valor de um resultado positivo?
+  \item Continue o exemplo do teste: depois de dois positivos independentes, qual a probabilidade de doença? Confira o
+        valor de cerca de 80\% mencionado no texto.
+  \item Um filtro de spam observa que a palavra ``grátis'' aparece em 40\% dos spams e em 2\% dos e-mails normais. Se
+        30\% dos e-mails são spam, qual a probabilidade de um e-mail com ``grátis'' ser spam?
+  \item No problema de Monty Hall, suponha que o apresentador abre uma das outras duas portas \emph{ao acaso} e, por
+        sorte, ela está vazia. Mostre que agora trocar ou ficar dá 50\%. (Sugestão: simule, descartando as rodadas
+        em que ele revela o carro.)
+  \item (Código) Na tabela dos pacientes, calcule $\Prob(\text{obeso}\dado\text{alta})$ e compare com
+        $\Prob(\text{alta}\dado\text{obeso})=0{,}798$. Confira que os dois números satisfazem o teorema de Bayes.
+\end{exercicios}

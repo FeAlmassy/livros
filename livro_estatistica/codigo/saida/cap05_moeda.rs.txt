@@ -1,0 +1,4 @@
+n =     10: fração de caras 0.5000
+n =    100: fração de caras 0.4400
+n =   1000: fração de caras 0.4930
+n =  10000: fração de caras 0.4947

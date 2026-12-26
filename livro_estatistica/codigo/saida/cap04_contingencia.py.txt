@@ -1,0 +1,9 @@
+target     alta  baixa  total
+bmi                          
+IMC < 30    142    201    343
+IMC >= 30    79     20     99
+total       221    221    442
+target      alta  baixa
+bmi                    
+IMC < 30   0.414  0.586
+IMC >= 30  0.798  0.202

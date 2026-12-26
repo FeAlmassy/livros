@@ -1,0 +1,212 @@
+\chapter{Regressão linear simples}\label{cap:regressao}
+
+A correlação do capítulo~\capnum{duas-variaveis} mede quanto duas variáveis andam juntas. A \termo{regressão} vai além:
+descreve \emph{como} uma variável muda, em média, quando a outra muda, e permite prever uma a partir da outra. Pacientes
+com IMC 30 têm, em média, que progressão da doença? Quanto ela aumenta por ponto de IMC? A regressão linear é o modelo
+estatístico mais usado do mundo e a base de quase todos os outros: regressão múltipla, logística, modelos lineares
+generalizados e, de certa forma, redes neurais (que são regressões empilhadas). Este capítulo trata do caso com uma
+variável explicativa, que já contém todas as ideias.
+
+\section{O modelo}
+
+O \termo{modelo de regressão linear simples} supõe que cada resposta $Y_i$ é uma reta da variável explicativa $x_i$
+mais um erro aleatório:
+\[
+  Y_i=\beta_0+\beta_1x_i+\varepsilon_i,\qquad\varepsilon_i\ \text{independentes},\ \E[\varepsilon_i]=0,\
+  \Var(\varepsilon_i)=\sigma^2.
+\]
+O \termo{intercepto} $\beta_0$ é o valor médio de $Y$ quando $x=0$, e a \termo{inclinação} $\beta_1$ é quanto a média de
+$Y$ muda quando $x$ aumenta uma unidade. O erro $\varepsilon_i$ reúne tudo o que afeta $Y$ além de $x$. A reta
+$\beta_0+\beta_1x$ é a \emph{média condicional} $\E[Y\dado x]$: o modelo não diz que todo paciente com IMC 30 tem a
+mesma progressão, e sim que a média deles está sobre a reta.
+
+Os nomes variam conforme a área: $Y$ é a \emph{resposta}, \emph{variável dependente} ou \emph{alvo}; $x$ é a
+\emph{explicativa}, \emph{preditora}, \emph{independente}, \emph{covariável} ou \emph{feature}.
+
+\section{Mínimos quadrados}
+
+Para estimar $\beta_0$ e $\beta_1$, escolhemos a reta que passa mais perto dos pontos. ``Perto'' é medido pelos
+\termo{resíduos}, $e_i=y_i-(b_0+b_1x_i)$: a distância vertical entre cada ponto e a reta. O método de
+\termo{mínimos quadrados} escolhe $b_0$ e $b_1$ para minimizar a soma dos quadrados dos resíduos,
+\[
+  \text{SQR}(b_0,b_1)=\sum_{i=1}^n\big(y_i-b_0-b_1x_i\big)^2.
+\]
+Como vimos no capítulo~\capnum{verossimilhanca}, se os erros forem normais, isso é exatamente a máxima
+verossimilhança.
+
+\begin{teorema}[a reta de mínimos quadrados]\label{teo:mq}
+Os valores que minimizam a soma de quadrados são
+\[
+  b_1=\frac{\sum(x_i-\bar x)(y_i-\bar y)}{\sum(x_i-\bar x)^2}=\frac{s_{xy}}{s_x^2}=r\,\frac{s_y}{s_x},\qquad
+  b_0=\bar y-b_1\bar x.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+A função SQR é uma parábola em cada variável, com mínimo onde as derivadas parciais se anulam. Derivando em $b_0$:
+$-2\sum(y_i-b_0-b_1x_i)=0$, ou seja, $\bar y=b_0+b_1\bar x$, que dá $b_0$. Substituindo $b_0$ e derivando em $b_1$:
+$-2\sum x_i\big((y_i-\bar y)-b_1(x_i-\bar x)\big)=0$. Como $\sum\bar x\big((y_i-\bar y)-b_1(x_i-\bar x)\big)=0$, podemos
+trocar $x_i$ por $x_i-\bar x$ e obter $\sum(x_i-\bar x)(y_i-\bar y)=b_1\sum(x_i-\bar x)^2$. A última forma usa
+$r=s_{xy}/(s_xs_y)$.
+\end{demonstracao}
+
+Três consequências da demonstração valem a pena guardar. A reta passa pelo ponto das médias $(\bar x,\bar y)$. Os
+resíduos somam zero. E a inclinação é a correlação vezes a razão dos desvios padrão: com variáveis padronizadas (escores
+$z$), a inclinação \emph{é} a correlação.
+
+\comparar{cap18_reta}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap18_reta.pdf}
+\caption{A reta de mínimos quadrados da progressão da doença em função do IMC, com alguns resíduos (segmentos cinza).
+A reta é a que minimiza a soma dos quadrados desses segmentos verticais, para todos os 442 pacientes.}
+\label{fig:reta}
+\end{figure}
+
+A reta ajustada é $\hat y=-117{,}8+10{,}23\,x$: cada ponto a mais de IMC está associado, em média, a 10,2 pontos a mais
+de progressão. O intercepto, $-117{,}8$, é a média prevista para IMC zero, um valor que não existe. Ele só serve para
+posicionar a reta, e não deve ser interpretado. Isso é comum: \emph{extrapolar} a reta para fora da faixa dos dados é
+perigoso, porque nada garante que a relação continue linear lá.
+
+\section{Quanto a reta explica: o $R^2$}
+
+A variação total de $y$ em torno da média, $\text{SQT}=\sum(y_i-\bar y)^2$, se decompõe em duas partes: a variação que a
+reta explica e a que sobra nos resíduos,
+\[
+  \underbrace{\sum(y_i-\bar y)^2}_{\text{SQT}}=\underbrace{\sum(\hat y_i-\bar y)^2}_{\text{explicada}}
+  +\underbrace{\sum(y_i-\hat y_i)^2}_{\text{SQR}}.
+\]
+(É outra vez o teorema de Pitágoras: o vetor dos resíduos é perpendicular ao das previsões centradas.) O
+\termo{coeficiente de determinação} é a fração explicada,
+\[
+  R^2=1-\frac{\text{SQR}}{\text{SQT}}.
+\]
+Na regressão simples, $R^2=r^2$, o quadrado da correlação. Aqui, $R^2=0{,}344$: o IMC explica cerca de um terço da
+variação da progressão. Os outros dois terços dependem de outras coisas. Um $R^2$ baixo não quer dizer que a regressão
+seja inútil: a inclinação pode ser estimada com precisão e ter importância prática, mesmo que a previsão para um
+indivíduo seja ruim.
+
+\section{Inferência sobre os coeficientes}
+
+Os coeficientes $b_0$ e $b_1$ são estimadores, e têm distribuições amostrais: outra amostra de pacientes daria outra
+reta. Sob o modelo, $b_1$ é não viesado para $\beta_1$, com erro padrão
+\[
+  \EP(b_1)=\frac{\sigma}{\sqrt{\sum(x_i-\bar x)^2}},
+\]
+onde $\sigma$ é estimado pelo desvio padrão dos resíduos, $s=\sqrt{\text{SQR}/(n-2)}$. O divisor $n-2$ é o mesmo
+raciocínio do $n-1$ do capítulo~\capnum{estimadores}: estimamos dois parâmetros, e os resíduos ficam um pouco menores do
+que os erros verdadeiros. O erro padrão diminui com mais dados e com $x$ mais espalhado: é mais fácil estimar uma
+inclinação com pontos que cobrem uma faixa larga de $x$.
+
+Com o erro padrão, tudo do capítulo~\capnum{testes} se aplica. O teste de $H_0:\beta_1=0$ (``$x$ não tem relação linear
+com $y$'') usa $t=b_1/\EP(b_1)$, com $n-2$ graus de liberdade, e o intervalo de 95\% é $b_1\pm t_{n-2}\EP(b_1)$. O
+\code{statsmodels} calcula tudo isso, com uma interface de \emph{fórmulas} parecida com a da linguagem R:
+\code{"target \textasciitilde{} bmi"} quer dizer ``target em função de bmi''. O Rust usa a função
+\code{minimos\_quadrados} da biblioteca do livro, que resolve o sistema de equações do capítulo~\capnum{regressao-multipla} e devolve a matriz
+necessária para os erros padrão.
+
+\comparar{cap18_inferencia}
+
+A inclinação $10{,}23$ tem erro padrão $0{,}67$, e o intervalo de 95\% vai de 8,9 a 11,6. O p-valor, da ordem de
+$10^{-42}$, deixa claro que a relação não é acaso, como já se via no gráfico.
+
+\section{Previsão}
+
+Para um paciente novo com IMC 30, a previsão é $\hat y=-117{,}8+10{,}23\times30=189{,}2$. Mas há duas perguntas
+diferentes com essa previsão, e elas têm incertezas muito diferentes:
+\begin{itemize}
+  \item \emph{Qual a progressão média dos pacientes com IMC 30?} A incerteza vem só da estimativa da reta. É o
+        \termo{intervalo de confiança da média}, que fica estreito com muitos dados.
+  \item \emph{Qual a progressão deste paciente?} Além da incerteza da reta, há a variação individual $\varepsilon$, de
+        desvio padrão $\sigma\approx62{,}5$, que não diminui com mais dados. É o \termo{intervalo de previsão}, muito
+        mais largo.
+\end{itemize}
+
+\comparar{cap18_previsao}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap18_previsao.pdf}
+\caption{A faixa laranja é o intervalo de confiança da reta: onde está a média da progressão para cada IMC. A faixa
+cinza é o intervalo de previsão: onde deve cair a progressão de um paciente individual, com 95\% de probabilidade. A
+primeira se abre nas pontas, onde há menos dados; a segunda é dominada pela variação entre pacientes.}
+\label{fig:previsao}
+\end{figure}
+
+A média dos pacientes com IMC 30 está entre 182 e 197, mas um paciente individual pode ter qualquer progressão entre 66
+e 312. Confundir os dois intervalos é um erro frequente, e grave: uma previsão de 189 com margem de $\pm8$ parece muito
+mais útil do que é.
+
+\section{Diagnóstico: conferindo as hipóteses}
+
+Os erros padrão e intervalos dependem das hipóteses do modelo: relação linear, erros independentes, com a mesma
+variância para todo $x$ (\termo{homocedasticidade}) e, para amostras pequenas, normais. A ferramenta para conferir é
+olhar os resíduos (figura~\ref{fig:residuos}).
+
+\comparar{cap18_residuos}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap18_residuos.pdf}
+\caption{Os resíduos contra os valores ajustados (à esquerda) e o seu gráfico Q-Q (à direita). Não há curvatura
+evidente, mas a nuvem se abre para a direita: os resíduos variam mais quando a previsão é alta. E o Q-Q mostra caudas
+um pouco mais curtas que as da normal.}
+\label{fig:residuos}
+\end{figure}
+
+O que procurar no gráfico de resíduos contra ajustados:
+\begin{itemize}
+  \item \emph{Curvatura}: um padrão em U indica que a relação não é linear. Remédio: transformar $x$ ou $y$ (por exemplo,
+        com logaritmo) ou incluir $x^2$ no modelo (capítulo~\capnum{regressao-multipla}).
+  \item \emph{Funil}: a dispersão cresce com o nível, a \termo{heterocedasticidade}. É o caso aqui: o desvio padrão dos
+        resíduos é 54 na metade de baixo e 69 na de cima. Os coeficientes continuam não viesados, mas os erros padrão
+        usuais ficam errados. Remédio: erros padrão robustos (no \code{statsmodels}, \code{fit(cov\_type="HC3")}) ou
+        transformar $y$.
+  \item \emph{Pontos isolados}: valores com resíduos enormes, ou com $x$ muito longe dos demais, podem dominar a reta.
+        Ajuste com e sem eles e compare.
+\end{itemize}
+
+\begin{porque}[Por que se chama ``regressão'']
+O nome vem de Francis Galton, que no século XIX estudou a altura de pais e filhos. Filhos de pais muito altos tendiam a
+ser altos, mas menos que os pais; filhos de pais muito baixos, baixos, mas menos que os pais. Galton chamou isso de
+``regressão à mediocridade''. Não é uma força biológica: é consequência da fórmula $b_1=r\,s_y/s_x$. Com variáveis
+padronizadas, a previsão para $y$ é $r$ vezes o escore de $x$, e, como $|r|<1$, ela fica sempre mais perto da média. A
+\emph{regressão à média} aparece em toda parte: o aluno que tirou a maior nota na primeira prova tende a tirar uma nota
+menos extrema na segunda; a loja com o pior mês tende a melhorar no seguinte, com ou sem intervenção. Ignorá-la leva a
+atribuir a tratamentos melhoras que aconteceriam de qualquer jeito.
+\end{porque}
+
+\begin{resumo}
+\begin{itemize}
+  \item Modelo: $Y=\beta_0+\beta_1x+\varepsilon$. A reta é a média condicional de $Y$ dado $x$.
+  \item Mínimos quadrados: $b_1=s_{xy}/s_x^2=r\,s_y/s_x$ e $b_0=\bar y-b_1\bar x$. A reta passa por $(\bar x,\bar y)$.
+  \item $R^2=1-\text{SQR}/\text{SQT}$ é a fração da variação explicada; na regressão simples, $R^2=r^2$.
+  \item $\EP(b_1)=s/\sqrt{\sum(x_i-\bar x)^2}$, com $s^2=\text{SQR}/(n-2)$. Testes e intervalos usam a $t$ com $n-2$
+        graus de liberdade.
+  \item O intervalo de confiança da média é estreito; o intervalo de previsão de um indivíduo inclui a variação $\sigma$
+        e é bem mais largo.
+  \item Confira os resíduos: curvatura, funil (heterocedasticidade), pontos influentes. Não extrapole.
+  \item Regressão à média: valores extremos tendem a ser seguidos por valores menos extremos.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Com $\bar x=10$, $\bar y=50$, $s_x=2$, $s_y=8$ e $r=0{,}6$, ache a reta de regressão de $y$ em $x$. Qual a
+        previsão para $x=13$? E a reta de regressão de $x$ em $y$? Ela é a mesma reta?
+  \item Mostre que os resíduos de mínimos quadrados somam zero e que $\sum x_ie_i=0$.
+  \item Se $x$ for medido em centímetros em vez de metros, o que acontece com $b_1$, $b_0$, $R^2$ e o p-valor da
+        inclinação?
+  \item Ajuste a regressão da progressão na pressão arterial (\code{bp}). Compare a inclinação, o $R^2$ e o intervalo de
+        95\% com os do IMC.
+  \item Explique por que o intervalo de previsão não fica arbitrariamente estreito com $n\to\infty$, mas o intervalo de
+        confiança da média fica.
+  \item Uma escola dá reforço aos 10\% de alunos com pior nota na primeira prova. Na segunda, a média deles sobe 8
+        pontos. Isso prova que o reforço funciona? Como você desenharia um estudo melhor?
+  \item Mostre que, na regressão simples, $R^2=r^2$. (Sugestão: escreva $\hat y_i-\bar y=b_1(x_i-\bar x)$.)
+  \item Crie um conjunto de dados em que a regressão tem $R^2$ perto de zero, mas $y$ é uma função exata de $x$.
+  \item (Código) Ajuste a regressão de \code{target} em \code{bmi} com \code{cov\_type="HC3"} e compare os erros padrão
+        com os usuais. A conclusão muda?
+  \item (Código) Ajuste a regressão de $\log(\text{target})$ em \code{bmi}. Refaça os gráficos de resíduos. O funil
+        diminui? Como se interpreta a inclinação agora? (Sugestão: $e^{b_1}-1$ é a variação percentual.)
+\end{exercicios}

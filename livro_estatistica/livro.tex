@@ -1,0 +1,57 @@
+\documentclass[11pt,twoside,openany]{book}
+\input{estilo.tex}
+
+\begin{document}
+
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{4cm}
+{\fontsize{30}{38}\selectfont\bfseries\color{acento} Probabilidade e Estatística\par}
+\vspace{0.3cm}
+{\fontsize{22}{28}\selectfont\bfseries\color{azul} do Zero\par}
+\vspace{1cm}
+{\Large Dos dados à inferência e aos modelos,\\ com Python e Rust lado a lado\par}
+\vspace{1cm}
+{\large Um complemento a \emph{Computação Científica do Zero}\par}
+\vfill
+{\large Dezembro de 2026\par}
+\end{titlepage}
+
+\tableofcontents
+
+\input{capitulos/00_como_ler.tex}
+
+\mainmatter
+\part{Dados}
+\input{capitulos/01_dados.tex}
+\input{capitulos/02_resumos.tex}
+\input{capitulos/03_graficos.tex}
+\input{capitulos/04_duas_variaveis.tex}
+
+\part{Probabilidade}
+\input{capitulos/05_probabilidade.tex}
+\input{capitulos/06_condicional.tex}
+\input{capitulos/07_discretas.tex}
+\input{capitulos/08_continuas.tex}
+\input{capitulos/09_conjuntas.tex}
+\input{capitulos/10_limites.tex}
+\input{capitulos/11_simulacao.tex}
+\part{Inferência}
+\input{capitulos/12_estimadores.tex}
+\input{capitulos/13_verossimilhanca.tex}
+\input{capitulos/14_intervalos.tex}
+\input{capitulos/15_testes.tex}
+\input{capitulos/16_testes_ab.tex}
+\input{capitulos/17_bayes.tex}
+\part{Modelos}
+\input{capitulos/18_regressao.tex}
+\input{capitulos/19_regressao_multipla.tex}
+\input{capitulos/20_logistica.tex}
+\input{capitulos/21_validacao.tex}
+\input{capitulos/22_armadilhas.tex}
+\appendix
+\input{capitulos/apendice_a.tex}
+\input{capitulos/apendice_b.tex}
+
+\end{document}

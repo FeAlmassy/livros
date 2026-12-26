@@ -1,0 +1,4 @@
+n =   10: fração a mais de 0,1 de 3,5: 1.00
+n =  100: fração a mais de 0,1 de 3,5: 0.70
+n = 1000: fração a mais de 0,1 de 3,5: 0.00
+n = 5000: fração a mais de 0,1 de 3,5: 0.00

@@ -1,0 +1,198 @@
+\chapter{Simulação: o computador como laboratório}\label{cap:simulacao}
+
+Desde o capítulo~\capnum{probabilidade}, usamos simulações para conferir contas: lançamos moedas, dados e exponenciais
+virtuais milhares de vezes e comparamos as frequências com as probabilidades calculadas. Este capítulo trata a
+simulação como método em si. Quando a conta exata é difícil ou impossível, o que é a regra em problemas reais, simular
+o processo muitas vezes e tirar médias dá a resposta. A lei dos grandes números garante que o resultado converge, e o
+teorema central do limite diz quão preciso ele é. Esse método se chama \termo{Monte Carlo}, em homenagem ao cassino, e
+é uma das ferramentas mais usadas em ciência de dados, finanças, física e engenharia.
+
+\section{Números pseudoaleatórios e sementes}
+
+Um computador é uma máquina determinística: não sabe ``sortear''. O que as bibliotecas oferecem são
+\termo{geradores pseudoaleatórios}: algoritmos que, a partir de um número inicial, a \termo{semente}, produzem uma
+sequência longuíssima de números que passam em todos os testes estatísticos de aleatoriedade, mas que são totalmente
+determinados pela semente. A mesma semente dá sempre a mesma sequência.
+
+\comparar{cap11_semente}
+
+Isso é uma vantagem, não um defeito: fixar a semente torna uma análise \emph{reprodutível}. Quem rodar o mesmo
+programa obtém os mesmos números, e é por isso que todos os programas deste livro fixam a semente. Repare que as
+sequências do Python e do Rust são diferentes, mesmo com a semente 42: as bibliotecas usam algoritmos diferentes (o
+\code{numpy} usa o PCG64; o \code{StdRng} do Rust, o ChaCha12). Cada uma é reprodutível dentro de si.
+
+\begin{atencao}[Não escolha a semente pelo resultado]
+Rodar uma análise com várias sementes e reportar a que deu o resultado mais bonito é uma forma de fraude, ainda que
+involuntária. A semente deve ser fixada antes, e o resultado precisa ser robusto a trocá-la. Se mudar a semente muda a
+conclusão, a simulação tem repetições de menos.
+\end{atencao}
+
+\section{O método de Monte Carlo}
+
+A ideia cabe numa frase: para calcular uma esperança $\E[g(X)]$, sorteie $X_1,\dots,X_n$ independentes da distribuição
+de $X$ e calcule a média
+\[
+  \hat\theta_n=\frac1n\sum_{i=1}^ng(X_i).
+\]
+Probabilidades entram como caso particular, com $g$ igual ao indicador do evento: a fração das simulações em que o
+evento ocorreu. Integrais também, já que toda integral pode ser escrita como uma esperança.
+
+\begin{exemplo}[estimando $\pi$ com dardos]
+Sorteie pontos $(x,y)$ uniformes no quadrado $[0,1]^2$. A chance de um ponto cair dentro do quarto de círculo
+$x^2+y^2\le1$ é a área dele, $\pi/4$. Então quatro vezes a fração de pontos dentro estima $\pi$
+(figura~\ref{fig:pi}).
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.42\linewidth]{figuras/cap11_pi.pdf}
+\caption{Mil pontos uniformes no quadrado. Os azuis caíram dentro do quarto de círculo. A fração de azuis estima
+$\pi/4\approx0{,}785$.}
+\label{fig:pi}
+\end{figure}
+
+\comparar{cap11_pi}
+
+\subsection{O erro de Monte Carlo}
+
+O estimador $\hat\theta_n$ é uma média de variáveis i.i.d., e tudo dos dois capítulos anteriores se aplica. Ele tem
+média $\theta=\E[g(X)]$, erro padrão $\sigma/\sqrt n$ (onde $\sigma$ é o desvio padrão de $g(X)$), e pelo teorema
+central do limite é aproximadamente normal. Então, com 95\% de probabilidade, a estimativa fica a menos de
+$1{,}96\,\sigma/\sqrt n$ do valor verdadeiro. Como $\sigma$ é desconhecido, usamos no lugar dele o desvio padrão das
+próprias simulações. No caso do $\pi$, a variável é um indicador, e o erro padrão é o da proporção, $\sqrt{p(1-p)/n}$.
+
+O programa imprime a estimativa ``$\pm$'' essa margem. Com cem pontos, a margem é de $\pm0{,}34$: a estimativa mal
+acerta o primeiro dígito. Com um milhão, é de $\pm0{,}003$. Cada casa decimal a mais custa cem vezes mais simulações,
+a lei da raiz de $n$ de novo. Monte Carlo é ótimo para respostas com duas ou três casas, e péssimo para dez casas.
+
+\begin{porque}[Por que Monte Carlo vence em dimensão alta]
+Para calcular uma integral numericamente com uma grade de 10 pontos por eixo, são $10$ pontos em uma dimensão, $10^2$
+em duas, $10^{d}$ em $d$ dimensões: com $d=20$, cem quintilhões. O erro de Monte Carlo é $\sigma/\sqrt n$
+\emph{qualquer que seja a dimensão}. É por isso que integrais em muitas dimensões, como as que aparecem na estatística
+bayesiana (capítulo~\capnum{bayes}) ou no apreçamento de derivativos, se fazem por simulação.
+\end{porque}
+
+\section{Como sortear de uma distribuição qualquer}
+
+Todo gerador começa produzindo uniformes em $[0,1)$. As outras distribuições saem delas por transformações. A mais
+geral é a \termo{transformada inversa}.
+
+\begin{proposicao}[transformada inversa]
+Seja $F$ uma FDA contínua e estritamente crescente, e $U$ uniforme em $[0,1]$. Então $X=F^{-1}(U)$ tem FDA $F$.
+\end{proposicao}
+
+\begin{demonstracao}
+$\Prob(X\le x)=\Prob(F^{-1}(U)\le x)=\Prob(U\le F(x))=F(x)$. A segunda igualdade aplica $F$, que é crescente, aos dois
+lados da desigualdade; a terceira usa que $\Prob(U\le u)=u$ para a uniforme.
+\end{demonstracao}
+
+A ideia é a figura~\ref{fig:inversa}: a uniforme sorteia uma altura no eixo vertical da FDA, e a inversa a leva para o
+eixo horizontal. Onde a FDA sobe rápido (onde a densidade é alta), uma faixa de alturas corresponde a um intervalo
+estreito de $x$, e os sorteios se acumulam ali.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=9cm,height=5cm,xmin=0,xmax=1.6,ymin=0,ymax=1.08,xlabel={$t$},ylabel={$F(t)$},
+  ytick={0,0.5,1},yticklabels={0,{0,5},1},xtick={0,0.5,1,1.5},xticklabels={0,{0,5},1,{1,5}},grid=none]
+  \addplot[azul,line width=1.2pt,samples=100,domain=0:1.6] {1-exp(-3*x)};
+  \foreach \u in {0.15,0.4,0.65,0.9} {
+    \pgfmathsetmacro\t{-ln(1-\u)/3}
+    \edef\seta{\noexpand\draw[acento,-{Stealth[length=2mm]}] (axis cs:0,\u) -- (axis cs:\t,\u) -- (axis cs:\t,0);}
+    \seta
+  }
+  \node[acento,font=\small,anchor=west] at (axis cs:0.02,0.97) {$u$ sorteado};
+  \node[acento,font=\small,anchor=west] at (axis cs:0.85,0.12) {$t=F^{-1}(u)$};
+\end{axis}
+\end{tikzpicture}
+\caption{A transformada inversa para a exponencial de taxa 3, cuja FDA é $F(t)=1-e^{-3t}$. Cada uniforme $u$ no eixo
+vertical vira $t=-\ln(1-u)/3$ no eixo horizontal. Alturas igualmente espaçadas viram tempos que se concentram perto
+de zero, onde a densidade é maior.}
+\label{fig:inversa}
+\end{figure}
+
+Para a exponencial, resolver $u=1-e^{-\lambda t}$ dá $t=-\ln(1-u)/\lambda$. Para a normal, $F^{-1}$ não tem fórmula,
+mas as bibliotecas a calculam (\code{ppf} e \code{inverse\_cdf}), e o truque funciona do mesmo jeito.
+
+\comparar{cap11_inversa}
+
+Na prática, as bibliotecas usam métodos mais rápidos para cada distribuição, mas a transformada inversa é a ideia geral
+e a que se usa quando se precisa de uma distribuição que a biblioteca não tem. Para distribuições discretas, o
+análogo é dividir $[0,1)$ em intervalos de comprimentos $p(x_1),p(x_2),\dots$ e ver em qual cai a uniforme.
+
+\section{Simulando um sistema}
+
+O verdadeiro poder da simulação aparece em problemas em que nenhuma fórmula pronta se aplica. Basta saber descrever o
+processo passo a passo.
+
+\begin{exemplo}[uma fila]
+Uma loja tem um caixa. Os clientes chegam em intervalos exponenciais com média de 2 minutos, e cada atendimento dura
+um tempo exponencial com média de 1,6 minuto. Num dia com 200 clientes, que começa com a fila vazia, quanto tempo um
+cliente espera, em média, antes de ser atendido? Com que frequência um dia ruim tem espera média acima de 10 minutos?
+
+A simulação segue cada cliente: ele chega, espera até o caixa ficar livre (se estiver ocupado), é atendido, e libera o
+caixa. Repetimos o dia 2000 vezes.
+\end{exemplo}
+
+\comparar{cap11_fila}
+
+A espera média é de uns 5,6 minutos, com erro padrão de Monte Carlo de 0,08, e cerca de 9\% dos dias têm espera média
+acima de 10 minutos: há muita variação de um dia para outro. A teoria das filas tem uma fórmula para a espera de longo
+prazo deste sistema, 6,4 minutos. Ela não dá a resposta para um dia de 200 clientes que começa vazio, e menos ainda a
+chance de um dia ruim. Com a simulação, perguntas do tipo ``e se contratarmos um segundo caixa?'' ou ``e se o
+atendimento ficar 10\% mais rápido?'' se respondem mudando duas linhas.
+
+\begin{nota}
+O passo a passo de quatro etapas vale para qualquer simulação:
+(1) descreva o processo com as distribuições de cada parte;
+(2) escreva uma função que simula \emph{uma} repetição e devolve o número que interessa;
+(3) rode-a muitas vezes, com semente fixa;
+(4) resuma com a média (ou a fração) \emph{e} o erro padrão de Monte Carlo, para saber em quantas casas confiar.
+\end{nota}
+
+\section{A simulação como verificação}
+
+Um último uso, talvez o mais importante para quem analisa dados: simular para checar se um método funciona. Se você
+quer saber se um procedimento estatístico acerta, invente um mundo em que conhece a resposta, gere dados desse mundo,
+aplique o procedimento, e veja quantas vezes ele acerta. Fizemos isso no capítulo~\capnum{limites}, com a média de
+exponenciais e o teorema central do limite. Faremos sempre na Parte III: para ver se um intervalo de 95\% contém o
+valor verdadeiro em 95\% das vezes, se um teste erra na taxa que promete, se um modelo de regressão recupera os
+coeficientes certos. Na dúvida sobre um método, simule.
+
+\begin{resumo}
+\begin{itemize}
+  \item Geradores pseudoaleatórios produzem sequências determinadas pela \emph{semente}. Fixá-la torna a análise
+        reprodutível. Não escolha a semente pelo resultado.
+  \item \emph{Monte Carlo}: estime $\E[g(X)]$ pela média de $g$ em $n$ sorteios. Probabilidades são médias de
+        indicadores.
+  \item O erro de Monte Carlo é $\sigma/\sqrt n$, independentemente da dimensão. Reporte sempre a estimativa com o seu
+        erro padrão.
+  \item \emph{Transformada inversa}: $F^{-1}(U)$, com $U$ uniforme, tem FDA $F$.
+  \item Para simular um sistema: descreva o processo, simule uma repetição, repita muitas vezes, resuma com média e erro
+        padrão.
+  \item Simule para verificar métodos: gere dados de um mundo conhecido e veja se o método acerta.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Estime por Monte Carlo a integral $\int_0^1e^{-x^2}dx$, escrevendo-a como $\E[e^{-U^2}]$ com $U$ uniforme.
+        Dê a estimativa com uma margem de 95\% e compare com o valor exato (use \code{scipy.special.erf}).
+  \item Quantos pontos são necessários, no exemplo do $\pi$, para que a margem de 95\% seja $\pm0{,}0001$?
+  \item Use a transformada inversa para sortear da distribuição com densidade $f(x)=2x$ em $[0,1]$. Confira com um
+        histograma.
+  \item Como sortear de uma geométrica (número de tentativas até o primeiro sucesso) usando só uniformes? Escreva o
+        código e confira a média $1/p$.
+  \item Simule o problema do álbum de figurinhas do capítulo~\capnum{discretas} com $N=100$ e estime o número esperado
+        de compras e o percentil 95. Compare a média com $N\,H_N\approx519$.
+  \item Na fila do exemplo, simule com dois caixas. Quanto cai a espera média?
+  \item Estime por simulação a probabilidade de que, em 30 lançamentos de uma moeda, apareça uma sequência de pelo menos
+        5 caras seguidas. Por que essa conta é difícil de fazer à mão?
+  \item Uma vareta de comprimento 1 é quebrada em dois pontos uniformes. Estime a probabilidade de que os três pedaços
+        formem um triângulo. (O valor exato é $1/4$.)
+  \item (Verificação) Gere $10\,000$ amostras de tamanho 20 de uma normal $\Normal(5,4)$. Em cada uma, calcule a
+        variância com divisor $n$ e com divisor $n-1$. Qual das duas tem média mais perto de 4? Isso confirma o que foi
+        dito no capítulo~\capnum{resumos}?
+  \item (Código) Implemente um gerador linear congruente simples, $x_{k+1}=(a\,x_k+c)\bmod m$, com $a=1103515245$,
+        $c=12345$, $m=2^{31}$, e use-o para estimar $\pi$. Depois faça um gráfico de $x_k$ contra $x_{k+1}$ para um $m$
+        pequeno, como 256. O que você vê?
+\end{exercicios}

@@ -1,0 +1,4 @@
+n =  1: assimetria 2.049, P(Z < 1,96) = 0.9486
+n =  2: assimetria 1.428, P(Z < 1,96) = 0.9510
+n =  5: assimetria 0.888, P(Z < 1,96) = 0.9562
+n = 30: assimetria 0.367, P(Z < 1,96) = 0.9647

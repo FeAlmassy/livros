@@ -1,0 +1,329 @@
+\chapter{Duas variáveis: covariância, correlação e tabelas}\label{cap:duas-variaveis}
+
+O gráfico de dispersão do capítulo anterior mostrou que pacientes com IMC mais alto tendem a ter progressão maior da
+doença. ``Tendem'' é uma palavra vaga. Este capítulo transforma essa tendência num número, a \termo{correlação}, mostra
+o que ele mede e o que não mede, e trata do caso de duas variáveis categóricas, com as tabelas de contingência. Ele
+termina com dois avisos que todo cientista de dados precisa levar para a vida: o paradoxo de Simpson e a diferença
+entre correlação e causa.
+
+Ao longo do capítulo, temos $n$ pares de observações $(x_1,y_1),\dots,(x_n,y_n)$: o IMC e a progressão de cada
+paciente, por exemplo.
+
+\section{A covariância}
+
+Divida o gráfico de dispersão em quatro quadrantes, com uma reta vertical na média $\bar x$ e uma horizontal na média
+$\bar y$ (figura~\ref{fig:quadrantes}). Se as variáveis ``andam juntas'', a maioria dos pontos cai nos quadrantes de
+cima à direita (as duas acima da média) e de baixo à esquerda (as duas abaixo). Nesses dois quadrantes, os desvios
+$x_i-\bar x$ e $y_i-\bar y$ têm o mesmo sinal, e o produto deles é positivo. Nos outros dois, o produto é negativo.
+Somar os produtos mede de que lado está a maioria.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=1.25cm,y=1.05cm]
+  \fill[verde!10!fundopagina] (3,4) rectangle (6,6.3); \fill[verde!10!fundopagina] (0.3,1) rectangle (3,4);
+  \fill[vermelho!8!fundopagina] (0.3,4) rectangle (3,6.3); \fill[vermelho!8!fundopagina] (3,1) rectangle (6,4);
+  \draw[eixo] (0.3,1) -- (6.3,1) node[right] {$x$}; \draw[eixo] (0.3,1) -- (0.3,6.5) node[above] {$y$};
+  \foreach \x in {1,...,5} {\draw[comentario] (\x,0.92) -- (\x,1.08); \node[below,font=\small,comentario] at (\x,1) {\x};}
+  \foreach \y in {2,...,6} {\draw[comentario] (0.22,\y) -- (0.38,\y); \node[left,font=\small,comentario] at (0.3,\y) {\y};}
+  \draw[acento,line width=0.9pt,dashed] (3,1) -- (3,6.3) node[above,font=\small] {$\bar x=3$};
+  \draw[acento,line width=0.9pt,dashed] (0.3,4) -- (6,4) node[right,font=\small] {$\bar y=4$};
+  \node[verde!70!black,font=\small\bfseries] at (5.3,5.9) {$+\times+$};
+  \node[verde!70!black,font=\small\bfseries] at (1.0,1.4) {$-\times-$};
+  \node[vermelho,font=\small\bfseries] at (1.0,5.9) {$-\times+$};
+  \node[vermelho,font=\small\bfseries] at (5.3,1.4) {$+\times-$};
+  \foreach \px/\py/\pr in {1/2/4,2/4/0,3/5/0,4/4/0,5/5/2} {
+    \fill[azul] (\px,\py) circle (2.6pt);
+    \node[font=\footnotesize,azul,above right=-1pt] at (\px,\py) {\pr};
+  }
+\end{tikzpicture}
+\caption{Os cinco pares do exemplo~\ref{ex:covariancia}, com as médias tracejadas. Nos quadrantes verdes, o produto dos
+desvios é positivo. Nos vermelhos, negativo. Os números azuis são os produtos $(x_i-\bar x)(y_i-\bar y)$ de cada ponto.
+Os pontos sobre uma das retas tracejadas têm produto zero.}
+\label{fig:quadrantes}
+\end{figure}
+
+\begin{definicao}[covariância]
+A \termo{covariância} (amostral) de $x$ e $y$ é
+\[
+  s_{xy}=\frac1{n-1}\sum_{i=1}^n(x_i-\bar x)(y_i-\bar y).
+\]
+\end{definicao}
+
+\begin{exemplo}[covariância à mão]\label{ex:covariancia}
+Para os pares $(1,2)$, $(2,4)$, $(3,5)$, $(4,4)$, $(5,5)$: $\bar x=3$ e $\bar y=4$. Os desvios de $x$ são
+$-2,-1,0,1,2$, e os de $y$ são $-2,0,1,0,1$. Os produtos são $4,0,0,0,2$, que somam 6. Logo $s_{xy}=6/4=1{,}5$: positiva,
+porque os pontos sobem da esquerda para a direita.
+\end{exemplo}
+
+Repare que $s_{xx}$, a covariância de $x$ com ele mesmo, é a variância $s_x^2$. A covariância tem um problema sério:
+depende das unidades. Medir a altura em centímetros em vez de metros multiplica a covariância por 100, sem que a
+relação entre as variáveis mude em nada. Por isso, o número $199{,}75$ que o código abaixo calcula, para IMC e
+progressão, não diz se a relação é forte ou fraca. Precisamos de uma versão sem unidade.
+
+\section{A correlação de Pearson}
+
+\begin{definicao}[coeficiente de correlação]
+O \termo{coeficiente de correlação} (de Pearson) de $x$ e $y$ é
+\[
+  r=\frac{s_{xy}}{s_x\,s_y}=\frac{\sum(x_i-\bar x)(y_i-\bar y)}{\sqrt{\sum(x_i-\bar x)^2}\,\sqrt{\sum(y_i-\bar y)^2}}.
+\]
+\end{definicao}
+
+Na segunda forma, os $n-1$ se cancelam. Dividir pelos desvios padrão equivale a calcular a covariância dos escores $z$
+(capítulo~\capnum{resumos}), que não têm unidade: $r=\frac1{n-1}\sum z_{x,i}\,z_{y,i}$.
+
+No exemplo~\ref{ex:covariancia}: $\sum(x_i-\bar x)^2=4+1+0+1+4=10$ e $\sum(y_i-\bar y)^2=4+0+1+0+1=6$. Então
+$r=6/\sqrt{10\cdot6}=6/\sqrt{60}\approx0{,}775$.
+
+\begin{teorema}[propriedades da correlação]\label{teo:correlacao}
+\begin{enumerate}[label=(\alph*)]
+  \item $-1\le r\le1$.
+  \item $r=1$ exatamente quando todos os pontos estão numa reta crescente, e $r=-1$ quando estão numa reta decrescente.
+  \item $r$ não muda se trocarmos $x$ por $ax+b$ com $a>0$ (mudança de unidade). Com $a<0$, só muda o sinal.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+Junte os desvios em dois vetores de $\R^n$, $\vet u=(x_1-\bar x,\dots,x_n-\bar x)$ e $\vet v=(y_1-\bar y,\dots,y_n-\bar y)$.
+A fórmula de $r$ é exatamente
+\[
+  r=\frac{\vet u\cdot\vet v}{\norma{\vet u}\,\norma{\vet v}},
+\]
+o \emph{cosseno do ângulo} entre $\vet u$ e $\vet v$. Pela desigualdade de Cauchy--Schwarz, $|\vet u\cdot\vet v|\le\norma{\vet
+u}\norma{\vet v}$, o que dá (a). A igualdade vale só quando um vetor é múltiplo do outro, $\vet v=c\,\vet u$, ou seja,
+$y_i-\bar y=c(x_i-\bar x)$ para todo $i$: os pontos estão numa reta de inclinação $c$, o que dá (b). Para (c), trocar
+$x_i$ por $ax_i+b$ troca $\vet u$ por $a\vet u$, e o cosseno não muda quando $a>0$.
+\end{demonstracao}
+
+A demonstração mostra uma ideia bonita, que volta na regressão: a correlação é um ângulo. Correlação 0 quer dizer que os
+vetores de desvios são perpendiculares. Correlação $\pm1$ quer dizer que eles são paralelos.
+
+\comparar{cap04_correlacao}
+
+A correlação entre IMC e progressão é 0,59: positiva e moderada. A \code{np.corrcoef} devolve a matriz $2\times2$ das
+correlações (a de cada variável consigo mesma é 1). O Rust aproveita a observação acima: a variância é a covariância
+de uma variável com ela mesma.
+
+\subsection{O que um valor de $r$ parece}
+
+Ler um valor de $r$ exige prática. A figura~\ref{fig:galeria} mostra nuvens de 80 pontos simulados com correlações de
+$-0{,}9$ a $0{,}9$. Até $|r|\approx0{,}5$, a tendência é difícil de ver a olho. E o último painel mostra a limitação
+mais importante do coeficiente.
+
+\input{figuras/dados/cap04_galeria.tex}
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\foreach \k/\i/\j in {p0/0/0,p1/1/0,p2/2/0,p3/0/1,p4/1/1,p5/2/1} {
+  \begin{axis}[at={(\i*4.9cm,-\j*4.3cm)},width=4.6cm,height=4.4cm,xtick=\empty,ytick=\empty,axis lines=box,
+    axis line style={comentario!60!fundopagina},title={\small $r=\csname rgal\k\endcsname$}]
+    \addplot[only marks,mark=*,mark size=1.2pt,azul!75!fundopagina] table[x=x,y=y,col sep=comma] {figuras/dados/cap04_\k.csv};
+  \end{axis}
+}
+\end{tikzpicture}
+\caption{Oitenta pontos simulados em cada painel. Nos cinco primeiros, a relação é linear, com correlação crescente. No
+último, $y$ depende fortemente de $x$ (é uma parábola com ruído), mas a correlação é quase zero.}
+\label{fig:galeria}
+\end{figure}
+
+\begin{atencao}[Correlação mede só relação \emph{linear}]
+No último painel, $y$ é quase uma função de $x$, mas $r\approx0$: do lado esquerdo os pontos descem, do direito sobem,
+e os dois efeitos se cancelam na soma dos produtos. Correlação zero quer dizer ``nenhuma tendência \emph{em linha
+reta}'', não ``nenhuma relação''. Mais um motivo para desenhar antes de calcular.
+\end{atencao}
+
+\subsection{A matriz de correlação}
+
+Com muitas variáveis, calculamos a correlação de todas as duplas de uma vez e as organizamos numa
+\termo{matriz de correlação}: a entrada $(i,j)$ é a correlação entre a variável $i$ e a variável $j$. A matriz é
+simétrica, com uns na diagonal. Num mapa de calor (figura~\ref{fig:matriz-corr}), as cores tornam os padrões visíveis.
+É um dos primeiros gráficos que se faz ao receber um conjunto de dados novo.
+
+\comparar{cap04_matriz}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.55\linewidth]{figuras/cap04_matriz.pdf}
+\caption{A matriz de correlação de idade, IMC, pressão e progressão, desenhada pelo \code{sns.heatmap}. Vermelho é
+correlação positiva, azul é negativa, e quanto mais forte a cor, mais longe de zero. Das três variáveis, o IMC é a que
+mais se correlaciona com a progressão.}
+\label{fig:matriz-corr}
+\end{figure}
+
+\section{Correlação de postos (Spearman)}
+
+A correlação de Pearson usa os desvios em relação à média, e por isso herda a fragilidade da média: um único valor
+absurdo pode destruí-la. Há uma alternativa robusta, baseada na mesma ideia que torna a mediana robusta: usar só a
+\emph{ordem} dos valores.
+
+\begin{definicao}[correlação de Spearman]
+O \termo{posto} de um valor é a sua posição na lista ordenada: 1 para o menor, 2 para o seguinte, e assim por diante
+(valores empatados recebem a média das posições que ocupam). A \termo{correlação de Spearman} é a correlação de
+Pearson entre os postos de $x$ e os postos de $y$.
+\end{definicao}
+
+Um valor absurdo vira apenas ``o menor'' ou ``o maior'' e, como posto, fica a uma distância de no máximo $n-1$ dos
+outros, não importa quão absurdo seja. Além disso, Spearman vale 1 sempre que $y$ cresce junto com $x$, mesmo que não em
+linha reta (por exemplo, $y=x^3$ com $x>0$). Ele mede relações \termo{monótonas}, não só lineares.
+
+O exemplo simula 20 pontos em que $y$ acompanha $x$ com um pouco de ruído e depois estraga um único valor de $y$.
+
+\comparar{cap04_spearman}
+
+Sem o valor atípico, as duas correlações são altas (0,96 e 0,94). Depois de mudar \emph{um} valor entre 20, a
+correlação de Pearson cai para $-0{,}04$, como se não houvesse relação nenhuma. A de Spearman continua em 0,75. O Rust
+calcula os postos ordenando as posições, e depois aplica a mesma função de Pearson aos postos. É literalmente a
+definição. Ele lê os pontos que o Python gravou, porque os geradores das duas linguagens sorteiam números diferentes
+(capítulo~\capnum{dados}).
+
+\section{Duas variáveis categóricas: tabelas de contingência}
+
+Quando as duas variáveis são categóricas, não há média nem desvio para multiplicar. O resumo natural é contar quantas
+observações caem em cada combinação de categorias.
+
+\begin{definicao}[tabela de contingência]
+Uma \termo{tabela de contingência} (ou tabela de dupla entrada) tem uma linha para cada categoria de uma variável, uma
+coluna para cada categoria da outra, e em cada célula o número de observações com aquela combinação. As somas das linhas
+e das colunas, nas margens, são as \termo{frequências marginais}.
+\end{definicao}
+
+Para ter duas variáveis categóricas nos dados dos pacientes, criamos duas a partir das numéricas: ``IMC $\ge30$''
+(obesidade, pelo critério da Organização Mundial da Saúde) e ``progressão alta'' (acima da mediana). A função
+\code{pd.crosstab} monta a tabela.
+
+\comparar{cap04_contingencia}
+
+Os números brutos enganam: há mais pacientes com progressão alta entre os de IMC abaixo de 30 (142) do que entre os de
+IMC acima de 30 (79). Mas os grupos têm tamanhos muito diferentes (343 e 99). A comparação certa é dentro de cada
+linha. Com \code{normalize="index"}, o \code{crosstab} divide cada linha pelo seu total: 41,4\% dos pacientes sem
+obesidade têm progressão alta, contra 79,8\% dos obesos. Essas frações são \termo{frequências condicionais}: a fração de
+progressão alta \emph{dado que} o paciente é obeso. O capítulo~\capnum{condicional} transforma essa ideia na
+probabilidade condicional.
+
+\begin{atencao}[Compare proporções, não contagens]
+Grupos de tamanhos diferentes só se comparam por proporções. ``A maioria dos acidentes acontece perto de casa'' não
+prova que perto de casa é mais perigoso: é lá que passamos a maior parte do tempo dirigindo.
+\end{atencao}
+
+\section{O paradoxo de Simpson}
+
+Às vezes, uma tendência que aparece em cada um dos grupos se \emph{inverte} quando os grupos são juntados. Um exemplo
+real e famoso vem de um estudo de 1986 (Charig e colegas) que comparou dois tratamentos para cálculos renais.
+
+\comparar{cap04_simpson}
+
+Para pedras pequenas, o tratamento A teve 93,1\% de sucesso, contra 86,7\% do B. Para pedras grandes, A teve 73,0\%,
+contra 68,8\% do B. O tratamento A é melhor nos dois casos. Mas, juntando todos os pacientes, B parece melhor: 82,6\%
+contra 78,0\%.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=11cm,height=5.6cm,ybar,bar width=0.55cm,ymin=60,ymax=100,grid=none,
+  symbolic x coords={pequena,grande,total},xtick=data,enlarge x limits=0.25,
+  area legend,legend style={draw=none,font=\small,at={(0.98,0.98)},anchor=north east},ylabel={sucesso (\%)},
+  nodes near coords,every node near coord/.append style={font=\footnotesize,
+  /pgf/number format/fixed,/pgf/number format/fixed zerofill,/pgf/number format/precision=1}]
+  \addplot[fill=azul!35!fundopagina,draw=azul] coordinates {(pequena,93.1) (grande,73.0) (total,78.0)};
+  \addplot[fill=acento!35!fundopagina,draw=acento] coordinates {(pequena,86.7) (grande,68.8) (total,82.6)};
+  \legend{tratamento A,tratamento B}
+\end{axis}
+\end{tikzpicture}
+\caption{O paradoxo de Simpson nos cálculos renais. A ganha nas pedras pequenas e nas grandes, mas perde no total. Aqui
+o eixo começa em 60 só para separar as barras. Compare as alturas dentro de cada grupo, não os comprimentos.}
+\label{fig:simpson}
+\end{figure}
+
+Não há erro de conta. A explicação está em \emph{quem} recebeu cada tratamento. O tratamento A foi usado sobretudo nas
+pedras grandes (263 dos 350 pacientes), que são casos difíceis, com menos sucesso em qualquer tratamento. O B foi usado
+sobretudo nas pequenas (270 dos 350), que são fáceis. O total de A fica puxado para baixo porque A recebeu os casos
+difíceis, não porque ele é pior. O tamanho da pedra é uma variável de confusão (capítulo~\capnum{dados}): influencia
+tanto a escolha do tratamento quanto o resultado.
+
+\begin{porque}[Então qual número usar, o separado ou o total?]
+Aqui, o separado: o médico sabe o tamanho da pedra antes de escolher o tratamento, e para qualquer tamanho A é melhor.
+Mas não existe regra automática: a resposta depende de como as variáveis se influenciam, o que vem do conhecimento do
+problema, não dos dados. O que a estatística ensina é desconfiar de comparações entre grupos que podem ter composições
+diferentes. Esse é, de novo, o argumento a favor do sorteio: se uma moeda tivesse decidido o tratamento, pedras grandes
+e pequenas teriam se dividido igualmente entre A e B, e o paradoxo não apareceria.
+\end{porque}
+
+\section{Correlação não é causalidade}
+
+O IMC tem correlação 0,59 com a progressão da doença. Isso prova que o excesso de peso acelera o diabetes? Não. Os dados
+são observacionais, e a correlação seria a mesma se as duas coisas tivessem uma causa comum (hábitos, genética) ou se a
+causa fosse na direção contrária. Uma correlação entre $X$ e $Y$ pode vir de pelo menos quatro situações
+(figura~\ref{fig:causas}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[v/.style={draw,circle,line width=0.8pt,minimum size=0.8cm,font=\small},
+  c/.style={-{Stealth[length=2.2mm]},line width=0.9pt},t/.style={font=\small,align=center,text width=2.9cm}]
+  \node[v,draw=azul] (x1) at (0,0) {$X$}; \node[v,draw=azul] (y1) at (1.6,0) {$Y$};
+  \draw[c,azul] (x1) -- (y1); \node[t,anchor=north] at (0.8,-0.6) {$X$ causa $Y$};
+  \node[v,draw=azul] (x2) at (3.6,0) {$X$}; \node[v,draw=azul] (y2) at (5.2,0) {$Y$};
+  \draw[c,acento] (y2) -- (x2); \node[t,anchor=north] at (4.4,-0.6) {$Y$ causa $X$\\ (causa reversa)};
+  \node[v,draw=azul] (x3) at (7.2,0) {$X$}; \node[v,draw=azul] (y3) at (8.8,0) {$Y$};
+  \node[v,draw=amarelo] (z3) at (8.0,1.3) {$Z$};
+  \draw[c,amarelo] (z3) -- (x3); \draw[c,amarelo] (z3) -- (y3); \node[t,anchor=north] at (8.0,-0.6) {uma causa comum $Z$\\ (confusão)};
+  \node[v,draw=azul] (x4) at (10.8,0) {$X$}; \node[v,draw=azul] (y4) at (12.4,0) {$Y$};
+  \draw[auxiliar,line width=0.8pt] (x4) -- (y4); \node[t,anchor=north] at (11.6,-0.6) {acaso\\ (coincidência)};
+\end{tikzpicture}
+\caption{Quatro explicações para uma correlação entre $X$ e $Y$. Os dados de um estudo observacional, sozinhos, em geral
+não distinguem entre elas.}
+\label{fig:causas}
+\end{figure}
+
+\begin{itemize}
+  \item \emph{Causa reversa}: cidades com mais policiais têm mais crimes. Os policiais causam crimes, ou as cidades com
+        mais crimes contratam mais policiais?
+  \item \emph{Confusão}: o sorvete e os afogamentos do capítulo~\capnum{dados}, ambos causados pelo calor.
+  \item \emph{Acaso}: com milhares de variáveis num banco de dados, algumas duplas terão correlação alta por pura
+        coincidência. Procure o suficiente e você encontra, por exemplo, uma série anual qualquer que acompanha outra
+        sem relação nenhuma. Duas séries que crescem com o tempo, como a população e o número de celulares, sempre
+        parecem correlacionadas.
+\end{itemize}
+
+Para estabelecer causa, o caminho mais seguro é o experimento aleatorizado. Quando ele é impossível (não se pode
+sortear quem vai fumar), a área da \termo{inferência causal} desenvolveu métodos para tirar conclusões causais de dados
+observacionais com hipóteses explícitas, mas esse assunto está além deste livro.
+
+\begin{resumo}
+\begin{itemize}
+  \item A \emph{covariância} $s_{xy}=\frac1{n-1}\sum(x_i-\bar x)(y_i-\bar y)$ é positiva quando as variáveis sobem juntas,
+        mas depende das unidades.
+  \item A \emph{correlação} $r=s_{xy}/(s_xs_y)$ é o cosseno do ângulo entre os vetores de desvios: fica entre $-1$ e 1,
+        vale $\pm1$ só em retas perfeitas e não depende das unidades.
+  \item $r$ mede só relação \emph{linear}: $r\approx0$ não quer dizer ``sem relação''.
+  \item A \emph{correlação de Spearman} é a de Pearson aplicada aos postos. É robusta a atípicos e mede relações
+        monótonas.
+  \item Para duas variáveis categóricas, a \emph{tabela de contingência} conta as combinações. Compare proporções
+        dentro de cada grupo, não contagens.
+  \item \emph{Paradoxo de Simpson}: uma tendência presente em cada grupo pode se inverter no total, por causa de uma
+        variável de confusão.
+  \item Correlação não é causalidade: pode haver causa reversa, confusão ou acaso.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Para os pares $(1,5)$, $(2,3)$, $(3,4)$, $(4,1)$, $(5,2)$, calcule a covariância e a correlação. Desenhe os
+        pontos e confira o sinal.
+  \item Mostre que $s_{xy}=\dfrac{\sum x_iy_i-n\bar x\bar y}{n-1}$ (é a versão da fórmula alternativa da variância para
+        a covariância).
+  \item As temperaturas de uma semana foram medidas em graus Celsius e tiveram correlação 0,8 com as vendas de sorvete.
+        Qual seria a correlação com as temperaturas em Fahrenheit ($F=1{,}8C+32$)? E com a temperatura ``negativa''
+        $-C$?
+  \item Dê um exemplo, com cinco pares de números, em que $y$ é uma função exata de $x$ e mesmo assim $r=0$.
+        (Sugestão: use $x=-2,-1,0,1,2$.)
+  \item Calcule os postos de 10, 30, 20, 20, 50 (lembre que valores empatados recebem a média das posições).
+  \item Os valores $x=1,2,3,4,5$ e $y=1,8,27,64,125$ ($y=x^3$) têm correlação de Spearman igual a quanto? E a de Pearson
+        é maior ou menor que isso? Confira em Python.
+  \item Numa universidade, 40\% dos homens e 30\% das mulheres que se candidataram foram aceitos. Descreva como é
+        possível que, em \emph{cada} curso, a taxa de aceitação das mulheres seja maior que a dos homens.
+  \item Na tabela de contingência dos pacientes, que fração dos pacientes com progressão alta tem IMC $\ge30$? Compare
+        com a fração de obesos com progressão alta (0,798). Por que os números são diferentes?
+  \item Um estudo descobriu que pessoas que tomam café vivem mais. Proponha uma variável de confusão e uma explicação
+        por causa reversa.
+  \item (Código) Calcule a matriz de correlação de Spearman dos pacientes com o comando\\ \code{df.corr(method="spearman")} e
+        compare com a de Pearson. Alguma correlação muda muito?
+\end{exercicios}

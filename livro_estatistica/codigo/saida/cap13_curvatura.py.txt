@@ -1,0 +1,3 @@
+curvatura -l''(EMV) = 5.508  (fórmula n/taxa² = 5.508)
+erro padrão = 1/raiz(curvatura) = 0.4261
+intervalo aproximado de 95%: [2.18, 3.85]

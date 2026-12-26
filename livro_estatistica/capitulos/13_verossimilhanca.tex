@@ -1,0 +1,180 @@
+\chapter{Máxima verossimilhança}\label{cap:verossimilhanca}
+
+O capítulo anterior ensinou a \emph{julgar} estimadores. Falta uma receita para \emph{construí-los}. Para a média e a
+proporção, o estimador natural é óbvio. Mas qual o melhor estimador da taxa de uma exponencial, dos parâmetros de uma
+regressão logística, dos pesos de uma rede neural? A resposta mais usada em toda a estatística e em aprendizado de
+máquina é a \termo{máxima verossimilhança}: escolha os valores dos parâmetros que tornam os dados observados os mais
+prováveis possíveis. Este capítulo apresenta a ideia, mostra como calculá-la à mão e no computador, e explica por que
+a curvatura da verossimilhança dá, de brinde, o erro padrão.
+
+\section{A ideia}
+
+Uma moeda de procedência duvidosa foi lançada 10 vezes e deu 7 caras. Qual o valor mais plausível para a probabilidade
+$p$ de cara? Para cada $p$ candidato, podemos calcular a probabilidade de observar exatamente o que observamos:
+\[
+  L(p)=\Prob(7\text{ caras em }10\dado p)=\binom{10}7p^7(1-p)^3.
+\]
+Com $p=0{,}5$, isso dá 0,117; com $p=0{,}7$, dá 0,267; com $p=0{,}9$, dá 0,057. O valor $p=0{,}7$ torna os dados mais
+de duas vezes mais prováveis que a moeda honesta. Vista como função de $p$, com os dados fixos, $L(p)$ é a
+\termo{função de verossimilhança}.
+
+\begin{definicao}[verossimilhança e estimador de máxima verossimilhança]
+Sejam $x_1,\dots,x_n$ observações independentes de uma distribuição com função de probabilidade (ou densidade)
+$f(x\dado\theta)$. A \termo{verossimilhança} é
+\[
+  L(\theta)=\prod_{i=1}^nf(x_i\dado\theta),
+\]
+vista como função do parâmetro $\theta$, com os dados fixos. O \termo{estimador de máxima verossimilhança} (EMV) é o
+valor $\hat\theta$ que maximiza $L(\theta)$.
+\end{definicao}
+
+\begin{atencao}[Verossimilhança não é probabilidade do parâmetro]
+$L(0{,}7)=0{,}267$ \emph{não} quer dizer que há 26,7\% de chance de $p$ ser 0,7. É a probabilidade dos \emph{dados},
+supondo $p=0{,}7$. A verossimilhança nem soma 1 quando se varia $p$. Para falar em probabilidade de um parâmetro, é
+preciso o raciocínio bayesiano do capítulo~\capnum{bayes}.
+\end{atencao}
+
+\comparar{cap13_moeda}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap13_moeda.pdf}
+\caption{A verossimilhança de $p$ depois de 7 caras em 10 lançamentos, e o seu logaritmo. As duas curvas têm o máximo
+no mesmo ponto, $\hat p=0{,}7$, porque o logaritmo é crescente.}
+\label{fig:verossimilhanca}
+\end{figure}
+
+\section{O logaritmo e a receita}
+
+A verossimilhança é um produto de $n$ termos, cada um geralmente menor que 1. Com muitos dados, ela fica
+astronomicamente pequena (com 442 pacientes, da ordem de $10^{-776}$), fora do alcance dos números de ponto flutuante.
+E produtos são chatos de derivar. As duas coisas se resolvem com o logaritmo, que transforma o produto em soma e,
+por ser crescente, não muda o ponto de máximo. Trabalhamos sempre com a \termo{log-verossimilhança}
+\[
+  \ell(\theta)=\ln L(\theta)=\sum_{i=1}^n\ln f(x_i\dado\theta).
+\]
+A receita, então, é a do cálculo: derive $\ell$, iguale a zero, resolva (e confira que é um máximo).
+
+\begin{exemplo}[a moeda, de novo]
+Com $k$ caras em $n$ lançamentos, $\ell(p)=k\ln p+(n-k)\ln(1-p)+\text{constante}$. Derivando,
+\[
+  \ell'(p)=\frac kp-\frac{n-k}{1-p}=0\iff k(1-p)=(n-k)p\iff p=\frac kn.
+\]
+O EMV é a proporção amostral: $\hat p=k/n$, o estimador que qualquer um usaria. A máxima verossimilhança recupera a
+intuição nos casos simples, e é isso que dá confiança para usá-la nos difíceis.
+\end{exemplo}
+
+\begin{exemplo}[a taxa de uma exponencial]\label{ex:emv-exponencial}
+Com tempos $t_1,\dots,t_n$ de uma exponencial de taxa $\lambda$, cada densidade é $\lambda e^{-\lambda t_i}$ e
+\[
+  \ell(\lambda)=n\ln\lambda-\lambda\sum t_i,\qquad\ell'(\lambda)=\frac n\lambda-\sum t_i=0\iff\hat\lambda=\frac1{\bar t}.
+\]
+A taxa estimada é o inverso do tempo médio: se os clientes chegam a cada 20 minutos em média, a taxa é de 3 por hora.
+\end{exemplo}
+
+\begin{exemplo}[a normal]
+Com dados de uma $\Normal(\mu,\sigma^2)$,
+$\ell(\mu,\sigma^2)=-\frac n2\ln(2\pi\sigma^2)-\frac1{2\sigma^2}\sum(x_i-\mu)^2$. Derivando em $\mu$, o máximo está em
+$\hat\mu=\bar x$, qualquer que seja $\sigma$. Derivando em $\sigma^2$ e substituindo, $\hat\sigma^2=\frac1n\sum(x_i-\bar
+x)^2$: com divisor $n$, não $n-1$. O EMV da variância é \emph{viesado}, o que mostra que máxima verossimilhança e não
+viés são critérios diferentes. Com $n$ grande, a diferença some.
+\end{exemplo}
+
+\comparar{cap13_normal}
+
+\begin{porque}[Por que minimizar a soma de quadrados]
+Na expressão de $\ell(\mu,\sigma^2)$ da normal, maximizar em $\mu$ é o mesmo que \emph{minimizar}
+$\sum(x_i-\mu)^2$. Essa observação vai muito longe: se o erro de um modelo é normal, a máxima verossimilhança é o
+método dos mínimos quadrados. É por isso que a regressão linear (capítulo~\capnum{regressao}) minimiza a soma dos
+quadrados dos resíduos. Da mesma forma, a ``perda de entropia cruzada'' que se minimiza para treinar classificadores,
+da regressão logística às redes neurais, é exatamente menos a log-verossimilhança de um modelo de Bernoulli.
+\end{porque}
+
+\section{Quando não há fórmula: otimização numérica}
+
+Na maioria dos modelos reais, a equação $\ell'(\theta)=0$ não tem solução em fórmula fechada. Isso não é problema:
+maximizar uma função é o que os otimizadores numéricos fazem. No \code{scipy}, \code{optimize.minimize} (ou
+\code{minimize\_scalar}, com um só parâmetro) \emph{minimiza}, então passamos $-\ell$. Todas as distribuições do
+\code{scipy.stats} também têm um método \code{fit}, que calcula o EMV diretamente. O programa confere os três caminhos
+com 50 tempos sorteados de uma exponencial de taxa 3. Em Rust, maximizamos $\ell$ com a \emph{busca da seção áurea},
+um método simples que vai estreitando um intervalo que contém o máximo.
+
+\comparar{cap13_exponencial}
+
+O otimizador acha o mesmo valor que a fórmula, até a quarta casa. (Os números do Python e do Rust diferem porque os
+dados sorteados diferem.) Quando a log-verossimilhança é \emph{côncava}, como em todos os exemplos deste capítulo e na
+regressão logística, há um único máximo, e qualquer otimizador razoável o encontra. Em modelos complicados, como redes
+neurais, pode haver muitos máximos locais, e o resultado depende do ponto de partida.
+
+\section{A curvatura e o erro padrão}
+
+A forma da log-verossimilhança perto do máximo diz quão bem os dados determinam o parâmetro. Se ela é \emph{pontuda},
+afastar-se um pouco de $\hat\theta$ derruba muito a verossimilhança, e só valores muito próximos de $\hat\theta$ são
+plausíveis. Se ela é \emph{achatada}, uma faixa larga de valores explica os dados quase igualmente bem. A medida da
+``pontudeza'' é a curvatura, menos a segunda derivada no máximo, que se chama \termo{informação observada}:
+\[
+  I(\hat\theta)=-\ell''(\hat\theta),\qquad\EP(\hat\theta)\approx\frac1{\sqrt{I(\hat\theta)}}.
+\]
+Para a moeda, $-\ell''(\hat p)=n/\big(\hat p(1-\hat p)\big)$, e o erro padrão é $\sqrt{\hat p(1-\hat p)/n}$, a fórmula
+do capítulo anterior. Para a exponencial, $-\ell''(\lambda)=n/\lambda^2$, e o erro padrão é $\hat\lambda/\sqrt n$.
+Quanto mais dados, mais pontuda fica a curva: a informação cresce com $n$, e o erro padrão cai com $\sqrt n$.
+
+\comparar{cap13_curvatura}
+
+O programa calcula a segunda derivada numericamente, por diferenças finitas, e confere com a fórmula. Com o erro
+padrão, monta um intervalo de 95\% como no capítulo~\capnum{limites}: estimativa $\pm1{,}96$ erros padrão. É assim que
+o \code{statsmodels} calcula os erros padrão de todos os modelos ajustados por máxima verossimilhança, com várias
+variáveis: a informação vira a matriz de segundas derivadas (a hessiana), e os erros padrão saem da sua inversa.
+
+\section{Por que confiar no EMV}
+
+A máxima verossimilhança não é só uma receita conveniente. Sob condições bem gerais (modelo correto, parâmetros não
+na borda do espaço possível, número fixo de parâmetros), o EMV tem três propriedades quando $n$ cresce:
+\begin{itemize}
+  \item é \emph{consistente}: converge para o valor verdadeiro;
+  \item é \emph{assintoticamente normal}: $\hat\theta\approx\Normal\big(\theta,1/I(\theta)\big)$, o que justifica o
+        intervalo da seção anterior;
+  \item é \emph{assintoticamente eficiente}: nenhum outro estimador consistente tem, para $n$ grande, variância
+        menor. (É o \emph{limite de Cramér--Rao}.)
+\end{itemize}
+Em resumo, com amostras grandes, o EMV é o melhor que se pode fazer. Com amostras pequenas, ele pode ter viés (como na
+variância da normal) e outros estimadores podem ser melhores. E tudo depende de o modelo estar certo. Se os dados não
+vêm da família suposta, o EMV estima o membro da família ``mais próximo'' dos dados, o que pode ou não ser útil.
+
+\begin{resumo}
+\begin{itemize}
+  \item A \emph{verossimilhança} $L(\theta)=\prod f(x_i\dado\theta)$ é a probabilidade dos dados observados, vista como
+        função do parâmetro. Não é a probabilidade do parâmetro.
+  \item O \emph{EMV} maximiza $L$, ou, equivalentemente, a log-verossimilhança $\ell=\sum\ln f(x_i\dado\theta)$.
+  \item Exemplos: $\hat p=k/n$; $\hat\lambda=1/\bar t$; $\hat\mu=\bar x$ e $\hat\sigma^2$ com divisor $n$ na normal.
+  \item Sem fórmula fechada, maximiza-se numericamente (\code{scipy.optimize}, \code{.fit}).
+  \item Com erros normais, máxima verossimilhança é mínimos quadrados. A entropia cruzada é $-\ell$ de um modelo de
+        Bernoulli.
+  \item A curvatura $-\ell''(\hat\theta)$ dá o erro padrão: $\EP\approx1/\sqrt{-\ell''(\hat\theta)}$.
+  \item Para $n$ grande, o EMV é consistente, aproximadamente normal e o mais eficiente possível.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Uma moeda deu 3 caras em 3 lançamentos. Qual o EMV de $p$? Você o usaria? O que isso diz sobre o EMV com
+        amostras pequenas?
+  \item Mostre que o EMV da taxa $\lambda$ de uma Poisson, com contagens $x_1,\dots,x_n$, é $\bar x$. Calcule a
+        curvatura e o erro padrão.
+  \item O número de tentativas até o primeiro sucesso é geométrico, $\Prob(X=k)=(1-p)^{k-1}p$. Ache o EMV de $p$ com
+        observações $x_1,\dots,x_n$.
+  \item Com dados uniformes em $[0,\theta]$, escreva a verossimilhança e mostre que o EMV é $\max x_i$. Por que a
+        receita da derivada não funciona aqui?
+  \item Complete a conta do EMV de $\sigma^2$ na normal: derive $\ell$ em relação a $\sigma^2$ e resolva.
+  \item Mostre que maximizar a verossimilhança de um modelo $Y_i\sim\Normal(a+bx_i,\sigma^2)$ é o mesmo que minimizar
+        $\sum(y_i-a-bx_i)^2$.
+  \item Em classificação binária, um modelo prevê probabilidades $\hat p_i$ e observam-se rótulos $y_i\in\{0,1\}$.
+        Escreva a log-verossimilhança de Bernoulli e compare com a ``perda logística'' (\emph{log loss}) do
+        \code{sklearn.metrics.log\_loss}.
+  \item No exemplo da exponencial, quantas observações seriam necessárias para um erro padrão de 0,1 na taxa, se a taxa
+        for perto de 3?
+  \item (Código) Ajuste por máxima verossimilhança uma lognormal e uma gama à progressão da doença (\code{target}),
+        com \code{stats.lognorm.fit} e \code{stats.gamma.fit}. Qual tem maior log-verossimilhança? Faça um Q-Q plot de
+        cada uma.
+  \item (Código) Simule $2000$ amostras de tamanho 50 da exponencial de taxa 3 e calcule o EMV em cada uma. Faça o
+        histograma: ele é aproximadamente normal? O desvio padrão bate com $3/\sqrt{50}$? E a média, bate com 3?
+\end{exercicios}

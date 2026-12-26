@@ -1,0 +1,5 @@
+5! = 120
+arranjos de 10 tomados 3 a 3: 720
+combinações de 10 tomadas 3 a 3: 120
+720 120
+Mega-Sena: 50063860 jogos; P(acertar com um) = 2.00e-08

@@ -1,0 +1,6 @@
+média da população: 48.52
+amostra 1: média 47.63
+amostra 2: média 51.20
+amostra 3: média 46.97
+amostra 4: média 55.17
+amostra 5: média 46.90

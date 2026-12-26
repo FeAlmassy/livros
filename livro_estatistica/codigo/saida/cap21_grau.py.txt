@@ -1,0 +1,5 @@
+grau  1: EQM treino 0.189, teste 0.273
+grau  3: EQM treino 0.070, teste 0.136
+grau  5: EQM treino 0.056, teste 0.124
+grau 10: EQM treino 0.051, teste 0.130
+grau 15: EQM treino 0.043, teste 0.305

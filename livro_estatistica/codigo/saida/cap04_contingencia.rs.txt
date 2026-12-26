@@ -1,0 +1,2 @@
+IMC < 30 : baixa 201, alta 142, fração alta 0.414
+IMC >= 30: baixa  20, alta  79, fração alta 0.798

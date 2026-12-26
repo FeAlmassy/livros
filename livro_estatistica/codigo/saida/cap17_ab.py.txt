@@ -1,0 +1,3 @@
+P(B > A) = 0.9982
+lift: mediana 12.9%, IC 95% [4.0%, 22.6%]
+perda esperada se escolher B: 2.2e-06

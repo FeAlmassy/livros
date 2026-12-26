@@ -1,0 +1,6 @@
+janela h = 22.80
+densidade em 50: 0.003578
+densidade em 100: 0.004945
+densidade em 150: 0.003849
+densidade em 200: 0.003113
+densidade em 300: 0.001394

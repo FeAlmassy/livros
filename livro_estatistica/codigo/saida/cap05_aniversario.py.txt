@@ -1,0 +1,3 @@
+n = 10: exata 0.1169, simulada 0.1187
+n = 23: exata 0.5073, simulada 0.5034
+n = 50: exata 0.9704, simulada 0.9735

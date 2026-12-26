@@ -1,0 +1,185 @@
+\chapter{Regressão logística e classificação}\label{cap:logistica}
+
+Muitas das perguntas de ciência de dados têm resposta sim ou não. O cliente vai cancelar a assinatura? A transação é
+fraude? O paciente vai ter progressão alta da doença? A regressão linear prevê números, e usá-la para uma resposta 0/1
+produz ``probabilidades'' abaixo de 0 e acima de 1. A \termo{regressão logística} resolve isso modelando a
+probabilidade com uma curva em S. Ela é o modelo de classificação mais usado, a base para entender redes neurais (cada
+neurônio de saída de um classificador é uma regressão logística), e um bom primeiro modelo para qualquer problema
+binário. Este capítulo apresenta o modelo, a interpretação dos coeficientes pela razão de chances, o ajuste por máxima
+verossimilhança e as métricas para avaliar um classificador.
+
+\section{O modelo}
+
+Seja $Y\in\{0,1\}$ e $p(x)=\Prob(Y=1\dado x)$. Em vez de modelar $p$ diretamente como uma reta, a regressão logística
+modela uma transformação dela, o \termo{logit} ou log da chance:
+\[
+  \ln\frac{p(x)}{1-p(x)}=\beta_0+\beta_1x_1+\cdots+\beta_kx_k.
+\]
+A \termo{chance} (\emph{odds}) $p/(1-p)$ é a forma de expressar probabilidades das casas de apostas: probabilidade 0,75
+é chance de 3 para 1. O logaritmo da chance vai de $-\infty$ a $+\infty$, e por isso pode ser igualado a uma reta sem
+problema. Invertendo,
+\[
+  p(x)=\frac1{1+e^{-(\beta_0+\beta_1x_1+\cdots+\beta_kx_k)}}=\sigma(\eta),\qquad\eta=\beta_0+\beta_1x_1+\cdots,
+\]
+onde $\sigma(\eta)=1/(1+e^{-\eta})$ é a \termo{função logística} (ou \emph{sigmoide}): uma curva em S que leva qualquer
+número real para o intervalo $(0,1)$ (figura~\ref{fig:sigmoide}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=9cm,height=4.4cm,xmin=-6,xmax=6,ymin=0,ymax=1.05,xlabel={$\eta$},ylabel={$\sigma(\eta)$},
+  ytick={0,0.5,1},yticklabels={0,{0,5},1},grid=none]
+  \addplot[azul,line width=1.4pt,samples=100,domain=-6:6] {1/(1+exp(-x))};
+  \draw[auxiliar] (axis cs:-6,0.5) -- (axis cs:0,0.5) -- (axis cs:0,0);
+  \draw[auxiliar] (axis cs:-6,1) -- (axis cs:6,1);
+\end{axis}
+\end{tikzpicture}
+\caption{A função logística. Para $\eta$ muito negativo, a probabilidade é quase 0; para $\eta$ muito positivo, quase 1;
+e $\eta=0$ corresponde a probabilidade 0,5. Perto do centro, a curva é quase reta.}
+\label{fig:sigmoide}
+\end{figure}
+
+\section{Ajuste e interpretação}
+
+O modelo se ajusta por máxima verossimilhança (capítulo~\capnum{verossimilhanca}). Cada $Y_i$ é uma Bernoulli com
+probabilidade $p_i=\sigma(\eta_i)$, e a log-verossimilhança é
+\[
+  \ell(\vet\beta)=\sum_{i=1}^n\big[y_i\ln p_i+(1-y_i)\ln(1-p_i)\big],
+\]
+que é menos a \emph{entropia cruzada} (ou \emph{log loss}) que se minimiza para treinar classificadores. Não há fórmula
+fechada para o máximo, mas a log-verossimilhança é côncava, e o método de Newton converge em poucas iterações. Cada
+passo resolve um sistema linear parecido com as equações normais, $X^{\mathsf T}WX\,\Delta=X^{\mathsf T}(\vet y-\vet
+p)$, com pesos $W=p_i(1-p_i)$. Por isso o método também se chama \emph{mínimos quadrados reponderados iterativamente}
+(IRLS). É o que o Rust implementa, em 25 iterações, e o que o \code{statsmodels} faz por dentro. A matriz
+$X^{\mathsf T}WX$ é a informação (a curvatura da log-verossimilhança), e a raiz da diagonal da sua inversa dá os erros
+padrão.
+
+O programa modela a chance de progressão alta (acima da mediana) em função do IMC e da pressão.
+
+\comparar{cap20_logistica}
+
+\paragraph{Razão de chances.} Os coeficientes estão na escala do log da chance, pouco intuitiva. O jeito usual de
+interpretá-los é exponenciar: aumentar $x_j$ em uma unidade, com as outras variáveis fixas, \emph{multiplica} a chance
+por $e^{\beta_j}$, a \termo{razão de chances} (\emph{odds ratio}). Aqui, cada ponto a mais de IMC multiplica a chance de
+progressão alta por 1,26, um aumento de 26\%, e cada mmHg a mais de pressão a multiplica por 1,04. Dez pontos de IMC
+multiplicam a chance por $1{,}257^{10}\approx9{,}8$.
+
+\paragraph{Probabilidades.} Para comunicar o resultado, probabilidades previstas costumam ser mais claras que razões de
+chances. Com pressão 90, um paciente com IMC 22 tem probabilidade prevista de 24\% de progressão alta; com IMC 32, 76\%.
+Repare que o efeito de um ponto de IMC sobre a \emph{probabilidade} não é constante: ele é maior no meio da curva em S
+e menor nas pontas, perto de 0 ou de 1.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap20_logistica.pdf}
+\caption{A regressão logística da progressão alta (1) ou baixa (0) em função do IMC. Os pontos estão espalhados
+verticalmente para não se sobreporem. A curva laranja é a probabilidade prevista, que sobe de menos de 10\% para quase
+100\% ao longo da faixa de IMC.}
+\label{fig:logistica}
+\end{figure}
+
+\section{De probabilidades a decisões}
+
+O modelo prevê probabilidades. Para decidir (tratar ou não, bloquear a transação ou não), é preciso um \termo{corte}:
+classificar como positivo quem tem probabilidade acima de $c$. Cada caso cai então numa das quatro células da
+\termo{matriz de confusão} (tabela~\ref{tab:confusao}), a mesma estrutura dos erros tipo I e II do
+capítulo~\capnum{testes} e do teste diagnóstico do capítulo~\capnum{condicional}.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+  \toprule
+  & realmente positivo & realmente negativo \\
+  \midrule
+  previsto positivo & verdadeiro positivo (VP) & falso positivo (FP)\\
+  previsto negativo & falso negativo (FN) & verdadeiro negativo (VN)\\
+  \bottomrule
+\end{tabular}
+\caption{A matriz de confusão de um classificador.}
+\label{tab:confusao}
+\end{table}
+
+Das quatro contagens saem as métricas usuais:
+\begin{itemize}
+  \item \termo{acurácia} $=(\text{VP}+\text{VN})/n$: a fração de acertos;
+  \item \termo{precisão} $=\text{VP}/(\text{VP}+\text{FP})$: dos que o modelo chamou de positivos, quantos eram;
+  \item \termo{revocação} ou sensibilidade $=\text{VP}/(\text{VP}+\text{FN})$: dos positivos, quantos o modelo pegou;
+  \item \termo{especificidade} $=\text{VN}/(\text{VN}+\text{FP})$: dos negativos, quantos o modelo reconheceu como
+        negativos.
+\end{itemize}
+
+\comparar{cap20_avaliacao}
+
+Com corte 0,5, o modelo acerta 72\% dos casos. Baixando o corte para 0,3, ele passa a pegar 89\% dos pacientes de
+progressão alta (revocação), ao custo de mais alarmes falsos (precisão cai para 62\%) e de uma acurácia menor. Qual
+corte é melhor depende dos \emph{custos} dos erros. Num rastreamento de doença grave, perder um caso (falso negativo)
+é muito pior que pedir um exame a mais (falso positivo), e o corte deve ser baixo. Num filtro de spam, mandar um
+e-mail importante para a lixeira é pior, e o corte deve ser alto. O corte 0,5 não tem nada de especial.
+
+\begin{atencao}[Acurácia engana com classes raras]
+Se 1\% das transações são fraudes, um ``modelo'' que diz sempre ``não é fraude'' tem acurácia de 99\% e não serve para
+nada. Com classes desbalanceadas, olhe a precisão e a revocação da classe rara, ou as métricas que não dependem do
+corte, como a AUC.
+\end{atencao}
+
+\subsection{A curva ROC e a AUC}
+
+Para avaliar o modelo independentemente do corte, a \termo{curva ROC} mostra, para todos os cortes possíveis, a taxa de
+verdadeiros positivos (revocação) contra a taxa de falsos positivos (1 $-$ especificidade). Um modelo inútil fica sobre
+a diagonal; um perfeito passa pelo canto superior esquerdo (figura~\ref{fig:roc}).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.5\linewidth]{figuras/cap20_roc.pdf}
+\caption{A curva ROC do modelo com IMC e pressão. Cada ponto da curva corresponde a um corte. A área sob a curva (AUC)
+é 0,79. A diagonal pontilhada é o desempenho de um sorteio ao acaso.}
+\label{fig:roc}
+\end{figure}
+
+A \termo{AUC} (\emph{area under the curve}) resume a curva num número entre 0,5 (acaso) e 1 (perfeição), e tem uma
+interpretação bonita: é a probabilidade de que um caso positivo sorteado ao acaso receba do modelo uma probabilidade
+maior que um caso negativo sorteado ao acaso. O programa em Rust a calcula exatamente assim, comparando todos os pares
+(positivo, negativo). Com AUC de 0,79, o modelo ordena corretamente 79\% desses pares.
+
+\begin{nota}
+Uma última qualidade importa quando as probabilidades serão usadas como probabilidades (para calcular um prêmio de
+seguro ou priorizar clientes): a \termo{calibração}. Um modelo calibrado acerta as frequências: entre os casos com
+probabilidade prevista de 30\%, cerca de 30\% são positivos. A regressão logística costuma ser bem calibrada; muitos
+modelos de aprendizado de máquina (florestas, \emph{boosting}, redes) não são, e precisam ser recalibrados. O
+\code{sklearn} tem \code{calibration\_curve} para conferir.
+\end{nota}
+
+\begin{resumo}
+\begin{itemize}
+  \item A regressão logística modela $\ln\big(p/(1-p)\big)$ como uma combinação linear; $p=\sigma(\eta)=1/(1+e^{-\eta})$.
+  \item Ajuste por máxima verossimilhança (Newton, IRLS); minimizar a entropia cruzada é o mesmo.
+  \item $e^{\beta_j}$ é a razão de chances: o fator pelo qual a chance se multiplica quando $x_j$ aumenta uma unidade.
+  \item Para decidir, escolha um corte pelos custos dos erros. Matriz de confusão: VP, FP, FN, VN; acurácia, precisão,
+        revocação, especificidade.
+  \item A acurácia engana com classes raras. A curva ROC e a AUC avaliam o modelo em todos os cortes.
+  \item AUC $=\Prob(\text{escore de um positivo}>\text{escore de um negativo})$.
+  \item Calibração: as probabilidades previstas batem com as frequências observadas?
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Converta em chance e em log da chance as probabilidades 0,1; 0,5; 0,8 e 0,99.
+  \item Um modelo tem $\ln(\text{chance})=-3+0{,}5x$. Qual a probabilidade prevista para $x=0$, $x=6$ e $x=10$? Para
+        que $x$ a probabilidade é 0,5?
+  \item Com os coeficientes do capítulo, calcule à mão a probabilidade prevista de progressão alta para IMC 28 e pressão
+        100.
+  \item Mostre que a derivada de $\sigma(\eta)$ é $\sigma(\eta)\big(1-\sigma(\eta)\big)$. Em que ponto ela é máxima? O
+        que isso diz sobre onde uma variável tem mais efeito sobre a probabilidade?
+  \item Um classificador de fraude teve VP $=80$, FP $=400$, FN $=20$ e VN $=99\,500$. Calcule a acurácia, a precisão e a
+        revocação. O modelo é bom?
+  \item Explique a relação entre a matriz de confusão e o problema do teste diagnóstico do capítulo~\capnum{condicional}.
+        Que métrica corresponde ao valor preditivo positivo?
+  \item Por que a AUC não muda se todas as probabilidades previstas forem elevadas ao quadrado?
+  \item Explique por que não se deve usar a regressão linear comum para uma resposta 0/1. O que acontece com as
+        previsões para valores extremos de $x$?
+  \item (Código) Ajuste o modelo logístico com as dez variáveis do conjunto completo de diabetes. A AUC melhora? Use
+        \code{sklearn.linear\_model.LogisticRegression} e compare os coeficientes com os do \code{statsmodels}.
+        (Cuidado: o \code{sklearn} usa regularização por padrão; passe \code{penalty=None}.)
+  \item (Código) Faça o gráfico de calibração do modelo com IMC e pressão, com a função \code{calibration\_curve}
+        (do módulo \code{sklearn.calibration}) e 10 faixas. O modelo é bem calibrado?
+\end{exercicios}

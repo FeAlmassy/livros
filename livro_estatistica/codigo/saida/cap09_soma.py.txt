@@ -1,0 +1,4 @@
+Var(X) = 19.52, Var(Y) = 191.30, Cov(X, Y) = 24.16
+Var(X + Y) direto:   259.15
+Var + Var + 2 Cov:   259.15
+só Var + Var:        210.82

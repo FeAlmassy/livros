@@ -1,0 +1,4 @@
+esperado sob independência:
+ [[171.5 171.5]
+ [ 49.5  49.5]]
+qui² = 45.31, g.l. = 1, p = 1.7e-11

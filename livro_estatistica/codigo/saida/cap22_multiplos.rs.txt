@@ -1,0 +1,6 @@
+sem correção: 65 reais, 38 falsos
+  fração de falsas descobertas 0.37
+Bonferroni: 6 reais, 0 falsos
+  fração de falsas descobertas 0.00
+BH (FDR 5%): 22 reais, 3 falsos
+  fração de falsas descobertas 0.12

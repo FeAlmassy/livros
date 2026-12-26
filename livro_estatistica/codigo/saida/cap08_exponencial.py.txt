@@ -1,0 +1,5 @@
+média 0.3333 h = 20 min
+P(T > 30 min) = 0.2231   (e^(-1.5) = 0.2231)
+mediana 13.9 min
+P(T > 1,5 | T > 1) = 0.2231
+simulado: média 19.99 min, P(T > 30 min) 0.2236

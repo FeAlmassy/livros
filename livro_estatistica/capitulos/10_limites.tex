@@ -1,0 +1,234 @@
+\chapter{Os teoremas limite}\label{cap:limites}
+
+Dois teoremas sustentam quase toda a estatística. A \termo{lei dos grandes números} diz que a média de muitas
+observações independentes se aproxima da média da distribuição: é por isso que amostras grandes ``acertam'' e que
+simulações funcionam. O \termo{teorema central do limite} diz algo mais surpreendente: a média de muitas observações
+tem, aproximadamente, distribuição \emph{normal}, qualquer que seja a distribuição das observações. É por isso que a
+normal aparece em toda parte, e é ele que permite calcular margens de erro, intervalos de confiança e testes na Parte
+III. Este capítulo enuncia os dois, demonstra o primeiro, e mostra com simulações o que eles dizem e onde falham.
+
+\section{Duas desigualdades}
+
+Antes da lei dos grandes números, precisamos de duas desigualdades que limitam a probabilidade de uma variável cair
+longe da média, sabendo pouco sobre ela.
+
+\begin{teorema}[desigualdade de Markov]\label{teo:markov}
+Se $X\ge0$ e $a>0$, então $\Prob(X\ge a)\le\dfrac{\E[X]}a$.
+\end{teorema}
+
+\begin{demonstracao}
+Seja $I$ o indicador do evento $\{X\ge a\}$. Sempre vale $aI\le X$: quando $I=1$, $X\ge a$; quando $I=0$, $X\ge0$.
+Tomando esperanças, $a\,\Prob(X\ge a)=\E[aI]\le\E[X]$.
+\end{demonstracao}
+
+Se a renda média de uma cidade é 3 mil reais, no máximo um terço da população ganha 9 mil ou mais, porque, se mais
+gente ganhasse isso, a média seria maior. A desigualdade usa só a média e o fato de $X$ não ser negativa.
+
+\begin{teorema}[desigualdade de Chebyshev]\label{teo:chebyshev}
+Se $X$ tem média $\mu$ e variância $\sigma^2$, então, para todo $k>0$,
+\[
+  \Prob\big(|X-\mu|\ge k\sigma\big)\le\frac1{k^2}.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Aplique Markov à variável não negativa $(X-\mu)^2$ com $a=k^2\sigma^2$:
+$\Prob\big((X-\mu)^2\ge k^2\sigma^2\big)\le\E[(X-\mu)^2]/(k^2\sigma^2)=1/k^2$. E $(X-\mu)^2\ge k^2\sigma^2$ é o mesmo
+que $|X-\mu|\ge k\sigma$.
+\end{demonstracao}
+
+É a versão probabilística da desigualdade de Chebyshev para dados do capítulo~\capnum{resumos}, com a mesma mensagem:
+a menos de $k$ desvios padrão da média está pelo menos $1-1/k^2$ da probabilidade, em \emph{qualquer} distribuição.
+Para a normal, os números reais são muito melhores (95\% contra 75\% em $k=2$), mas Chebyshev não precisa saber qual é
+a distribuição, e é isso que a torna útil numa demonstração.
+
+\section{A lei dos grandes números}
+
+\begin{teorema}[lei (fraca) dos grandes números]\label{teo:lgn}
+Sejam $X_1,X_2,\dots$ i.i.d. com média $\mu$ e variância $\sigma^2$ finita, e $\bar X_n$ a média das $n$ primeiras.
+Para qualquer margem $\varepsilon>0$,
+\[
+  \Prob\big(|\bar X_n-\mu|\ge\varepsilon\big)\xrightarrow[n\to\infty]{}0.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Pelo teorema~\ref{teo:media-amostral}, $\bar X_n$ tem média $\mu$ e variância $\sigma^2/n$. Por Chebyshev, com
+$k\sigma=\varepsilon$ aplicado a $\bar X_n$,
+\[
+  \Prob\big(|\bar X_n-\mu|\ge\varepsilon\big)\le\frac{\Var(\bar X_n)}{\varepsilon^2}=\frac{\sigma^2}{n\varepsilon^2},
+\]
+que vai a zero quando $n$ cresce.
+\end{demonstracao}
+
+Em palavras: por menor que seja a margem $\varepsilon$ que você tolera, a chance de a média errar por mais do que ela
+pode ser feita tão pequena quanto se queira, bastando aumentar $n$. A demonstração dá até uma receita (conservadora)
+de quanto aumentar. Existe também uma \emph{lei forte}, que diz que, com probabilidade 1, a sequência $\bar X_n$
+converge para $\mu$. A diferença entre as duas é técnica e não importa para o que fazemos aqui.
+
+A lei dos grandes números justifica duas coisas que fizemos desde o capítulo~\capnum{probabilidade}. A leitura de
+probabilidade como frequência a longo prazo: a frequência de um evento é a média dos indicadores, que converge para a
+esperança do indicador, a probabilidade. E a simulação: estimar uma esperança pela média de muitas repetições
+simuladas funciona porque a média converge.
+
+\comparar{cap10_lgn}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap10_lgn.pdf}
+\caption{Vinte sequências de lançamentos de um dado, com a média acumulada de cada uma (eixo horizontal em escala
+logarítmica). Todas se aproximam de 3,5. As curvas tracejadas marcam $3{,}5\pm2\sigma/\sqrt n$: o funil dentro do qual
+a média fica em cerca de 95\% das vezes, e que se estreita com $\sqrt n$.}
+\label{fig:lgn}
+\end{figure}
+
+\begin{atencao}[A lei dos grandes números não ``compensa'' o passado]
+Se uma moeda deu 10 caras seguidas, a lei dos grandes números \emph{não} diz que coroas virão para compensar. Os
+próximos lançamentos continuam com probabilidade $1/2$. A média se aproxima de $1/2$ porque os 10 lançamentos iniciais
+ficam diluídos em milhares de outros, não porque sejam corrigidos. É a falácia do jogador, de novo.
+\end{atencao}
+
+\subsection{Quando a lei falha}
+
+A hipótese de que a média $\mu$ existe (e, na nossa demonstração, a variância) não é um detalhe técnico. A
+\termo{distribuição de Cauchy} tem densidade $f(x)=\frac1{\pi(1+x^2)}$, que parece uma normal com caudas mais grossas.
+Mas as caudas decaem tão devagar que a integral $\int|x|f(x)\,dx$ é infinita: a Cauchy não tem média. E, sem média, a
+média amostral não converge para nada.
+
+\comparar{cap10_cauchy}
+
+A média das normais vai para zero, como manda a lei. A da Cauchy pula de um lado para o outro, sem se estabilizar,
+mesmo com um milhão de valores: a cada tanto aparece um valor gigantesco (o maior, no Python, passou de 400 mil) que
+arrasta a média sozinho. Na verdade, a média de $n$ Cauchys tem exatamente a mesma distribuição de \emph{uma} Cauchy:
+juntar mais dados não ajuda nada.
+
+\begin{porque}[Por que isso importa em ciência de dados]
+Dados com caudas muito pesadas são mais comuns do que parece: tamanhos de cidades, rendas, número de seguidores em
+redes sociais, valores de transações, tempo de carregamento de páginas. Neles, a média amostral pode ser dominada por
+poucos valores extremos e oscilar muito de uma amostra para outra. Antes de confiar numa média, olhe a distribuição.
+Com caudas pesadas, a mediana (que sempre converge) ou a média de logaritmos costumam ser resumos mais estáveis.
+\end{porque}
+
+\section{O teorema central do limite}
+
+A lei dos grandes números diz para onde $\bar X_n$ vai. O teorema central do limite diz como ela se espalha em torno
+desse ponto no caminho.
+
+\begin{teorema}[teorema central do limite]\label{teo:tcl}
+Sejam $X_1,X_2,\dots$ i.i.d. com média $\mu$ e variância $\sigma^2$ finita e positiva. Então, para todo $z$,
+\[
+  \Prob\Big(\frac{\bar X_n-\mu}{\sigma/\sqrt n}\le z\Big)\xrightarrow[n\to\infty]{}\Phi(z).
+\]
+Em palavras: a média padronizada tem, para $n$ grande, distribuição aproximadamente normal padrão. Equivalentemente,
+$\bar X_n$ é aproximadamente $\Normal(\mu,\sigma^2/n)$, e a soma $X_1+\cdots+X_n$ é aproximadamente
+$\Normal(n\mu,n\sigma^2)$.
+\end{teorema}
+
+A demonstração usa ferramentas (funções características ou funções geradoras de momentos) que estão além deste livro;
+ela está nos livros de Blitzstein e Hwang e de Wasserman, citados no início. Mas o fenômeno se vê
+com facilidade por simulação. A exponencial é bem assimétrica, com uma cauda longa à direita. O programa calcula médias
+de $n$ exponenciais, padroniza, e compara com a normal (figura~\ref{fig:tcl}).
+
+\comparar{cap10_tcl}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap10_tcl.pdf}
+\caption{Histogramas de $100\,000$ médias padronizadas de $n$ valores exponenciais, com a densidade normal padrão em
+laranja. Com $n=1$, é a própria exponencial (deslocada). A cada aumento de $n$, a assimetria diminui e a forma se
+aproxima do sino.}
+\label{fig:tcl}
+\end{figure}
+
+O que torna o teorema notável é que a forma final não depende da distribuição original. Médias de exponenciais, de
+uniformes, de Bernoullis, de dados com qualquer formato (com variância finita) acabam todas na mesma normal. Só o centro
+e a escala ($\mu$ e $\sigma/\sqrt n$) guardam a memória de onde vieram. É também a explicação para tantas variáveis
+naturais serem aproximadamente normais: uma altura é o resultado da soma de muitos efeitos pequenos (genes,
+alimentação, ambiente), e somas de muitos efeitos pequenos e independentes tendem à normal.
+
+\subsection{Quão grande é ``grande''?}
+
+O teorema é um limite e não diz a partir de que $n$ a aproximação é boa. A resposta depende da distribuição original.
+Para dados simétricos, como os de um dado, $n=5$ já dá uma normal razoável. Para dados assimétricos, demora mais. A
+saída do programa mede isso de duas formas. A \emph{assimetria} das médias cai como $2/\sqrt n$ (de 2 para 0,37 com
+$n=30$). E a probabilidade de a média padronizada ficar abaixo de 1,96, que na normal é 0,975, ainda está em 0,966 com
+$n=30$. O ``$n\ge30$'' que se lê em muitos livros é uma regra de bolso, não uma garantia: com dados muito assimétricos
+(rendas, valores de compras), pode ser preciso muito mais.
+
+\section{A aproximação normal da binomial}
+
+Uma binomial $\text{Bin}(n,p)$ é uma soma de $n$ Bernoullis independentes, e pelo teorema central do limite é
+aproximadamente $\Normal\big(np,\,np(1-p)\big)$ quando $n$ é grande. Na figura~\ref{fig:binomial-normal}, as barras da
+binomial com $n=100$ e $p=0{,}5$ se encaixam quase perfeitamente sob o sino.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=11cm,height=4.8cm,xmin=33,xmax=67,ymin=0,ymax=0.088,axis y line=none,
+  xtick={35,40,45,50,55,60,65},grid=none]
+  \addplot[ybar interval,fill=azul!25!fundopagina,draw=azul!60!fundopagina,line width=0.3pt]
+    table[x expr=\thisrow{k}-0.5,y=p,col sep=comma] {figuras/dados/cap10_binom.csv};
+  \addplot[acento,line width=1.2pt,samples=150,domain=33:67] {exp(-(x-50)^2/50)/(5*sqrt(2*pi))};
+  \draw[vermelho,line width=1pt,dashed] (axis cs:45.5,0) -- (axis cs:45.5,0.07) node[above,font=\scriptsize] {45,5};
+\end{axis}
+\end{tikzpicture}
+\caption{A binomial com $n=100$ e $p=0{,}5$ (barras) e a normal com a mesma média 50 e o mesmo desvio padrão 5
+(curva). Cada barra ocupa o intervalo de $k-0{,}5$ a $k+0{,}5$. Por isso, $\Prob(X\le45)$ corresponde à área até 45,5,
+e não até 45: é a correção de continuidade.}
+\label{fig:binomial-normal}
+\end{figure}
+
+Há um detalhe. A binomial só assume valores inteiros, e a barra do valor 45 ocupa o intervalo de 44,5 a 45,5. Para
+aproximar $\Prob(X\le45)$ pela normal, devemos integrar até 45,5, para incluir a barra inteira. Esse ajuste de meia
+unidade é a \termo{correção de continuidade}.
+
+\comparar{cap10_aproximacao}
+
+Sem a correção, a aproximação dá 0,159, longe dos 0,184 exatos. Com a correção, acerta as quatro casas. Hoje, com o
+computador calculando a binomial exata em microssegundos, a aproximação serve menos para fazer contas e mais para
+\emph{entender}. A proporção de sucessos $\hat p=X/n$ é aproximadamente normal, com média $p$ e desvio padrão
+$\sqrt{p(1-p)/n}$. Numa pesquisa eleitoral com $n=1000$ e $p$ perto de 0,5, esse desvio padrão é cerca de 0,016, e
+95\% das amostras dão um $\hat p$ a menos de $1{,}96\times0{,}016\approx0{,}031$ do valor verdadeiro. É a famosa
+``margem de erro de 3 pontos percentuais'' das pesquisas com mil entrevistados. O capítulo~\capnum{intervalos}
+transforma esse raciocínio num método.
+
+\begin{resumo}
+\begin{itemize}
+  \item \emph{Markov}: $\Prob(X\ge a)\le\E[X]/a$ para $X\ge0$. \emph{Chebyshev}: $\Prob(|X-\mu|\ge k\sigma)\le1/k^2$,
+        para qualquer distribuição.
+  \item \emph{Lei dos grandes números}: a média de $n$ observações i.i.d. se aproxima de $\mu$ quando $n$ cresce. Ela
+        justifica a leitura de probabilidade como frequência e o uso de simulações.
+  \item A lei exige que a média exista. Na Cauchy, e em dados com caudas pesadíssimas, a média amostral não se
+        estabiliza.
+  \item \emph{Teorema central do limite}: $(\bar X_n-\mu)/(\sigma/\sqrt n)$ é aproximadamente normal padrão para $n$
+        grande, qualquer que seja a distribuição (com variância finita).
+  \item Quão grande precisa ser $n$ depende da assimetria dos dados. ``$n\ge30$'' é só uma regra de bolso.
+  \item A binomial é aproximadamente normal com média $np$ e variância $np(1-p)$. Use a correção de continuidade
+        ($\pm0{,}5$). A proporção amostral tem erro padrão $\sqrt{p(1-p)/n}$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item O tempo médio de resposta de um servidor é 200 ms. Use Markov para limitar a fração de requisições que levam
+        mais de 1 segundo. Se também se sabe que o desvio padrão é 50 ms, o que Chebyshev diz sobre a fração fora do
+        intervalo de 100 a 300 ms?
+  \item Use a demonstração da lei dos grandes números para achar um $n$ que garanta, por Chebyshev,
+        $\Prob(|\bar X_n-\mu|\ge0{,}1)\le0{,}05$ para lançamentos de um dado ($\sigma^2=35/12$). Compare com o $n$
+        sugerido pelo teorema central do limite.
+  \item Uma moeda deu 7 caras nos 10 primeiros lançamentos. Qual o número esperado de caras nos primeiros $1000$
+        lançamentos, sabendo disso? E a fração esperada? O que isso diz sobre a ``compensação''?
+  \item A soma de 12 variáveis uniformes em $[0,1]$, menos 6, era usada antigamente para gerar normais padrão
+        aproximadas. Calcule a média e a variância dessa variável e explique por que ela funciona.
+  \item Um elevador aguenta 1000 kg. O peso de um adulto tem média 75 kg e desvio padrão 15 kg. Use o teorema central do
+        limite para estimar a probabilidade de 12 adultos ao acaso passarem do limite.
+  \item Use a aproximação normal, com correção de continuidade, para calcular a probabilidade de obter entre 45 e 55
+        caras (inclusive) em 100 lançamentos. Confira com a binomial exata no \code{scipy}.
+  \item Numa pesquisa com 2500 entrevistados, qual a margem de erro aproximada (com 95\%) para uma proporção perto de
+        50\%? E perto de 10\%?
+  \item Por que o teorema central do limite não se aplica à Cauchy? E por que se aplica a uma Bernoulli com $p=0{,}01$,
+        mesmo sendo tão assimétrica? Que $n$ seria razoável nesse caso?
+  \item Simule médias de $n$ valores de uma distribuição lognormal (\code{rng.lognormal(0, 1.5, size=...)}) para
+        $n=30$, $100$ e $1000$, e faça o gráfico Q-Q das médias. A partir de que $n$ a normal parece razoável?
+  \item (Código) Refaça a simulação da Cauchy com a \emph{mediana} acumulada no lugar da média. Ela se estabiliza? Em
+        que valor?
+\end{exercicios}

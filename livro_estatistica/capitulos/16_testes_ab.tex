@@ -1,0 +1,180 @@
+\chapter{Experimentos e testes A/B}\label{cap:testes-ab}
+
+Empresas de tecnologia rodam milhares de experimentos por ano. Um botão verde vende mais que um azul? O novo algoritmo
+de recomendação aumenta o tempo de uso? O desconto de 10\% traz clientes que ficam, ou só caçadores de promoção? Em um
+\termo{teste A/B}, os usuários são sorteados para ver a versão atual (A, o \emph{controle}) ou a nova (B, o
+\emph{tratamento}), e a diferença de comportamento entre os grupos estima o efeito da mudança. É a aplicação mais
+direta, e talvez a mais valiosa, dos três capítulos anteriores. Este capítulo mostra por que o sorteio é o ingrediente
+essencial, como analisar e planejar um teste, e os erros que mais aparecem na prática.
+
+\section{Por que sortear}
+
+No capítulo~\capnum{duas-variaveis}, vimos que correlação não implica causalidade: uma associação entre $X$ e $Y$
+pode vir de uma terceira variável que influencia as duas. Se compararmos os usuários que \emph{escolheram} usar uma
+funcionalidade nova com os que não escolheram, os dois grupos diferem em muito mais do que a funcionalidade: quem
+experimenta novidades costuma ser mais engajado de saída. A diferença observada mistura o efeito da funcionalidade com o
+efeito de quem são os usuários.
+
+O sorteio resolve isso de uma vez. Se é uma moeda que decide quem vê A e quem vê B, nenhuma característica dos usuários,
+observada ou não, pode estar associada ao grupo, exceto por acaso. Os dois grupos são, em média, iguais em tudo, menos
+na versão que viram (figura~\ref{fig:aleatorizacao}). Então uma diferença de resultado entre eles só pode ter duas
+causas: o tratamento, ou o acaso do sorteio. E o acaso do sorteio é exatamente o que os testes de hipóteses medem.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[caixa/.style={draw=#1,fill=#1!8!fundopagina,rounded corners,align=center,font=\small,
+  minimum height=1cm,minimum width=2.6cm}]
+  \node[caixa=comentario] (u) at (0,0) {usuários};
+  \node[draw=comentario,circle,font=\small,inner sep=2pt] (m) at (2.6,0) {sorteio};
+  \node[caixa=azul] (a) at (5.4,0.9) {grupo A\\ versão atual};
+  \node[caixa=acento] (b) at (5.4,-0.9) {grupo B\\ versão nova};
+  \node[caixa=azul] (ra) at (9,0.9) {conversão $\hat p_A$};
+  \node[caixa=acento] (rb) at (9,-0.9) {conversão $\hat p_B$};
+  \node[caixa=verde] (d) at (12.3,0) {efeito\\ $\hat p_B-\hat p_A$};
+  \draw[-{Stealth[length=2mm]}] (u) -- (m);
+  \draw[-{Stealth[length=2mm]}] (m) -- (a.west);
+  \draw[-{Stealth[length=2mm]}] (m) -- (b.west);
+  \draw[-{Stealth[length=2mm]}] (a) -- (ra);
+  \draw[-{Stealth[length=2mm]}] (b) -- (rb);
+  \draw[-{Stealth[length=2mm]}] (ra.east) -- (d);
+  \draw[-{Stealth[length=2mm]}] (rb.east) -- (d);
+  \node[font=\footnotesize,comentario,align=center] at (1.7,-1.75) {os grupos ficam iguais\\ em tudo, menos na versão};
+\end{tikzpicture}
+\caption{Num experimento aleatorizado, o sorteio cria dois grupos comparáveis. A diferença de resultados entre eles
+estima o efeito causal da versão nova, a menos do acaso do sorteio, que os testes e intervalos quantificam.}
+\label{fig:aleatorizacao}
+\end{figure}
+
+É por isso que o \emph{ensaio clínico aleatorizado} é o padrão para aprovar remédios, e por que um experimento vale
+mais que qualquer quantidade de dados observacionais. Quando o sorteio é possível, use-o.
+
+\section{Analisando um teste}
+
+O programa analisa um teste simulado com $20\,000$ usuários, sorteados meio a meio. A métrica é a
+\termo{taxa de conversão}: a fração de usuários que compraram. No mundo simulado, sabemos que a conversão verdadeira é
+10\% em A e 11\% em B.
+
+\comparar{cap16_ab}
+
+A análise tem três passos, e a saída mostra os três.
+
+\paragraph{1. Confira a alocação.} Antes de olhar o resultado, confira se o sorteio funcionou. Com divisão de 50\% para
+cada lado, os tamanhos dos grupos devem diferir só pelo acaso. Um teste qui-quadrado dos tamanhos (contra o esperado,
+meio a meio) detecta o \termo{desbalanço da razão de amostragem} (\emph{sample ratio mismatch}, SRM). Um SRM, com
+p-valor muito pequeno, indica um erro na implementação do teste: usuários perdidos de um dos lados, um redirecionamento
+que falha em alguns navegadores, robôs contados num grupo só. Com SRM, os grupos deixam de ser comparáveis, e o
+resultado não vale nada, por melhor que pareça. Aqui, $p=0{,}54$: nada de suspeito.
+
+\paragraph{2. Teste e intervalo.} A comparação de duas proporções é o teste $z$: a diferença $\hat p_B-\hat p_A$
+dividida pelo seu erro padrão, que, sob $H_0:p_A=p_B$, usa a proporção combinada dos dois grupos. O p-valor 0,004 é
+pequeno, e o intervalo de 95\% para a diferença, de 0,4 a 2,1 pontos percentuais, fica todo acima de zero.
+
+\paragraph{3. Leia o tamanho do efeito.} O \termo{lift} relativo, $\hat p_B/\hat p_A-1$, é a forma usual de comunicar o
+resultado: B converte 12,9\% mais que A. Mas é o intervalo que diz o que realmente sabemos: o efeito verdadeiro pode
+ser modesto (0,4 ponto, um lift de 4\%) ou grande (2,1 pontos, 22\%). Repare que o efeito verdadeiro do mundo
+simulado, 1 ponto, está dentro do intervalo, e que a estimativa pontual, 1,25 ponto, o superestima um pouco.
+
+\section{Planejando: quantos usuários?}
+
+A pergunta mais importante vem antes do teste: quantos usuários são necessários? A resposta sai do cálculo de poder do
+capítulo anterior, e depende de três escolhas: o nível $\alpha$ (em geral 5\%), o poder desejado (em geral 80\%) e o
+\termo{menor efeito detectável} (MDE, \emph{minimum detectable effect}): o menor efeito que valeria a pena detectar.
+
+\comparar{cap16_amostra}
+
+Os números assustam quem os vê pela primeira vez. Para detectar uma melhora de 10\% para 11\% são necessários uns 15
+mil usuários \emph{por grupo}. O nosso teste, com 10 mil por grupo, tinha poder de uns 65\%: tivemos alguma sorte. Para
+detectar metade desse efeito (10\% para 10,5\%), são necessários quatro vezes mais usuários, a lei da raiz de $n$ de
+novo. E conversões baixas pioram tudo: com base de 2\%, detectar o mesmo lift relativo de 10\% pede 80 mil por grupo.
+(Os números do Python e do Rust diferem levemente porque o \code{statsmodels} usa uma transformação de arco-seno da
+proporção, e o Rust usa a fórmula normal clássica; as duas aproximações são equivalentes na prática.)
+
+\begin{nota}
+Se o tráfego não permite detectar o efeito que você espera, há três saídas: rodar o teste por mais tempo, escolher uma
+métrica mais sensível (cliques em vez de compras, por exemplo) ou usar técnicas de redução de variância, como o CUPED,
+que usa o comportamento de cada usuário antes do teste como covariável numa regressão (capítulo~\capnum{regressao-multipla}).
+O que não se deve fazer é rodar um teste sem poder e interpretar ``não significativo'' como ``não há efeito''.
+\end{nota}
+
+\section{O perigo de espiar}
+
+O erro mais comum em testes A/B é o seguinte. O teste está rodando; todo dia, alguém olha o p-valor; no dia em que ele
+fica abaixo de 0,05, o teste é encerrado e o vencedor, declarado. Parece inofensivo, mas destrói a garantia de 5\% de
+falsos positivos. O p-valor oscila ao longo do teste, e, com muitas olhadas, a chance de ele cruzar 0,05 em
+\emph{algum} momento é muito maior que 5\%, mesmo sem efeito nenhum.
+
+O programa mede isso com \emph{testes A/A}: os dois grupos recebem exatamente a mesma versão, então qualquer
+``vencedor'' é um falso positivo. Em cada um dos 2000 testes simulados, o p-valor é calculado a cada 500 usuários.
+
+\comparar{cap16_espiar}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap16_espiar.pdf}
+\caption{O p-valor de um teste A/A (sem nenhum efeito real) calculado a cada 500 usuários por grupo, em escala
+logarítmica. Ele passeia, e cruza a linha de 0,05 em alguns momentos. Quem parasse o teste no primeiro cruzamento
+declararia um vencedor que não existe.}
+\label{fig:espiar}
+\end{figure}
+
+Olhando só no final, os falsos positivos ficam perto dos 5\% prometidos. Espiando 40 vezes e parando no primeiro
+$p<0{,}05$, eles sobem para 30\%: um em cada três ``vencedores'' seria ilusão. As soluções são decidir o tamanho da
+amostra antes e só olhar no fim, ou usar métodos feitos para olhar várias vezes: os \emph{testes sequenciais}, que
+exigem um p-valor menor em cada olhada para manter o erro total em 5\%, ou a abordagem bayesiana do próximo capítulo.
+
+\section{Outras armadilhas}
+
+\begin{itemize}
+  \item \emph{Muitas métricas, muitas variantes.} Com 20 métricas e nenhum efeito real, a chance de pelo menos uma dar
+        $p<0{,}05$ é de 64\%. Defina a métrica principal antes do teste. Com várias comparações, corrija os p-valores
+        (por exemplo, a correção de Bonferroni multiplica cada p-valor pelo número de testes; o capítulo~\capnum{armadilhas}
+        volta ao assunto).
+  \item \emph{Unidade de sorteio e de análise.} Se o sorteio é por usuário, a análise também deve ser por usuário. Tratar
+        cada \emph{visita} como uma observação independente, quando um usuário faz várias, subestima o erro padrão,
+        porque as visitas de uma mesma pessoa são correlacionadas.
+  \item \emph{Efeito novidade.} Usuários antigos podem clicar mais numa versão nova só por ser nova, e o efeito some em
+        semanas. Rode o teste por pelo menos um ou dois ciclos completos (semanas inteiras, por causa das diferenças
+        entre dias úteis e fins de semana).
+  \item \emph{Interferência.} Se os grupos interagem (um marketplace em que compradores de A e B disputam os mesmos
+        vendedores, uma rede social em que amigos estão em grupos diferentes), o sorteio por usuário não isola os
+        efeitos, e é preciso sortear grupos inteiros (cidades, períodos, comunidades).
+\end{itemize}
+
+\begin{resumo}
+\begin{itemize}
+  \item O sorteio torna os grupos comparáveis em tudo, exceto no tratamento. É o que permite ler uma diferença como
+        efeito causal.
+  \item Antes de tudo, confira a alocação (SRM). Depois, teste $z$ de duas proporções, intervalo para a diferença e
+        lift relativo.
+  \item Planeje $n$ pelo poder: fixe $\alpha$, poder e o menor efeito detectável. Efeitos pequenos e conversões baixas
+        pedem amostras enormes.
+  \item Não espie. Parar no primeiro $p<0{,}05$ multiplica os falsos positivos. Fixe $n$ antes ou use métodos
+        sequenciais.
+  \item Defina a métrica principal antes, analise na mesma unidade do sorteio, rode semanas inteiras e cuidado com
+        interferência entre os grupos.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Uma empresa compara clientes que usaram o cupom de desconto com os que não usaram e conclui que o cupom aumenta
+        o gasto médio em 30\%. Por que essa conclusão é frágil? Como você desenharia um experimento para responder à
+        mesma pergunta?
+  \item Num teste com divisão 50/50, o grupo A teve $50\,600$ usuários e o B, $49\,400$. Calcule o p-valor do teste de
+        SRM. O que você faria?
+  \item Num teste, A teve 200 conversões em 4000 usuários, e B, 240 em 4000. Calcule $\hat p_A$, $\hat p_B$, a
+        estatística $z$, o p-valor e o intervalo de 95\% para a diferença.
+  \item Quantos usuários por grupo são necessários para detectar uma melhora de 5\% para 6\% de conversão, com
+        $\alpha=0{,}05$ e poder de 80\%? E de 90\%?
+  \item Um site tem $2000$ visitantes por dia. Quanto tempo levaria o teste do exercício anterior?
+  \item Explique com suas palavras por que espiar o p-valor todo dia aumenta os falsos positivos, mesmo que cada olhada,
+        sozinha, tenha 5\% de chance de dar falso positivo.
+  \item Um teste A/B mediu 15 métricas e uma delas deu $p=0{,}02$. As outras deram $p>0{,}2$. Como você reportaria o
+        resultado?
+  \item Por que, num teste com sorteio por usuário, não se deve tratar cada página vista como uma observação
+        independente? O que acontece com o erro padrão?
+  \item (Código) Simule $1000$ testes A/B com efeito verdadeiro de 10\% para 11\% e $5000$ usuários por grupo. Em que
+        fração deles o teste dá significativo? Entre os significativos, qual é o lift médio estimado? Compare com o
+        lift verdadeiro de 10\%. (Esse exagero é a ``maldição do vencedor''.)
+  \item (Código) Modifique a simulação do espiar para usar o limite de Bonferroni, $0{,}05/40$, em cada olhada. Os falsos
+        positivos voltam para perto de 5\%? O que isso custa em poder?
+\end{exercicios}

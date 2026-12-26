@@ -1,0 +1,7 @@
+corte 0.5: VP 157, FP 61, FN 64, VN 160
+  acurácia 0.717, precisão 0.720
+  revocação 0.710
+corte 0.3: VP 197, FP 122, FN 24, VN 99
+  acurácia 0.670, precisão 0.618
+  revocação 0.891
+AUC = 0.790

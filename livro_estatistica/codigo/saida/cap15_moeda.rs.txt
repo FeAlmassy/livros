@@ -1,0 +1,2 @@
+p-valor exato: 0.0569
+z = 2.00; p-valor pela normal: 0.0455

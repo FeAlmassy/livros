@@ -1,0 +1,416 @@
+\chapter{Probabilidade: a linguagem do acaso}\label{cap:probabilidade}
+
+Na Parte I, olhamos para dados que já estavam na nossa frente. A partir de agora, a pergunta muda: \emph{de onde vêm} os
+dados, e o que eles diriam se pudéssemos repetir a coleta? Uma amostra sorteada podia ter saído diferente. Um paciente
+podia ter respondido de outro jeito ao tratamento. Para raciocinar sobre o que \emph{poderia} ter acontecido, precisamos
+de uma linguagem para o acaso. Essa linguagem é a probabilidade.
+
+Este capítulo apresenta as peças básicas: experimentos, resultados e eventos; as três regras (os axiomas) que toda
+probabilidade obedece, e o que se deduz delas; e as técnicas de contagem, que resolvem os problemas em que todos os
+resultados têm a mesma chance. Em todos os exemplos, conferimos a conta com uma \emph{simulação}: o computador repete o
+experimento milhares de vezes e conta. É a ferramenta que mais vamos usar no resto do livro.
+
+\section{Experimentos, resultados e eventos}
+
+\begin{definicao}[experimento aleatório, espaço amostral, evento]
+Um \termo{experimento aleatório} é qualquer processo cujo resultado não se sabe de antemão: lançar uma moeda, sortear
+um paciente, medir o tempo até um cliente clicar num anúncio. O conjunto de todos os resultados possíveis é o
+\termo{espaço amostral}, indicado por $\Omega$ (ômega). Um \termo{evento} é um subconjunto de $\Omega$: um conjunto de
+resultados. Dizemos que o evento $A$ \emph{ocorreu} quando o resultado do experimento pertence a $A$.
+\end{definicao}
+
+\begin{exemplo}[um dado]\label{ex:dado}
+Ao lançar um dado, $\Omega=\{1,2,3,4,5,6\}$. O evento ``sair par'' é $A=\{2,4,6\}$, e o evento ``sair mais que 4'' é
+$B=\{5,6\}$. Se sair 6, os dois eventos ocorreram. Se sair 2, só $A$ ocorreu.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+  \draw[line width=0.9pt,rounded corners=8pt,comentario] (0,0) rectangle (8,3.4);
+  \node[comentario,font=\small] at (7.6,0.35) {$\Omega$};
+  \draw[azul,line width=1pt,fill=azul!10!fundopagina] (2.75,1.55) ellipse (2.2 and 1.0);
+  \draw[acento,line width=1pt,fill=acento!12!fundopagina,fill opacity=0.6] (5.55,1.55) ellipse (1.55 and 0.85);
+  \node[azul,font=\small\bfseries] at (1.2,2.75) {$A$ (par)};
+  \node[acento,font=\small\bfseries] at (6.6,2.65) {$B$ ($>4$)};
+  \foreach \v/\x/\y in {1/0.55/0.6,3/3.0/2.9,5/6.3/1.55,2/1.6/1.55,4/3.2/1.55,6/4.75/1.55} {
+    \fill (\x,\y) circle (1.6pt); \node[above right=-1pt,font=\small] at (\x,\y) {\v};
+  }
+\end{tikzpicture}
+\caption{O espaço amostral do dado e os eventos $A=\{2,4,6\}$ e $B=\{5,6\}$. Cada ponto é um resultado possível. O
+resultado 6 está nos dois eventos.}
+\label{fig:dado-eventos}
+\end{figure}
+
+O espaço amostral nem sempre é finito. O número de clientes que entram numa loja num dia pode ser $0,1,2,\dots$, sem
+limite definido: $\Omega=\{0,1,2,\dots\}$. O tempo até um clique pode ser qualquer número real positivo:
+$\Omega=(0,\infty)$. Os capítulos~\capnum{discretas} e~\capnum{continuas} tratam desses dois casos.
+
+\subsection{Operações com eventos}
+
+Como eventos são conjuntos, combinamos eventos com as operações de conjuntos. Cada uma tem uma leitura em palavras
+(figura~\ref{fig:venn}):
+\begin{itemize}
+  \item a \termo{união} $A\cup B$ (``$A$ \emph{ou} $B$'') ocorre quando pelo menos um dos dois ocorre;
+  \item a \termo{interseção} $A\cap B$ (``$A$ \emph{e} $B$'') ocorre quando os dois ocorrem;
+  \item o \termo{complementar} $A^c$ (``\emph{não} $A$'') ocorre quando $A$ não ocorre;
+  \item $A$ e $B$ são \termo{disjuntos} (ou \emph{mutuamente exclusivos}) quando não podem ocorrer juntos: $A\cap B=\emptyset$.
+\end{itemize}
+No dado, $A\cup B=\{2,4,5,6\}$, $A\cap B=\{6\}$ e $A^c=\{1,3,5\}$. Os eventos ``sair 1'' e ``sair par'' são disjuntos.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  caixa/.style={draw=comentario,line width=0.7pt,rounded corners=4pt},
+  circ/.style={line width=0.8pt}]
+  \def\painel#1#2{%
+    \begin{scope}[shift={(#1,0)}]
+      \draw[caixa] (0,0) rectangle (3.2,2.2);
+      #2
+      \draw[circ,azul] (1.2,1.1) circle (0.7); \draw[circ,acento] (2.0,1.1) circle (0.7);
+      \node[azul,font=\scriptsize] at (0.38,1.85) {$A$}; \node[acento,font=\scriptsize] at (2.85,1.85) {$B$};
+    \end{scope}}
+  \painel{0}{\fill[verde!35!fundopagina] (1.2,1.1) circle (0.7); \fill[verde!35!fundopagina] (2.0,1.1) circle (0.7);}
+  \painel{3.7}{\begin{scope}\clip (1.2,1.1) circle (0.7); \fill[verde!35!fundopagina] (2.0,1.1) circle (0.7);\end{scope}}
+  \painel{7.4}{\fill[verde!35!fundopagina,even odd rule] (0,0) rectangle (3.2,2.2) (1.2,1.1) circle (0.7);}
+  \begin{scope}[shift={(11.1,0)}]
+    \draw[caixa] (0,0) rectangle (3.2,2.2);
+    \draw[circ,azul] (0.85,1.1) circle (0.55); \draw[circ,acento] (2.35,1.1) circle (0.55);
+    \node[azul,font=\scriptsize] at (0.3,1.85) {$A$}; \node[acento,font=\scriptsize] at (2.9,1.85) {$B$};
+  \end{scope}
+  \node[font=\small] at (1.6,-0.35) {$A\cup B$};
+  \node[font=\small] at (5.3,-0.35) {$A\cap B$};
+  \node[font=\small] at (9.0,-0.35) {$A^c$};
+  \node[font=\small] at (12.7,-0.35) {disjuntos};
+\end{tikzpicture}
+\caption{Diagramas de Venn. O retângulo é $\Omega$, e a região verde é o evento indicado embaixo. No último, $A$ e $B$
+não têm resultados em comum.}
+\label{fig:venn}
+\end{figure}
+
+\section{O que é uma probabilidade}
+
+A probabilidade de um evento é um número entre 0 e 1 que mede quão provável ele é: 0 para o impossível, 1 para o certo.
+Mas o que esse número \emph{significa}? Há duas respostas, e as duas são usadas na prática.
+
+\paragraph{Frequência a longo prazo.} Repita o experimento muitas vezes, nas mesmas condições, e conte em que fração
+das repetições $A$ ocorreu. A probabilidade de $A$ é o valor do qual essa fração se aproxima quando o número de
+repetições cresce. Dizer que uma moeda honesta tem probabilidade $1/2$ de dar cara é dizer que, em muitos lançamentos,
+cerca de metade dá cara. O programa abaixo lança uma moeda 10\,000 vezes e acompanha a fração de caras.
+
+\comparar{cap05_moeda}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap05_moeda.pdf}
+\caption{A fração de caras depois de cada lançamento, com o eixo horizontal em escala logarítmica. No começo, ela
+oscila muito: com 10 lançamentos, deu 0,6. Com o tempo, as oscilações diminuem, e a fração se aproxima de 0,5.}
+\label{fig:moeda}
+\end{figure}
+
+Os números do Python e do Rust são diferentes porque os dois geradores sorteiam sequências diferentes, mas o
+comportamento é o mesmo: com 10 lançamentos, a fração pode estar longe de $1/2$; com 10\,000, fica perto. Essa
+estabilização é a \emph{lei dos grandes números}, que o capítulo~\capnum{limites} enuncia e demonstra. Repare que a
+fração não chega \emph{exatamente} em $1/2$, e o \emph{número} de caras pode até se afastar da metade: com $10\,000$
+lançamentos, as $5015$ caras do Python são 15 a mais que a metade. O que se aproxima de $1/2$ é a \emph{fração}.
+
+\paragraph{Grau de crença.} Nem todo evento pode ser repetido. ``Vai chover amanhã'', ``este paciente tem a doença'',
+``este e-mail é spam'': cada um acontece uma vez só. Ainda assim, faz sentido dizer que um é mais provável que outro.
+Nessa leitura, a probabilidade mede o grau de confiança de alguém, dadas as informações que ele tem. Esse é o ponto de
+partida da estatística bayesiana (capítulo~\capnum{bayes}).
+
+\begin{nota}
+As duas leituras obedecem exatamente às mesmas regras de cálculo, que veremos a seguir. A diferença entre elas aparece
+na inferência, quando decidimos o que é aleatório: os dados, os parâmetros, ou os dois.
+\end{nota}
+
+\section{Os axiomas}
+
+Em 1933, o matemático russo Andrei Kolmogorov mostrou que toda a teoria da probabilidade pode ser construída a partir
+de três regras simples, que qualquer uma das leituras acima respeita.
+
+\begin{definicao}[axiomas de Kolmogorov]
+Uma \termo{probabilidade} é uma regra $\Prob$ que associa a cada evento $A$ um número $\Prob(A)$, de modo que:
+\begin{enumerate}[label=(A\arabic*)]
+  \item $\Prob(A)\ge0$ para todo evento $A$;
+  \item $\Prob(\Omega)=1$;
+  \item se $A_1,A_2,\dots$ são disjuntos dois a dois, então $\Prob(A_1\cup A_2\cup\cdots)=\Prob(A_1)+\Prob(A_2)+\cdots$.
+\end{enumerate}
+\end{definicao}
+
+Em palavras: probabilidades não são negativas, algum resultado acontece com certeza, e probabilidades de eventos que
+não se sobrepõem se somam. As frequências relativas da Parte I obedecem às três regras, o que não é coincidência: os
+axiomas foram escolhidos para isso.
+
+Tudo o mais se deduz dessas três regras. As consequências abaixo são usadas o tempo todo.
+
+\begin{proposicao}[consequências dos axiomas]\label{prop:consequencias}
+Para eventos $A$ e $B$ quaisquer:
+\begin{enumerate}[label=(\alph*)]
+  \item $\Prob(A^c)=1-\Prob(A)$ \hfill(regra do complementar)
+  \item $\Prob(\emptyset)=0$ e $\Prob(A)\le1$;
+  \item se $A\subseteq B$, então $\Prob(A)\le\Prob(B)$;
+  \item $\Prob(A\cup B)=\Prob(A)+\Prob(B)-\Prob(A\cap B)$. \hfill(inclusão--exclusão)
+\end{enumerate}
+\end{proposicao}
+
+\begin{demonstracao}
+(a) $A$ e $A^c$ são disjuntos e $A\cup A^c=\Omega$. Por (A3) e (A2), $\Prob(A)+\Prob(A^c)=\Prob(\Omega)=1$.
+
+(b) Por (a) com $A=\Omega$: $\Prob(\emptyset)=1-\Prob(\Omega)=0$. E $\Prob(A)=1-\Prob(A^c)\le1$, porque
+$\Prob(A^c)\ge0$ por (A1).
+
+(c) Se $A\subseteq B$, o evento $B$ se divide em duas partes disjuntas: $A$ e ``$B$ mas não $A$'', que é $B\cap A^c$.
+Por (A3), $\Prob(B)=\Prob(A)+\Prob(B\cap A^c)\ge\Prob(A)$.
+
+(d) Divida $A\cup B$ em três partes disjuntas (figura~\ref{fig:inclusao}): só $A$, só $B$, e os dois. Somar
+$\Prob(A)+\Prob(B)$ conta a parte do meio, $A\cap B$, duas vezes: uma dentro de $A$ e outra dentro de $B$. Subtraindo
+$\Prob(A\cap B)$ uma vez, cada parte fica contada uma vez só, o que dá $\Prob(A\cup B)$.
+\end{demonstracao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+  \draw[comentario,line width=0.7pt,rounded corners=4pt] (0,0) rectangle (6.4,3);
+  \begin{scope}\clip (2.4,1.5) circle (1.15); \fill[amarelo!40!fundopagina] (4.0,1.5) circle (1.15);\end{scope}
+  \draw[azul,line width=1pt] (2.4,1.5) circle (1.15); \draw[acento,line width=1pt] (4.0,1.5) circle (1.15);
+  \node[azul,font=\small] at (1.95,1.5) {só $A$}; \node[acento,font=\small] at (4.5,1.5) {só $B$};
+  \node[azul,font=\small\bfseries] at (1.05,2.6) {$A$}; \node[acento,font=\small\bfseries] at (5.35,2.6) {$B$};
+  \draw[comentario,{Stealth[length=2mm]}-] (3.2,1.5) -- (3.2,-0.4) node[below,font=\small,align=center]
+    {$A\cap B$: contada duas vezes em $\Prob(A)+\Prob(B)$};
+\end{tikzpicture}
+\caption{Por que se subtrai $\Prob(A\cap B)$ na inclusão--exclusão: a região amarela está dentro de $A$ e dentro de $B$,
+e entraria duas vezes na soma.}
+\label{fig:inclusao}
+\end{figure}
+
+\begin{exemplo}[copas ou rei]\label{ex:copas-rei}
+Tire uma carta de um baralho de 52 cartas (4 naipes de 13 cartas). Com $A$ = ``copas'' e $B$ = ``rei'':
+$\Prob(A)=13/52$, $\Prob(B)=4/52$ e $\Prob(A\cap B)=1/52$ (o rei de copas). Então
+\[
+  \Prob(\text{copas ou rei})=\frac{13}{52}+\frac4{52}-\frac1{52}=\frac{16}{52}=\frac4{13}\approx0{,}31.
+\]
+Somar só $13+4$ contaria o rei de copas duas vezes.
+\end{exemplo}
+
+\begin{porque}[A regra do complementar é a mais útil das quatro]
+Muitas perguntas têm a forma ``pelo menos um''. Qual a chance de pelo menos um defeito em 50 peças? De pelo menos uma
+pessoa fazer aniversário no mesmo dia que outra? Calcular ``pelo menos um'' diretamente exige somar muitos casos
+(exatamente um, exatamente dois, \dots). O complementar de ``pelo menos um'' é ``nenhum'', que costuma ser um caso só.
+Calcule $\Prob(\text{nenhum})$ e use $\Prob(\text{pelo menos um})=1-\Prob(\text{nenhum})$. Vamos usar esse truque no
+problema do aniversário.
+\end{porque}
+
+\section{Resultados igualmente prováveis}
+
+O caso mais simples, e historicamente o primeiro (os jogos de azar), é quando $\Omega$ é finito e todos os resultados têm
+a mesma chance: um dado honesto, uma carta tirada de um baralho bem embaralhado, um paciente sorteado de uma lista. Com
+$N$ resultados igualmente prováveis, cada um tem probabilidade $1/N$, e, por (A3), um evento com $k$ resultados tem
+probabilidade $k/N$:
+\[
+  \Prob(A)=\frac{\text{número de resultados em }A}{\text{número de resultados em }\Omega}=\frac{|A|}{|\Omega|}.
+\]
+Calcular probabilidades vira contar.
+
+\begin{exemplo}[soma de dois dados]\label{ex:dois-dados}
+Lance dois dados. Qual a probabilidade de a soma dar 7? O ponto delicado é escolher um $\Omega$ em que os resultados
+sejam igualmente prováveis. As \emph{somas} $2,3,\dots,12$ não são: só um resultado dá soma 2 (os dois dados em 1), mas
+vários dão 7. O certo é usar os \emph{pares} (primeiro dado, segundo dado), que são $6\times6=36$, todos com a mesma
+chance (figura~\ref{fig:dois-dados}). Seis deles somam 7: $(1,6),(2,5),(3,4),(4,3),(5,2),(6,1)$. Logo
+$\Prob(\text{soma }7)=6/36=1/6$.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=0.62cm,y=0.62cm]
+  \foreach \i in {1,...,6} \foreach \j in {1,...,6} {
+    \pgfmathtruncatemacro\s{\i+\j}
+    \ifnum\s=7 \fill[acento!25!fundopagina] (\i-0.5,\j-0.5) rectangle (\i+0.5,\j+0.5); \fi
+    \draw[comentario!50!fundopagina] (\i-0.5,\j-0.5) rectangle (\i+0.5,\j+0.5);
+    \node[font=\scriptsize] at (\i,\j) {\s};
+  }
+  \foreach \i in {1,...,6} {\node[font=\small,azul] at (\i,0) {\i}; \node[font=\small,azul] at (0,\i) {\i};}
+  \node[font=\small,azul] at (3.5,-0.8) {primeiro dado};
+  \node[font=\small,azul,rotate=90] at (-0.9,3.5) {segundo dado};
+  \begin{scope}[shift={(9.5,0)},x=0.5cm,y=0.5cm]
+    \foreach \s/\c in {2/1,3/2,4/3,5/4,6/5,7/6,8/5,9/4,10/3,11/2,12/1} {
+      \ifnum\s=7 \def\cor{acento}\else \def\cor{azul}\fi
+      \fill[\cor!45!fundopagina] (\s-0.4,0) rectangle (\s+0.4,\c*1.5);
+      \node[font=\scriptsize] at (\s,-0.5) {\s};
+      \node[font=\scriptsize,above] at (\s,\c*1.5) {\c};
+    }
+    \node[font=\small] at (7,-1.6) {soma};
+  \end{scope}
+\end{tikzpicture}
+\caption{À esquerda, os 36 pares igualmente prováveis, cada um com a sua soma. A diagonal destacada é o evento ``soma
+7''. À direita, quantos pares dão cada soma: 7 é a mais provável, com 6 dos 36.}
+\label{fig:dois-dados}
+\end{figure}
+
+No computador, há dois caminhos: \emph{enumerar} todos os resultados e contar, ou \emph{simular} muitos lançamentos e
+calcular a frequência. O primeiro dá a resposta exata, mas só funciona quando $\Omega$ é pequeno. O segundo dá uma
+aproximação, mas funciona sempre.
+
+\comparar{cap05_dados}
+
+O \code{itertools.product} gera os 36 pares, e o \code{Fraction} mantém a resposta como fração exata. Em Rust, dois
+\code{for} encaixados fazem a enumeração. Os dois programas simulam $100\,000$ lançamentos e chegam perto de
+$1/6\approx0{,}1667$, cada um com o seu erro de simulação.
+
+\section{Contagem}
+
+Com resultados igualmente prováveis, tudo se resume a contar. Para conjuntos pequenos, listamos. Para conjuntos grandes,
+como as maneiras de escolher 6 números entre 60, precisamos de regras.
+
+\subsection{O princípio multiplicativo}
+
+\begin{teorema}[princípio multiplicativo]
+Se uma escolha é feita em etapas, com $n_1$ opções na primeira, $n_2$ na segunda (qualquer que tenha sido a primeira),
+e assim por diante até $n_k$ na última, o número total de escolhas é $n_1\cdot n_2\cdots n_k$.
+\end{teorema}
+
+A árvore da figura~\ref{fig:arvore} mostra por quê: cada opção da primeira etapa abre $n_2$ ramos, cada um deles abre
+$n_3$, e o número de folhas no fim é o produto.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  level distance=2.6cm,
+  level 1/.style={sibling distance=2.4cm},
+  level 2/.style={sibling distance=0.8cm},
+  grow=right,
+  every node/.style={font=\small},
+  edge from parent/.style={draw,comentario,line width=0.6pt}]
+  \node[circle,fill=comentario,inner sep=1.5pt] {}
+    child {node[acento] {camisa 2}
+      child {node[azul] {calça c}} child {node[azul] {calça b}} child {node[azul] {calça a}}}
+    child {node[acento] {camisa 1}
+      child {node[azul] {calça c}} child {node[azul] {calça b}} child {node[azul] {calça a}}};
+  \node[font=\small,align=left,anchor=west] at (6.2,0) {$2\times3=6$ combinações};
+\end{tikzpicture}
+\caption{Duas camisas e três calças: cada camisa abre três ramos, e há $2\times3=6$ maneiras de se vestir.}
+\label{fig:arvore}
+\end{figure}
+
+\subsection{Permutações, arranjos e combinações}
+
+Três perguntas de contagem aparecem em toda parte. Seja um conjunto com $n$ objetos distintos.
+
+\begin{itemize}
+  \item \emph{De quantas maneiras podemos ordenar os $n$ objetos?} Há $n$ escolhas para o primeiro lugar, $n-1$ para o
+        segundo, e assim por diante. Pelo princípio multiplicativo, são $n!=n(n-1)\cdots2\cdot1$ \termo{permutações}
+        (lê-se ``$n$ fatorial''). Por convenção, $0!=1$.
+  \item \emph{De quantas maneiras podemos escolher $k$ dos $n$ objetos, em ordem?} (Um pódio com ouro, prata e bronze.)
+        São os \termo{arranjos}: $n(n-1)\cdots(n-k+1)=\dfrac{n!}{(n-k)!}$.
+  \item \emph{De quantas maneiras podemos escolher $k$ dos $n$ objetos, sem importar a ordem?} (Uma comissão de três
+        pessoas.) São as \termo{combinações}, indicadas por $\binom nk$ (lê-se ``$n$ escolhe $k$'').
+\end{itemize}
+
+\begin{proposicao}[número de combinações]
+\[
+  \binom nk=\frac{n!}{k!\,(n-k)!}.
+\]
+\end{proposicao}
+
+\begin{demonstracao}
+Conte os arranjos de dois jeitos. Primeiro, diretamente: $n!/(n-k)!$. Segundo, em duas etapas: escolha o grupo de $k$
+objetos, sem ordem ($\binom nk$ maneiras), e depois ordene o grupo ($k!$ maneiras). Pelo princípio multiplicativo,
+$\binom nk\cdot k!=n!/(n-k)!$. Divida por $k!$.
+\end{demonstracao}
+
+Com $n=10$ e $k=3$: são $10\cdot9\cdot8=720$ pódios possíveis, mas só $720/3!=120$ comissões, porque cada comissão
+corresponde a $3!=6$ pódios (as 6 ordens das mesmas três pessoas).
+
+\comparar{cap05_contagem}
+
+O Python tem tudo pronto em \code{math}: \code{factorial}, \code{perm} e \code{comb}. O \code{itertools} lista os
+arranjos e as combinações um a um, e contar a lista confere as fórmulas. Em Rust, escrevemos as funções. O cuidado está
+em $\binom nk$: calcular $60!$ estouraria qualquer inteiro de 64 bits ($60!\approx8\times10^{81}$). A função multiplica
+e divide aos poucos. Depois do passo $i$, o valor é $\binom{n-k+i}{i}$, um inteiro, e por isso a divisão inteira é
+sempre exata.
+
+\begin{exemplo}[Mega-Sena]\label{ex:mega}
+Na Mega-Sena, o apostador escolhe 6 números entre 1 e 60, e a ordem não importa. Há $\binom{60}6=50\,063\,860$ jogos
+possíveis, todos com a mesma chance de serem sorteados. Com um jogo, a probabilidade de acertar a sena é
+$1/50\,063\,860\approx2\times10^{-8}$: comprar um jogo por semana dá, em média, um acerto a cada 960 mil anos.
+\end{exemplo}
+
+\section{O problema do aniversário}
+
+Numa sala com $n$ pessoas, qual a probabilidade de pelo menos duas fazerem aniversário no mesmo dia? Suponha 365 dias
+igualmente prováveis (ignorando 29 de fevereiro e o fato de nascimentos não serem perfeitamente uniformes ao longo do
+ano). A maioria das pessoas chuta que, para chegar a 50\%, precisaríamos de umas 180 pessoas. A resposta é 23.
+
+\paragraph{A conta.} ``Pelo menos dois no mesmo dia'' é um evento com muitos casos. Seu complementar, ``todos em dias
+diferentes'', é um caso só. Listando os aniversários das $n$ pessoas em ordem, há $365^n$ listas possíveis, igualmente
+prováveis. As listas sem repetição são arranjos: 365 escolhas para a primeira pessoa, 364 para a segunda, até $365-n+1$
+para a última. Então
+\[
+  \Prob(\text{todos diferentes})=\frac{365\cdot364\cdots(365-n+1)}{365^n}
+  =\frac{365}{365}\cdot\frac{364}{365}\cdots\frac{365-n+1}{365},
+\]
+e $\Prob(\text{dia repetido})=1-\Prob(\text{todos diferentes})$. Com $n=23$, a conta dá $0{,}5073$.
+
+\paragraph{Por que tão poucas pessoas?} Porque o que importa são os \emph{pares} de pessoas, não as pessoas. Com 23
+pessoas, há $\binom{23}2=253$ pares, e cada par tem chance $1/365$ de coincidir. São muitas oportunidades de
+coincidência. O erro de intuição é pensar em ``alguém faz aniversário no \emph{meu} dia'', que é outra pergunta, com
+probabilidade bem menor.
+
+O programa calcula a probabilidade exata e confere com uma simulação de 20\,000 turmas para cada tamanho.
+
+\comparar{cap05_aniversario}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap05_aniversario.pdf}
+\caption{A probabilidade de haver um aniversário repetido, em função do número de pessoas. Ela passa de 50\% com 23
+pessoas (linha pontilhada) e chega a 97\% com 50.}
+\label{fig:aniversario}
+\end{figure}
+
+Os dois programas simulam de formas diferentes. O Python sorteia uma matriz de $20\,000\times n$ dias de uma vez e
+compara, para cada turma, o número de dias distintos (\code{np.unique}) com o número de pessoas. O Rust percorre as
+pessoas de cada turma marcando os dias já vistos numa tabela de 365 posições e para na primeira repetição. A ideia do
+Python, de trocar laços por operações em matrizes inteiras, é o que deixa o \code{numpy} rápido.
+
+\begin{atencao}[Coincidências não são tão raras quanto parecem]
+O problema do aniversário explica muitas ``coincidências incríveis''. Num grande banco de dados, com muitos pares de
+registros, alguns pares vão coincidir em alguma coisa por puro acaso. É o mesmo fenômeno das correlações espúrias do
+capítulo anterior, e o capítulo~\capnum{armadilhas} volta a ele com os testes múltiplos.
+\end{atencao}
+
+\begin{resumo}
+\begin{itemize}
+  \item Um \emph{experimento aleatório} tem um \emph{espaço amostral} $\Omega$ de resultados. \emph{Eventos} são
+        subconjuntos de $\Omega$, combinados por união (ou), interseção (e) e complementar (não).
+  \item A probabilidade pode ser lida como frequência a longo prazo ou como grau de crença. As duas leituras obedecem
+        às mesmas regras.
+  \item \emph{Axiomas}: $\Prob(A)\ge0$, $\Prob(\Omega)=1$, e probabilidades de eventos disjuntos se somam.
+  \item Deles saem: $\Prob(A^c)=1-\Prob(A)$ e $\Prob(A\cup B)=\Prob(A)+\Prob(B)-\Prob(A\cap B)$.
+  \item Com resultados igualmente prováveis, $\Prob(A)=|A|/|\Omega|$, e o problema vira contagem: $n!$ ordens,
+        $n!/(n-k)!$ arranjos, $\binom nk=\frac{n!}{k!(n-k)!}$ combinações.
+  \item Para ``pelo menos um'', calcule o complementar, ``nenhum''.
+  \item \emph{Simular} é repetir o experimento no computador e contar. Confere contas e resolve o que não sabemos
+        calcular.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Lançam-se três moedas. Escreva o espaço amostral (são 8 resultados) e os eventos ``exatamente duas caras'' e
+        ``pelo menos uma cara''. Calcule as duas probabilidades.
+  \item Mostre, a partir dos axiomas, que $\Prob(A\cap B^c)=\Prob(A)-\Prob(A\cap B)$.
+  \item Numa empresa, 60\% dos clientes usam o aplicativo, 45\% usam o site e 25\% usam os dois. Que fração usa pelo
+        menos um dos dois? E nenhum?
+  \item Com dois dados, qual a probabilidade de a soma ser pelo menos 10? E de os dois números serem iguais?
+  \item Quantas senhas de 4 dígitos (0 a 9) existem? E quantas têm os 4 dígitos diferentes? Qual a probabilidade de uma
+        senha sorteada ter algum dígito repetido?
+  \item Mostre que $\binom nk=\binom n{n-k}$, de duas formas: pela fórmula e por um argumento de contagem (escolher quem
+        entra é o mesmo que escolher quem fica de fora).
+  \item Uma turma tem 12 alunos e 8 alunas. Sorteia-se uma comissão de 4 pessoas. Qual a probabilidade de a comissão
+        ter exatamente 2 alunas?
+  \item Lança-se um dado 4 vezes. Qual a probabilidade de sair pelo menos um 6? (Use o complementar.)
+  \item Quantas pessoas são necessárias numa sala para que a probabilidade de um aniversário repetido passe de 90\%?
+        Use o código do capítulo.
+  \item (Código) Simule o exercício 7 com $100\,000$ sorteios, em Python (\code{rng.choice(20, size=4, replace=False)})
+        ou em Rust (\code{index::sample}), e compare com a conta exata.
+\end{exercicios}

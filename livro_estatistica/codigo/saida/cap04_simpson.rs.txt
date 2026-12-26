@@ -1,0 +1,6 @@
+A, pedra pequena: 0.931
+A, pedra grande : 0.730
+B, pedra pequena: 0.867
+B, pedra grande : 0.688
+A, total        : 0.780
+B, total        : 0.826

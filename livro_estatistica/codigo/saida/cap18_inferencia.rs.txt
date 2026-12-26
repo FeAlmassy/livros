@@ -1,0 +1,3 @@
+Intercept: -117.7734 (ep 18.0189), p 1.8e-10
+      bmi:   10.2331 (ep 0.6738), p 3.5e-42
+sigma estimado: 62.52

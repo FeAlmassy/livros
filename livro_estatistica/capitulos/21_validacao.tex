@@ -1,0 +1,224 @@
+\chapter{Validação de modelos e regularização}\label{cap:validacao}
+
+No capítulo~\capnum{regressao-multipla}, acrescentar 100 colunas de ruído levou o $R^2$ de 0,40 a 0,55. O modelo
+pareceu melhorar, mas só tinha decorado o acaso da amostra. Este capítulo trata da pergunta que mais importa em ciência
+de dados: \emph{quão bem o modelo vai funcionar em dados que ele ainda não viu?} O desempenho nos dados de ajuste é uma
+estimativa otimista, às vezes absurdamente. As ferramentas para responder honestamente são a separação entre treino e
+teste e a validação cruzada. Com elas medimos o equilíbrio entre viés e variância e escolhemos a complexidade do
+modelo. A regularização (ridge e lasso) controla essa complexidade de forma contínua.
+
+\section{Treino e teste}
+
+Para ver o problema com clareza, o programa usa um mundo em que conhecemos a verdade: $y=\operatorname{sen}(3x)+\varepsilon$,
+com $\varepsilon\sim\Normal(0;0{,}3^2)$. Sorteia 30 pontos para ajustar o modelo (o \termo{conjunto de treino}) e
+outros 1000 do mesmo mundo para avaliá-lo (o \termo{conjunto de teste}). Depois ajusta polinômios de graus 1 a 15 por
+mínimos quadrados, que são regressões múltiplas com colunas $x,x^2,\dots,x^g$.
+
+\comparar{cap21_grau}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap21_grau.pdf}
+\caption{À esquerda, o erro quadrático médio no treino (que só cai) e no teste (que cai e depois sobe), em escala
+logarítmica. À direita, três dos ajustes: o de grau 1 é rígido demais, o de grau 3 acompanha a forma da curva, e o de
+grau 15 se contorce para passar perto de cada ponto de treino.}
+\label{fig:grau}
+\end{figure}
+
+O erro de treino cai sempre que o grau aumenta, pelo mesmo motivo que o $R^2$ sempre sobe. O erro de teste conta outra
+história (figura~\ref{fig:grau}). Ele cai até o grau 5, fica estável até o grau 11 e depois dispara, de forma errática: no grau 14
+chega a 0,74, quase três vezes o erro da reta. Repare também que nenhum modelo chega a um erro de teste menor que 0,09, a variância do ruído $0{,}3^2$. Essa
+parte do erro é irredutível: nenhum modelo prevê o acaso.
+
+O programa em Rust para no grau 10. No grau 15, a matriz $X^{\mathsf T}X$ das potências de $x$ fica tão mal
+condicionada que a eliminação de Gauss, aplicada diretamente às equações normais, perde quase todos os dígitos. Esse é
+o motivo prático pelo qual as bibliotecas usam decomposições QR ou SVD.
+
+\begin{atencao}[O conjunto de teste é para ser usado uma vez]
+Se você ajustar vários modelos, olhar o erro de cada um no teste e ficar com o melhor, o erro de teste do vencedor
+volta a ser otimista: você escolheu o modelo também com os dados de teste. O procedimento correto divide os dados em
+três partes. O \emph{treino} serve para ajustar, a \emph{validação} serve para escolher entre modelos e o \emph{teste}
+é guardado até o fim, para a avaliação final. Ou se usa validação cruzada no lugar da validação.
+\end{atencao}
+
+\section{Viés e variância}
+
+O erro de previsão num ponto novo se decompõe, como o erro quadrático médio do capítulo~\capnum{estimadores}, em três
+partes:
+\[
+  \E\big[(Y-\hat f(x))^2\big]=\underbrace{\big(f(x)-\E\hat f(x)\big)^2}_{\text{viés}^2}
+  +\underbrace{\Var\hat f(x)}_{\text{variância}}+\underbrace{\sigma^2}_{\text{ruído}}.
+\]
+Aqui $f$ é a verdadeira função, $\hat f$ é o modelo ajustado (aleatório, porque depende da amostra de treino) e
+$\sigma^2$ é a variância do ruído.
+\begin{itemize}
+  \item Um modelo simples demais (a reta) tem \termo{viés} alto: mesmo com infinitas amostras, a média dos ajustes não
+        acompanha a curva. É o \termo{subajuste}.
+  \item Um modelo complexo demais (grau 15) tem viés baixo, mas \termo{variância} alta: o ajuste muda drasticamente de
+        uma amostra de treino para outra, porque persegue o ruído. É o \termo{sobreajuste}.
+\end{itemize}
+A complexidade ideal equilibra as duas parcelas (figura~\ref{fig:vies-variancia}). Mais dados reduzem a variância e
+permitem modelos mais complexos. Esse equilíbrio aparece em toda a ciência de dados: na profundidade de uma árvore de
+decisão, no número de vizinhos do $k$-NN, no tamanho de uma rede neural.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=9cm,height=5cm,xmin=0,xmax=10,ymin=0,ymax=5,xlabel={complexidade do modelo},ylabel={erro},
+  xtick=\empty,ytick=\empty,grid=none,legend style={draw=none,fill=none,font=\small,at={(0.5,1.03)},anchor=south,
+  legend columns=4}]
+  \addplot[azul,line width=1.3pt,domain=0.85:10,samples=60] {4/x};
+  \addplot[verde,line width=1.3pt,domain=0.3:10,samples=60] {0.04*x^2};
+  \addplot[comentario,dashed,line width=1pt,domain=0.3:10] {0.6};
+  \addplot[acento,line width=1.8pt,domain=1.1:9.4,samples=60] {4/x+0.04*x^2+0.6};
+  \legend{viés$^2$,variância,ruído,erro de teste}
+  \draw[auxiliar] (axis cs:3.68,0) -- (axis cs:3.68,2.23);
+  \node[font=\small,above] at (axis cs:3.68,2.23) {ótimo};
+\end{axis}
+\end{tikzpicture}
+\caption{O equilíbrio entre viés e variância. O viés cai com a complexidade, a variância sobe, o ruído é fixo. O erro de
+teste, a soma das três, tem um mínimo no meio.}
+\label{fig:vies-variancia}
+\end{figure}
+
+\section{Validação cruzada}
+
+Separar um conjunto de teste desperdiça dados, e com amostras pequenas a estimativa do erro depende muito de quais casos
+caíram no teste. A \termo{validação cruzada em $k$ dobras} resolve isso (figura~\ref{fig:cv}):
+\begin{enumerate}
+  \item divida os dados em $k$ partes (\emph{dobras}) de tamanhos parecidos, ao acaso;
+  \item para cada dobra, ajuste o modelo nas outras $k-1$ e calcule o erro na dobra deixada de fora;
+  \item o erro de validação cruzada é a média dos $k$ erros.
+\end{enumerate}
+Cada caso é usado uma vez para avaliar e $k-1$ vezes para ajustar. Os valores usuais são $k=5$ ou $k=10$. Com $k=n$
+(deixar um de fora), o viés da estimativa é mínimo, mas o custo é alto e a variância da estimativa também.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=1.3cm,y=0.5cm]
+  \foreach \r in {1,...,5} {
+    \node[font=\small,left] at (0,-\r) {rodada \r};
+    \foreach \c in {1,...,5} {
+      \ifnum\c=\r
+        \draw[fill=acento!35!fundopagina,draw=acento] (\c-1,-\r-0.4) rectangle (\c-0.05,-\r+0.4);
+      \else
+        \draw[fill=azul!15!fundopagina,draw=azul] (\c-1,-\r-0.4) rectangle (\c-0.05,-\r+0.4);
+      \fi
+    }
+  }
+  \draw[fill=azul!15!fundopagina,draw=azul] (5.4,-2.4) rectangle (5.7,-1.6); \node[font=\small,right] at (5.75,-2) {ajuste};
+  \draw[fill=acento!35!fundopagina,draw=acento] (5.4,-4.4) rectangle (5.7,-3.6); \node[font=\small,right] at (5.75,-4) {avaliação};
+\end{tikzpicture}
+\caption{Validação cruzada com 5 dobras. Em cada rodada, uma dobra fica de fora e serve para avaliar o modelo ajustado
+nas outras quatro.}
+\label{fig:cv}
+\end{figure}
+
+O programa compara três modelos de regressão para o diabetes por validação cruzada com 5 dobras. Para que Python e Rust
+usem as mesmas dobras, o paciente $i$ vai para a dobra $i \bmod 5$. Os dados já estão em ordem aleatória. Em geral,
+\code{KFold(5, shuffle=True)} do \code{sklearn} embaralha antes de dividir.
+
+\comparar{cap21_cv}
+
+Aqui, mais variáveis ajudaram de verdade. O modelo com as dez variáveis tem o menor erro em \emph{todas} as dobras,
+ao contrário das colunas de ruído do capítulo anterior. A variação entre dobras (de 2379 a 3684 no modelo completo) é
+um lembrete de que o próprio erro de validação é uma estimativa com incerteza.
+
+\section{Regularização: ridge e lasso}
+
+Em vez de escolher quais variáveis entram, a \termo{regularização} usa todas e ``encolhe'' os coeficientes em direção a
+zero, penalizando os grandes. A \termo{regressão ridge} minimiza
+\[
+  \sum_{i=1}^n\big(y_i-\hat y_i\big)^2+\alpha\sum_{j=1}^p\beta_j^2,
+\]
+e o \termo{lasso} troca a penalidade por $\alpha\sum_j\lvert\beta_j\rvert$. O intercepto não é penalizado. O parâmetro
+$\alpha\ge0$ controla a força da penalidade. Com $\alpha=0$, volta-se aos mínimos quadrados. Com $\alpha$ muito grande,
+todos os coeficientes vão a zero e o modelo prevê sempre a média. Encolher introduz um pouco de viés em troca de uma
+redução de variância, exatamente o equilíbrio da seção anterior. É o mesmo princípio do estimador encolhido $c\bar X$
+do capítulo~\capnum{estimadores}.
+
+Três pontos práticos:
+\begin{itemize}
+  \item \emph{Padronize as variáveis antes.} A penalidade trata todos os coeficientes igualmente, e o tamanho de um
+        coeficiente depende da unidade da variável. Com \code{StandardScaler}, cada variável passa a ter média 0 e
+        desvio padrão 1.
+  \item \emph{Escolha $\alpha$ por validação cruzada.} \code{RidgeCV} e \code{LassoCV} testam uma grade de valores e
+        ficam com o de menor erro de validação.
+  \item \emph{O ridge tem fórmula fechada}: $\vet b=(Z^{\mathsf T}Z+\alpha I)^{-1}Z^{\mathsf T}(\vet y-\bar y)$, com $Z$ a
+        matriz padronizada. Somar $\alpha$ na diagonal também resolve a multicolinearidade, porque torna a matriz
+        invertível e bem condicionada. É o que o Rust implementa. O lasso não tem fórmula fechada e é resolvido por
+        métodos iterativos.
+\end{itemize}
+
+\comparar{cap21_ridge}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap21_lasso.pdf}
+\caption{O caminho do lasso: os coeficientes das dez variáveis padronizadas à medida que a penalidade $\alpha$ aumenta.
+Eles vão a zero um a um, e com $\alpha$ grande sobram poucas variáveis. A linha pontilhada marca o $\alpha$ escolhido
+por validação cruzada.}
+\label{fig:lasso}
+\end{figure}
+
+Neste conjunto, com 442 casos e só 10 variáveis, a regularização quase não melhora a previsão: o erro de validação
+cruzada cai de 2970 para 2968. Ela brilha quando há muitas variáveis em relação ao número de casos. A diferença entre
+os dois métodos é qualitativa. O ridge encolhe todos os coeficientes, mas nunca os zera. O lasso zera alguns, como os
+de \code{age} e \code{s2} aqui, e por isso também \emph{seleciona variáveis} (figura~\ref{fig:lasso}). Repare que o
+lasso resolveu a redundância entre \code{s1} e \code{s2} do capítulo anterior descartando uma das duas.
+
+\section{Vazamento de dados}
+
+A validação só é honesta se o modelo, em cada dobra, não tiver acesso a nenhuma informação dos dados de avaliação. O
+\termo{vazamento de dados} (\emph{data leakage}) é a violação disso, e é uma das causas mais comuns de modelos que
+brilham na validação e fracassam em produção. Alguns exemplos:
+\begin{itemize}
+  \item \emph{Pré-processamento com todos os dados.} Padronizar, imputar valores faltantes ou selecionar variáveis
+        usando o conjunto inteiro antes de dividir. O \code{Pipeline} do \code{sklearn} existe para evitar isso: dentro
+        de \code{cross\_val\_score}, o \code{StandardScaler} é reajustado só no treino de cada dobra. (O programa em
+        Rust deste capítulo padroniza com todos os dados, por simplicidade. Com média e desvio padrão de 442 casos, o
+        efeito é desprezível, mas a seleção de variáveis com todos os dados pode ser devastadora.)
+  \item \emph{Variáveis do futuro.} Prever se o cliente vai cancelar usando ``número de ligações para o cancelamento''.
+        A variável só existe depois do evento que se quer prever.
+  \item \emph{Dados temporais embaralhados.} Para prever o futuro, valide no futuro: treine com os dados até uma data e
+        avalie depois dela (\code{TimeSeriesSplit}), nunca com dobras aleatórias que misturam passado e futuro.
+  \item \emph{Casos repetidos.} O mesmo paciente com várias consultas, metade no treino e metade no teste. O modelo
+        reconhece o paciente em vez de aprender o padrão. Divida por paciente (\code{GroupKFold}).
+\end{itemize}
+A pergunta para detectar vazamento é sempre a mesma: \emph{no momento em que o modelo for usado de verdade, essa
+informação estará disponível?}
+
+\begin{resumo}
+\begin{itemize}
+  \item O erro nos dados de ajuste é otimista. Avalie em dados que o modelo não viu: treino, validação e teste, ou
+        validação cruzada.
+  \item Erro de previsão $=$ viés$^2$ $+$ variância $+$ ruído. Modelos simples demais subajustam (viés), complexos demais
+        sobreajustam (variância).
+  \item Validação cruzada em $k$ dobras: cada caso avalia uma vez e ajusta $k-1$ vezes. Use-a para escolher
+        modelos e hiperparâmetros.
+  \item Ridge ($\alpha\sum\beta_j^2$) encolhe os coeficientes; lasso ($\alpha\sum\lvert\beta_j\rvert$) também zera
+        alguns e seleciona variáveis. Padronize antes e escolha $\alpha$ por validação cruzada.
+  \item Vazamento de dados: qualquer informação dos dados de avaliação, ou do futuro, que entre no ajuste. Use
+        \code{Pipeline} e divida por tempo ou por grupo quando for o caso.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Por que o erro de treino nunca aumenta quando se acrescenta um termo ao polinômio?
+  \item No exemplo do seno, qual é o menor erro quadrático médio de teste possível, em média, para qualquer modelo? Por
+        quê?
+  \item Classifique como problema de viés ou de variância: (a) um modelo com erro de treino 0,01 e de teste 0,8; (b) um
+        modelo com erro de treino 0,5 e de teste 0,52, num problema em que outros modelos chegam a 0,1.
+  \item Qual o efeito, sobre o viés e a variância, de dobrar o tamanho do conjunto de treino?
+  \item Com 1000 casos e validação cruzada em 10 dobras, quantos modelos são ajustados? Quantos casos tem cada treino?
+  \item Mostre que a solução do ridge com uma única variável padronizada é $b=\sum z_iy_i/(\sum z_i^2+\alpha)$. O que
+        acontece quando $\alpha\to\infty$?
+  \item Por que é preciso padronizar as variáveis antes do ridge e do lasso, mas não antes dos mínimos quadrados comuns?
+  \item Um modelo para prever a nota final de alunos usa a nota da prova 1, a frequência e a nota do exame final. O
+        que está errado?
+  \item Um analista seleciona as 20 variáveis mais correlacionadas com $y$ entre 10\,000, usando todos os dados, e só
+        depois faz validação cruzada. Por que o erro de validação será otimista? Como corrigir?
+  \item (Código) Repita o experimento do seno com 300 pontos de treino em vez de 30. Onde fica o grau ótimo agora?
+  \item (Código) Acrescente 100 colunas de ruído às dez variáveis do diabetes e compare, por validação cruzada, os
+        mínimos quadrados, o ridge e o lasso. Quantas colunas de ruído o lasso zera?
+\end{exercicios}

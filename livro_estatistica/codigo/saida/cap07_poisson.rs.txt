@@ -1,0 +1,8 @@
+k = 0: binomial 0.04956   Poisson 0.04979
+k = 1: binomial 0.14914   Poisson 0.14936
+k = 2: binomial 0.22415   Poisson 0.22404
+k = 3: binomial 0.22438   Poisson 0.22404
+k = 4: binomial 0.16828   Poisson 0.16803
+k = 5: binomial 0.10087   Poisson 0.10082
+k = 6: binomial 0.05033   Poisson 0.05041
+P(X >= 8) pela Poisson: 0.0119

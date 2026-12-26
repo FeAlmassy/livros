@@ -1,0 +1,2 @@
+sem atípico: Pearson 0.962, Spearman 0.938
+com atípico: Pearson -0.039, Spearman 0.746

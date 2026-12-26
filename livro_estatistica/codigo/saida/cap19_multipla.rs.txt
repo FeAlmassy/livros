@@ -1,0 +1,6 @@
+modelo 1: R² 0.344
+  bmi 10.23
+modelo 2: R² 0.396
+  bmi 8.52, bp 1.38
+modelo 3: R² 0.400
+  bmi 8.48, bp 1.43, age 0.14, sexo2 -10.16

@@ -1,0 +1,181 @@
+\chapter{Inferência bayesiana}\label{cap:bayes}
+
+Nos capítulos anteriores, o parâmetro era um número fixo e desconhecido, e só os dados eram aleatórios. Por isso, não
+podíamos dizer ``há 95\% de probabilidade de $\mu$ estar neste intervalo'', nem ``a probabilidade de B ser melhor que A
+é 99\%''. São justamente as frases que um gestor quer ouvir. A \termo{inferência bayesiana} as permite, com uma mudança
+de ponto de vista: a incerteza sobre o parâmetro é descrita por uma distribuição de probabilidade, que os dados
+atualizam pela regra de Bayes do capítulo~\capnum{condicional}. Este capítulo apresenta a ideia, o caso Beta--binomial
+(que resolve testes A/B), e a simulação por cadeias de Markov (MCMC), que permite aplicá-la a qualquer modelo.
+
+\section{A regra de Bayes para parâmetros}
+
+No capítulo~\capnum{condicional}, a regra de Bayes atualizava a probabilidade de uma doença depois de um teste positivo:
+uma probabilidade \emph{a priori} (a prevalência), combinada com a verossimilhança do resultado, dava uma probabilidade
+\emph{a posteriori}. A inferência bayesiana faz exatamente isso, com o parâmetro $\theta$ no lugar da doença:
+\[
+  \underbrace{p(\theta\dado\text{dados})}_{\text{posteriori}}=
+  \frac{\overbrace{p(\text{dados}\dado\theta)}^{\text{verossimilhança}}\ \overbrace{p(\theta)}^{\text{priori}}}
+       {p(\text{dados})}
+  \ \propto\ L(\theta)\,p(\theta).
+\]
+\begin{itemize}
+  \item A \termo{priori} $p(\theta)$ descreve o que se sabe (ou se supõe) sobre $\theta$ antes de ver os dados.
+  \item A \termo{verossimilhança} $L(\theta)$ é a do capítulo~\capnum{verossimilhanca}: quão prováveis são os dados
+        para cada valor de $\theta$.
+  \item A \termo{posteriori} $p(\theta\dado\text{dados})$ combina as duas. O denominador $p(\text{dados})$ é só a
+        constante que faz a posteriori integrar 1, e muitas vezes nem precisa ser calculado: daí o ``$\propto$''
+        (proporcional a).
+\end{itemize}
+
+A posteriori é a resposta completa da análise bayesiana. Dela se tira tudo: a média ou a mediana como estimativa, um
+intervalo que contém 95\% da probabilidade (o \termo{intervalo de credibilidade}), a probabilidade de $\theta$ passar
+de um limite, a previsão para dados futuros.
+
+\section{Moedas e a distribuição Beta}
+
+Para uma proporção $p$, a priori mais conveniente é a \termo{distribuição Beta}$(a,b)$, com densidade proporcional a
+$p^{a-1}(1-p)^{b-1}$ em $[0,1]$ e média $a/(a+b)$. A Beta$(1,1)$ é a uniforme: todos os valores igualmente plausíveis.
+Valores grandes de $a$ e $b$ concentram a priori perto de $a/(a+b)$.
+
+\begin{proposicao}[conjugação Beta--binomial]
+Com priori $p\sim\text{Beta}(a,b)$ e $k$ sucessos em $n$ tentativas, a posteriori é $\text{Beta}(a+k,\ b+n-k)$.
+\end{proposicao}
+
+\begin{demonstracao}
+Posteriori $\propto$ verossimilhança $\times$ priori $\propto p^k(1-p)^{n-k}\cdot p^{a-1}(1-p)^{b-1}=p^{a+k-1}(1-p)^{b+n-k-1}$,
+que é a forma de uma Beta$(a+k,\ b+n-k)$.
+\end{demonstracao}
+
+A atualização tem uma leitura simples: os parâmetros da Beta funcionam como contagens. A priori $\text{Beta}(a,b)$ vale
+como se já tivéssemos visto $a-1$ sucessos e $b-1$ fracassos. Os dados somam os sucessos e fracassos reais. Com a
+priori plana, a média a posteriori é $(k+1)/(n+2)$, perto de $k/n$ quando $n$ é grande.
+
+\comparar{cap17_beta}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap17_beta.pdf}
+\caption{Priori (tracejada) e posteriori depois de 7 caras em 10 lançamentos. À esquerda, com priori plana, a
+posteriori segue a verossimilhança. À direita, com uma priori que concentra a moeda perto de honesta, os mesmos dados
+movem a crença só um pouco.}
+\label{fig:beta}
+\end{figure}
+
+A figura mostra o papel da priori. Quem não tinha opinião sobre a moeda (priori plana) termina com média 0,667 e
+intervalo de 0,39 a 0,89. Quem achava que moedas são quase sempre honestas (Beta$(20,20)$, como ter visto 19 caras e 19
+coroas antes) termina com média 0,54: dez lançamentos não bastam para mudar muito uma crença firme. Com mais dados, as
+duas posterioris se aproximam, porque a verossimilhança passa a dominar qualquer priori razoável.
+
+\begin{atencao}[A priori é uma escolha, e deve ser defendida]
+A principal crítica à estatística bayesiana é a subjetividade da priori. A resposta usual tem três partes. Com dados
+suficientes, a priori pesa pouco. Quando ela pesa, isso deve ser mostrado, testando prioris diferentes
+(\emph{análise de sensibilidade}). E a análise clássica também tem escolhas subjetivas, só que menos visíveis (qual
+modelo, qual teste, qual $\alpha$). Na prática, usam-se prioris \emph{fracas}, que só excluem valores absurdos, ou
+prioris baseadas em dados anteriores, como os resultados de testes A/B passados da mesma empresa.
+\end{atencao}
+
+\section{O teste A/B bayesiano}
+
+O teste A/B do capítulo anterior fica muito natural na versão bayesiana. Com priori plana para cada taxa de conversão,
+as posterioris são $p_A\sim\text{Beta}(1+k_A,\ 1+n_A-k_A)$ e $p_B\sim\text{Beta}(1+k_B,\ 1+n_B-k_B)$, independentes.
+Qualquer pergunta sobre $p_A$ e $p_B$ se responde por Monte Carlo: sorteie muitos pares $(p_A,p_B)$ das posterioris e
+calcule o que quiser.
+
+\comparar{cap17_ab}
+
+Com os mesmos dados do capítulo anterior, a probabilidade a posteriori de B ser melhor que A é 99,8\%. O lift
+relativo tem mediana 12,9\% e intervalo de credibilidade de 4\% a 23\%, muito parecido com o intervalo de confiança
+clássico. A \termo{perda esperada} é o quanto de conversão se perderia, em média, escolhendo B se na verdade A fosse
+melhor: praticamente zero. Empresas que usam a abordagem bayesiana costumam encerrar o teste quando a perda esperada de
+uma das opções cai abaixo de um limite considerado desprezível.
+
+\begin{nota}
+Com priori plana e amostras grandes, os resultados bayesianos e clássicos costumam ser numericamente parecidos. A
+diferença está na interpretação: ``99,8\% de probabilidade de B ser melhor'' é uma frase legítima aqui, e é o que as
+pessoas, em geral, pensam (erradamente) que o p-valor diz. Uma advertência: a abordagem bayesiana não é imune ao
+problema de espiar do capítulo anterior. Ela não promete uma taxa de falsos positivos, mas parar no primeiro momento
+favorável ainda produz decisões otimistas demais, sobretudo com prioris planas.
+\end{nota}
+
+\section{Quando não há fórmula: MCMC}
+
+A conjugação Beta--binomial é um caso de sorte. Em modelos realistas (regressões com dezenas de parâmetros, modelos
+hierárquicos), a posteriori é uma função de muitas variáveis, conhecida só a menos da constante $p(\text{dados})$, que é
+uma integral impossível de calcular. A saída, que tornou a estatística bayesiana prática a partir dos anos 1990, é
+\emph{sortear} da posteriori sem conhecer a constante, por \termo{Monte Carlo via cadeias de Markov} (MCMC).
+
+O algoritmo mais simples é o de \termo{Metropolis}. Ele passeia pelo espaço dos parâmetros, propondo a cada passo um
+ponto perto do atual:
+\begin{enumerate}
+  \item Do ponto atual $\theta$, proponha $\theta'=\theta+\varepsilon$, com $\varepsilon$ normal de média zero.
+  \item Se $\theta'$ tem posteriori maior, vá para lá. Se tem posteriori menor, vá com probabilidade
+        $p(\theta'\dado\text{dados})/p(\theta\dado\text{dados})$; senão, fique onde está.
+  \item Anote o ponto (mesmo que seja o mesmo de antes) e repita.
+\end{enumerate}
+A constante desconhecida se cancela na razão do passo 2, e só se precisa de priori $\times$ verossimilhança. Pode-se
+provar que, depois de um período de \emph{aquecimento}, os pontos visitados se distribuem segundo a posteriori: o
+passeio passa mais tempo onde a posteriori é alta, na proporção exata. O programa aplica Metropolis à moeda com priori
+Beta$(2,2)$, onde a resposta exata é conhecida, Beta$(9,5)$, para conferir.
+
+\comparar{cap17_metropolis}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap17_metropolis.pdf}
+\caption{À esquerda, os primeiros 500 passos da cadeia de Metropolis: ela fica parada às vezes (propostas recusadas) e
+passeia pela região de posteriori alta. À direita, o histograma de $49\,000$ pontos da cadeia contra a posteriori
+exata, Beta$(9,5)$.}
+\label{fig:metropolis}
+\end{figure}
+
+Na prática, ninguém escreve o próprio Metropolis para um modelo de verdade. Bibliotecas como \code{PyMC}, \code{Stan}
+(com interface \code{cmdstanpy}) e \code{NumPyro} implementam algoritmos muito mais eficientes, como o
+\emph{Hamiltonian Monte Carlo}, e só pedem que você escreva o modelo: as prioris e a verossimilhança. Mas a ideia é a
+mesma do programa acima.
+
+\section{Clássico ou bayesiano?}
+
+A disputa entre as duas escolas foi acalorada durante boa parte do século XX. Hoje, a maioria dos estatísticos usa as
+duas, conforme o problema. A abordagem clássica tem garantias de longo prazo (taxas de erro), não depende de prioris e
+é o padrão em áreas reguladas, como ensaios clínicos. A bayesiana responde diretamente às perguntas de decisão,
+incorpora informação prévia, lida naturalmente com modelos hierárquicos (muitos grupos pequenos que se ajudam, como
+lojas, escolas ou produtos) e propaga a incerteza para previsões. Em aprendizado de máquina, ideias bayesianas aparecem
+em toda parte: a regularização ridge é equivalente a uma priori normal nos coeficientes, e a lasso, a uma priori de
+Laplace.
+
+\begin{resumo}
+\begin{itemize}
+  \item Posteriori $\propto$ verossimilhança $\times$ priori. A incerteza sobre o parâmetro é uma distribuição.
+  \item Com priori Beta$(a,b)$ e $k$ sucessos em $n$, a posteriori é Beta$(a+k,\ b+n-k)$: os parâmetros funcionam como
+        contagens.
+  \item O intervalo de credibilidade contém o parâmetro com 95\% de probabilidade, a posteriori: é a leitura que o
+        intervalo de confiança não permite.
+  \item Teste A/B bayesiano: sorteie das posterioris e calcule $\Prob(B>A)$, o lift e a perda esperada.
+  \item A priori importa com poucos dados. Use prioris fracas ou baseadas em dados anteriores, e teste a sensibilidade.
+  \item MCMC (Metropolis e sucessores) sorteia de qualquer posteriori conhecendo só priori $\times$ verossimilhança. Use
+        PyMC, Stan ou NumPyro na prática.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Com priori Beta$(1,1)$, um site teve 3 conversões em 50 visitas. Qual a posteriori? A média e o intervalo de
+        credibilidade de 95\% (use \code{stats.beta.interval})?
+  \item Um time de marketing sabe, de 30 campanhas anteriores, que a taxa de cliques fica em torno de 2\%, raramente
+        abaixo de 1\% ou acima de 4\%. Escolha uma priori Beta que represente isso. (Sugestão: tente $a+b$ em torno de
+        100.)
+  \item Mostre que a média da posteriori Beta$(a+k,\ b+n-k)$ é uma média ponderada entre a média da priori,
+        $a/(a+b)$, e a proporção observada $k/n$. Quais são os pesos? O que acontece quando $n$ cresce?
+  \item Para contagens de Poisson com taxa $\lambda$, a priori conjugada é a gama$(\alpha,\beta)$, com densidade
+        proporcional a $\lambda^{\alpha-1}e^{-\beta\lambda}$. Mostre que, depois de observar $x_1,\dots,x_n$, a
+        posteriori é gama$(\alpha+\sum x_i,\ \beta+n)$.
+  \item No teste A/B bayesiano, calcule $\Prob(\text{lift}>5\%)$ com os dados do capítulo. Por que essa pergunta pode ser
+        mais útil que $\Prob(B>A)$?
+  \item Num teste A/B pequeno, A teve 5 conversões em 100 e B teve 9 em 100. Calcule $\Prob(B>A)$ por simulação, com
+        priori plana. Compare com o p-valor do teste exato de Fisher. As duas análises contam a mesma história?
+  \item Por que a constante $p(\text{dados})$ se cancela no algoritmo de Metropolis?
+  \item No programa de Metropolis, troque o desvio padrão da proposta de 0,15 para 0,005 e depois para 5. O que acontece
+        com a taxa de aceitação e com a qualidade da amostra? Faça os gráficos.
+  \item (Código) Use Metropolis para a posteriori da média $\mu$ de uma normal com $\sigma=14$ conhecido, priori
+        $\Normal(90,10^2)$, e os 25 valores de pressão do capítulo~\capnum{intervalos}. Compare com o intervalo $t$.
+  \item (Código) Se tiver o \code{PyMC} instalado, ajuste o mesmo modelo do exercício anterior com ele e compare.
+\end{exercicios}

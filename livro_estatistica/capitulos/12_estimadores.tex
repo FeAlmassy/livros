@@ -1,0 +1,256 @@
+\chapter{Da amostra à população: estimadores}\label{cap:estimadores}
+
+Começa aqui a terceira parte do livro, a \termo{inferência estatística}: usar dados para dizer algo sobre o mundo que
+os gerou. Até agora, fizemos o caminho de ida. Conhecida a distribuição (uma moeda honesta, uma normal com média 170),
+calculamos o que os dados provavelmente vão mostrar. A inferência faz o caminho de volta. Conhecidos os dados, o que
+podemos dizer sobre a distribuição? Que fração dos eleitores vota no candidato A, dado que 520 de 1000 entrevistados
+disseram que sim? Qual o efeito médio de um remédio, dados 80 pacientes tratados?
+
+Este capítulo estabelece o vocabulário (população, parâmetro, estimador, distribuição amostral) e os critérios para
+julgar um estimador: viés, variância, erro quadrático médio. Os capítulos seguintes constroem estimadores
+(verossimilhança), medem a incerteza deles (intervalos) e os usam para tomar decisões (testes).
+
+\section{População, parâmetro e estatística}
+
+\begin{definicao}[população, parâmetro, amostra, estatística]
+A \termo{população} é o conjunto de todos os casos que nos interessam, ou, mais abstratamente, a distribuição de
+probabilidade que gera os dados. Um \termo{parâmetro} é um número que descreve a população: a média $\mu$, a variância
+$\sigma^2$, a proporção $p$. Uma \termo{amostra} é a parte da população que observamos, $X_1,\dots,X_n$. Uma
+\termo{estatística} é qualquer número calculado da amostra: a média $\bar X$, a variância $S^2$, a proporção $\hat p$.
+\end{definicao}
+
+A convenção de notação ajuda a não confundir as duas coisas: letras gregas para parâmetros (desconhecidos, fixos) e
+letras latinas ou ``chapéus'' para estatísticas (conhecidas, mas que variam de amostra para amostra). Quando uma
+estatística é usada para adivinhar um parâmetro, ela se chama \termo{estimador}, e o valor dela numa amostra concreta
+é a \termo{estimativa}. Escrevemos $\hat\theta$ para um estimador do parâmetro $\theta$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[caixa/.style={draw=azul,fill=azul!8!fundopagina,rounded corners,align=center,
+  minimum width=3.6cm,minimum height=1.5cm,font=\small}]
+  \node[caixa] (pop) at (0,0) {\textbf{População}\\ parâmetro $\theta$\\ (desconhecido)};
+  \node[caixa,draw=acento,fill=acento!8!fundopagina] (am) at (7,0) {\textbf{Amostra}\\ $X_1,\dots,X_n$\\ estimativa $\hat\theta$};
+  \draw[-{Stealth[length=3mm]},line width=1pt,azul] (pop.north east) to[bend left=25]
+    node[above,font=\small,align=center] {probabilidade\\ \footnotesize(Parte II: do modelo aos dados)} (am.north west);
+  \draw[-{Stealth[length=3mm]},line width=1pt,acento] (am.south west) to[bend left=25]
+    node[below,font=\small,align=center] {inferência\\ \footnotesize(Parte III: dos dados ao modelo)} (pop.south east);
+\end{tikzpicture}
+\caption{A probabilidade vai da população para a amostra: dado o modelo, o que esperar dos dados. A inferência faz o
+caminho de volta: dados os dados, o que dizer do modelo.}
+\label{fig:inferencia}
+\end{figure}
+
+\section{A distribuição amostral}
+
+A ideia central da inferência clássica é esta: antes de coletar os dados, o estimador $\hat\theta$ é uma variável
+aleatória, porque depende de quais casos caíram na amostra. A distribuição dele, sobre todas as amostras possíveis, é
+a \termo{distribuição amostral}. Nunca a vemos, porque só temos uma amostra, mas é ela que diz quão confiável é a
+estimativa.
+
+Para enxergá-la, fazemos o que na vida real é impossível: fingimos conhecer a população inteira e tiramos dela
+milhares de amostras. O programa trata os 442 pacientes do conjunto de diabetes como a população e sorteia
+$10\,000$ amostras de 10 e de 40 pacientes.
+
+\comparar{cap12_amostral}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap12_amostral.pdf}
+\caption{À esquerda, a ``população'': a progressão da doença nos 442 pacientes, assimétrica. À direita, as
+distribuições amostrais da média, com amostras de 10 e de 40 pacientes. As duas são centradas na média da população,
+quase normais, e a de $n=40$ tem metade da largura.}
+\label{fig:amostral}
+\end{figure}
+
+A figura resume os dois capítulos anteriores em uma imagem. A distribuição amostral de $\bar X$ é centrada em $\mu$,
+tem desvio padrão perto de $\sigma/\sqrt n$, e é aproximadamente normal, mesmo com a população assimétrica. O desvio
+padrão observado sai um pouco abaixo de $\sigma/\sqrt n$, porque sorteamos sem reposição de uma população finita:
+cada paciente sorteado sai do sorteio, e isso reduz a variação. O fator de correção é $\sqrt{(N-n)/(N-1)}$, que é
+praticamente 1 quando a população é muito maior que a amostra, o caso usual.
+
+\section{Viés}
+
+\begin{definicao}[viés e estimador não viesado]
+O \termo{viés} de um estimador $\hat\theta$ é $\E[\hat\theta]-\theta$: quanto ele erra, em média, sobre todas as
+amostras possíveis. Um estimador com viés zero é \termo{não viesado} (ou \emph{não enviesado}).
+\end{definicao}
+
+Pelo teorema~\ref{teo:media-amostral}, a média amostral é um estimador não viesado da média da população. A proporção
+amostral $\hat p$ também, como no exercício do capítulo~\capnum{conjuntas}. A variância é o caso interessante, e
+explica de vez o divisor $n-1$ que apareceu no capítulo~\capnum{resumos}.
+
+\begin{proposicao}[o divisor $n-1$]\label{prop:n-1}
+Se $X_1,\dots,X_n$ são i.i.d. com variância $\sigma^2$, então
+\[
+  \E\Big[\sum_{i=1}^n(X_i-\bar X)^2\Big]=(n-1)\sigma^2.
+\]
+Portanto, $S^2=\frac1{n-1}\sum(X_i-\bar X)^2$ é não viesado para $\sigma^2$, e o mesmo somatório dividido por $n$
+subestima $\sigma^2$, em média, pelo fator $(n-1)/n$.
+\end{proposicao}
+
+\begin{demonstracao}
+Seja $\mu$ a média. Somando e subtraindo $\mu$ dentro do quadrado,
+\[
+  \sum(X_i-\bar X)^2=\sum(X_i-\mu)^2-n(\bar X-\mu)^2.
+\]
+(Expanda $\big((X_i-\mu)-(\bar X-\mu)\big)^2$ e use $\sum(X_i-\mu)=n(\bar X-\mu)$.) Tomando esperanças, o primeiro
+termo dá $n\sigma^2$, e o segundo, $n\Var(\bar X)=n\cdot\sigma^2/n=\sigma^2$. A diferença é $(n-1)\sigma^2$.
+\end{demonstracao}
+
+A intuição é a do capítulo~\capnum{resumos}: os desvios são medidos em relação a $\bar X$, que foi calculada com os
+próprios dados e, por isso, fica mais perto deles do que $\mu$ ficaria. Os desvios saem pequenos demais, em média, e o
+divisor $n-1$ compensa exatamente. A simulação confere com amostras de 5 valores de uma normal com variância 4.
+
+\comparar{cap12_vies}
+
+Com divisor $n$, a média das estimativas é $3{,}2=4\cdot4/5$. Com $n-1$, é 4. Mas olhe as duas últimas linhas: o
+estimador \emph{viesado} erra menos, no sentido do erro quadrático médio. Não viés não é tudo.
+
+\section{Erro quadrático médio}
+
+\begin{definicao}[erro quadrático médio]
+O \termo{erro quadrático médio} (EQM) de $\hat\theta$ é $\E\big[(\hat\theta-\theta)^2\big]$, o quadrado típico do erro.
+\end{definicao}
+
+\begin{proposicao}[decomposição viés--variância]\label{prop:vies-variancia}
+$\text{EQM}(\hat\theta)=\text{viés}(\hat\theta)^2+\Var(\hat\theta)$.
+\end{proposicao}
+
+\begin{demonstracao}
+Seja $m=\E[\hat\theta]$. Então $\hat\theta-\theta=(\hat\theta-m)+(m-\theta)$, e, elevando ao quadrado e tomando
+esperanças, o termo cruzado some porque $\E[\hat\theta-m]=0$:
+$\E[(\hat\theta-\theta)^2]=\E[(\hat\theta-m)^2]+(m-\theta)^2$.
+\end{demonstracao}
+
+O erro de um estimador tem duas fontes: errar sistematicamente para um lado (viés) e oscilar de uma amostra para
+outra (variância). É a imagem do tiro ao alvo da figura~\ref{fig:alvos}.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+  \foreach \i/\cx/\cy/\sp/\tit in {0/0/0/0.18/{viés baixo\\ variância baixa},1/3.6/0/0.55/{viés baixo\\ variância alta},
+                                   2/7.2/0/0.18/{viés alto\\ variância baixa},3/10.8/0/0.55/{viés alto\\ variância alta}} {
+    \begin{scope}[shift={(\cx,\cy)}]
+      \foreach \r in {1.3,0.9,0.5} \draw[comentario!60!fundopagina] (0,0) circle (\r);
+      \fill[vermelho] (0,0) circle (0.07);
+      \pgfmathsetseed{\i*7+3}
+      \pgfmathsetmacro\dx{\i>1 ? 0.6 : 0}
+      \pgfmathsetmacro\dy{\i>1 ? 0.45 : 0}
+      \foreach \k in {1,...,12} {
+        \pgfmathsetmacro\px{\dx+\sp*rand}
+        \pgfmathsetmacro\py{\dy+\sp*rand}
+        \fill[azul] (\px,\py) circle (0.055);
+      }
+      \node[font=\footnotesize,align=center] at (0,-1.8) {\tit};
+    \end{scope}
+  }
+\end{tikzpicture}
+\caption{Cada alvo mostra as estimativas de um estimador em 12 amostras diferentes (azul), e o parâmetro verdadeiro no
+centro (vermelho). O viés é a distância entre o centro da nuvem e o alvo; a variância, o espalhamento da nuvem. O EQM
+mede as duas coisas juntas.}
+\label{fig:alvos}
+\end{figure}
+
+Às vezes vale a pena aceitar um pouco de viés em troca de uma redução grande de variância. Um exemplo simples: em vez
+de estimar $\mu$ por $\bar X$, use $c\bar X$, com $0<c<1$, ``encolhendo'' a média em direção a zero. O viés é
+$(c-1)\mu$, a variância é $c^2\sigma^2/n$, e o EQM é a soma do quadrado do primeiro com o segundo
+(figura~\ref{fig:eqm}).
+
+\comparar{cap12_eqm}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap12_eqm.pdf}
+\caption{O EQM do estimador $c\bar X$, com $\mu=2$, $\sigma=4$ e $n=10$. Encolher ($c<1$) aumenta o viés e diminui a
+variância. O mínimo do EQM fica em $c\approx0{,}71$, longe do estimador não viesado $c=1$.}
+\label{fig:eqm}
+\end{figure}
+
+O problema do exemplo é que o melhor $c$ depende de $\mu$, que não conhecemos. Mas a ideia é real e central em
+aprendizado de máquina: regularização (ridge, lasso), poda de árvores e \emph{early stopping} são formas de aceitar
+viés para reduzir variância. Esse é o famoso \termo{dilema viés--variância}, que volta no
+capítulo~\capnum{validacao}: um modelo simples demais erra por viés; um complexo demais, por variância.
+
+\section{Consistência e eficiência}
+
+Dois outros critérios completam o quadro.
+
+\paragraph{Consistência.} Um estimador é \termo{consistente} se se aproxima do parâmetro quando $n$ cresce:
+$\Prob(|\hat\theta_n-\theta|>\varepsilon)\to0$ para todo $\varepsilon>0$. A lei dos grandes números diz que $\bar X$ é
+consistente para $\mu$. Um critério prático: se o viés e a variância vão a zero com $n$, o EQM vai a zero, e o
+estimador é consistente (por Chebyshev). Os dois estimadores da variância são consistentes, já que a diferença entre
+dividir por $n$ e por $n-1$ some com $n$ grande. Consistência é o mínimo que se pede: um estimador que não acerta nem
+com dados infinitos não serve.
+
+\paragraph{Eficiência.} Entre dois estimadores não viesados, o de menor variância é mais \termo{eficiente}: precisa de
+menos dados para a mesma precisão. Num mundo normal, a média e a mediana amostrais são ambas centradas em $\mu$, mas a
+média tem variância menor. O programa compara as duas também num mundo de caudas pesadas, a distribuição $t$ com 3
+graus de liberdade (que veremos no capítulo~\capnum{intervalos}).
+
+\comparar{cap12_eficiencia}
+
+Na normal, a mediana tem EQM uns 55\% maior que o da média: usar a mediana desperdiça cerca de um terço dos dados.
+(A razão teórica, para $n$ grande, é $\pi/2\approx1{,}57$.) Com caudas pesadas, a situação se inverte, e a mediana
+erra bem menos: os valores extremos puxam a média, mas não a mediana. Não existe estimador melhor em todos os mundos.
+A escolha depende do que se sabe, ou se teme, sobre a distribuição dos dados.
+
+\section{O erro padrão}
+
+O desvio padrão da distribuição amostral de um estimador é o \termo{erro padrão}, $\EP(\hat\theta)$. Ele é a resposta
+para ``quanto esta estimativa costuma errar?'', e deve acompanhar toda estimativa. Para a média, $\EP=\sigma/\sqrt n$,
+mas $\sigma$ é um parâmetro, desconhecido. Na prática, estimamos o erro padrão substituindo $\sigma$ pelo desvio
+padrão amostral:
+\[
+  \widehat{\EP}(\bar X)=\frac S{\sqrt n},\qquad\widehat{\EP}(\hat p)=\sqrt{\frac{\hat p(1-\hat p)}n}.
+\]
+É o que o \code{scipy.stats.sem} (\emph{standard error of the mean}) calcula, e o que os resultados de regressão do
+\code{statsmodels} trazem na coluna \code{std err}. Para estimadores mais complicados, como a mediana ou uma
+correlação, não há fórmula simples, e o erro padrão se estima por reamostragem (o \emph{bootstrap}, no
+capítulo~\capnum{intervalos}).
+
+\begin{atencao}[Desvio padrão $\neq$ erro padrão]
+O desvio padrão descreve a variação \emph{entre os indivíduos}: quanto um paciente difere de outro. Ele não diminui com
+mais dados; só fica mais bem estimado. O erro padrão descreve a variação \emph{da estimativa}: quanto a média de uma
+amostra difere da de outra. Ele diminui com $\sqrt n$. Confundir os dois é um erro comum em relatórios e artigos, e
+muda completamente a leitura de um gráfico com barras de erro.
+\end{atencao}
+
+\begin{resumo}
+\begin{itemize}
+  \item \emph{Parâmetros} descrevem a população (fixos, desconhecidos); \emph{estatísticas} se calculam da amostra
+        (conhecidas, variáveis). Um \emph{estimador} $\hat\theta$ é uma estatística usada para adivinhar $\theta$.
+  \item A \emph{distribuição amostral} de $\hat\theta$ é a distribuição dele sobre todas as amostras possíveis. É ela
+        que mede a confiabilidade da estimativa.
+  \item \emph{Viés} $=\E[\hat\theta]-\theta$. $\bar X$ e $\hat p$ são não viesados; $S^2$, com divisor $n-1$, também.
+  \item $\text{EQM}=\text{viés}^2+\text{variância}$. Às vezes um pouco de viés compensa: é o dilema viés--variância,
+        base da regularização.
+  \item \emph{Consistente}: converge para $\theta$ quando $n$ cresce. \emph{Eficiente}: menor variância. A média é mais
+        eficiente que a mediana na normal, e menos sob caudas pesadas.
+  \item O \emph{erro padrão} é o desvio padrão do estimador: $S/\sqrt n$ para a média, $\sqrt{\hat p(1-\hat p)/n}$
+        para a proporção. Não o confunda com o desvio padrão dos dados.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Classifique cada número como parâmetro ou estatística: (a) a altura média de todos os brasileiros adultos; (b) a
+        altura média de 2000 brasileiros entrevistados pelo IBGE; (c) a taxa de cliques de um anúncio em todas as
+        exibições futuras; (d) a taxa de cliques na primeira semana.
+  \item Sejam $X_1$ e $X_2$ i.i.d. com média $\mu$ e variância $\sigma^2$. Mostre que $\hat\mu=aX_1+(1-a)X_2$ é não
+        viesado para qualquer $a$, e ache o $a$ que minimiza a variância.
+  \item Com $X_1,\dots,X_n$ uniformes em $[0,\theta]$, o estimador $\hat\theta=2\bar X$ é não viesado? E
+        $\max(X_1,\dots,X_n)$? Simule os dois com $\theta=10$ e $n=5$ e compare os EQMs.
+  \item Calcule o viés, a variância e o EQM do estimador $\hat\sigma^2$ com divisor $n$, para dados normais, usando
+        $\Var(S^2)=2\sigma^4/(n-1)$. Confira com a saída do programa do divisor (com $n=5$, $\sigma^2=4$).
+  \item No estimador $c\bar X$, deduza o $c$ que minimiza o EQM e mostre que ele é $\mu^2/(\mu^2+\sigma^2/n)$. O que
+        acontece com ele quando $n\to\infty$? E quando $\mu$ é muito grande comparado a $\sigma/\sqrt n$?
+  \item Uma pesquisa encontra $\hat p=0{,}52$ com $n=1000$. Calcule o erro padrão estimado. Quantos entrevistados seriam
+        precisos para um erro padrão de $0{,}005$?
+  \item Um artigo diz: ``o tempo médio de resposta foi $320\pm45$ ms ($n=100$)''. Se 45 for o desvio padrão, qual o
+        erro padrão? Se 45 for o erro padrão, qual o desvio padrão? Por que a diferença importa?
+  \item Explique com suas palavras por que a média é um estimador consistente mas não robusto, e por que a mediana é
+        robusta mas menos eficiente na normal.
+  \item (Código) Refaça a figura~\ref{fig:amostral} para a \emph{mediana} amostral e para o \emph{máximo} amostral. Os
+        dois são aproximadamente normais? O máximo é um bom estimador do máximo da população?
+  \item (Código) Estime por simulação o erro padrão da correlação amostral entre IMC e progressão, sorteando
+        amostras de 50 pacientes da ``população'' de 442. Compare com $(1-r^2)/\sqrt n$, uma aproximação clássica.
+\end{exercicios}

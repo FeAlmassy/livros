@@ -1,0 +1,192 @@
+\chapter{Regressão linear múltipla}\label{cap:regressao-multipla}
+
+Uma variável raramente explica bem outra. A progressão do diabetes depende do IMC, mas também da pressão, da idade, de
+exames de sangue. A \termo{regressão múltipla} usa várias variáveis explicativas ao mesmo tempo. Isso melhora as
+previsões, mas faz algo ainda mais importante: permite separar efeitos que andam juntos, respondendo a perguntas do
+tipo ``qual a relação entre IMC e progressão, \emph{comparando pacientes com a mesma pressão}?''. Este capítulo
+apresenta o modelo em forma de matrizes, a interpretação dos coeficientes, variáveis categóricas, interações e termos
+não lineares, e dois problemas práticos: o sobreajuste e a multicolinearidade.
+
+\section{O modelo em forma de matrizes}
+
+Com $p$ variáveis explicativas, o modelo é
+\[
+  Y_i=\beta_0+\beta_1x_{i1}+\beta_2x_{i2}+\cdots+\beta_px_{ip}+\varepsilon_i.
+\]
+Escrever isso para os $n$ casos é muito mais compacto com matrizes. Junte as respostas num vetor $\vet y$ de tamanho
+$n$, os coeficientes num vetor $\vet\beta$ de tamanho $p+1$, e as variáveis numa \termo{matriz de delineamento} $X$, de
+tamanho $n\times(p+1)$, com uma linha por caso e uma primeira coluna de 1s para o intercepto
+(figura~\ref{fig:matriz-x}). O modelo inteiro fica
+\[
+  \vet y=X\vet\beta+\vet\varepsilon.
+\]
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=0.5cm,y=0.5cm]
+  \draw[fill=azul!12!fundopagina,draw=azul] (0,0) rectangle (1,-8); \node[font=\small] at (0.5,0.6) {$\vet y$};
+  \node at (1.8,-4) {$=$};
+  \draw[fill=acento!10!fundopagina,draw=acento] (2.6,0) rectangle (7.6,-8); \node[font=\small] at (5.1,0.6) {$X$};
+  \fill[acento!30!fundopagina] (2.6,0) rectangle (3.6,-8);
+  \node[font=\scriptsize,rotate=90] at (3.1,-4) {1, 1, \dots, 1};
+  \node[font=\scriptsize,align=center] at (5.6,-4) {uma coluna\\ por variável};
+  \draw[fill=verde!15!fundopagina,draw=verde] (8.4,-2.5) rectangle (9.4,-5.5); \node[font=\small] at (8.9,-1.9) {$\vet\beta$};
+  \node at (10.2,-4) {$+$};
+  \draw[fill=comentario!15!fundopagina,draw=comentario] (11,0) rectangle (12,-8); \node[font=\small] at (11.5,0.6) {$\vet\varepsilon$};
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror}] (-0.3,0) -- (-0.3,-8) node[midway,left=4pt,font=\small] {$n$ casos};
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror}] (2.6,-8.3) -- (7.6,-8.3) node[midway,below=4pt,font=\small] {$p+1$ colunas};
+\end{tikzpicture}
+\caption{O modelo de regressão em forma de matrizes. Cada linha de $X$ é um paciente; cada coluna, uma variável, mais a
+coluna de 1s do intercepto. O vetor $\vet\beta$ tem um coeficiente por coluna.}
+\label{fig:matriz-x}
+\end{figure}
+
+\begin{teorema}[equações normais]
+O vetor $\vet b$ que minimiza a soma de quadrados $\norma{\vet y-X\vet b}^2$ satisfaz as \termo{equações normais}
+\[
+  X^{\mathsf T}X\,\vet b=X^{\mathsf T}\vet y,
+\]
+e, se as colunas de $X$ forem linearmente independentes, $\vet b=(X^{\mathsf T}X)^{-1}X^{\mathsf T}\vet y$.
+\end{teorema}
+
+\begin{demonstracao}
+Os vetores da forma $X\vet b$ formam um subespaço (o espaço das colunas de $X$). O ponto desse subespaço mais perto de
+$\vet y$ é a projeção ortogonal, caracterizada por ter resíduo $\vet y-X\vet b$ perpendicular a todas as colunas de $X$:
+$X^{\mathsf T}(\vet y-X\vet b)=\vet0$. Isso é a equação do enunciado.
+\end{demonstracao}
+
+É o mesmo resultado do livro de álgebra linear, onde a mesma projeção aparece como solução de sistemas sem solução
+exata. A regressão simples do capítulo anterior é o caso particular com duas colunas. O erro padrão de cada coeficiente
+sai da diagonal de $s^2(X^{\mathsf T}X)^{-1}$, com $s^2=\text{SQR}/(n-p-1)$. A função \code{minimos\_quadrados} do Rust
+monta $X^{\mathsf T}X$ e $X^{\mathsf T}\vet y$ e resolve o sistema por eliminação de Gauss. (As bibliotecas sérias,
+como o \code{statsmodels}, usam decomposições QR ou SVD, que são mais estáveis numericamente que formar $X^{\mathsf T}X$.)
+
+\section{O que um coeficiente quer dizer}
+
+O programa ajusta três modelos para a progressão: só com IMC, com IMC e pressão, e com IMC, pressão, idade e sexo.
+
+\comparar{cap19_multipla}
+
+O coeficiente do IMC cai de 10,2 para 8,5 quando a pressão entra no modelo. Os dois números respondem a perguntas
+diferentes:
+\begin{itemize}
+  \item No modelo 1, 10,2 é a diferença média de progressão entre pacientes que diferem em 1 ponto de IMC, sem levar
+        mais nada em conta.
+  \item No modelo 2, 8,5 é a diferença média entre pacientes que diferem em 1 ponto de IMC \emph{e têm a mesma
+        pressão}.
+\end{itemize}
+O coeficiente da regressão múltipla é um efeito \termo{ajustado} (ou \emph{controlado}) pelas outras variáveis. A queda
+de 10,2 para 8,5 acontece porque IMC e pressão são correlacionados (pessoas com IMC alto tendem a ter pressão alta) e a
+pressão também está associada à progressão. Parte do que o modelo 1 atribuía ao IMC era, na verdade, a pressão que
+anda com ele. É o mesmo fenômeno do paradoxo de Simpson do capítulo~\capnum{duas-variaveis}: a regressão múltipla é a
+ferramenta para ajustar por variáveis de confusão.
+
+\begin{atencao}[Ajustar não é o mesmo que provar causalidade]
+O coeficiente ajustado remove a confusão causada pelas variáveis \emph{incluídas} no modelo. Variáveis não medidas
+continuam podendo confundir. E incluir variáveis erradas também atrapalha: ajustar por uma consequência do tratamento
+(um \emph{mediador}) apaga parte do efeito que se quer medir, e ajustar por uma consequência comum de $x$ e $y$ (um
+\emph{colisor}) cria associações que não existem. Escolher o que ajustar exige pensar na estrutura causal do problema,
+não só nos dados.
+\end{atencao}
+
+\section{Variáveis categóricas, interações e curvas}
+
+A regressão é linear nos \emph{coeficientes}, não necessariamente nas variáveis. Isso a torna muito mais flexível do
+que o nome sugere.
+
+\paragraph{Variáveis categóricas.} Uma variável com categorias entra como \termo{variáveis indicadoras}
+(\emph{dummies}): uma coluna 0/1 para cada categoria, menos uma, a de referência. No modelo 3, ``sexo2'' vale 1 para o
+sexo 2 e 0 para o sexo 1, e o coeficiente $-10{,}2$ é a diferença média de progressão entre os sexos, ajustada pelas
+outras variáveis. Com $k$ categorias, entram $k-1$ colunas; a $k$-ésima seria redundante com a coluna de 1s. Nas
+fórmulas do \code{statsmodels}, \code{C(sex)} faz isso automaticamente; no \code{pandas}, \code{pd.get\_dummies}.
+
+\paragraph{Interações.} O modelo com \code{bmi + C(sex)} supõe que a inclinação do IMC é a mesma para os dois sexos, e só
+o nível muda. Para permitir inclinações diferentes, inclui-se o produto das variáveis, uma \termo{interação}:
+\code{bmi * C(sex)} na fórmula. O coeficiente da interação é a diferença entre as inclinações dos dois grupos.
+
+\paragraph{Curvas.} Se a relação com $x$ é curva, inclua $x^2$ como mais uma coluna: \code{bmi + I(bmi**2)}. O modelo
+continua sendo de mínimos quadrados, com uma coluna a mais em $X$. O mesmo vale para $\log x$, $\sqrt x$, ou qualquer
+função fixa de $x$. Essa ideia, levada ao extremo, é a base dos \emph{splines} e de muitos modelos de aprendizado de
+máquina.
+
+\section{Mais variáveis, mais $R^2$: o sobreajuste}
+
+O $R^2$ nunca diminui quando se acrescenta uma variável: no pior caso, o coeficiente dela é zero e a soma de quadrados
+fica igual. Mesmo uma coluna de números sorteados, sem relação nenhuma com $y$, reduz um pouco os resíduos, ajustando-se
+ao ruído da amostra. O programa acrescenta até 100 colunas de puro ruído ao modelo com IMC e pressão.
+
+\comparar{cap19_ruido}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap19_ruido.pdf}
+\caption{O $R^2$ sobe sem parar quando se acrescentam variáveis de puro ruído: o modelo está aprendendo o acaso da
+amostra. O $R^2$ ajustado penaliza o número de variáveis e fica praticamente parado.}
+\label{fig:ruido}
+\end{figure}
+
+Com 100 colunas de ruído, o $R^2$ passa de 0,40 para 0,55. Um analista desavisado comemoraria. Mas esse modelo prevê
+\emph{pior} que o original para pacientes novos, porque os coeficientes do ruído não valem fora desta amostra. É o
+\termo{sobreajuste} (\emph{overfitting}), o problema central do capítulo~\capnum{validacao}. O \termo{$R^2$ ajustado},
+\[
+  R^2_{\text{aj}}=1-\frac{\text{SQR}/(n-p-1)}{\text{SQT}/(n-1)},
+\]
+divide cada soma de quadrados pelos seus graus de liberdade e só sobe se a variável nova melhora o ajuste mais do que
+uma variável aleatória melhoraria. A solução definitiva, porém, é medir o desempenho em dados que o modelo não viu.
+
+\section{Multicolinearidade}
+
+Quando duas variáveis explicativas são muito correlacionadas, o modelo tem dificuldade para separar os efeitos delas: os
+dados quase não contêm casos em que uma varia e a outra não. Os coeficientes ficam instáveis, com erros padrão
+enormes, e podem até ter sinais que não fazem sentido. A medida usual é o \termo{fator de inflação da variância}
+(VIF) de cada variável, $1/(1-R_j^2)$, onde $R_j^2$ é o $R^2$ da regressão dessa variável em todas as outras explicativas.
+O VIF diz quantas vezes a variância do coeficiente aumentou por causa da correlação com as demais.
+
+O conjunto completo de diabetes tem seis exames de sangue, \code{s1} a \code{s6}, alguns deles quase redundantes.
+
+\comparar{cap19_vif}
+
+O VIF de \code{s1} (colesterol total) é 59, e o de \code{s2} (LDL), 39: os dois têm correlação de 0,90. No modelo com as
+dez variáveis, o coeficiente de \code{s1} é negativo e o de \code{s2} é positivo, com erros padrão grandes. Isso não
+quer dizer que o colesterol total proteja. Quer dizer que os dados não conseguem separar os dois efeitos. Valores de
+VIF acima de 5 ou 10 costumam ser tratados como sinal de alerta. Os remédios são remover uma das variáveis redundantes,
+combiná-las (por exemplo, por componentes principais) ou usar regularização (ridge), que estabiliza os coeficientes.
+
+\begin{nota}
+A multicolinearidade é um problema para \emph{interpretar} coeficientes, não para \emph{prever}. Se o objetivo é só
+previsão, e as variáveis continuarem correlacionadas do mesmo jeito nos dados novos, o modelo com \code{s1} e \code{s2}
+prevê bem, mesmo com coeficientes individualmente instáveis.
+\end{nota}
+
+\begin{resumo}
+\begin{itemize}
+  \item Em forma de matrizes, $\vet y=X\vet\beta+\vet\varepsilon$, e os mínimos quadrados resolvem as equações normais
+        $X^{\mathsf T}X\vet b=X^{\mathsf T}\vet y$: a projeção de $\vet y$ no espaço das colunas de $X$.
+  \item Cada coeficiente é um efeito ajustado: a diferença média de $y$ entre casos que diferem em uma unidade naquela
+        variável e são iguais nas outras do modelo.
+  \item Ajustar remove confusão pelas variáveis incluídas, não pelas omitidas. Não ajuste por mediadores nem colisores.
+  \item Categóricas entram como indicadoras; interações, como produtos; curvas, como colunas $x^2$, $\log x$ etc.
+  \item O $R^2$ sempre sobe com mais variáveis, mesmo inúteis: sobreajuste. Use o $R^2$ ajustado e, melhor, dados
+        novos.
+  \item Multicolinearidade (VIF alto) torna os coeficientes instáveis, mas não atrapalha a previsão.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Escreva a matriz $X$ e o vetor $\vet y$ para três pacientes com (IMC, pressão, progressão) iguais a $(25, 90,
+        140)$, $(30, 100, 200)$ e $(22, 85, 100)$, no modelo com intercepto, IMC e pressão.
+  \item Mostre que, na regressão simples, as equações normais se reduzem às fórmulas do capítulo anterior.
+  \item No modelo 2, a pressão tem coeficiente 1,38. Interprete esse número em uma frase completa.
+  \item Ajuste \code{target \textasciitilde{} bmi * C(sex)}. A inclinação do IMC é diferente para os dois sexos? A
+        interação é significativa?
+  \item Ajuste \code{target \textasciitilde{} bmi + I(bmi**2)}. O termo quadrático melhora o modelo? Desenhe a curva
+        ajustada sobre os pontos.
+  \item Uma variável com 5 categorias entra no modelo com quantas colunas? Por que não 5?
+  \item Um analista quer medir o efeito de um programa de exercícios sobre a pressão e inclui no modelo o peso perdido
+        durante o programa. Por que isso pode ser um erro?
+  \item Mostre que o VIF de uma variável não correlacionada com nenhuma outra é 1.
+  \item (Código) Ajuste o modelo com as dez variáveis do conjunto completo e com o conjunto sem \code{s1}. Compare os
+        coeficientes de \code{s2}, os erros padrão e o $R^2$.
+  \item (Código) Divida os 442 pacientes ao acaso em 300 de treino e 142 de teste. Ajuste, no treino, o modelo com IMC e
+        pressão e o modelo com 100 colunas de ruído a mais. Compare o erro quadrático médio dos dois no teste.
+\end{exercicios}

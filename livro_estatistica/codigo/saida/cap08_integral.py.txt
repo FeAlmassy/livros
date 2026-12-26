@@ -1,0 +1,3 @@
+exponencial: área 1.000000, E[T] 0.500000
+normal: área 0.000000 (de uma vez), 1.000000 (cortando em 170)
+P(160 < X < 180) 0.846873

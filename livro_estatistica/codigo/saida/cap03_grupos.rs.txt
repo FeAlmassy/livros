@@ -1,0 +1,2 @@
+sexo 1: n = 235, média 26.01, mediana 25.50
+sexo 2: n = 207, média 26.79, mediana 25.90

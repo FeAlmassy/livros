@@ -1,0 +1,320 @@
+\chapter{Várias variáveis: distribuições conjuntas}\label{cap:conjuntas}
+
+Dados reais têm muitas colunas, e o que interessa costuma ser a relação entre elas: o IMC e a progressão da doença, o
+preço e a quantidade vendida, as notas de várias disciplinas. No capítulo~\capnum{duas-variaveis}, medimos essas
+relações nos \emph{dados}, com a covariância e a correlação amostrais. Este capítulo faz o mesmo para variáveis
+aleatórias: descreve como duas ou mais variáveis se distribuem \emph{juntas}, define covariância e independência para
+elas, e chega a dois resultados centrais para o resto do livro. O primeiro é a fórmula da variância de uma soma. O
+segundo, consequência dele, é que a média de $n$ observações independentes tem desvio padrão $\sigma/\sqrt n$: a razão
+pela qual amostras maiores dão respostas mais precisas.
+
+\section{Distribuição conjunta de variáveis discretas}
+
+\begin{definicao}[função de probabilidade conjunta]
+A \termo{função de probabilidade conjunta} de duas variáveis discretas $X$ e $Y$ é
+\[
+  p(x,y)=\Prob(X=x,\,Y=y),
+\]
+a probabilidade de $X$ valer $x$ \emph{e} $Y$ valer $y$ ao mesmo tempo. Ela é não negativa e soma 1 sobre todos os
+pares $(x,y)$.
+\end{definicao}
+
+Com poucos valores, a distribuição conjunta é uma tabela: uma linha para cada valor de $X$, uma coluna para cada valor
+de $Y$, e a probabilidade de cada combinação na célula. É a tabela de contingência do capítulo~\capnum{duas-variaveis},
+com probabilidades no lugar das contagens.
+
+\begin{exemplo}[o primeiro dado e o maior]\label{ex:conjunta-dados}
+Lance dois dados. Seja $X$ o resultado do primeiro e $Y$ o maior dos dois. Cada um dos 36 pares tem probabilidade
+$1/36$. Se o primeiro dado deu 2, o maior pode ser 2 (se o segundo deu 1 ou 2) ou qualquer valor de 3 a 6 (se o segundo
+deu esse valor). Então $p(2,2)=2/36$, $p(2,y)=1/36$ para $y=3,\dots,6$, e $p(2,1)=0$, porque o maior não pode ser menor
+que o primeiro. A tabela completa está na figura~\ref{fig:conjunta}.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=0.8cm,y=0.62cm]
+  \foreach \x in {1,...,6} \foreach \y in {1,...,6} {
+    \pgfmathtruncatemacro\c{\y<\x ? 0 : (\y==\x ? \x : 1)}
+    \ifnum\c=0 \def\cor{fundopagina}\else\ifnum\c=1 \def\cor{azul!15!fundopagina}\else\def\cor{azul!40!fundopagina}\fi\fi
+    \fill[\cor] (\y-0.5,-\x+0.5) rectangle (\y+0.5,-\x-0.5);
+    \draw[comentario!40!fundopagina] (\y-0.5,-\x+0.5) rectangle (\y+0.5,-\x-0.5);
+    \node[font=\small] at (\y,-\x) {\c};
+  }
+  \foreach \v in {1,...,6} {\node[font=\small\bfseries,azul] at (\v,0.1) {\v}; \node[font=\small\bfseries,azul] at (-0.2,-\v) {\v};}
+  \node[font=\small,azul] at (3.5,0.9) {$Y$ = o maior};
+  \node[font=\small,azul,rotate=90] at (-1.0,-3.5) {$X$ = o primeiro};
+  \foreach \v in {1,...,6} {\node[font=\small,acento] at (7.3,-\v) {6};}
+  \node[font=\small,acento,align=center] at (7.3,0.4) {soma da\\ linha};
+  \foreach \v/\m in {1/1,2/3,3/5,4/7,5/9,6/11} {\node[font=\small,acento] at (\v,-7.3) {\m};}
+  \node[font=\small,acento,anchor=west] at (6.7,-7.3) {soma da coluna};
+  \draw[acento!50!fundopagina] (0.5,-6.8) -- (6.5,-6.8) (6.8,-0.5) -- (6.8,-6.5);
+\end{tikzpicture}
+\caption{A distribuição conjunta de $X$ (o primeiro dado) e $Y$ (o maior dos dois). Cada célula traz $36\,p(x,y)$: o
+número de pares, entre os 36, com aquela combinação. As somas nas margens, divididas por 36, são as distribuições
+marginais de $X$ e de $Y$.}
+\label{fig:conjunta}
+\end{figure}
+
+\paragraph{Marginais.} A distribuição de $X$ sozinha sai somando a tabela ao longo de cada linha:
+$p_X(x)=\sum_yp(x,y)$. A de $Y$ sai somando cada coluna: $p_Y(y)=\sum_xp(x,y)$. Elas se chamam \termo{distribuições
+marginais} porque eram escritas nas margens da tabela. No exemplo, $X$ é uniforme (cada linha soma $6/36$), como
+devia ser, e $Y$ tem $p_Y(y)=(2y-1)/36$: é mais provável que o maior dos dois seja alto.
+
+\paragraph{Condicionais.} Fixar $X=x$ é olhar só para uma linha da tabela e renormalizá-la para somar 1:
+\[
+  p_{Y\mid X}(y\dado x)=\Prob(Y=y\dado X=x)=\frac{p(x,y)}{p_X(x)}.
+\]
+É a probabilidade condicional do capítulo~\capnum{condicional}, aplicada aos eventos $\{Y=y\}$ e $\{X=x\}$.
+
+\comparar{cap09_conjunta}
+
+O \code{pd.crosstab} monta a tabela a partir das 36 linhas, e as somas por coluna dão a marginal de $Y$. Repare que
+$\Prob(Y=6\dado X=2)=1/6$, mas $\Prob(Y=6)=11/36$: saber o primeiro dado muda a distribuição do maior. As variáveis não
+são independentes.
+
+\section{Variáveis independentes}
+
+\begin{definicao}[variáveis aleatórias independentes]
+$X$ e $Y$ são \termo{independentes} quando $p(x,y)=p_X(x)\,p_Y(y)$ para todos os $x$ e $y$. Para variáveis contínuas,
+a mesma condição vale com as densidades: $f(x,y)=f_X(x)f_Y(y)$. Variáveis $X_1,\dots,X_n$ são independentes quando a
+distribuição conjunta de todas é o produto das marginais.
+\end{definicao}
+
+É a independência de eventos do capítulo~\capnum{condicional}, exigida para todos os eventos que as variáveis podem
+definir. Na tabela, independência quer dizer que todas as linhas, depois de renormalizadas, são iguais: saber $X$ não
+muda a distribuição de $Y$. Na figura~\ref{fig:conjunta}, as linhas são bem diferentes.
+
+Quando dizemos que $X_1,\dots,X_n$ é uma \termo{amostra aleatória} de uma distribuição, queremos dizer que as $X_i$ são
+independentes e todas têm essa mesma distribuição. Em inglês, a sigla é \emph{i.i.d.}: independentes e identicamente
+distribuídas. Essa é a hipótese de quase toda a Parte III.
+
+\section{Variáveis contínuas}
+
+Para duas variáveis contínuas, a \termo{densidade conjunta} $f(x,y)$ é uma superfície sobre o plano, e a probabilidade
+de o par $(X,Y)$ cair numa região $R$ é o \emph{volume} sob a superfície em cima de $R$:
+\[
+  \Prob\big((X,Y)\in R\big)=\iint_Rf(x,y)\,dx\,dy.
+\]
+As marginais saem integrando a outra variável, $f_X(x)=\int f(x,y)\,dy$, que é a versão contínua de somar a linha. A
+melhor forma de visualizar uma densidade conjunta é pelas \emph{curvas de nível}, como num mapa de relevo
+(figura~\ref{fig:normal2d}, mais adiante). Todas as ideias deste capítulo valem igualmente para variáveis discretas e
+contínuas, trocando somas por integrais. Daqui em diante, escrevemos as fórmulas no caso discreto.
+
+\section{Esperança de funções de duas variáveis}
+
+Para uma função $g(x,y)$, a esperança de $g(X,Y)$ se calcula como antes, ponderando cada par pela sua probabilidade:
+$\E[g(X,Y)]=\sum_{x,y}g(x,y)\,p(x,y)$. Com isso, podemos provar a linearidade que ficou pendente no
+capítulo~\capnum{discretas}.
+
+\begin{teorema}[esperança da soma e do produto]\label{teo:esperanca-soma}
+Para variáveis $X$ e $Y$ quaisquer, $\E[X+Y]=\E[X]+\E[Y]$. Se $X$ e $Y$ forem independentes, também
+$\E[XY]=\E[X]\,\E[Y]$.
+\end{teorema}
+
+\begin{demonstracao}
+Soma: $\E[X+Y]=\sum_{x,y}(x+y)p(x,y)=\sum_xx\sum_yp(x,y)+\sum_yy\sum_xp(x,y)=\sum_xx\,p_X(x)+\sum_yy\,p_Y(y)$.
+Nenhuma hipótese sobre a relação entre $X$ e $Y$ foi usada.
+
+Produto, com independência: $\E[XY]=\sum_{x,y}xy\,p_X(x)p_Y(y)=\big(\sum_xx\,p_X(x)\big)\big(\sum_yy\,p_Y(y)\big)$.
+Sem independência, $p(x,y)$ não se fatora, e o produto das esperanças em geral não é a esperança do produto.
+\end{demonstracao}
+
+\section{Covariância e correlação}
+
+\begin{definicao}[covariância e correlação de variáveis aleatórias]
+A \termo{covariância} de $X$ e $Y$, com médias $\mu_X$ e $\mu_Y$, é
+\[
+  \Cov(X,Y)=\E\big[(X-\mu_X)(Y-\mu_Y)\big]=\E[XY]-\mu_X\mu_Y,
+\]
+e a \termo{correlação} é $\Cor(X,Y)=\dfrac{\Cov(X,Y)}{\DP(X)\,\DP(Y)}$, que fica entre $-1$ e 1.
+\end{definicao}
+
+São as versões teóricas da covariância e da correlação amostrais do capítulo~\capnum{duas-variaveis}, com as mesmas
+interpretações e propriedades: sinal positivo quando as variáveis tendem a andar juntas, correlação $\pm1$ só em
+relações lineares exatas, e invariância da correlação a mudanças de unidade. A segunda forma da covariância sai
+expandindo o produto e usando a linearidade, como na variância. Aliás, $\Cov(X,X)=\Var(X)$.
+
+\begin{proposicao}[independência implica covariância zero]
+Se $X$ e $Y$ são independentes, $\Cov(X,Y)=0$.
+\end{proposicao}
+
+\begin{demonstracao}
+Pelo teorema~\ref{teo:esperanca-soma}, $\E[XY]=\mu_X\mu_Y$, e então $\Cov(X,Y)=\E[XY]-\mu_X\mu_Y=0$.
+\end{demonstracao}
+
+\begin{atencao}[A volta é falsa]
+Covariância zero \emph{não} implica independência. Seja $X$ igual a $-1$, $0$ ou $1$ com probabilidade $1/3$ cada, e
+$Y=X^2$. Então $Y$ é uma função de $X$: dependência total. Mas $\E[X]=0$ e $\E[XY]=\E[X^3]=(-1+0+1)/3=0$, e portanto
+$\Cov(X,Y)=0$. É a parábola da galeria do capítulo~\capnum{duas-variaveis}: a covariância só enxerga relações lineares.
+\end{atencao}
+
+\section{A variância de uma soma}
+
+\begin{teorema}[variância da soma]\label{teo:var-soma}
+Para variáveis $X$ e $Y$ quaisquer e números $a$ e $b$,
+\[
+  \Var(X+Y)=\Var(X)+\Var(Y)+2\Cov(X,Y),
+\]
+e, mais geralmente, $\Var(aX+bY)=a^2\Var(X)+b^2\Var(Y)+2ab\Cov(X,Y)$. Se $X$ e $Y$ forem independentes, a
+covariância some e $\Var(X+Y)=\Var(X)+\Var(Y)$.
+\end{teorema}
+
+\begin{demonstracao}
+Com $\tilde X=X-\mu_X$ e $\tilde Y=Y-\mu_Y$, a soma $X+Y$ tem média $\mu_X+\mu_Y$, e o desvio dela em relação à média
+é $\tilde X+\tilde Y$. Então
+\[
+  \Var(X+Y)=\E\big[(\tilde X+\tilde Y)^2\big]=\E[\tilde X^2]+\E[\tilde Y^2]+2\E[\tilde X\tilde Y]
+  =\Var(X)+\Var(Y)+2\Cov(X,Y).
+\]
+A versão com $a$ e $b$ é a mesma conta com $a\tilde X$ e $b\tilde Y$.
+\end{demonstracao}
+
+É o mesmo que $(u+v)^2=u^2+v^2+2uv$. Variâncias de variáveis independentes se somam, como os quadrados dos catetos no
+teorema de Pitágoras. A analogia não é por acaso: na leitura geométrica do capítulo~\capnum{duas-variaveis}, desvios
+não correlacionados são perpendiculares. Os \emph{desvios padrão} não se somam: duas variáveis independentes com desvio
+padrão 3 e 4 têm soma com desvio padrão $\sqrt{9+16}=5$, não 7.
+
+A fórmula vale igualmente para os dados, com as versões amostrais. O programa confere com o IMC e a pressão dos
+pacientes, que são positivamente correlacionados.
+
+\comparar{cap09_soma}
+
+Somar só as variâncias daria 210,82. O termo $2\Cov=48{,}32$ completa os 259,15 que se obtêm calculando a variância da
+soma diretamente.
+
+\begin{porque}[Por que diversificar reduz o risco]
+Num investimento dividido igualmente entre dois ativos, o retorno é $(X+Y)/2$, com variância
+$\frac14\big(\Var(X)+\Var(Y)+2\Cov(X,Y)\big)$. Se os dois ativos têm a mesma variância $\sigma^2$ e são independentes,
+isso dá $\sigma^2/2$: o risco cai pela metade, sem mudar o retorno esperado. Se forem perfeitamente correlacionados, dá
+$\sigma^2$, e a divisão não adianta nada. É a base matemática da diversificação de carteiras, e por que se procuram
+ativos pouco correlacionados entre si.
+\end{porque}
+
+\section{A média de uma amostra}
+
+O resultado mais importante do capítulo é uma consequência direta do anterior. Seja $X_1,\dots,X_n$ uma amostra
+aleatória (i.i.d.) de uma distribuição com média $\mu$ e variância $\sigma^2$, e seja
+$\bar X=(X_1+\cdots+X_n)/n$ a média amostral. Antes de coletar os dados, $\bar X$ é uma variável aleatória: cada
+amostra possível dá uma média diferente, como vimos no capítulo~\capnum{dados}.
+
+\begin{teorema}[média e variância da média amostral]\label{teo:media-amostral}
+Se $X_1,\dots,X_n$ são i.i.d. com média $\mu$ e variância $\sigma^2$, então
+\[
+  \E[\bar X]=\mu,\qquad\Var(\bar X)=\frac{\sigma^2}n,\qquad\DP(\bar X)=\frac\sigma{\sqrt n}.
+\]
+\end{teorema}
+
+\begin{demonstracao}
+Pela linearidade, $\E[\bar X]=\frac1n(\mu+\cdots+\mu)=\mu$. Pela independência, a variância da soma é a soma das
+variâncias, $n\sigma^2$, e dividir a soma por $n$ divide a variância por $n^2$: $\Var(\bar X)=n\sigma^2/n^2=\sigma^2/n$.
+\end{demonstracao}
+
+As duas fórmulas dizem coisas diferentes. A primeira diz que a média amostral não tem tendência para cima nem para
+baixo: em média, ela acerta $\mu$. A segunda diz quanto ela erra numa amostra típica, e que esse erro diminui com
+$\sqrt n$, não com $n$. Para cortar o erro pela metade, é preciso \emph{quadruplicar} a amostra. Para dividi-lo por 10,
+multiplicar a amostra por 100. É a ``lei da raiz de $n$'', que governa o custo de toda pesquisa.
+
+O programa sorteia 50\,000 amostras de tempos exponenciais com média 1 e desvio padrão 1, para vários tamanhos $n$, e
+mede o desvio padrão das médias.
+
+\comparar{cap09_media}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap09_media.pdf}
+\caption{Histogramas das médias de $n$ valores exponenciais, para quatro valores de $n$. Todas ficam centradas em 1, mas
+se concentram cada vez mais: o desvio padrão cai pela metade a cada vez que $n$ é multiplicado por 4. Repare também que
+a forma muda: com $n=64$, a distribuição das médias já parece uma normal, embora a exponencial seja bem assimétrica.}
+\label{fig:media-amostral}
+\end{figure}
+
+O desvio padrão de $\bar X$ tem um nome próprio, porque aparece em todo lugar: é o \termo{erro padrão} da média,
+$\EP=\sigma/\sqrt n$. E a última observação da legenda, que as médias ficam com forma de normal, é o teorema central
+do limite, assunto do próximo capítulo.
+
+\section{A normal multivariada}
+
+A distribuição conjunta mais importante é a generalização da normal para várias variáveis. Para duas, ela é
+determinada por cinco números: as médias $\mu_X$ e $\mu_Y$, as variâncias $\sigma_X^2$ e $\sigma_Y^2$, e a correlação
+$\rho$. Eles se organizam num vetor de médias e numa \termo{matriz de covariância}:
+\[
+  \vet\mu=\begin{pmatrix}\mu_X\\ \mu_Y\end{pmatrix},\qquad
+  \Sigma=\begin{pmatrix}\sigma_X^2&\rho\sigma_X\sigma_Y\\ \rho\sigma_X\sigma_Y&\sigma_Y^2\end{pmatrix}.
+\]
+Com $d$ variáveis, $\vet\mu$ tem $d$ médias e $\Sigma$ é a matriz $d\times d$ cuja entrada $(i,j)$ é $\Cov(X_i,X_j)$,
+com as variâncias na diagonal. Escrevemos $\vet X\sim\Normal(\vet\mu,\Sigma)$. As curvas de nível da densidade são
+elipses (figura~\ref{fig:normal2d}). Com $\rho=0$ e variâncias iguais, são círculos. Com $\rho$ perto de $\pm1$, são
+elipses finas inclinadas na direção da relação. Os eixos das elipses são os autovetores de $\Sigma$, e o comprimento
+deles é proporcional à raiz dos autovalores: é exatamente o que a análise de componentes principais (PCA) explora.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap09_normal2d.pdf}
+\caption{Quatrocentos pontos de normais bivariadas padrão com três correlações, e as curvas de nível da densidade
+(laranja). A correlação determina a forma e a inclinação das elipses.}
+\label{fig:normal2d}
+\end{figure}
+
+Três fatos tornam a normal multivariada tão útil:
+\begin{itemize}
+  \item \emph{As marginais são normais}: cada $X_i$, sozinha, é $\Normal(\mu_i,\Sigma_{ii})$.
+  \item \emph{Combinações lineares são normais}: $aX+bY$ é normal, com a média e a variância do
+        teorema~\ref{teo:var-soma}.
+  \item \emph{Na normal multivariada, covariância zero implica independência.} É o único caso importante em que a
+        volta da proposição vale.
+\end{itemize}
+
+Para \emph{sortear} de uma normal bivariada, partimos de duas normais padrão independentes $Z_1$ e $Z_2$ e as
+combinamos:
+\[
+  X=\mu_X+\sigma_XZ_1,\qquad Y=\mu_Y+\sigma_Y\big(\rho Z_1+\sqrt{1-\rho^2}\,Z_2\big).
+\]
+Pelo teorema~\ref{teo:var-soma}, $\Var(\rho Z_1+\sqrt{1-\rho^2}Z_2)=\rho^2+(1-\rho^2)=1$, e
+$\Cov(Z_1,\rho Z_1+\sqrt{1-\rho^2}Z_2)=\rho$. Então $X$ e $Y$ têm as variâncias e a correlação desejadas. Em forma de
+matrizes, isso é $\vet X=\vet\mu+L\vet Z$, onde $L$ é a matriz triangular da \emph{decomposição de Cholesky}
+$\Sigma=LL^{\mathsf T}$. É o que o \code{numpy} faz por dentro em \code{multivariate\_normal}, e o que o Rust faz à mão.
+
+\comparar{cap09_normal2d}
+
+As duas linguagens sorteiam $100\,000$ pares com desvios padrão 2 e 3 e covariância 3 (correlação $3/(2\cdot3)=0{,}5$),
+e a matriz de covariância amostral fica perto da teórica.
+
+\begin{resumo}
+\begin{itemize}
+  \item A distribuição \emph{conjunta} $p(x,y)$ descreve duas variáveis juntas. As \emph{marginais} somam a outra
+        variável. As \emph{condicionais} fixam uma e renormalizam.
+  \item $X$ e $Y$ são \emph{independentes} quando $p(x,y)=p_X(x)p_Y(y)$. Uma \emph{amostra aleatória} (i.i.d.) é uma
+        coleção de variáveis independentes com a mesma distribuição.
+  \item $\E[X+Y]=\E[X]+\E[Y]$ sempre; $\E[XY]=\E[X]\E[Y]$ se forem independentes.
+  \item $\Cov(X,Y)=\E[XY]-\mu_X\mu_Y$. Independência implica covariância zero, mas não o contrário.
+  \item $\Var(X+Y)=\Var(X)+\Var(Y)+2\Cov(X,Y)$. Para independentes, as variâncias se somam.
+  \item A média de uma amostra i.i.d. tem $\E[\bar X]=\mu$ e erro padrão $\sigma/\sqrt n$: para dividir o erro por
+        $k$, multiplique a amostra por $k^2$.
+  \item A \emph{normal multivariada} $\Normal(\vet\mu,\Sigma)$ tem curvas de nível elípticas, marginais normais, e nela
+        covariância zero equivale a independência. Sorteia-se com $\vet\mu+L\vet Z$, onde $\Sigma=LL^{\mathsf T}$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Na tabela da figura~\ref{fig:conjunta}, calcule $\E[Y]$ pela marginal de $Y$. Calcule também
+        $\Prob(X=3\dado Y=5)$.
+  \item Lance dois dados, e sejam $S$ a soma e $D$ a diferença (primeiro menos segundo). Mostre que $\Cov(S,D)=0$. $S$
+        e $D$ são independentes? (Sugestão: olhe para $\Prob(S=2,D=1)$.)
+  \item Mostre que $\Cov(aX+b,\,cY+d)=ac\Cov(X,Y)$, e use isso para provar que a correlação não muda com mudanças de
+        unidade (com $a,c>0$).
+  \item Duas variáveis independentes têm desvios padrão 5 e 12. Qual o desvio padrão da soma? E da diferença?
+  \item Mostre que $\Var(X-Y)=\Var(X)+\Var(Y)-2\Cov(X,Y)$. Por que a variância da diferença de duas variáveis
+        independentes é a \emph{soma} das variâncias, e não a diferença?
+  \item Uma pesquisa com 400 pessoas estima uma média com erro padrão 2. Quantas pessoas seriam necessárias para um erro
+        padrão de 1? E de 0,5?
+  \item Seja $X$ uma binomial$(n,p)$. Use $X=X_1+\cdots+X_n$ (Bernoullis independentes) e o teorema da variância da
+        soma para provar que $\Var(X)=np(1-p)$, completando o que ficou pendente no capítulo~\capnum{discretas}.
+  \item A proporção de sucessos numa amostra é $\hat p=X/n$, com $X\sim\text{Bin}(n,p)$. Mostre que
+        $\E[\hat p]=p$ e que o erro padrão de $\hat p$ é $\sqrt{p(1-p)/n}$. Qual o maior valor possível desse erro
+        padrão com $n=1000$?
+  \item Na carteira com dois ativos de mesma variância $\sigma^2$ e correlação $\rho$, mostre que a variância do retorno
+        médio é $\sigma^2(1+\rho)/2$. Que valor de $\rho$ eliminaria o risco?
+  \item (Código) Sorteie $10\,000$ pontos de uma normal bivariada com $\rho=0{,}8$. Calcule a correlação amostral de $X$
+        e $Y$, e a de $X$ e $Y^2$. Depois calcule $\Cov(Z,Z^2)$ para $Z$ normal padrão simulada. O que isso diz sobre
+        covariância e dependência?
+\end{exercicios}

@@ -1,0 +1,2 @@
+diferença observada: -6.65
+p-valor de permutação: 0.3652

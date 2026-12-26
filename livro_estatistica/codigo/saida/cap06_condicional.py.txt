@@ -1,0 +1,7 @@
+P(obeso) = 0.224, P(obeso e alta) = 0.179
+P(alta | obeso) = 0.798
+conferindo: 0.798
+sex
+1.0    0.230
+2.0    0.217
+Name: P(obeso | sexo), dtype: float64

@@ -1,0 +1,4 @@
+covariância amostral:
+ [[3.98 3.01]
+ [3.01 9.05]]
+correlação: 0.501  (teórica 0.500)

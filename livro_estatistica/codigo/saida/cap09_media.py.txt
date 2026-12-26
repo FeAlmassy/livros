@@ -1,0 +1,4 @@
+n =  1: média das médias 1.001, dp 0.996  (1/√n = 1.000)
+n =  4: média das médias 0.999, dp 0.497  (1/√n = 0.500)
+n = 16: média das médias 0.999, dp 0.249  (1/√n = 0.250)
+n = 64: média das médias 1.000, dp 0.125  (1/√n = 0.125)

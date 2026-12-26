@@ -1,0 +1,523 @@
+\chapter{Respostas dos exercícios}\label{cap:apendice-b}
+
+\newenvironment{respostas}[1]{\section*{Capítulo #1}\begin{enumerate}[label=\textbf{#1.\arabic*},leftmargin=2.4em,
+  itemsep=0.35em]}{\end{enumerate}}
+
+As respostas das contas vêm completas; as dos exercícios abertos indicam os pontos principais. Nos exercícios de código,
+a resposta diz o que se deve observar. Os números de simulações dependem da semente e vão variar um pouco.
+
+\begin{respostas}{1}
+  \item (a) qualitativa nominal; (b) quantitativa discreta; (c) quantitativa contínua; (d) qualitativa ordinal;
+        (e) qualitativa nominal: é um código, e a ``média dos CEPs'' não quer dizer nada; (f) qualitativa ordinal,
+        embora muitas vezes seja tratada como numérica.
+  \item Valores 4, 5, 6, 7, 8, 9, 10 com frequências 1, 2, 1, 4, 2, 1, 1 (total 12). Relativas: 0,083; 0,167; 0,083;
+        0,333; 0,167; 0,083; 0,083. Acumuladas: 1, 3, 4, 8, 10, 11, 12.
+  \item A frequência acumulada até a classe $[40,50)$ é 214, e $214/442=0{,}484$. Somando as relativas:
+        $0{,}007+0{,}093+0{,}165+0{,}219=0{,}484$. Cerca de 48\%.
+  \item Não. É uma amostra de voluntários: responde quem quer, e pessoas insatisfeitas costumam ter mais vontade de
+        reclamar. É o viés de autosseleção (ou de não resposta).
+  \item Quem passa numa avenida comercial às 14h de uma terça-feira não representa a cidade. Ficam de fora quem
+        trabalha nesse horário longe dali, quem não frequenta o comércio central, quem mora em bairros distantes; e
+        ficam super-representados comerciantes, desempregados, aposentados e moradores do centro. Além disso, a amostra
+        não é sorteada.
+  \item A miopia dos pais. Pais míopes tendem a deixar a luz acesa (eles próprios enxergam mal no escuro), e a miopia
+        tem componente hereditário. A explicação foi de fato proposta para esse estudo.
+  \item População: os 10\,000 parafusos do lote. Amostra: os 50 medidos. Parâmetro: o diâmetro médio dos 10\,000.
+        Estatística: o diâmetro médio dos 50.
+  \item Com amostras de 5, as médias se espalham muito mais em torno de 48,52; com 200, ficam bem mais próximas. O
+        capítulo~\capnum{estimadores} mostra que a dispersão cai como $1/\sqrt n$.
+  \item O primeiro dá um número (cerca de 1,47), sem sentido. O segundo dá erro, porque a média de uma variável
+        categórica não está definida. É o comportamento certo: o código impede uma conta sem significado.
+  \item Se o paciente escolhe, os grupos podem diferir em tudo o que leva à escolha: gravidade, renda, cuidado com a
+        saúde. Essas diferenças confundem o efeito do remédio. O sorteio torna os grupos parecidos, em média, em
+        todas as características, medidas ou não.
+\end{respostas}
+
+\begin{respostas}{2}
+  \item Média 4; mediana 3. Desvios: $-3,-1,-1,0,5$, quadrados somam 36, variância $36/4=9$. Pela fórmula alternativa:
+        $\sum x_i^2=116$ e $(116-5\cdot4^2)/4=9$. Desvio padrão 3.
+  \item $\overline{x+c}=\frac1n\sum(x_i+c)=\bar x+c$. Os desvios $(x_i+c)-(\bar x+c)=x_i-\bar x$ não mudam, logo a
+        variância também não. Multiplicando por $c$: a média vira $c\bar x$, os desvios ficam multiplicados por $c$, a
+        variância por $c^2$ e o desvio padrão por $\lvert c\rvert$.
+  \item Média $(9\cdot3000+93\,000)/10=12\,000$; mediana 3000. A mediana descreve o funcionário típico; a média é
+        puxada pelo salário do dono.
+  \item Escreva $x_i-c=(x_i-\bar x)+(\bar x-c)$ e eleve ao quadrado. O termo cruzado é
+        $2(\bar x-c)\sum(x_i-\bar x)=0$, porque os desvios somam zero. Sobra a identidade. Como $n(\bar x-c)^2\ge0$,
+        com igualdade só quando $c=\bar x$, a soma é mínima em $c=\bar x$.
+  \item Ordenados: 1, 3, 4, 5, 6, 7, 8, 9, 12 ($n=9$). $Q_1$: $h=2$, $Q_1=x_{[2]}=4$. $Q_3$: $h=6$, $Q_3=x_{[6]}=8$.
+        IQR $=4$. Cercas: $4-6=-2$ e $8+6=14$. Nenhum valor atípico.
+  \item (a) A média é maior: a renda tem cauda longa à direita. (b) A mediana é maior: a cauda é à esquerda.
+        (c) Praticamente iguais: a distribuição é quase simétrica.
+  \item Pelo menos $1-1/1{,}5^2=5/9\approx55{,}6\%$.
+  \item $70-1{,}5\cdot8=58$. A nota 90 tem $z=(90-70)/8=2{,}5$.
+  \item Média 94,65; mediana 93; desvio padrão 13,83; $Q_1=84$ e $Q_3=105$. A média um pouco acima da mediana e $Q_3$
+        mais longe da mediana que $Q_1$ indicam uma leve assimetria à direita.
+  \item \code{np.std(x)} dá $\sqrt{36/5}=2{,}683$ (divide por $n$); os outros dois dão $\sqrt{36/4}=3$ (dividem por
+        $n-1$). O \code{numpy} e o \code{pandas} têm padrões diferentes: atenção ao parâmetro \code{ddof}.
+\end{respostas}
+
+\begin{respostas}{3}
+  \item (a) gráfico de barras; (b) histograma, KDE ou ECDF; (c) gráfico de linha (série temporal); (d) gráfico de
+        dispersão; (e) diagramas de caixa lado a lado.
+  \item $\hat F(0)=0$, $\hat F(2)=3/5=0{,}6$, $\hat F(2{,}5)=0{,}6$, $\hat F(7)=1$, $\hat F(10)=1$. A escada sobe
+        $1/5$ em 1, $2/5$ em 2, $1/5$ em 3 e $1/5$ em 7.
+  \item $\int\frac1{nh}\sum_iK\big(\frac{t-x_i}h\big)dt=\frac1{nh}\sum_i\int K(u)\,h\,du=\frac1{nh}\cdot n\cdot h=1$.
+  \item $24{,}2/1{,}60\approx15{,}1$, ou seja, 16 classes. Com $8n$ pacientes, $n^{1/3}$ dobra e a largura cai para
+        0,80: cerca de 31 classes (supondo a mesma amplitude).
+  \item O histograma ignora a ordem dos dados, e numa série temporal a ordem é a informação principal: tendências,
+        sazonalidade, mudanças de nível.
+  \item Aumento de $1{,}2/50{,}1\approx2{,}4\%$. Com o eixo começando em 50, a barra de 51,3 fica cerca de 13 vezes mais
+        alta que a de 50,1 ($1{,}3/0{,}1$), sugerindo um salto enorme. Em barras, o comprimento precisa ser
+        proporcional ao valor, e o eixo deve começar em zero.
+  \item Com 6 classes, a forma fica grosseira e esconde detalhes; com 24, aparecem altos e baixos causados pelo acaso,
+        como na figura.
+  \item Com janela 0,1, a curva fica cheia de picos que seguem os dados individuais (subsuavizada); com 1,0, fica lisa
+        demais e esconde a assimetria (supersuavizada).
+  \item O grupo 2 tem pressão um pouco maior: médias de 91,5 e 98,2. As distribuições se sobrepõem bastante.
+  \item Os quatro conjuntos têm praticamente a mesma média ($\bar x=9$, $\bar y\approx7{,}50$), a mesma variância e a
+        mesma correlação ($\approx0{,}82$), mas gráficos completamente diferentes: uma nuvem linear, uma curva, uma
+        reta com um ponto atípico e um grupo vertical com um ponto isolado. Resumos não substituem gráficos.
+\end{respostas}
+
+\begin{respostas}{4}
+  \item $\bar x=\bar y=3$. Desvios de $x$: $-2,-1,0,1,2$; de $y$: $2,0,1,-2,-1$. $\sum(x_i-\bar x)(y_i-\bar y)=-8$,
+        $s_{xy}=-8/4=-2$. $s_x^2=s_y^2=10/4=2{,}5$. $r=-2/2{,}5=-0{,}8$: os pontos descem.
+  \item $\sum(x_i-\bar x)(y_i-\bar y)=\sum x_iy_i-\bar y\sum x_i-\bar x\sum y_i+n\bar x\bar y=\sum x_iy_i-n\bar x\bar
+        y$. Divida por $n-1$.
+  \item 0,8: uma transformação linear com coeficiente positivo não muda a correlação. Com $-C$, a correlação vira
+        $-0{,}8$.
+  \item $x=-2,-1,0,1,2$ e $y=x^2=4,1,0,1,4$. $\bar x=0$ e $\sum x_iy_i=-8-1+0+1+8=0$, logo $r=0$, embora $y$ seja
+        função exata de $x$.
+  \item Ordenados: 10, 20, 20, 30, 50. Os postos de 10, 30, 20, 20, 50 são 1; 4; 2,5; 2,5; 5.
+  \item Spearman $=1$, porque $y$ é crescente em $x$. Pearson $=0{,}943$, menor: a relação não é uma reta.
+  \item É o paradoxo de Simpson. Basta que as mulheres se candidatem mais aos cursos mais concorridos (com taxa de
+        aceitação baixa para todos) e os homens aos cursos menos concorridos. Por exemplo: curso A aceita 80\% dos
+        homens e 90\% das mulheres, mas recebe muitos homens; curso B aceita 10\% dos homens e 20\% das mulheres, e
+        recebe muitas mulheres.
+  \item $79/221=0{,}357$: dos pacientes com progressão alta, 36\% são obesos. Já 0,798 é a fração dos obesos que têm
+        progressão alta. São condicionais em sentidos opostos, $\Prob(\text{obeso}\dado\text{alta})$ e
+        $\Prob(\text{alta}\dado\text{obeso})$, com denominadores diferentes (221 e 99).
+  \item Confusão: renda ou nível de saúde geral. Pessoas mais ricas e saudáveis consomem mais café e vivem mais.
+        Causa reversa: quem fica doente costuma ser orientado a parar de tomar café, então os que continuam tomando são
+        os saudáveis.
+  \item As duas matrizes são muito parecidas, com diferenças de no máximo 0,03 (por exemplo, IMC e progressão: 0,59 na
+        de Pearson e 0,56 na de Spearman). Isso indica que as relações são aproximadamente lineares e sem valores
+        atípicos fortes.
+\end{respostas}
+
+\begin{respostas}{5}
+  \item $\Omega=\{\text{CCC},\text{CCK},\text{CKC},\text{KCC},\text{CKK},\text{KCK},\text{KKC},\text{KKK}\}$ (C = cara,
+        K = coroa). ``Exatamente duas caras'' $=\{\text{CCK},\text{CKC},\text{KCC}\}$, com probabilidade $3/8$.
+        ``Pelo menos uma cara'' é tudo menos KKK: $7/8$.
+  \item $A$ é a união disjunta de $A\cap B$ e $A\cap B^c$. Pelo axioma da aditividade,
+        $\Prob(A)=\Prob(A\cap B)+\Prob(A\cap B^c)$.
+  \item Pelo menos um: $0{,}60+0{,}45-0{,}25=0{,}80$. Nenhum: $1-0{,}80=0{,}20$.
+  \item Soma $\ge10$: (4,6), (5,5), (6,4), (5,6), (6,5), (6,6), ou seja, $6/36=1/6$. Números iguais: $6/36=1/6$.
+  \item $10^4=10\,000$ senhas. Com dígitos diferentes: $10\cdot9\cdot8\cdot7=5040$. Algum repetido:
+        $1-5040/10\,000=0{,}496$.
+  \item $\binom n{n-k}=\frac{n!}{(n-k)!\,k!}=\binom nk$. Contagem: cada escolha de $k$ que entram determina os $n-k$ que
+        ficam de fora, e vice-versa. Há tantas de um tipo quanto do outro.
+  \item $\binom82\binom{12}2/\binom{20}4=28\cdot66/4845\approx0{,}381$.
+  \item $1-(5/6)^4\approx0{,}518$.
+  \item 41 pessoas (probabilidade 0,903). Com 40, ela é 0,891.
+  \item A frequência simulada deve ficar perto de 0,381, com diferença da ordem de $\pm0{,}003$.
+\end{respostas}
+
+\begin{respostas}{6}
+  \item Sabendo que o primeiro deu 3, a soma é 8 se o segundo der 5: $1/6$. Sabendo que pelo menos um deu 3, há 11
+        resultados igualmente prováveis, e dois deles somam 8, (3,5) e (5,3): $2/11$.
+  \item Duas vermelhas: $\frac58\cdot\frac47=\frac5{14}\approx0{,}357$. Cores diferentes:
+        $\frac58\cdot\frac37+\frac38\cdot\frac57=\frac{15}{28}\approx0{,}536$.
+  \item $\Prob(A\cap B^c)=\Prob(A)-\Prob(A\cap B)=\Prob(A)-\Prob(A)\Prob(B)=\Prob(A)\big(1-\Prob(B)\big)=\Prob(A)\Prob(B^c)$.
+  \item $\Prob(A)=\Prob(B)=\Prob(C)=1/2$. $A\cap B=\{\text{CC}\}$, $A\cap C=\{\text{CC}\}$, $B\cap C=\{\text{CC}\}$,
+        cada um com probabilidade $1/4=\frac12\cdot\frac12$: independentes dois a dois. Mas
+        $\Prob(A\cap B\cap C)=\Prob(\{\text{CC}\})=1/4\ne1/8$.
+  \item $\Prob(\text{defeito})=0{,}5\cdot0{,}01+0{,}3\cdot0{,}02+0{,}2\cdot0{,}05=0{,}021$. Pela regra de Bayes,
+        $\Prob(M_3\dado\text{defeito})=0{,}010/0{,}021\approx0{,}476$: quase metade, embora a máquina produza só 20\%.
+  \item Com prevalência 0,1\%: $0{,}00099/(0{,}00099+0{,}04995)\approx0{,}019$. Com 10\%: $0{,}099/(0{,}099+0{,}045)
+        \approx0{,}688$. Com 50\%: $0{,}495/(0{,}495+0{,}025)\approx0{,}952$. Um positivo vale muito mais quando a
+        doença é comum.
+  \item Depois do primeiro positivo, a probabilidade é $1/6\approx0{,}167$, que vira a nova prevalência. Depois do
+        segundo: $0{,}99\cdot0{,}167/(0{,}99\cdot0{,}167+0{,}05\cdot0{,}833)\approx0{,}80$.
+  \item $0{,}3\cdot0{,}4/(0{,}3\cdot0{,}4+0{,}7\cdot0{,}02)=0{,}12/0{,}134\approx0{,}896$.
+  \item Escolha a porta 1. O carro está nela com probabilidade $1/3$; nesse caso, qualquer porta aberta está vazia. Com
+        probabilidade $2/3$, ele está numa das outras, e o apresentador, abrindo ao acaso, revela o carro com
+        probabilidade $1/2$. Logo $\Prob(\text{vazia})=\frac13+\frac23\cdot\frac12=\frac23$, e
+        $\Prob(\text{carro na 1}\dado\text{vazia})=\frac{1/3}{2/3}=\frac12$. Trocar ou ficar dá o mesmo.
+  \item $\Prob(\text{obeso}\dado\text{alta})=79/221\approx0{,}357$. Pela regra de Bayes,
+        $\Prob(\text{alta}\dado\text{obeso})=0{,}357\cdot(221/442)/(99/442)=79/99\approx0{,}798$.
+\end{respostas}
+
+\begin{respostas}{7}
+  \item $\Prob(X=0,1,2,3)=\frac18,\frac38,\frac38,\frac18$. A FDA é uma escada com degraus nesses pontos: vale 0 antes
+        de 0, depois $\frac18,\frac12,\frac78,1$. $\E[X]=(0+3+6+3)/8=1{,}5$; $\E[X^2]=(0+3+12+9)/8=3$;
+        $\Var(X)=3-2{,}25=0{,}75$. Pela binomial: $np=1{,}5$ e $np(1-p)=0{,}75$.
+  \item $0{,}01\cdot500-10=-5$ reais por aposta. Jogando muitas vezes, pela lei dos grandes números, a perda média se
+        aproxima de 5 reais por aposta. Não vale a pena.
+  \item $\E[aX+b]=a\mu+b$, logo $\Var(aX+b)=\E[(aX+b-a\mu-b)^2]=\E[a^2(X-\mu)^2]=a^2\Var(X)$.
+  \item $X\sim\text{Bin}(10;0{,}25)$. $\Prob(X\ge6)\approx0{,}0197$. Acertos esperados: $10\cdot0{,}25=2{,}5$.
+  \item Binomial: $\Prob(X\le8)\approx0{,}0354$. Poisson com $\lambda=15$: $\approx0{,}0374$. A aproximação é boa.
+  \item $\Prob(X>m+k\dado X>m)=\frac{\Prob(X>m+k)}{\Prob(X>m)}=\frac{(1-p)^{m+k}}{(1-p)^m}=(1-p)^k=\Prob(X>k)$, porque o
+        evento $X>m+k$ está contido em $X>m$.
+  \item Poisson com $\lambda=2$: $\Prob(X=0)=e^{-2}\approx0{,}135$; $\Prob(X>4)=1-\Prob(X\le4)\approx0{,}053$.
+  \item O número total de compras é a soma $T=\sum_{i=0}^{N-1}G_i$, com $G_i$ geométrica de parâmetro $(N-i)/N$ e
+        $\E[G_i]=N/(N-i)$. Pela linearidade, $\E[T]=\sum_{i=0}^{N-1}\frac N{N-i}=N\big(1+\frac12+\cdots+\frac1N\big)$.
+        Para $N=100$: $\approx518{,}7$.
+  \item $\sum_ke^{-\lambda}\lambda^k/k!=e^{-\lambda}e^\lambda=1$. Para a média,
+        $\E[X]=\sum_{k\ge1}k\,e^{-\lambda}\frac{\lambda^k}{k!}=\lambda e^{-\lambda}\sum_{k\ge1}\frac{\lambda^{k-1}}{(k-1)!}
+        =\lambda e^{-\lambda}e^\lambda=\lambda$.
+  \item A média das 1000 simulações deve ficar perto de 519, com desvio padrão de cerca de 125 entre as simulações
+        (portanto, erro de cerca de 4 na média).
+\end{respostas}
+
+\begin{respostas}{8}
+  \item $\int_0^2cx^2dx=8c/3=1$, logo $c=3/8$. FDA: $F(x)=x^3/8$ para $0\le x\le2$ (0 antes, 1 depois).
+        $\Prob(X>1)=1-1/8=7/8$. $\E[X]=\int_0^2\frac38x^3dx=\frac38\cdot4=1{,}5$.
+  \item $\E[X]=\int_a^b\frac x{b-a}dx=\frac{b^2-a^2}{2(b-a)}=\frac{a+b}2$. $\E[X^2]=\frac{b^3-a^3}{3(b-a)}=\frac{a^2+ab+b^2}3$,
+        e $\Var(X)=\frac{a^2+ab+b^2}3-\frac{(a+b)^2}4=\frac{(b-a)^2}{12}$.
+  \item Uniforme em $[0,15]$. Espera média de 7,5 minutos. $\Prob(\text{espera}>10)=5/15=1/3$.
+  \item Exponencial com $\lambda=1/200$. Um ano sem falha: $e^{-365/200}\approx0{,}161$. Uma falha em 30 dias:
+        $1-e^{-30/200}\approx0{,}139$.
+  \item $\E[T]=\int_0^\infty t\lambda e^{-\lambda t}dt=\big[-te^{-\lambda t}\big]_0^\infty+\int_0^\infty e^{-\lambda
+        t}dt=0+\frac1\lambda$.
+  \item $\Prob(X>80)=\Prob(Z>1{,}667)\approx0{,}048$. Os 10\% melhores: $60+1{,}2816\cdot12\approx75{,}4$.
+  \item $\Prob\big(\frac{X-\mu}\sigma\le z\big)=\Prob(X\le\mu+\sigma z)=\int_{-\infty}^{\mu+\sigma z}\frac1{\sigma\sqrt{2\pi}}
+        e^{-(x-\mu)^2/(2\sigma^2)}dx$. Com $u=(x-\mu)/\sigma$, $dx=\sigma\,du$ e o limite superior vira $z$:
+        $\int_{-\infty}^z\frac1{\sqrt{2\pi}}e^{-u^2/2}du=\Phi(z)$.
+  \item $184=170+2\cdot7$. Fora de $\pm2\sigma$ fica cerca de 5\%, metade em cada cauda: cerca de 2,5\%. O valor exato é
+        2,28\%.
+  \item A densidade precisa ter área 1 num intervalo de comprimento 0,1, então vale $1/0{,}1=10$. Densidade não é
+        probabilidade: pode passar de 1. As probabilidades são áreas, e essas nunca passam de 1.
+  \item As correlações do Q-Q são cerca de 0,987 (IMC) e 0,992 (idade). O Q-Q do IMC se curva para cima na direita
+        (assimetria à direita, como no histograma). O da idade é mais reto no meio, mas achatado nas pontas: a idade
+        tem caudas mais curtas que a normal.
+\end{respostas}
+
+\begin{respostas}{9}
+  \item $p_Y(y)=(2y-1)/36$, logo $\E[Y]=(1\cdot1+2\cdot3+3\cdot5+4\cdot7+5\cdot9+6\cdot11)/36=161/36\approx4{,}47$.
+        Dos 9 pares com $Y=5$, só um tem $X=3$, o par (3,5): $\Prob(X=3\dado Y=5)=1/9$.
+  \item Com $S=X_1+X_2$ e $D=X_1-X_2$: $\Cov(S,D)=\Var(X_1)-\Cov(X_1,X_2)+\Cov(X_2,X_1)-\Var(X_2)=0$. Mas não são
+        independentes: $\Prob(S=2,D=1)=0$, porque soma 2 exige (1,1), com diferença 0, enquanto
+        $\Prob(S=2)\Prob(D=1)=\frac1{36}\cdot\frac5{36}>0$.
+  \item $\Cov(aX+b,cY+d)=\E[(aX-a\mu_X)(cY-c\mu_Y)]=ac\Cov(X,Y)$. Como $\DP(aX+b)=a\DP(X)$ e $\DP(cY+d)=c\DP(Y)$, os
+        fatores $a$ e $c$ se cancelam na correlação.
+  \item $\sqrt{25+144}=13$ nos dois casos.
+  \item $\Var(X-Y)=\Var(X+(-1)Y)=\Var(X)+\Var(-Y)+2\Cov(X,-Y)=\Var(X)+\Var(Y)-2\Cov(X,Y)$. Com independência, a
+        covariância é zero e as variâncias se somam: subtrair uma variável aleatória acrescenta a incerteza dela, não
+        a remove.
+  \item O erro padrão cai como $1/\sqrt n$. Para reduzi-lo à metade, é preciso multiplicar $n$ por 4: 1600 pessoas. Para
+        0,5, por 16: 6400.
+  \item As $X_i$ são independentes, com $\Var(X_i)=p(1-p)$. Logo $\Var(X)=\sum\Var(X_i)=np(1-p)$.
+  \item $\E[\hat p]=\E[X]/n=np/n=p$. $\Var(\hat p)=\Var(X)/n^2=p(1-p)/n$. O máximo de $p(1-p)$ é $1/4$, em $p=1/2$:
+        erro padrão máximo $\sqrt{0{,}25/1000}\approx0{,}0158$.
+  \item $\Var\big(\frac{X+Y}2\big)=\frac14(\sigma^2+\sigma^2+2\rho\sigma^2)=\frac{\sigma^2(1+\rho)}2$. Com $\rho=-1$ o
+        risco desaparece.
+  \item A correlação de $X$ e $Y$ sai perto de 0,8, e a de $X$ e $Y^2$, perto de zero. E $\Cov(Z,Z^2)=\E[Z^3]=0$ pela
+        simetria da normal, embora $Z^2$ seja uma função de $Z$. Covariância zero não implica independência: ela só
+        mede dependência \emph{linear}.
+\end{respostas}
+
+\begin{respostas}{10}
+  \item Markov: $\Prob(T\ge1000)\le200/1000=0{,}2$. Chebyshev: o intervalo de 100 a 300 é $\mu\pm2\sigma$, e no máximo
+        $1/2^2=25\%$ fica fora dele.
+  \item Chebyshev pede $\sigma^2/(n\cdot0{,}1^2)\le0{,}05$, ou seja, $n\ge5834$. O teorema central do limite pede
+        $1{,}96\,\sigma/\sqrt n\le0{,}1$, ou seja, $n\ge1121$. Chebyshev é muito conservador.
+  \item Os 990 lançamentos restantes não sabem dos 10 primeiros: o esperado é $7+495=502$ caras, uma fração de 0,502. Não
+        há compensação. O excesso inicial não é corrigido, apenas diluído.
+  \item Cada uniforme tem média $1/2$ e variância $1/12$. A soma de 12 tem média 6 e variância 1; menos 6, média 0 e
+        variância 1. Pelo teorema central do limite, a soma de 12 já é quase normal.
+  \item A soma tem média $12\cdot75=900$ e desvio padrão $15\sqrt{12}\approx52$. $\Prob(\text{soma}>1000)\approx
+        \Prob(Z>1{,}92)\approx0{,}027$.
+  \item $\Prob(44{,}5<X<55{,}5)$ com $X\approx\Normal(50;5^2)$: $\Prob(\lvert Z\rvert<1{,}1)\approx0{,}7287$. A binomial
+        exata dá 0,7287.
+  \item $1{,}96\sqrt{0{,}25/2500}\approx0{,}020$: 2 pontos percentuais. Perto de 10\%: $1{,}96\sqrt{0{,}09/2500}\approx
+        0{,}012$.
+  \item A Cauchy não tem média nem variância finitas, e o teorema exige variância finita. A Bernoulli tem variância
+        finita, então o teorema vale, mas a convergência é lenta quando $p$ é pequeno. Uma regra prática é ter
+        $np\ge10$, ou seja, $n\ge1000$.
+  \item Esta lognormal é extremamente assimétrica (assimetria de cerca de 33). A assimetria da média cai como
+        $1/\sqrt n$: cerca de 6 com $n=30$, 3 com $n=100$ e 1 com $n=1000$. O Q-Q ainda se curva com $n=1000$. A
+        normal só fica razoável com dezenas de milhares de valores. ``$n\ge30$'' não é uma regra universal.
+  \item Sim: a mediana acumulada converge para 0, o centro da Cauchy. A mediana não precisa de momentos finitos.
+\end{respostas}
+
+\begin{respostas}{11}
+  \item O valor exato é $\frac{\sqrt\pi}2\operatorname{erf}(1)\approx0{,}7468$. O desvio padrão de $e^{-U^2}$ é cerca
+        de 0,20. Com $100\,000$ pontos, a margem é $1{,}96\cdot0{,}20/\sqrt{10^5}\approx0{,}0012$.
+  \item A estimativa é 4 vezes uma proporção com $p=\pi/4$. Seu desvio padrão por ponto é
+        $4\sqrt{p(1-p)}\approx1{,}64$. Para margem $10^{-4}$, $n\approx(1{,}96\cdot1{,}64/10^{-4})^2\approx10^9$: um
+        bilhão de pontos. Monte Carlo converge devagar.
+  \item $F(x)=x^2$, logo $F^{-1}(u)=\sqrt u$: sorteie $U$ uniforme e use $X=\sqrt U$.
+  \item $X=\lceil\ln U/\ln(1-p)\rceil$, a inversa da FDA $1-(1-p)^k$. (Ou repita sorteios de Bernoulli até o primeiro
+        sucesso.) A média das simulações deve ficar perto de $1/p$.
+  \item Média perto de 519, desvio padrão de cerca de 130, percentil 95 perto de 760.
+  \item Com dois caixas, a espera média cai de cerca de 5,7 para cerca de 0,3 minuto. A utilização de cada caixa cai de
+        80\% para 40\%, e as filas quase desaparecem.
+  \item Cerca de 0,368. À mão, é difícil porque os eventos ``sequência começando na posição $i$'' se sobrepõem e não são
+        independentes. A conta exata exige uma recursão.
+  \item A estimativa deve ficar perto de 0,25. Os três pedaços formam um triângulo quando nenhum passa de $1/2$.
+  \item A média com divisor $n$ fica perto de $4\cdot19/20=3{,}8$; com $n-1$, perto de 4. Confirma: o divisor $n-1$
+        corrige o viés.
+  \item Com $m=2^{31}$, a estimativa de $\pi$ é razoável. Com $m=256$, os pares $(x_k,x_{k+1})$ caem sobre poucas retas
+        paralelas e a sequência se repete em no máximo 256 passos: os números não são nada aleatórios. Geradores
+        modernos evitam essas estruturas.
+\end{respostas}
+
+\begin{respostas}{12}
+  \item (a) parâmetro; (b) estatística; (c) parâmetro; (d) estatística (é uma amostra das exibições).
+  \item $\E[\hat\mu]=a\mu+(1-a)\mu=\mu$. $\Var(\hat\mu)=\big(a^2+(1-a)^2\big)\sigma^2$, mínima em $a=1/2$: a média
+        simples.
+  \item $\E[2\bar X]=2\cdot\theta/2=\theta$: não viesado. O máximo tem $\E[\max]=\frac n{n+1}\theta$: viesado para baixo
+        (8,33 com $n=5$). Mesmo assim, o EQM do máximo é menor: cerca de 4,8 contra 6,7 de $2\bar X$. E
+        $\frac{n+1}n\max$ é não viesado, com EQM de cerca de 2,9.
+  \item $\hat\sigma^2=\frac{n-1}nS^2$. Viés: $-\sigma^2/n=-0{,}8$. Variância: $\big(\frac{n-1}n\big)^2\frac{2\sigma^4}{n-1}
+        =\frac{2(n-1)\sigma^4}{n^2}=5{,}12$. EQM: $5{,}12+0{,}64=5{,}76$, perto dos 5,78 simulados. Para $S^2$, o EQM é
+        $2\sigma^4/(n-1)=8$.
+  \item $\text{EQM}(c)=(c-1)^2\mu^2+c^2\sigma^2/n$. Derivando e igualando a zero: $c=\mu^2/(\mu^2+\sigma^2/n)$. Com
+        $n\to\infty$ ou $\mu\gg\sigma/\sqrt n$, $c\to1$: encolher só ajuda quando o ruído é grande comparado ao sinal.
+  \item $\sqrt{0{,}52\cdot0{,}48/1000}\approx0{,}0158$. Para 0,005: $n=0{,}2496/0{,}005^2\approx9984$.
+  \item Se 45 é o desvio padrão, o erro padrão é $45/\sqrt{100}=4{,}5$. Se 45 é o erro padrão, o desvio padrão é 450. A
+        primeira leitura descreve a variação entre requisições; a segunda, a incerteza sobre a média. Elas diferem por
+        um fator 10.
+  \item A média converge para $\mu$ (lei dos grandes números), mas um único valor extremo pode levá-la para qualquer
+        lugar. A mediana ignora os extremos, mas usa só a ordem dos dados, e na normal ``desperdiça'' informação: sua
+        variância é cerca de $\pi/2\approx1{,}57$ vez a da média.
+  \item A mediana amostral é aproximadamente normal. O máximo não é: sua distribuição é assimétrica. Ele também fica
+        sempre abaixo do máximo da população. É um estimador viesado e pouco confiável de extremos.
+  \item O desvio padrão simulado da correlação fica perto de 0,089. A aproximação $(1-r^2)/\sqrt n$, com $r=0{,}586$ e
+        $n=50$, dá 0,093.
+\end{respostas}
+
+\begin{respostas}{13}
+  \item O EMV é $\hat p=3/3=1$, e ele diz que a moeda nunca dá coroa. Com amostras pequenas, o EMV pode ser extremo e
+        enganoso. Um intervalo de confiança, ou uma priori, como no capítulo~\capnum{bayes}, ajudam.
+  \item $\ell(\lambda)=\sum x_i\ln\lambda-n\lambda+\text{const}$. $\ell'(\lambda)=\sum x_i/\lambda-n=0$ dá
+        $\hat\lambda=\bar x$. $-\ell''(\lambda)=\sum x_i/\lambda^2$, que em $\hat\lambda$ vale $n/\bar x$. Erro padrão
+        $\sqrt{\bar x/n}$.
+  \item $\ell(p)=n\ln p+\big(\sum x_i-n\big)\ln(1-p)$. Igualando a derivada a zero: $\hat p=n/\sum x_i=1/\bar x$.
+  \item $L(\theta)=\theta^{-n}$ se $\theta\ge\max x_i$ e 0 caso contrário. Ela é decrescente onde não é zero, e o
+        máximo fica no menor $\theta$ permitido, $\max x_i$. A derivada nunca se anula: o máximo está na borda, onde
+        $L$ dá um salto.
+  \item $\ell=-\frac n2\ln\sigma^2-\frac1{2\sigma^2}\sum(x_i-\mu)^2+\text{const}$. Derivando em $\sigma^2$:
+        $-\frac n{2\sigma^2}+\frac1{2\sigma^4}\sum(x_i-\mu)^2=0$, logo $\hat\sigma^2=\frac1n\sum(x_i-\bar x)^2$, com o
+        divisor $n$.
+  \item $\ell=-\frac n2\ln(2\pi\sigma^2)-\frac1{2\sigma^2}\sum(y_i-a-bx_i)^2$. Para qualquer $\sigma$ fixo, maximizar
+        em $a$ e $b$ é minimizar a soma de quadrados.
+  \item $\ell=\sum\big[y_i\ln\hat p_i+(1-y_i)\ln(1-\hat p_i)\big]$. A \emph{log loss} é $-\ell/n$: minimizar a perda
+        logística é maximizar a verossimilhança de Bernoulli.
+  \item O erro padrão é $\hat\lambda/\sqrt n$. Para $3/\sqrt n=0{,}1$, $n=900$.
+  \item A gama tem log-verossimilhança maior (cerca de $-2516$ contra $-2525$ da lognormal). Os Q-Q mostram que as duas
+        se ajustam razoavelmente no meio, com a lognormal pior nas caudas.
+  \item O histograma é aproximadamente normal, com leve assimetria à direita. O desvio padrão fica perto de 0,46, um
+        pouco acima de $3/\sqrt{50}\approx0{,}42$, e a média fica perto de 3,06, ligeiramente acima de 3: o EMV
+        $1/\bar x$ tem um viés pequeno, de fator $n/(n-1)$.
+\end{respostas}
+
+\begin{respostas}{14}
+  \item O erro padrão é $8/\sqrt{16}=2$. Com 95\%: $42\pm2{,}13\cdot2=[37{,}7;\,46{,}3]$. Com 99\%: $42\pm5{,}9=
+        [36{,}1;\,47{,}9]$.
+  \item A conversão verdadeira é fixa: está ou não está no intervalo. Os 95\% descrevem o método. Intervalos
+        construídos assim contêm o valor verdadeiro em 95\% das amostras.
+  \item A média é o centro, 12. A meia largura é 2, então o erro padrão é $2/1{,}96\approx1{,}02$.
+  \item Cada amostra tem o seu desvio padrão $s$, e a largura é proporcional a $s$. Com $\sigma$ conhecido, todos os
+        intervalos teriam a mesma largura, $2\cdot1{,}96\,\sigma/\sqrt n$, e só o centro mudaria.
+  \item Wald: $\hat p=0$ e erro padrão 0, logo o intervalo é $[0;0]$, absurdo. Wilson: $[0;\,0{,}204]$, que faz sentido.
+        A regra de três dá $3/15=0{,}2$.
+  \item $n=1{,}96^2\cdot0{,}25/0{,}02^2\approx2401$. Perto de 10\%: $1{,}96^2\cdot0{,}09/0{,}02^2\approx865$.
+  \item Cada um dos $n$ sorteios evita o caso com probabilidade $1-1/n$, e a probabilidade de ele nunca sair é
+        $(1-1/n)^n\to e^{-1}\approx0{,}368$.
+  \item O máximo de uma reamostra nunca passa do máximo da amostra, e o máximo da amostra aparece em cerca de 63\% das
+        reamostras. A distribuição bootstrap fica concentrada num único valor e não reproduz a distribuição verdadeira do
+        máximo.
+  \item Com $n=20$ e $p=0{,}1$, o Wald cobre só cerca de 88\%; o de Wilson, cerca de 96\%. O de Wilson fica mais perto
+        de 95\%.
+  \item Com $r=0{,}586$, o bootstrap percentil dá cerca de $[0{,}52;\,0{,}65]$, e a transformação de Fisher, $[0{,}522;
+        \,0{,}644]$. Os dois concordam bem.
+\end{respostas}
+
+\begin{respostas}{15}
+  \item 15 em 20: $p\approx0{,}041$. 60 em 100: $p\approx0{,}057$. 600 em 1000: $p\approx2{,}7\cdot10^{-10}$. A mesma
+        proporção, com mais dados, é evidência muito mais forte contra $H_0$.
+  \item $t=(970-1000)/(80/\sqrt{30})\approx-2{,}05$, com 29 g.l. e $p\approx0{,}049$. Intervalo de 95\%:
+        $[940{,}1;\,999{,}9]$. Por pouco, 1000 fica de fora.
+  \item O p-valor é a probabilidade de dados tão extremos quanto os observados \emph{supondo} $H_0$ verdadeira. Não é a
+        probabilidade de $H_0$ ser verdadeira.
+  \item Um p-valor alto quer dizer que os dados são compatíveis com $H_0$, não que $H_0$ é verdadeira. O estudo pode ter
+        tido pouco poder. É preciso olhar o intervalo de confiança do efeito.
+  \item $1-0{,}95^{20}\approx0{,}64$.
+  \item Meio segundo em 300 é 0,17\%, provavelmente irrelevante. Falta saber quanto vale essa diferença para o negócio,
+        o custo da mudança e o intervalo de confiança do efeito.
+  \item Total 442; linhas 343 e 99; colunas 221 e 221. Esperados: $343\cdot221/442=171{,}5$ e $99\cdot221/442=49{,}5$.
+        $\chi^2=\frac{(142-171{,}5)^2}{171{,}5}+\frac{(201-171{,}5)^2}{171{,}5}+\frac{(79-49{,}5)^2}{49{,}5}+\frac{(20-49{,}5)^2}{49{,}5}
+        \approx45{,}3$.
+  \item O histograma é plano: cada faixa de 0,05 recebe cerca de 5\% dos p-valores. É por isso que, sob $H_0$,
+        $\Prob(p<0{,}05)=0{,}05$.
+  \item Cerca de 394, 64 e 26 por grupo. O tamanho escala com $1/\text{efeito}^2$: efeito 2,5 vezes menor exige cerca de
+        6 vezes mais dados.
+  \item As medianas dos dois sexos são 140 e 141, e o p-valor da permutação fica perto de 1. Na diferença das médias, o
+        p-valor foi 0,365. Os dois testes concordam: não há evidência de diferença.
+\end{respostas}
+
+\begin{respostas}{16}
+  \item Quem usa cupom não é comparável a quem não usa: clientes mais engajados, ou que já iam comprar mais, buscam
+        cupons. É autosseleção. O experimento: sortear quais clientes \emph{recebem} o cupom e comparar o gasto de todos
+        os sorteados com o de todos os não sorteados, usem ou não o cupom (análise por intenção de tratar).
+  \item $p\approx0{,}00015$ no teste binomial contra 50\%. Há um problema na divisão ou no registro dos usuários. Não
+        analise o resultado: investigue a causa antes.
+  \item $\hat p_A=0{,}05$, $\hat p_B=0{,}06$. Com a proporção combinada $0{,}055$, $z\approx1{,}96$ e $p\approx0{,}050$.
+        Intervalo de 95\% para a diferença: $[0{,}00001;\,0{,}0200]$, que quase toca o zero.
+  \item Cerca de 8143 por grupo para 80\% de poder, e 10\,901 para 90\%.
+  \item Com 80\% de poder, $2\cdot8143\approx16\,300$ usuários, ou seja, cerca de 8 dias. Na prática, rode duas semanas
+        completas, para cobrir os efeitos do dia da semana.
+  \item Cada olhada é uma nova oportunidade de cruzar o limite por acaso. O p-valor flutua ao longo do teste, e parar na
+        primeira vez em que ele fica abaixo de 0,05 transforma muitas trajetórias que terminariam não significativas em
+        falsos positivos.
+  \item Como resultado exploratório. Com 15 métricas, espera-se pelo menos um $p<0{,}05$ por acaso com probabilidade de
+        cerca de 54\%. Reporte todas as métricas, use correção para testes múltiplos e confirme num novo teste.
+  \item As páginas vistas de um mesmo usuário são correlacionadas, e a unidade sorteada é o usuário. Tratar páginas como
+        independentes subestima o erro padrão e produz falsos positivos demais. Analise por usuário, ou use o método
+        delta.
+  \item O teste dá significativo em cerca de 37\% das simulações (o poder). Entre elas, o lift médio estimado fica perto
+        de 17\%, bem acima dos 10\% verdadeiros.
+  \item Os falsos positivos caem para menos de 5\%. Mas o poder cai muito, porque cada olhada exige $p<0{,}00125$.
+        Métodos sequenciais próprios, como O'Brien--Fleming, equilibram melhor as duas coisas.
+\end{respostas}
+
+\begin{respostas}{17}
+  \item Beta$(4,48)$. Média $4/52\approx0{,}077$. Intervalo de 95\%: $[0{,}022;\,0{,}162]$.
+  \item Com média 2\% e $a+b=100$, a priori Beta$(2,98)$ é larga demais: dá 26\% de probabilidade abaixo de 1\%. Com
+        Beta$(8,392)$, o intervalo de 95\% é $[0{,}9\%;\,3{,}6\%]$, com cerca de 5\% abaixo de 1\% e 1\% acima de 4\%.
+        Isso representa bem ``raramente abaixo de 1\% ou acima de 4\%''.
+  \item $\frac{a+k}{a+b+n}=\frac{a+b}{a+b+n}\cdot\frac a{a+b}+\frac n{a+b+n}\cdot\frac kn$. Os pesos são proporcionais a
+        $a+b$ (o ``tamanho de amostra'' da priori) e a $n$. Quando $n$ cresce, o peso dos dados vai para 1.
+  \item A verossimilhança é proporcional a $\lambda^{\sum x_i}e^{-n\lambda}$. Multiplicando pela priori, obtém-se
+        $\lambda^{\alpha+\sum x_i-1}e^{-(\beta+n)\lambda}$, que é o núcleo da
+        gama$(\alpha+\sum x_i,\,\beta+n)$.
+  \item $\Prob(\text{lift}>5\%)\approx0{,}96$. Ela responde se a melhora passa de um mínimo que paga a mudança, e não
+        só se B é melhor por qualquer margem.
+  \item $\Prob(B>A)\approx0{,}86$, e o p-valor de Fisher é 0,41. As duas análises concordam: há indício de que B é melhor,
+        mas os dados são poucos para ter segurança. A leitura bayesiana deixa a incerteza mais clara.
+  \item O algoritmo usa só a razão $p(\theta'\dado\text{dados})/p(\theta\dado\text{dados})$, e a constante aparece no
+        numerador e no denominador.
+  \item Com 0,005, quase todas as propostas são aceitas, mas os passos são minúsculos: a cadeia anda devagar e as amostras
+        são muito correlacionadas. Com 5, quase todas são rejeitadas, e a cadeia fica parada por longos trechos. Nos dois
+        casos, a amostra efetiva é pequena.
+  \item Com a priori normal e $\sigma$ conhecido, a posteriori é normal e tem fórmula fechada, que o Metropolis deve
+        reproduzir: média de cerca de 97,5 e intervalo de 95\% de $[92{,}2;\,102{,}8]$. O intervalo $t$ é $[92{,}4;\,
+        103{,}7]$. A priori puxa um pouco para 90.
+  \item O \code{PyMC} deve dar a mesma posteriori, com média de cerca de 97,5 e intervalo de cerca de $[92{,}2;\,102{,}8]$.
+\end{respostas}
+
+\begin{respostas}{18}
+  \item $b_1=r\,s_y/s_x=0{,}6\cdot8/2=2{,}4$ e $b_0=50-2{,}4\cdot10=26$: $\hat y=26+2{,}4x$. Para $x=13$, $57{,}2$. A
+        regressão de $x$ em $y$ tem inclinação $r\,s_x/s_y=0{,}15$: $\hat x=10+0{,}15(y-50)$. No plano $(x,y)$, ela tem
+        inclinação $1/0{,}15\approx6{,}7$, não 2,4. As duas retas só coincidem se $\lvert r\rvert=1$.
+  \item As equações normais são $\sum e_i=0$ (derivada em $b_0$) e $\sum x_ie_i=0$ (derivada em $b_1$).
+  \item $b_1$ fica dividido por 100, porque uma unidade de $x$ agora é 1 cm. $b_0$, $R^2$ e o p-valor não mudam.
+  \item Inclinação 2,46 por mmHg, com intervalo de 95\% $[1{,}99;\,2{,}93]$, e $R^2=0{,}195$, contra 0,344 do IMC. A
+        pressão explica menos da variação que o IMC.
+  \item O intervalo de previsão inclui o ruído de um paciente novo, de desvio padrão $\sigma$, que não diminui com $n$.
+        O da média só tem a incerteza sobre a reta, que cai como $1/\sqrt n$.
+  \item Não: é regressão à média. Os alunos com pior nota tiveram, em média, azar na primeira prova, e melhorariam de
+        qualquer jeito. Um estudo melhor sorteia, entre os alunos com nota baixa, quem recebe o reforço, e compara os
+        dois grupos (capítulo~\capnum{armadilhas}).
+  \item $\text{SQReg}=\sum(\hat y_i-\bar y)^2=b_1^2\sum(x_i-\bar x)^2$. Com $b_1=s_{xy}/s_x^2$, fica
+        $R^2=\text{SQReg}/\text{SQT}=s_{xy}^2/(s_x^2s_y^2)=r^2$.
+  \item $x=-2,-1,0,1,2$ e $y=x^2$, como no exercício 4.4: $r=0$, logo $R^2=0$, embora $y$ seja função exata de $x$.
+  \item O erro padrão robusto do IMC é 0,618, contra 0,674 do usual. A conclusão não muda: a inclinação continua
+        altamente significativa.
+  \item O funil diminui bastante. A inclinação 0,069 quer dizer que cada ponto de IMC multiplica a progressão por
+        $e^{0{,}069}\approx1{,}071$: um aumento de cerca de 7\%.
+\end{respostas}
+
+\begin{respostas}{19}
+  \item $X=\begin{pmatrix}1&25&90\\1&30&100\\1&22&85\end{pmatrix}$ e $\vet y=(140,200,100)^{\mathsf T}$.
+  \item Com $X$ de colunas $\vet1$ e $\vet x$, as equações normais são $nb_0+b_1\sum x_i=\sum y_i$ e
+        $b_0\sum x_i+b_1\sum x_i^2=\sum x_iy_i$. A primeira dá $b_0=\bar y-b_1\bar x$; substituindo na segunda,
+        $b_1=\sum(x_i-\bar x)(y_i-\bar y)/\sum(x_i-\bar x)^2$.
+  \item Entre pacientes com o mesmo IMC, cada mmHg a mais de pressão está associado, em média, a 1,38 ponto a mais de
+        progressão.
+  \item A inclinação do IMC é 8,8 para o sexo 1 e $8{,}8+3{,}3=12{,}1$ para o sexo 2. A interação tem $p\approx0{,}015$:
+        há indício de que a inclinação difere.
+  \item O coeficiente do termo quadrático tem $p\approx0{,}77$, e o $R^2$ quase não muda (0,344). A relação é
+        praticamente linear nessa faixa.
+  \item 4 colunas. A quinta seria a coluna de 1s menos a soma das outras quatro, e $X^{\mathsf T}X$ deixaria de ser
+        invertível.
+  \item O peso perdido é um mediador: o programa reduz o peso, e o peso reduz a pressão. Ajustar por ele remove essa
+        parte do efeito, e o coeficiente do programa passa a medir só o efeito que não passa pelo peso.
+  \item Se $x_j$ não tem correlação com as outras, a regressão dela nas outras tem $R_j^2=0$, e o VIF é $1/(1-0)=1$.
+  \item Com todas as variáveis: \code{s2} tem coeficiente 0,75 (erro padrão 0,53) e $R^2=0{,}518$. Sem \code{s1}:
+        coeficiente $-0{,}22$ (erro padrão 0,15) e $R^2=0{,}514$. O erro padrão cai para menos de um terço e o sinal
+        muda, enquanto o $R^2$ quase não se altera.
+  \item O modelo com ruído tem erro de teste bem maior: numa divisão, cerca de 4800, contra 4000 do modelo com IMC e
+        pressão. Os números mudam com o sorteio, mas a ordem não.
+\end{respostas}
+
+\begin{respostas}{20}
+  \item 0,1: chance $0{,}111$, log $-2{,}20$. 0,5: chance 1, log 0. 0,8: chance 4, log 1,39. 0,99: chance 99, log 4,60.
+  \item $x=0$: $\sigma(-3)\approx0{,}047$. $x=6$: $\sigma(0)=0{,}5$. $x=10$: $\sigma(2)\approx0{,}881$. A probabilidade
+        é 0,5 quando $-3+0{,}5x=0$, ou seja, em $x=6$.
+  \item $\eta=-9{,}9092+0{,}2287\cdot28+0{,}0414\cdot100\approx0{,}634$, e $p=1/(1+e^{-0{,}634})\approx0{,}65$.
+  \item $\sigma'(\eta)=e^{-\eta}/(1+e^{-\eta})^2=\sigma(\eta)\cdot\frac{e^{-\eta}}{1+e^{-\eta}}=\sigma(\eta)\big(1-\sigma(\eta)\big)$.
+        O máximo, 1/4, é em $\eta=0$, onde $p=0{,}5$. Uma variável muda mais a probabilidade dos casos incertos.
+  \item Acurácia $(80+99\,500)/100\,000=0{,}996$. Precisão $80/480\approx0{,}17$. Revocação $80/100=0{,}8$. A acurácia
+        é inútil aqui. O modelo pega 80\% das fraudes, mas 5 de cada 6 alertas são falsos. Se isso é bom depende do custo
+        de investigar um alerta.
+  \item O teste diagnóstico é um classificador: sensibilidade é a revocação, especificidade é a especificidade, e o valor
+        preditivo positivo $\Prob(D\dado+)$ é a precisão. Ambos sofrem do mesmo problema com classes raras.
+  \item A AUC depende só da ordem dos escores, e elevar ao quadrado números entre 0 e 1 preserva a ordem.
+  \item A reta prevê valores abaixo de 0 e acima de 1 para $x$ extremos, e supõe que o efeito de $x$ sobre a
+        probabilidade é constante. Também viola a hipótese de variância constante, porque $\Var(Y)=p(1-p)$ muda com $x$.
+  \item A AUC sobe para cerca de 0,85. Com \code{penalty=None}, os coeficientes do \code{sklearn} coincidem com os do
+        \code{statsmodels}.
+  \item As frequências observadas por faixa acompanham as probabilidades previstas, com desvios de alguns pontos nas
+        faixas com poucos pacientes. O modelo é razoavelmente bem calibrado.
+\end{respostas}
+
+\begin{respostas}{21}
+  \item Os mínimos quadrados com um termo a mais podem sempre zerar o coeficiente novo e repetir o ajuste antigo.
+        Portanto, o mínimo da soma de quadrados não pode aumentar.
+  \item $\sigma^2=0{,}09$: nem a função verdadeira $\operatorname{sen}(3x)$ prevê o ruído.
+  \item (a) variância (sobreajuste); (b) viés (subajuste).
+  \item A variância cai, e o viés de um modelo fixo não muda. Por isso, mais dados permitem modelos mais complexos.
+  \item 10 modelos, cada um treinado com 900 casos.
+  \item Minimize $\sum(y_i-bz_i)^2+\alpha b^2$: a derivada é zero em $b=\sum z_iy_i/(\sum z_i^2+\alpha)$. Com
+        $\alpha\to\infty$, $b\to0$.
+  \item A penalidade compara os tamanhos dos coeficientes, que dependem das unidades. Sem penalidade, mudar a unidade só
+        reescala o coeficiente, e as previsões não mudam.
+  \item A nota do exame final provavelmente faz parte da nota final, ou é conhecida junto com ela. É vazamento: o
+        modelo não terá essa informação quando for usado, no meio do curso.
+  \item As 20 variáveis foram escolhidas olhando também os casos que depois servem de validação. A correlação delas com
+        $y$ nesses casos é inflada pelo acaso. A seleção precisa ser refeita dentro de cada dobra, num \code{Pipeline}.
+  \item Com 300 pontos, a variância cai, e graus de 5 a 9 ficam praticamente empatados, com erro de teste perto de
+        0,093, quase o ruído de 0,09. O sobreajuste nos graus altos fica bem mais fraco.
+  \item Erros de validação cruzada típicos: mínimos quadrados cerca de 4050, ridge 3440 e lasso 3110. O lasso zera a
+        maior parte das 100 colunas de ruído (cerca de 85, numa execução) e algumas das variáveis reais.
+\end{respostas}
+
+\begin{respostas}{22}
+  \item $1-0{,}95^{50}\approx0{,}92$. Número esperado: $50\cdot0{,}05=2{,}5$.
+  \item Bonferroni: nível $0{,}05/6\approx0{,}0083$, rejeita 0,001 e 0,008 (2 hipóteses). BH: limites $0{,}05k/6$ são
+        0,0083; 0,0167; 0,025; 0,033; 0,042; 0,05. O maior $k$ com $p_{(k)}$ abaixo do limite é 3 (0,012 $\le$ 0,025),
+        e BH rejeita 3 hipóteses.
+  \item Em cada 1000 hipóteses, 100 verdadeiras dão 80 significativos e 900 falsas dão 45. Fração falsa:
+        $45/125=0{,}36$. Com poder de 30\%: $45/(30+45)=0{,}60$.
+  \item Com 10 subgrupos, é bem provável achar um significativo por acaso. Sem correção e sem hipótese prévia, é um
+        resultado exploratório, a confirmar num estudo novo, planejado para esse subgrupo.
+  \item Não necessariamente: alunos selecionados pela pior nota melhoram por regressão à média. Seria preciso comparar
+        com alunos de nota igualmente baixa que, por sorteio, não receberam o reforço.
+  \item $\Cov(P_1,P_2)=\Var(H)=\sigma_h^2$ e $\Var(P_1)=\Var(P_2)=\sigma_h^2+\sigma_s^2$. Logo, a correlação é
+        $\sigma_h^2/(\sigma_h^2+\sigma_s^2)$. Com sorte pequena, a correlação vai a 1 e quase não há regressão à média.
+  \item As pessoas são hospitalizadas por fumar (doenças ligadas ao fumo) \emph{ou} pela doença estudada. Entre os
+        hospitalizados, quem não fuma tem mais chance de estar lá por causa da doença. Isso cria uma associação negativa
+        que não existe na população: é o paradoxo de Berkson.
+  \item Exemplos possíveis: mediador, em que propaganda aumenta as visitas e as visitas aumentam as vendas; confusão, em
+        que o tamanho da loja afeta o gasto em marketing e as vendas; colisor, em que talento e sorte levam ao sucesso, e
+        entre os bem-sucedidos os dois parecem opostos.
+  \item O tamanho do efeito e seu intervalo, o valor de 0,15 ponto percentual em receita, o custo da mudança, a
+        estabilidade do efeito ao longo do tempo e se a métrica foi definida antes do teste.
+  \item Só cerca de 14\% dos estudos dão significativos, e a média do efeito estimado entre eles fica perto de 0,8: mais
+        que o dobro de 0,3.
+  \item Na população, a correlação é praticamente zero. Entre os selecionados, ela é fortemente negativa (cerca de
+        $-0{,}67$). Selecionar por uma consequência comum (um colisor) cria a associação.
+\end{respostas}

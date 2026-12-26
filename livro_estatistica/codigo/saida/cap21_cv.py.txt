@@ -1,0 +1,6 @@
+IMC: EQM médio 3921
+  por dobra: 3728 3280 4689 3621 4290
+IMC + pressão: EQM médio 3616
+  por dobra: 3528 3180 4227 3301 3843
+todas as 10: EQM médio 2961
+  por dobra: 2776 2685 3684 2379 3279

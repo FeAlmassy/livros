@@ -1,0 +1,3 @@
+P(+) = 0.0594, P(D | +) = 0.1667
+positivos: 59201, doentes entre eles: 9867
+simulado: P(D | +) = 0.1667

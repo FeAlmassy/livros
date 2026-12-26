@@ -1,0 +1,6 @@
+n =  20: simulado 0.152, fórmula 0.152
+n =  50: simulado 0.333, fórmula 0.318
+n = 100: simulado 0.555, fórmula 0.560
+n = 175: simulado 0.799, fórmula 0.799
+n = 300: simulado 0.957, fórmula 0.956
+n para 80% de poder: 175

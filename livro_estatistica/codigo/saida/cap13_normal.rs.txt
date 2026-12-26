@@ -1,0 +1,2 @@
+EMV: mu = 94.647, sigma = 13.816
+log-verossimilhança máxima: -1787.77

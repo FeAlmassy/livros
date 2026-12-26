@@ -1,0 +1,2 @@
+covariância: 199.75
+correlação:  0.5865

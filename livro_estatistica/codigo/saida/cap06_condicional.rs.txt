@@ -1,0 +1,4 @@
+P(obeso) = 0.224, P(obeso e alta) = 0.179
+P(alta | obeso) = 0.798
+P(obeso | sexo 1) = 0.230
+P(obeso | sexo 2) = 0.217

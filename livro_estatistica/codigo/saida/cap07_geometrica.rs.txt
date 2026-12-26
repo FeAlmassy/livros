@@ -1,0 +1,4 @@
+P(X = 1) = 0.200, P(X = 5) = 0.0819
+P(X > 10) = 0.1074
+média 5.0, variância 20.0
+simulado: média 4.977

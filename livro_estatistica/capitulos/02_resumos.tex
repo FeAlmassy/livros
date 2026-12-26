@@ -1,0 +1,421 @@
+\chapter{Resumindo dados: centro e dispersão}\label{cap:resumos}
+
+Uma coluna com 442 números não cabe na cabeça de ninguém. Precisamos resumi-la em poucos números que respondam a duas
+perguntas: \emph{onde} os valores costumam ficar (o \termo{centro}) e \emph{quão espalhados} eles estão (a
+\termo{dispersão}). Este capítulo apresenta os resumos mais usados, mostra quando cada um engana e prepara duas ideias
+que voltarão o livro inteiro: o desvio padrão e o escore $z$.
+
+Ao longo do capítulo, $x_1,x_2,\dots,x_n$ são os $n$ valores de uma variável quantitativa. Escrever
+$x_{(1)}\le x_{(2)}\le\cdots\le x_{(n)}$, com o índice entre parênteses, indica os mesmos valores \emph{em ordem
+crescente}: $x_{(1)}$ é o menor e $x_{(n)}$ é o maior.
+
+\section{A média}
+
+\begin{definicao}[média]
+A \termo{média} (ou média aritmética) dos valores $x_1,\dots,x_n$ é
+\[
+  \bar x=\frac{x_1+x_2+\cdots+x_n}{n}=\frac1n\sum_{i=1}^nx_i.
+\]
+\end{definicao}
+
+\begin{exemplo}[tempo de espera]
+Sete clientes esperaram na fila de um caixa os seguintes tempos, em minutos: 3, 5, 2, 8, 4, 30, 6. A média é
+\[
+  \bar x=\frac{3+5+2+8+4+30+6}7=\frac{58}7\approx8{,}29\ \text{minutos}.
+\]
+\end{exemplo}
+
+A média tem uma interpretação física que ajuda muito. Ponha um peso igual em cada valor, sobre uma régua sem peso: a
+média é o ponto onde a régua fica em equilíbrio (figura~\ref{fig:gangorra}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=1cm]
+  \draw[line width=1.6pt,acento!70!black] (1.2,0) -- (10.8,0);
+  \foreach \x in {2,...,10} {\draw[comentario] (\x,-0.08) -- (\x,0.08); \node[below=3pt,font=\small,comentario] at (\x,0) {\x};}
+  \foreach \x/\h in {2/1,4/1,4/2,5/1,10/1} {\fill[azul] (\x,0.07+0.36*\h-0.18) circle (0.16);}
+  \fill[corpotexto] (5,-0.02) -- (4.7,-0.75) -- (5.3,-0.75) -- cycle;
+  \node[font=\small] at (5,-1.05) {$\bar x=5$};
+  \draw[auxiliar,{Stealth}-{Stealth}] (2,1.05) -- node[above,font=\footnotesize] {$-3$} (5,1.05);
+  \draw[auxiliar,{Stealth}-{Stealth}] (5,1.05) -- node[above,font=\footnotesize] {$+5$} (10,1.05);
+\end{tikzpicture}
+\caption{Os valores 2, 4, 4, 5, 10 como pesos iguais sobre uma régua. A régua se equilibra na média, 5. Os desvios à
+esquerda ($-3-1-1=-5$) cancelam os da direita ($+5$).}
+\label{fig:gangorra}
+\end{figure}
+
+A figura mostra o porquê: a régua se equilibra quando o ``puxão'' para a esquerda cancela o puxão para a direita. Isso
+vale sempre.
+
+\begin{proposicao}[os desvios somam zero]\label{prop:desvios-zero}
+Os \termo{desvios} $x_i-\bar x$ dos valores em relação à média somam zero: $\sum_{i=1}^n(x_i-\bar x)=0$.
+\end{proposicao}
+
+\begin{demonstracao}
+$\sum_i(x_i-\bar x)=\sum_ix_i-n\bar x=n\bar x-n\bar x=0$, porque $\sum_ix_i=n\bar x$ pela própria definição da média.
+\end{demonstracao}
+
+\section{A mediana}
+
+Voltemos aos tempos de espera. A média deu 8,29 minutos, mas \emph{seis dos sete} clientes esperaram menos que isso.
+O culpado é o cliente que esperou 30 minutos: sozinho, ele puxou a média para cima. Um resumo que represente o
+cliente ``típico'' deveria olhar para o meio da fila ordenada.
+
+\begin{definicao}[mediana]
+A \termo{mediana} é o valor do meio dos dados ordenados. Se $n$ é ímpar, é $x_{((n+1)/2)}$. Se $n$ é par, é a média
+dos dois valores do meio, $\big(x_{(n/2)}+x_{(n/2+1)}\big)/2$. Metade dos valores fica abaixo dela e metade acima.
+\end{definicao}
+
+\begin{exemplo}[a mediana dos tempos]
+Ordenando: $2,3,4,\mathbf{5},6,8,30$. Com $n=7$, a mediana é o 4.º valor, 5 minutos. Se o cliente dos 30 minutos não
+existisse, sobrariam $2,3,4,5,6,8$, com $n=6$, e a mediana seria $(4+5)/2=4{,}5$. A média cairia de 8,29 para
+$28/6\approx4{,}67$.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=0.42cm]
+  \draw[eixo] (0,0) -- (32,0);
+  \foreach \x in {0,5,...,30} {\draw[comentario] (\x,-0.1) -- (\x,0.1); \node[below=2pt,font=\small,comentario] at (\x,0) {\x};}
+  \foreach \x in {2,3,4,5,6,8,30} {\fill[azul] (\x,0.28) circle (0.13);}
+  \draw[verde!70!black,line width=1.2pt] (5,-0.6) -- (5,1.2) node[above,font=\small] {mediana 5};
+  \draw[acento,line width=1.2pt] (8.29,-0.6) -- (8.29,1.2) node[above right=-2pt,font=\small] {média 8,29};
+  \node[azul,font=\small,align=center] at (30,1.0) {um valor\\ atípico};
+\end{tikzpicture}
+\caption{Um único valor atípico (30) arrasta a média para longe da massa dos dados. A mediana não se mexe.}
+\label{fig:media-mediana}
+\end{figure}
+
+A mediana é \termo{robusta}: mudar alguns poucos valores extremos, mesmo para valores absurdos, não a altera. Se o
+último cliente tivesse esperado 300 minutos em vez de 30, a mediana continuaria 5, e a média passaria a 46,9. Por isso
+salários, preços de imóveis e tempos de resposta de um servidor costumam ser resumidos pela mediana: poucos valores
+enormes distorcem a média.
+
+\begin{definicao}[moda e média aparada]
+A \termo{moda} é o valor mais frequente. A \termo{média aparada a 10\%} é a média calculada depois de descartar os 10\%
+menores e os 10\% maiores valores.
+\end{definicao}
+
+A moda é o único resumo de centro que faz sentido para uma variável nominal: o tipo sanguíneo mais comum do
+capítulo~\capnum{dados} é O. Para variáveis contínuas ela é quase inútil, porque cada valor aparece uma ou duas vezes.
+A média aparada é um meio-termo entre média e mediana: usa a maior parte dos dados, mas ignora as pontas.
+
+Vejamos tudo isso na progressão da doença (\code{target}) dos 442 pacientes.
+
+\comparar{cap02_centro}
+
+A função \code{mode} devolveu dois valores, 72 e 200, que aparecem 6 vezes cada um, entre 442. Isso confirma que, numa
+variável contínua, a moda não diz grande coisa. O Rust não calcula a moda, pela mesma razão.
+
+A média (152,13) ficou acima da mediana (140,50), e a média aparada (147,54) ficou entre as duas. O histograma explica
+por quê (figura~\ref{fig:assimetria}): há uma ``cauda'' de pacientes com progressão alta, que puxa a média para a
+direita, como o cliente dos 30 minutos.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=11.5cm,height=6cm,ybar interval,x tick label as interval=false,xmin=25,xmax=350,ymin=0,ymax=84,grid=none,
+  xtick={25,50,...,350},xlabel={progressão da doença (\code{target})},ylabel={pacientes},
+  x tick label style={font=\footnotesize}]
+  \addplot[fill=azul!30!fundopagina,draw=azul] table[x=ini,y=freq,col sep=comma] {figuras/dados/cap02_target.csv} \closedcycle;
+\end{axis}
+\begin{axis}[width=11.5cm,height=6cm,xmin=25,xmax=350,ymin=0,ymax=84,axis lines=none]
+  \draw[verde!70!black,line width=1.3pt] (axis cs:140.5,0) -- (axis cs:140.5,70) node[above left=-1pt,font=\small] {mediana 140,5};
+  \draw[acento,line width=1.3pt] (axis cs:152.13,0) -- (axis cs:152.13,70) node[above right=-1pt,font=\small] {média 152,1};
+\end{axis}
+\end{tikzpicture}
+\caption{O histograma da progressão da doença é \termo{assimétrico à direita}: a cauda longa fica do lado dos valores
+altos. Nesse caso, a média fica à direita da mediana.}
+\label{fig:assimetria}
+\end{figure}
+
+\begin{porque}[Média ou mediana?]
+Depende da pergunta. A média responde ``quanto dá o total, dividido igualmente?''. Se uma empresa quer saber quanto vai
+gastar com o salário de todos, é a média que interessa, porque o total é $n\bar x$. A mediana responde ``como é um
+caso típico?''. Se você quer saber quanto ganha uma pessoa comum da empresa, é a mediana. Quando as duas são muito
+diferentes, isso já é uma informação: os dados são assimétricos, ou têm valores atípicos.
+\end{porque}
+
+\section{Dispersão: quão espalhados estão os dados}
+
+Duas turmas tiveram média 6 numa prova. Na primeira, todos tiraram entre 5 e 7. Na segunda, metade tirou 2 e metade
+tirou 10. O centro é o mesmo, mas as turmas são muito diferentes. Precisamos medir o espalhamento.
+
+O jeito mais simples é a \termo{amplitude}, $x_{(n)}-x_{(1)}$, a distância entre o maior e o menor valor. Ela tem o
+mesmo defeito da média, só que pior: depende \emph{apenas} dos dois valores mais extremos. Queremos uma medida que use
+todos os valores. A ideia natural é olhar os desvios $x_i-\bar x$ e tirar uma espécie de média deles. Mas a média dos
+desvios é sempre zero (proposição~\ref{prop:desvios-zero}): os positivos cancelam os negativos. A solução é elevar os
+desvios ao quadrado antes de somar, o que torna todos positivos.
+
+\begin{definicao}[variância e desvio padrão]
+A \termo{variância} (amostral) de $x_1,\dots,x_n$ é
+\[
+  s^2=\frac{1}{n-1}\sum_{i=1}^n(x_i-\bar x)^2,
+\]
+e o \termo{desvio padrão} é a raiz quadrada da variância, $s=\sqrt{s^2}$.
+\end{definicao}
+
+\begin{exemplo}[variância à mão]
+Para os valores 2, 4, 4, 5, 10, de média 5:
+\begin{center}
+\begin{tabular}{rrr}
+\toprule
+$x_i$ & $x_i-\bar x$ & $(x_i-\bar x)^2$ \\ \midrule
+2 & $-3$ & 9 \\ 4 & $-1$ & 1 \\ 4 & $-1$ & 1 \\ 5 & 0 & 0 \\ 10 & 5 & 25 \\ \midrule
+soma & 0 & 36 \\ \bottomrule
+\end{tabular}
+\end{center}
+A variância é $s^2=36/(5-1)=9$, e o desvio padrão é $s=3$.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=0.85cm,y=0.85cm]
+  \filldraw[azul,fill=azul!15!fundopagina,line width=0.7pt] (2,0) rectangle (5,3); \node[font=\small,azul] at (3.5,1.5) {9};
+  \filldraw[azul,fill=azul!15!fundopagina,line width=0.7pt] (5,0) rectangle (10,5); \node[font=\small,azul] at (7.5,2.5) {25};
+  \filldraw[azul,fill=azul!15!fundopagina,line width=0.7pt] (4,0) rectangle (5,-1); \node[font=\footnotesize,azul] at (4.5,-0.5) {1};
+  \filldraw[azul,fill=azul!15!fundopagina,line width=0.7pt] (4,-1.12) rectangle (5,-2.12); \node[font=\footnotesize,azul] at (4.5,-1.62) {1};
+  \draw[eixo] (0.5,0) -- (11.2,0);
+  \foreach \x in {1,...,11} {\draw[comentario] (\x,-0.08) -- (\x,0.08);}
+  \foreach \x in {2,10} {\node[below=2pt,font=\small,comentario] at (\x,0) {\x};}
+  \node[left=2pt,font=\small,comentario] at (4,-0.2) {4};
+  \draw[acento,line width=1pt] (5,-2.5) node[below,font=\small] {$\bar x=5$} -- (5,5.5);
+  \foreach \x in {2,4,5,10} {\fill[corpotexto] (\x,0) circle (2.3pt);}
+  \node[font=\footnotesize,comentario,align=left,anchor=west] at (0.4,-1.6) {os dois 4\\ (desenhados\\ para baixo)};
+\end{tikzpicture}
+\caption{A variância como área. Cada valor desenha um quadrado cujo lado é a distância até a média. A soma das áreas é
+$9+1+1+0+25=36$, e a variância é essa soma dividida por $n-1=4$. Um valor longe da média pesa muito: sozinho, o 10
+contribui com 25 das 36 unidades.}
+\label{fig:variancia-area}
+\end{figure}
+
+O desvio padrão volta à unidade dos dados. Se os valores estão em minutos, a variância está em ``minutos ao
+quadrado'', que não tem significado intuitivo, e o desvio padrão está em minutos. Uma leitura útil, ainda que
+imprecisa: o desvio padrão é a distância \emph{típica} de um valor até a média.
+
+\begin{porque}[Por que dividir por $n-1$ e não por $n$?]
+Dividir por $n$ seria a ``média dos quadrados dos desvios'', o que parece mais natural. Acontece que os desvios são
+medidos a partir de $\bar x$, que foi calculada com os próprios dados e por isso fica sempre ``no meio deles''. Por
+causa disso, os desvios saem um pouco menores do que seriam se medidos a partir da média verdadeira $\mu$ da
+população. Dividir por $n-1$ compensa exatamente esse encolhimento, em média. O capítulo~\capnum{estimadores} prova
+isso e mostra a compensação acontecendo numa simulação. Para $n$ grande, a diferença é desprezível: com $n=442$, as
+duas variâncias diferem em 0,2\%.
+\end{porque}
+
+\begin{atencao}[O \code{numpy} divide por $n$; o \code{pandas}, por $n-1$]
+\code{np.var(x)} e \code{np.std(x)} dividem por $n$ (\code{ddof=0}), enquanto \code{df["x"].var()} e
+\code{df["x"].std()} do \code{pandas} dividem por $n-1$ (\code{ddof=1}). O nome \code{ddof} quer dizer ``graus de
+liberdade descontados'' (\emph{delta degrees of freedom}): o divisor é $n-\text{ddof}$. Escreva sempre o \code{ddof},
+como nos programas deste livro. Assim, quem lê o código não precisa adivinhar o padrão de cada biblioteca.
+\end{atencao}
+
+Às vezes é mais fácil calcular a variância por uma fórmula equivalente, que não exige calcular os desvios um por um.
+
+\begin{proposicao}[fórmula alternativa]
+$\displaystyle\sum_{i=1}^n(x_i-\bar x)^2=\sum_{i=1}^nx_i^2-n\bar x^2$, e portanto
+$s^2=\dfrac{\sum x_i^2-n\bar x^2}{n-1}$.
+\end{proposicao}
+
+\begin{demonstracao}
+Expandindo o quadrado, $\sum(x_i-\bar x)^2=\sum x_i^2-2\bar x\sum x_i+n\bar x^2=\sum x_i^2-2n\bar x^2+n\bar x^2$, usando
+$\sum x_i=n\bar x$.
+\end{demonstracao}
+
+Para 2, 4, 4, 5, 10: $\sum x_i^2=4+16+16+25+100=161$, e $s^2=(161-5\cdot25)/4=36/4=9$, como antes.
+
+\begin{atencao}[Cuidado com a fórmula alternativa no computador]
+Quando os valores são grandes e muito parecidos entre si (por exemplo, $10^9+1$, $10^9+2$, $10^9+3$), $\sum x_i^2$ e
+$n\bar x^2$ são números enormes e quase iguais, e a subtração perde quase todos os algarismos significativos. As
+bibliotecas usam a fórmula dos desvios, ou algoritmos ainda mais cuidadosos. Use a fórmula alternativa só nas contas à
+mão.
+\end{atencao}
+
+Uma última medida de dispersão serve para comparar variáveis com unidades ou escalas diferentes.
+
+\begin{definicao}[coeficiente de variação]
+O \termo{coeficiente de variação} de dados positivos é $\mathrm{CV}=s/\bar x$, o desvio padrão medido como fração da
+média.
+\end{definicao}
+
+Um desvio padrão de 5\,kg é enorme para recém-nascidos (que pesam uns 3\,kg) e pequeno para elefantes. O CV diz quanto
+os valores variam \emph{em proporção} ao seu tamanho típico.
+
+\section{Quantis, quartis e o intervalo interquartil}
+
+A mediana divide os dados ordenados ao meio. A mesma ideia funciona para qualquer fração.
+
+\begin{definicao}[quantil]
+O \termo{quantil} de ordem $p$ (com $0\le p\le1$) é um valor $q_p$ tal que uma fração $p$ dos dados fica abaixo dele.
+Em porcentagem, é o \termo{percentil} $100p$. Os \termo{quartis} são $Q_1=q_{0,25}$, $Q_2=q_{0,5}$ (a mediana) e
+$Q_3=q_{0,75}$. O \termo{intervalo interquartil} é $\mathrm{IQR}=Q_3-Q_1$.
+\end{definicao}
+
+Entre $Q_1$ e $Q_3$ fica a metade central dos dados. Por isso o IQR é uma medida de dispersão robusta, assim como a
+mediana é uma medida de centro robusta: os 25\% menores e os 25\% maiores valores não influem nele.
+
+Com poucos dados, ``a fração $p$ fica abaixo'' raramente acontece exatamente, e há várias convenções para escolher
+$q_p$. A mais usada, padrão do \code{numpy} e do \code{pandas}, \emph{interpola}. Calcula-se a posição
+$h=(n-1)p$, contando a partir de 0 nos dados ordenados. Se $h$ cai entre as posições $i$ e $i+1$, o quantil fica no
+ponto proporcional entre os dois valores:
+\[
+  q_p=x_{[i]}+(h-i)\,\big(x_{[i+1]}-x_{[i]}\big),\qquad i=\lfloor h\rfloor,
+\]
+em que $x_{[0]}\le x_{[1]}\le\cdots$ são os dados ordenados, numerados a partir de 0.
+
+\begin{exemplo}[quartis dos tempos de espera]
+Ordenados e numerados a partir de 0: $x_{[0]}=2$, $x_{[1]}=3$, $x_{[2]}=4$, $x_{[3]}=5$, $x_{[4]}=6$, $x_{[5]}=8$,
+$x_{[6]}=30$, com $n=7$.
+\begin{itemize}
+  \item $Q_1$: $h=6\cdot0{,}25=1{,}5$, entre $x_{[1]}=3$ e $x_{[2]}=4$, no meio: $Q_1=3{,}5$.
+  \item $Q_2$: $h=3$, exatamente $x_{[3]}=5$, a mediana.
+  \item $Q_3$: $h=4{,}5$, entre $x_{[4]}=6$ e $x_{[5]}=8$, no meio: $Q_3=7$.
+\end{itemize}
+O IQR é $7-3{,}5=3{,}5$ minutos.
+\end{exemplo}
+
+Agora no índice de massa corporal dos pacientes, com todas as medidas de dispersão de uma vez. O Rust implementa o
+quantil exatamente com a fórmula acima.
+
+\comparar{cap02_dispersao}
+
+O desvio padrão do IMC é de 4,4 pontos, para uma média de 26,4: um CV de 17\%. A metade central dos pacientes tem IMC
+entre 23,2 e 29,3. As duas linguagens dão os mesmos números, porque usam a mesma regra de interpolação.
+
+\begin{atencao}[Excel, R e \code{numpy} podem dar quartis diferentes]
+Existem pelo menos nove convenções de quantil em uso (o \code{numpy} aceita todas pelo argumento \code{method}).
+Com muitos dados, elas quase coincidem. Com poucos, podem diferir bastante. Quando comparar resultados de programas
+diferentes, verifique a convenção antes de suspeitar de um erro.
+\end{atencao}
+
+\section{O resumo dos cinco números e o boxplot}
+
+Cinco números já dão uma boa ideia de uma distribuição: o mínimo, $Q_1$, a mediana, $Q_3$ e o máximo. O
+\termo{boxplot} (``diagrama de caixa'') desenha esse resumo e, de quebra, aponta os valores atípicos.
+
+\begin{definicao}[boxplot e valores atípicos]
+Um \termo{boxplot} tem uma caixa que vai de $Q_1$ a $Q_3$, com um traço na mediana. As \termo{cercas} ficam em
+$Q_1-1{,}5\,\mathrm{IQR}$ e $Q_3+1{,}5\,\mathrm{IQR}$. Os valores fora das cercas são marcados um a um como
+\termo{valores atípicos} (\emph{outliers}). Os \termo{bigodes} vão da caixa até o valor mais extremo que ainda está
+dentro das cercas.
+\end{definicao}
+
+\input{figuras/dados/cap02_boxplot.tex}
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\pgfmathsetseed{3}
+\begin{axis}[livro,width=12cm,height=6.2cm,xmin=16,xmax=44,ymin=-0.2,ymax=2.6,ytick=\empty,axis y line=none,
+  xlabel={índice de massa corporal (\code{bmi})},grid=none,xtick={16,20,...,44}]
+  \addplot[only marks,mark=*,mark size=1.1pt,azul!45!fundopagina,
+    y filter/.expression={0.12+0.06*rand}] table[x=bmi,y expr=0,col sep=comma] {figuras/dados/cap02_bmi.csv};
+  % caixa
+  \draw[azul,line width=1pt,fill=azul!12!fundopagina] (axis cs:\bxqum,0.9) rectangle (axis cs:\bxqtres,1.6);
+  \draw[acento,line width=1.8pt] (axis cs:\bxmed,0.9) -- (axis cs:\bxmed,1.6);
+  \draw[azul,line width=1pt] (axis cs:\bxmin,1.25) -- (axis cs:\bxqum,1.25);
+  \draw[azul,line width=1pt] (axis cs:\bxqtres,1.25) -- (axis cs:\bxmax,1.25);
+  \draw[azul,line width=1pt] (axis cs:\bxmin,1.07) -- (axis cs:\bxmin,1.43);
+  \draw[azul,line width=1pt] (axis cs:\bxmax,1.07) -- (axis cs:\bxmax,1.43);
+  \expandafter\pgfplotsinvokeforeach\expandafter{\bxfora}{\draw[vermelho,line width=1pt] (axis cs:#1,1.25) circle (2.6pt);}
+  \draw[auxiliar] (axis cs:\bxcercasup,0.75) -- (axis cs:\bxcercasup,2.0) node[above,font=\footnotesize,color=comentario] {cerca};
+  \node[font=\footnotesize,above] at (axis cs:\bxqum,1.6) {$Q_1$};
+  \node[font=\footnotesize,above,acento] at (axis cs:\bxmed,1.6) {mediana};
+  \node[font=\footnotesize,above] at (axis cs:\bxqtres,1.6) {$Q_3$};
+  \node[font=\footnotesize,below,azul] at (axis cs:\bxmin,1.07) {bigode};
+  \node[font=\footnotesize,vermelho,above] at (axis cs:41.3,1.4) {atípicos};
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror},line width=0.6pt] (axis cs:\bxqum,0.82) -- node[below=4pt,font=\footnotesize] {IQR: metade central} (axis cs:\bxqtres,0.82);
+\end{axis}
+\end{tikzpicture}
+\caption{O boxplot do IMC dos 442 pacientes, com os próprios dados embaixo, espalhados na vertical só para não se
+sobreporem. A caixa vai de $Q_1=23{,}2$ a $Q_3=29{,}27$. A cerca superior fica em $29{,}27+1{,}5\cdot6{,}07\approx38{,}4$,
+e três pacientes passam dela.}
+\label{fig:boxplot}
+\end{figure}
+
+\begin{exemplo}[cercas dos tempos de espera]
+Com $Q_1=3{,}5$, $Q_3=7$ e $\mathrm{IQR}=3{,}5$, as cercas ficam em $3{,}5-5{,}25=-1{,}75$ e $7+5{,}25=12{,}25$. O tempo
+de 30 minutos está fora: é um valor atípico. O bigode de cima vai até 8, o maior valor dentro das cercas.
+\end{exemplo}
+
+\begin{atencao}[Atípico não quer dizer errado]
+A regra de 1,5 IQR é só uma convenção para \emph{chamar a atenção} para um valor. Um valor atípico pode ser um erro de
+digitação (uma altura de 17,5 metros), mas também pode ser o dado mais importante da tabela (a fraude, o cliente que
+compra muito, a falha rara da máquina). Nunca apague atípicos sem entender de onde vieram.
+\end{atencao}
+
+\section{Padronização: o escore $z$}
+
+Um aluno tirou 8 em matemática, numa prova de média 6 e desvio padrão 2, e 75 em redação, numa prova de média 60 e
+desvio padrão 10. Em qual foi melhor? Os números brutos não se comparam, mas podemos perguntar a quantos desvios
+padrão cada nota está da média da sua prova.
+
+\begin{definicao}[escore $z$]
+O \termo{escore $z$} (ou valor padronizado) de $x_i$ é $z_i=\dfrac{x_i-\bar x}{s}$: quantos desvios padrão $x_i$ está
+acima ($z_i>0$) ou abaixo ($z_i<0$) da média.
+\end{definicao}
+
+Em matemática, $z=(8-6)/2=1$. Em redação, $z=(75-60)/10=1{,}5$. Em relação à turma, o aluno foi melhor em redação.
+
+Padronizar uma variável inteira (subtrair a média e dividir pelo desvio padrão) produz valores de média 0 e desvio
+padrão 1, quaisquer que sejam os dados de partida. Isso é tão comum em ciência de dados que o \code{scikit-learn} tem
+uma classe só para isso, a \code{StandardScaler}, usada antes de muitos modelos para pôr todas as variáveis na mesma
+escala.
+
+Quantos valores podem ficar longe da média? A resposta, válida para \emph{quaisquer} dados, é um resultado de
+demonstração curtíssima.
+
+\begin{teorema}[desigualdade de Chebyshev]\label{teo:chebyshev-dados}
+Para qualquer conjunto de dados e qualquer $k>1$, menos de uma fração $1/k^2$ dos valores tem $|z_i|\ge k$. Ou seja,
+mais de $1-1/k^2$ dos valores estão a menos de $k$ desvios padrão da média.
+\end{teorema}
+
+\begin{demonstracao}
+Seja $m$ o número de valores com $|x_i-\bar x|\ge ks$. Cada um deles contribui com pelo menos $k^2s^2$ para a soma
+$\sum(x_i-\bar x)^2$, e os demais contribuem com algo $\ge0$. Então $(n-1)s^2=\sum(x_i-\bar x)^2\ge mk^2s^2$, e
+$m/n\le(n-1)/(nk^2)<1/k^2$.
+\end{demonstracao}
+
+Com $k=2$: mais de 75\% dos valores estão a menos de 2 desvios padrão da média. Com $k=3$: mais de 88,9\%. A garantia
+vale para \emph{qualquer} conjunto de dados, por mais estranho que seja, e por isso é fraca. Para dados ``bem
+comportados'', a fração real é muito maior.
+
+\comparar{cap02_padronizar}
+
+No IMC, 67,6\% dos pacientes estão a menos de um desvio padrão da média (Chebyshev não garante nada com $k=1$), 96,6\%
+a menos de dois e 99,5\% a menos de três. Esses números lembram a ``regra 68--95--99,7'' da distribuição normal, que
+veremos no capítulo~\capnum{continuas}. O IMC não é exatamente normal, mas chega perto.
+
+\begin{resumo}
+\begin{itemize}
+  \item Centro: a \emph{média} $\bar x$ é o ponto de equilíbrio, e os desvios somam zero. A \emph{mediana} é o valor
+        do meio, \emph{robusta} a valores extremos. A \emph{moda} serve para variáveis categóricas.
+  \item Em dados assimétricos à direita, a média fica acima da mediana.
+  \item Dispersão: \emph{variância} $s^2=\sum(x_i-\bar x)^2/(n-1)$ e \emph{desvio padrão} $s$, na unidade dos dados.
+        O \code{numpy} divide por $n$ e o \code{pandas} por $n-1$: escreva o \code{ddof}.
+  \item \emph{Quantis} dividem os dados ordenados em frações. O \emph{IQR} $=Q_3-Q_1$ é a dispersão robusta.
+  \item O \emph{boxplot} desenha o resumo dos cinco números e marca os \emph{atípicos}, a mais de 1,5 IQR além dos quartis.
+  \item O \emph{escore $z$} mede a distância à média em desvios padrão. Pela \emph{desigualdade de Chebyshev}, menos de
+        $1/k^2$ dos valores têm $|z|\ge k$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Para os valores 1, 3, 3, 4, 9: calcule a média, a mediana, a variância (pela definição e pela fórmula
+        alternativa) e o desvio padrão.
+  \item Mostre que, se somamos uma constante $c$ a todos os valores, a média aumenta $c$ e a variância não muda. E se
+        multiplicamos todos os valores por $c$?
+  \item Numa empresa, nove funcionários ganham R\$\,3000 e o dono ganha R\$\,93\,000. Calcule a média e a mediana dos
+        salários. Qual delas descreve melhor ``quanto ganha um funcionário típico''?
+  \item Mostre que $\sum_{i=1}^n(x_i-c)^2=\sum_{i=1}^n(x_i-\bar x)^2+n(\bar x-c)^2$ para todo número $c$. Conclua que a
+        média é o número $c$ que torna a soma dos quadrados das distâncias $\sum(x_i-c)^2$ a menor possível.
+  \item Calcule $Q_1$, $Q_3$ e o IQR dos valores 4, 7, 1, 9, 3, 12, 6, 5, 8 pela regra de interpolação do texto. Há
+        valores atípicos pela regra de 1,5 IQR?
+  \item Sem fazer contas, diga se a média ou a mediana deve ser maior em cada caso: (a)~a renda das famílias de um país;
+        (b)~as notas de uma prova muito fácil (quase todos perto de 10, alguns poucos bem abaixo); (c)~a altura de
+        adultos.
+  \item Pela desigualdade de Chebyshev, no mínimo que fração dos valores está a menos de 1,5 desvio padrão da média?
+  \item Numa prova de média 70 e desvio padrão 8, que nota corresponde a $z=-1{,}5$? E que escore $z$ tem a nota 90?
+  \item (Código) Calcule, para a coluna \code{bp} (pressão arterial), a média, a mediana, o desvio padrão e os quartis,
+        em Python e em Rust, aproveitando os programas do capítulo. A distribuição parece simétrica?
+  \item (Código) Em Python, compare \code{np.std(x)}, \code{np.std(x, ddof=1)} e \code{pd.Series(x).std()} para
+        \code{x = [2, 4, 4, 5, 10]}. Confira os três resultados com as contas do exemplo de variância.
+\end{exercicios}

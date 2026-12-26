@@ -1,0 +1,5 @@
+Intercept:  -9.9092 (ep 1.0920)
+      bmi:   0.2287 (ep 0.0316)
+       bp:   0.0414 (ep 0.0090)
+razões de chance: bmi 1.257, bp 1.042
+P(alta) com IMC 22 e 32: [0.24, 0.757]

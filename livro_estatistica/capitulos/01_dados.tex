@@ -1,0 +1,415 @@
+\chapter{Dados, variáveis e amostras}\label{cap:dados}
+
+Antes de calcular qualquer coisa, precisamos combinar o que é um ``dado'', de que tipos ele pode ser e de onde ele
+vem. Parece pouco, mas a maioria dos erros graves de análise acontece aqui, antes da primeira conta: um número que na
+verdade é uma categoria, ou uma amostra que não representa ninguém.
+
+\section{O que é um conjunto de dados}
+
+Quase todo conjunto de dados que você vai encontrar tem a forma de uma \termo{tabela}. Cada \termo{linha} é uma
+\termo{observação}: uma pessoa, uma compra, um dia, uma medição. Cada \termo{coluna} é uma \termo{variável}: uma
+característica medida em todas as observações. A figura~\ref{fig:tabela} mostra as quatro primeiras linhas do
+conjunto de 442 pacientes com diabetes que vamos usar ao longo do livro.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=1.75cm,y=0.62cm]
+  % cabeçalho
+  \foreach \n [count=\j] in {age,sex,bmi,bp,target} {\node[font=\ttfamily\small\bfseries] at (\j,0) {\n};}
+  \foreach \lin [count=\i] in {{59,2,32.1,101,151},{48,1,21.6,87,75},{72,2,30.5,93,141},{24,1,25.3,84,206}} {
+    \foreach \v [count=\j] in \lin {\node[font=\ttfamily\small] at (\j,-\i) {\v};}
+    \node[font=\ttfamily\small,comentario] at (0.25,-\i) {\the\numexpr\i-1\relax};
+  }
+  \node[font=\ttfamily\small,comentario] at (3,-5) {\vdots};
+  % destaque de uma linha e de uma coluna
+  \draw[acento,line width=1pt,rounded corners=3pt] (0.5,-2.45) rectangle (5.5,-1.55);
+  \draw[azul,line width=1pt,rounded corners=3pt] (2.62,0.5) rectangle (3.38,-5.5);
+  \fill[verde!30!fundopagina,rounded corners=2pt,opacity=0.7] (3.62,-3.42) rectangle (4.38,-2.58);
+  \node[font=\ttfamily\small] at (4,-3) {93};
+  \node[acento,font=\small,align=left,anchor=west] at (5.75,-2) {uma \textbf{observação}\\ (um paciente)};
+  \node[azul,font=\small,align=center,anchor=north] at (3,-5.7) {uma \textbf{variável}\\ (índice de massa corporal)};
+  \draw[verde!70!black,-{Stealth}] (5.75,-3.6) node[anchor=west,font=\small,align=left] {um \textbf{valor}: a pressão\\ do paciente 2} -- (4.4,-3.05);
+\end{tikzpicture}
+\caption{Anatomia de uma tabela de dados: linhas são observações, colunas são variáveis, e cada célula guarda um valor. Os
+números cinza à esquerda são a posição da linha, que começa em 0 no Python e no Rust.}
+\label{fig:tabela}
+\end{figure}
+
+As colunas são: \code{age} (idade, em anos), \code{sex} (sexo, codificado como 1 ou 2), \code{bmi} (índice de massa
+corporal, o peso em quilos dividido pela altura em metros ao quadrado), \code{bp} (pressão arterial média) e
+\code{target} (uma medida da progressão da doença um ano depois da consulta: quanto maior, pior).
+
+\begin{definicao}[conjunto de dados]
+Um \termo{conjunto de dados} é uma tabela com $n$ linhas (as \termo{observações}) e $p$ colunas (as
+\termo{variáveis}). O número $n$ é o \termo{tamanho} do conjunto.
+\end{definicao}
+
+No Python, a biblioteca \code{pandas} guarda uma tabela num objeto chamado \code{DataFrame}. A função
+\code{load\_diabetes} do \code{scikit-learn} já entrega os dados nesse formato, e nós guardamos só as cinco colunas que
+vamos usar. O programa em Rust lê o mesmo arquivo (que o Python gravou em formato CSV, texto com valores separados por
+vírgula) com uma função de poucas linhas, \code{ler\_csv}, que está no apêndice~A.
+
+\comparar{cap01_dados}
+
+O \code{shape} \code{(442, 5)} diz que há $n=442$ observações e 5 variáveis. O \code{head(4)} mostra as quatro primeiras
+linhas, e o \code{value\_counts} conta quantas vezes cada valor de \code{sex} aparece. Em Rust, essa última conta é um
+filtro: percorremos a coluna e contamos os valores iguais a 1.
+
+\section{Tipos de variáveis}
+
+Nem toda coluna de números é uma ``quantidade''. A coluna \code{sex} tem os números 1 e 2, mas calcular ``o sexo médio
+é 1,47'' não faz sentido nenhum: 1 e 2 são só \emph{rótulos} de duas categorias. (Aliás, a documentação do conjunto de
+dados nem diz qual código é qual!) O tipo da variável decide quais contas e quais gráficos fazem sentido, e por isso
+é a primeira coisa a descobrir sobre ela.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  no/.style={draw,line width=0.8pt,rounded corners=4pt,align=center,font=\small,minimum height=0.9cm,inner sep=4pt},
+  ex/.style={font=\footnotesize,align=center,text width=3.1cm,color=comentario},
+  liga/.style={line width=0.8pt,comentario}]
+  \node[no,draw=corpotexto] (v) at (0,0) {\textbf{variável}};
+  \node[no,draw=acento,fill=acento!6!fundopagina] (q) at (-4,-1.6) {\textbf{qualitativa} (categórica)\\ o valor é uma categoria};
+  \node[no,draw=azul,fill=azul!6!fundopagina] (n) at (4,-1.6) {\textbf{quantitativa} (numérica)\\ o valor é uma quantidade};
+  \node[no,draw=acento] (nom) at (-5.8,-3.4) {\textbf{nominal}\\ sem ordem};
+  \node[no,draw=acento] (ord) at (-2.2,-3.4) {\textbf{ordinal}\\ com ordem};
+  \node[no,draw=azul] (dis) at (2.2,-3.4) {\textbf{discreta}\\ valores contáveis};
+  \node[no,draw=azul] (con) at (5.8,-3.4) {\textbf{contínua}\\ qualquer valor\\ num intervalo};
+  \draw[liga] (v) -- (q); \draw[liga] (v) -- (n);
+  \draw[liga] (q) -- (nom); \draw[liga] (q) -- (ord); \draw[liga] (n) -- (dis); \draw[liga] (n) -- (con);
+  \node[ex,below=2pt of nom] {sexo, tipo sanguíneo,\\ cor, cidade};
+  \node[ex,below=2pt of ord] {escolaridade, nota\\ ``ruim/bom/ótimo'',\\ estágio de uma doença};
+  \node[ex,below=2pt of dis] {número de filhos,\\ de cliques, de\\ defeitos numa peça};
+  \node[ex,below=2pt of con] {altura, peso,\\ tempo, temperatura,\\ índice de massa corporal};
+\end{tikzpicture}
+\caption{A classificação das variáveis, com exemplos de cada tipo.}
+\label{fig:tipos}
+\end{figure}
+
+\begin{definicao}[tipos de variáveis]
+Uma variável é \termo{qualitativa} (ou \termo{categórica}) quando seus valores são categorias, e
+\termo{quantitativa} (ou \termo{numérica}) quando são quantidades medidas ou contadas. Uma qualitativa é
+\termo{ordinal} se as categorias têm uma ordem natural, e \termo{nominal} se não têm. Uma quantitativa é
+\termo{discreta} se assume valores separados, que se podem listar (em geral, contagens: $0,1,2,\dots$), e
+\termo{contínua} se pode assumir qualquer valor de um intervalo.
+\end{definicao}
+
+\begin{exemplo}[classificando as colunas]
+No conjunto dos pacientes:
+\begin{itemize}
+  \item \code{sex} é qualitativa nominal, embora esteja escrita com números;
+  \item \code{age} é quantitativa. A idade de verdade é contínua (alguém tem 48 anos e 3 meses), mas ela foi
+        registrada em anos inteiros. Na prática, tratamos como contínua uma quantidade com muitos valores possíveis;
+  \item \code{bmi}, \code{bp} e \code{target} são quantitativas contínuas.
+\end{itemize}
+Se acrescentássemos uma coluna com o estágio da doença (``leve'', ``moderado'', ``grave''), ela seria qualitativa
+ordinal. Existe uma ordem, mas não faz sentido dizer que a distância de ``leve'' a ``moderado'' é igual à de
+``moderado'' a ``grave''.
+\end{exemplo}
+
+\begin{atencao}[Número não quer dizer quantidade]
+CEP, número de telefone, código de produto, sexo codificado como 1 e 2, número da camisa de um jogador: tudo isso é
+categoria escrita com algarismos. A biblioteca não sabe disso e calcula a média sem reclamar. É você quem precisa
+saber. No \code{pandas}, declare a coluna como categoria com \code{df["sex"].astype("category")}. A partir daí, a média
+dá erro, como deveria.
+\end{atencao}
+
+\begin{porque}[Por que se importar com o tipo?]
+Porque cada tipo pede um resumo e um gráfico diferentes. Para uma variável nominal, contamos quantas vezes cada
+categoria aparece e desenhamos barras. Para uma contínua, calculamos média, mediana e desvio padrão e desenhamos um
+histograma. Escolher a ferramenta errada não dá erro no programa: dá um número sem sentido, que parece certo.
+\end{porque}
+
+\section{Tabelas de frequência}
+
+O primeiro resumo de qualquer variável é contar.
+
+\begin{definicao}[frequências]
+Numa variável com $n$ observações, a \termo{frequência} (ou frequência absoluta) $f$ de um valor ou de uma classe de
+valores é o número de observações que caem nele. A \termo{frequência relativa} é $f/n$, a fração do total. A
+\termo{frequência acumulada} de uma classe é a soma das frequências dela e de todas as anteriores.
+\end{definicao}
+
+As frequências relativas somam 1 (ou 100\%), porque toda observação cai em exatamente uma classe. A última frequência
+acumulada é sempre $n$.
+
+\begin{exemplo}[uma contagem à mão]
+Perguntamos o tipo sanguíneo de 20 pessoas (dados inventados, para fazer a conta à mão) e obtivemos
+\[
+  \text{O, A, O, B, A, O, O, AB, A, O, A, O, B, O, A, O, A, B, O, A.}
+\]
+Contando: O aparece 9 vezes, A aparece 7, B aparece 3 e AB aparece 1. As frequências relativas são
+$9/20=0{,}45$, $7/20=0{,}35$, $3/20=0{,}15$ e $1/20=0{,}05$, que somam 1. Aqui não faz sentido calcular a frequência
+acumulada: o tipo sanguíneo é nominal, e ``acumular até B'' depende de uma ordem que não existe.
+\end{exemplo}
+
+Para uma variável contínua, como a idade, cada valor exato aparece poucas vezes. Por isso, agrupamos os valores em
+\termo{classes}, intervalos de mesmo tamanho. Usamos classes de 10 anos, fechadas à esquerda e abertas à direita:
+$[50,60)$ contém 50, mas não 60. Assim, cada idade cai em exatamente uma classe.
+
+\comparar{cap01_frequencias}
+
+A função \code{pd.cut} decide a classe de cada idade (\code{right=False} pede intervalos abertos à direita). Em Rust,
+achamos a classe com uma conta: a idade $x$ está na classe $k=\lfloor(x-10)/10\rfloor$, em que $\lfloor\cdot\rfloor$
+quer dizer ``arredondar para baixo'', e é o que \code{as usize} faz com um número positivo. Uma idade de 48 anos dá
+$\lfloor 3{,}8\rfloor=3$, a classe $[40,50)$.
+
+A tabela já conta uma história: a maioria dos pacientes tem entre 40 e 70 anos ($97+125+90=312$, ou
+$0{,}219+0{,}283+0{,}204=0{,}706$, cerca de 71\%), e quase ninguém tem menos de 20. Um desenho conta a mesma história
+mais rápido (figura~\ref{fig:idades}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=11cm,height=6cm,ybar interval,x tick label as interval=false,xmin=10,xmax=80,ymin=0,ymax=140,
+  xtick={10,20,...,80},xlabel={idade (anos)},ylabel={número de pacientes},grid=none,
+  ytick={0,25,50,75,100,125}]
+  \addplot[fill=azul!35!fundopagina,draw=azul] table[x=ini,y=freq,col sep=comma] {figuras/dados/cap01_idades.csv}
+    \closedcycle;
+\end{axis}
+\end{tikzpicture}
+\caption{A tabela de frequências das idades, desenhada: cada barra cobre uma classe de 10 anos, e sua altura é a
+frequência. Esse gráfico se chama \termo{histograma} e é o assunto do capítulo~\capnum{graficos}.}
+\label{fig:idades}
+\end{figure}
+
+\section{População e amostra}
+
+Os 442 pacientes não são \emph{todos} os diabéticos do mundo. Eles são um grupo atendido num lugar, numa época. Quem
+estuda esses dados quer, quase sempre, dizer algo sobre os diabéticos em geral: ``a progressão da doença é maior em
+quem tem índice de massa corporal alto''. Essa distinção, entre o grupo que observamos e o grupo sobre o qual queremos
+falar, é a ideia central da estatística.
+
+\begin{definicao}[população, amostra, parâmetro e estatística]
+A \termo{população} é o conjunto completo de indivíduos sobre o qual queremos tirar conclusões. Uma \termo{amostra}
+é a parte da população que de fato observamos. Um número que descreve a população é um \termo{parâmetro}. Um número
+calculado a partir da amostra é uma \termo{estatística}.
+\end{definicao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+  \pgfmathsetseed{7}
+  \begin{scope}
+    \clip (0,0) ellipse (3.2 and 2);
+    \foreach \i in {1,...,140} {
+      \pgfmathsetmacro{\x}{rand*3.1} \pgfmathsetmacro{\y}{rand*1.95}
+      \fill[azul!55!fundopagina] (\x,\y) circle (1.6pt);
+    }
+  \end{scope}
+  \draw[azul,line width=1pt] (0,0) ellipse (3.2 and 2);
+  \node[azul,font=\small\bfseries] at (0,2.35) {população};
+  \node[azul,font=\small] at (0,-2.4) {parâmetro: $\mu$ (desconhecido)};
+  \draw[acento,line width=1pt,dashed] (1.1,0.2) circle (0.75);
+  \foreach \p in {(0.8,0.5),(1.3,0.6),(1.0,-0.1),(1.5,0.1),(0.7,0.0),(1.2,0.35),(1.45,-0.25)} {\fill[acento] \p circle (2pt);}
+  \draw[vetor,acento] (2.0,0.4) to[bend left=15] node[above,font=\small] {sorteio} (5.4,0.6);
+  \draw[acento,line width=1pt] (6.6,0.3) circle (1.05);
+  \foreach \p in {(6.2,0.7),(6.9,0.9),(6.5,0.1),(7.2,0.3),(6.1,-0.1),(6.8,-0.4),(7.1,-0.2)} {\fill[acento] \p circle (2pt);}
+  \node[acento,font=\small\bfseries] at (6.6,1.65) {amostra};
+  \node[acento,font=\small] at (6.6,-1.05) {estatística: $\bar x$};
+  \draw[vetor,verde!70!black] (6.6,-1.4) to[bend left=25] node[below,font=\small,align=center] {inferência:\\ $\bar x$ estima $\mu$} (2.6,-1.6);
+\end{tikzpicture}
+\caption{Sorteamos uma amostra da população e calculamos uma estatística, como a média $\bar x$. A inferência usa a
+estatística para dizer algo sobre o parâmetro, como a média $\mu$ da população, que não conseguimos calcular
+diretamente.}
+\label{fig:populacao}
+\end{figure}
+
+\begin{exemplo}[uma pesquisa eleitoral]
+Um instituto quer saber que fração dos eleitores do país vota no candidato X. A população são todos os eleitores, e o
+parâmetro é a fração $p$ de votos em X entre todos eles. O instituto entrevista 2000 eleitores (a amostra) e calcula a
+fração $\hat p$ de votos em X entre os entrevistados (uma estatística). O acento circunflexo, lido ``p chapéu'', é a
+convenção para ``estimativa de $p$''.
+\end{exemplo}
+
+Por convenção, letras gregas indicam parâmetros, como $\mu$ (``mi'') para a média da população e $\sigma$ (``sigma'')
+para o desvio padrão. Letras latinas indicam estatísticas, como $\bar x$ (``x barra'') para a média da amostra e $s$
+para o desvio padrão. O parâmetro é um número fixo, mas desconhecido. A estatística é conhecida, mas muda de amostra
+para amostra.
+
+Esse último ponto merece ser visto. Vamos fingir que os 442 pacientes \emph{são} a população inteira. Assim
+conhecemos o parâmetro (a idade média deles) e podemos ver o que acontece quando sorteamos amostras de 30 pacientes.
+
+\comparar{cap01_amostras}
+
+A média da ``população'' é $\mu=48{,}52$ anos. Cada amostra de 30 dá uma média diferente: entre 44,93 e 55,17 nas dez
+amostras. Nenhuma acerta em cheio, mas todas ficam na vizinhança. Toda a Parte III do livro trata de responder ``quão
+longe do parâmetro a estatística costuma ficar?''.
+
+\begin{porque}[Por que os números do Python e do Rust são diferentes?]
+O computador não sorteia de verdade: ele usa um \termo{gerador de números pseudoaleatórios}, uma fórmula que produz
+uma sequência de números que parece aleatória. A \termo{semente} (\code{seed=1}) é o ponto de partida da sequência:
+com a mesma semente, o mesmo programa sorteia sempre as mesmas amostras, o que torna o resultado reproduzível. Mas o
+\code{numpy} e o \code{rand} do Rust usam fórmulas diferentes, então a mesma semente leva a sorteios diferentes. As
+duas linguagens fazem a mesma coisa (sortear 30 pacientes distintos), só que sorteiam pacientes diferentes. O
+capítulo~\capnum{simulacao} explica como esses geradores funcionam.
+\end{porque}
+
+\section{Amostragem aleatória}
+
+Para que a amostra diga algo sobre a população, ela precisa ser escolhida do jeito certo. O jeito mais simples, e a
+base de toda a teoria, é sortear.
+
+\begin{definicao}[amostra aleatória simples]
+Uma \termo{amostra aleatória simples} de tamanho $n$ é obtida sorteando $n$ indivíduos da população de modo que todo
+grupo de $n$ indivíduos tenha a mesma chance de ser o escolhido.
+\end{definicao}
+
+Foi o que os programas acima fizeram. O \code{rng.choice(..., replace=False)} do \code{numpy} e o
+\code{index::sample} do \code{rand} sorteiam 30 posições distintas, todas com a mesma chance. O sorteio não garante uma
+amostra parecida com a população: por azar, podem sair só os mais jovens. O que ele garante é que não há
+\emph{tendência}: nenhum tipo de indivíduo tem mais chance de entrar do que outro. E, como veremos, o tamanho do azar
+pode ser calculado.
+
+Há outros planos de amostragem, usados quando o sorteio simples é caro ou pouco eficiente:
+\begin{itemize}
+  \item \termo{amostragem estratificada}: dividir a população em grupos (os \termo{estratos}, por exemplo, as regiões
+        do país) e sortear dentro de cada um. Isso garante que todos os grupos apareçam;
+  \item \termo{amostragem por conglomerados}: sortear grupos inteiros (escolas, quarteirões) e observar todos os
+        indivíduos deles. É mais barato, mas, em geral, menos preciso.
+\end{itemize}
+
+\section{Como uma amostra engana: o viés}
+
+Uma amostra grande não salva uma amostra mal escolhida. Quando o modo de escolher favorece um tipo de indivíduo, as
+estatísticas erram sempre para o mesmo lado, e aumentar a amostra só deixa o erro mais ``preciso''.
+
+\begin{definicao}[viés de seleção]
+Há \termo{viés de seleção} quando o modo de obter a amostra faz alguns indivíduos da população terem mais chance de
+entrar do que outros, de forma ligada àquilo que se quer medir.
+\end{definicao}
+
+\begin{exemplo}[uma pesquisa gigante e errada]
+Na eleição presidencial americana de 1936, a revista \emph{Literary Digest} enviou cédulas a cerca de dez milhões de
+pessoas, tiradas de listas de assinantes, de donos de telefone e de donos de automóvel. Recebeu mais de dois milhões
+de respostas e previu a vitória de Alf Landon. Franklin Roosevelt venceu com folga. Em plena Grande Depressão, ter
+telefone e carro era sinal de renda alta, e os mais ricos votavam mais em Landon. Além disso, só respondeu quem quis.
+A pesquisa tinha dois vieses: um na lista de onde se sorteou e outro em quem resolveu responder. Na mesma eleição, o
+instituto de George Gallup acertou o vencedor com uma amostra muito menor e mais bem escolhida.
+\end{exemplo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.9]
+  % avião visto de cima
+  \fill[gray!25!fundopagina,draw=gray,line width=0.6pt]
+    (0,3) .. controls (0.35,2.7) and (0.35,1.9) .. (0.32,1.2) -- (3.4,0.3) -- (3.4,-0.15) -- (0.3,0.25)
+    -- (0.25,-1.6) -- (1.2,-2.2) -- (1.2,-2.5) -- (0,-2.25) -- (-1.2,-2.5) -- (-1.2,-2.2) -- (-0.25,-1.6)
+    -- (-0.3,0.25) -- (-3.4,-0.15) -- (-3.4,0.3) -- (-0.32,1.2) .. controls (-0.35,1.9) and (-0.35,2.7) .. (0,3);
+  % furos de bala nos aviões que voltaram
+  \foreach \p in {(-2.6,0.12),(-2.2,0.05),(-1.8,0.25),(-1.3,0.18),(2.5,0.1),(2.0,0.2),(1.6,0.08),(1.1,0.3),(2.9,0.05),
+      (0,-0.5),(0.1,-0.9),(-0.1,-1.2),(0.05,0.0),(0.8,-2.3),(-0.7,-2.3),(0.12,-1.5),(-1.6,0.1),(2.25,0.0)}
+    {\fill[vermelho] \p circle (2.2pt);}
+  \node[font=\small,align=left,anchor=west] at (4.0,0.6) {\textcolor{vermelho}{$\bullet$} furos nos aviões\\ \phantom{$\bullet$} que \emph{voltaram}};
+  \draw[azul,line width=0.9pt,dashed] (0,2.2) circle (0.55); \draw[azul,line width=0.9pt,dashed] (-2.0,0.4) ellipse (0.45 and 0.2);
+  \draw[azul,line width=0.9pt,dashed] (2.0,0.4) ellipse (0.45 and 0.2);
+  \node[azul,font=\small,align=left,anchor=west] at (4.0,-1.0) {sem furos: motores e cabine.\\ Os aviões atingidos aí\\ \emph{não voltaram}};
+\end{tikzpicture}
+\caption{O viés de sobrevivência. Os furos aparecem nas asas e na fuselagem porque só se examinam os aviões que
+voltaram. Os pontos sem furo (motores, cabine) são justamente onde um tiro derruba o avião.}
+\label{fig:sobrevivencia}
+\end{figure}
+
+\begin{exemplo}[o viés de sobrevivência]
+Na Segunda Guerra Mundial, os militares americanos examinavam os aviões que voltavam das missões e marcavam onde
+estavam os furos de bala, para decidir onde reforçar a blindagem. A ideia inicial era reforçar onde havia mais furos.
+O estatístico Abraham Wald apontou o problema: a amostra só tinha aviões que \emph{sobreviveram}. Se quase não havia
+furos nos motores, não era porque eles não eram atingidos. Os aviões atingidos nos motores caíam e nunca entravam na
+amostra (figura~\ref{fig:sobrevivencia}). A blindagem devia ir onde \emph{não} havia furos.
+
+O mesmo erro aparece em toda parte: ``os fundos de investimento que existem há 20 anos rendem muito bem'' (os que
+rendiam mal fecharam), ``os prédios antigos eram mais bem construídos'' (os mal construídos já caíram), ``todo
+empresário de sucesso largou a faculdade'' (não ouvimos falar dos que largaram e fracassaram).
+\end{exemplo}
+
+Outros vieses comuns:
+\begin{itemize}
+  \item \termo{viés de não resposta}: quem não responde é diferente de quem responde (os muito ocupados, os
+        insatisfeitos);
+  \item \termo{viés de resposta voluntária}: avaliações de produtos e enquetes em sites atraem quem tem opinião forte,
+        sobretudo quem está insatisfeito;
+  \item \termo{viés de conveniência}: entrevistar quem está à mão (os alunos da própria turma, os clientes de uma só
+        loja).
+\end{itemize}
+
+\begin{atencao}[O viés não diminui com mais dados]
+A variação de amostra para amostra, que vimos com as médias das idades, diminui quando a amostra cresce. O viés, não.
+Os dois milhões de respostas do \emph{Literary Digest} erraram mais do que as poucas milhares do Gallup. Em ciência de
+dados isso é cada vez mais importante: um banco de dados com milhões de usuários de um aplicativo não representa a
+população do país, só os usuários daquele aplicativo.
+\end{atencao}
+
+\section{Observar ou experimentar}
+
+Há duas maneiras de obter dados sobre o efeito de alguma coisa, e elas permitem conclusões muito diferentes.
+
+\begin{definicao}[estudo observacional e experimento]
+Num \termo{estudo observacional}, apenas registramos o que acontece, sem interferir: quem fuma e quem não fuma, e quem
+adoece. Num \termo{experimento}, o pesquisador decide quem recebe o tratamento. Num \termo{experimento aleatorizado},
+essa decisão é feita por sorteio.
+\end{definicao}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[no/.style={draw,line width=0.8pt,rounded corners=4pt,align=center,font=\small,minimum width=3cm,minimum height=0.9cm,text depth=0.25ex}]
+  \node[no,draw=amarelo,fill=amarelo!8!fundopagina] (t) at (0,1.6) {temperatura alta (verão)};
+  \node[no,draw=azul,fill=azul!6!fundopagina] (s) at (-3,0) {venda de sorvete};
+  \node[no,draw=azul,fill=azul!6!fundopagina] (a) at (3,0) {afogamentos};
+  \draw[vetor,amarelo] (t) -- (s); \draw[vetor,amarelo] (t) -- (a);
+  \draw[auxiliar,line width=0.8pt,{Stealth}-{Stealth}] (s) -- node[below=6pt,font=\small,align=center,color=comentario] {andam juntos,\\ mas um não causa o outro} (a);
+\end{tikzpicture}
+\caption{Uma variável de confusão. Sorvete e afogamentos aumentam juntos porque os dois dependem do calor.}
+\label{fig:confusao}
+\end{figure}
+
+Nos meses em que se vende mais sorvete, também morre mais gente afogada. O sorvete não causa afogamento: os dois
+aumentam no verão, quando faz calor e mais gente vai à praia (figura~\ref{fig:confusao}). Uma terceira variável que
+influencia as duas que estamos comparando é uma \termo{variável de confusão}. Ela é o grande problema dos estudos
+observacionais: quem toma vinho todo dia e vive mais pode viver mais porque tem mais dinheiro, e não por causa do
+vinho.
+
+O sorteio resolve esse problema. Se uma moeda decide quem recebe o remédio, as variáveis de confusão (renda, idade,
+hábitos, e também as que nem imaginamos) tendem a se dividir igualmente entre os dois grupos. Assim, uma diferença
+grande no resultado só pode vir do remédio ou do acaso, e o acaso nós sabemos medir. É por isso que remédios são
+aprovados com experimentos aleatorizados, e é a mesma lógica dos \emph{testes A/B} das empresas de tecnologia: sortear
+quais usuários veem a versão nova do site (capítulo~\capnum{testes-ab}).
+
+\begin{resumo}
+\begin{itemize}
+  \item Um conjunto de dados é uma tabela: linhas são \emph{observações}, colunas são \emph{variáveis}.
+  \item As variáveis são \emph{qualitativas} (nominais ou ordinais) ou \emph{quantitativas} (discretas ou contínuas).
+        Um número pode ser só um rótulo.
+  \item A \emph{tabela de frequências} conta quantas observações caem em cada valor ou classe. As frequências relativas
+        somam 1.
+  \item A \emph{população} é o todo de interesse, e a \emph{amostra} é a parte observada. \emph{Parâmetros} descrevem a
+        população, \emph{estatísticas} descrevem a amostra, e uma estatística muda de amostra para amostra.
+  \item O sorteio (\emph{amostra aleatória}) evita tendências. Um \emph{viés} de seleção não desaparece com amostras
+        maiores.
+  \item Estudos observacionais sofrem com \emph{variáveis de confusão}. Experimentos aleatorizados as neutralizam.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Classifique cada variável como qualitativa nominal, qualitativa ordinal, quantitativa discreta ou quantitativa
+        contínua: (a)~marca do celular; (b)~número de mensagens recebidas num dia; (c)~tempo de espera numa fila;
+        (d)~tamanho de camiseta (P, M, G); (e)~CEP; (f)~nota de 1 a 5 estrelas numa avaliação.
+  \item As notas de 12 alunos numa prova, de 0 a 10, foram 7, 5, 8, 7, 9, 4, 7, 6, 8, 5, 7, 10. Monte a tabela de
+        frequências (absoluta, relativa e acumulada) com os valores 4 a 10.
+  \item Na tabela das idades da seção~1.3, que fração dos pacientes tem menos de 50 anos? Responda de duas maneiras:
+        com a frequência acumulada e somando as frequências relativas.
+  \item Um site pergunta aos visitantes ``Você está satisfeito com nosso atendimento?'', e 80\% dos 5000 que
+        responderam disseram que não. Dá para concluir que 80\% dos clientes estão insatisfeitos? Que viés pode existir?
+  \item Uma empresa quer saber a renda média das famílias de uma cidade e entrevista as pessoas que passam numa
+        avenida comercial em uma terça-feira, às 14h. Aponte dois motivos para a amostra não representar a população.
+  \item Um estudo observou que crianças que dormem com a luz acesa têm mais miopia. Proponha uma variável de confusão
+        que poderia explicar essa relação sem que a luz cause a miopia.
+  \item Para cada situação, diga quem é a população, quem é a amostra, qual é o parâmetro e qual é a estatística:
+        o controle de qualidade de uma fábrica mede o diâmetro de 50 parafusos de um lote de 10\,000 e calcula o
+        diâmetro médio.
+  \item (Código) Mude o programa \code{cap01\_amostras} para sortear amostras de tamanho 5 e depois de tamanho 200.
+        O que acontece com a distância entre as médias das amostras e a média 48,52 da população?
+  \item (Código) Em Python, rode \code{df["sex"].mean()} e depois
+        \code{df["sex"].\allowbreak astype("category").\allowbreak mean()}. O que
+        acontece em cada caso, e por que o segundo comportamento é o certo?
+  \item Por que, num teste de um remédio, é melhor sortear quem recebe o remédio do que deixar cada paciente escolher?
+\end{exercicios}

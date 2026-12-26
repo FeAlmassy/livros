@@ -1,0 +1,5 @@
+VIF: age 1.2, sex 1.3, bmi 1.5, bp 1.5, s1 59.2
+VIF: s2 39.2, s3 15.4, s4 8.9, s5 10.1, s6 1.5
+correlação s1-s2: 0.897
+s1: coef -1.09, ep 0.57
+s2: coef 0.75, ep 0.53

@@ -1,0 +1,2 @@
+c que minimiza o EQM: 0.71  (fórmula 0.71)
+EQM em c = 1: 1.600;  no melhor c: 1.143

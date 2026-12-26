@@ -1,0 +1,234 @@
+\chapter{Testes de hipóteses}\label{cap:testes}
+
+Uma moeda deu 60 caras em 100 lançamentos. Ela é viciada, ou foi só sorte? Um novo remédio baixou a pressão dos
+pacientes em 4 mmHg a mais que o placebo. O efeito é real, ou é o acaso de quais pacientes caíram em cada grupo? Um
+\termo{teste de hipóteses} responde a perguntas desse tipo com um raciocínio padronizado: suponha que nada de especial
+esteja acontecendo e pergunte quão surpreendentes seriam os dados nesse caso. Se forem muito surpreendentes, temos
+evidência contra a suposição. Este capítulo apresenta essa lógica, o famoso (e mal compreendido) \emph{p-valor}, os
+dois tipos de erro, o poder de um teste, e os testes mais usados: $t$, qui-quadrado e permutação.
+
+\section{A lógica, com uma moeda}
+
+O raciocínio tem quatro passos.
+\begin{enumerate}
+  \item \emph{Formule a hipótese nula} $H_0$: a hipótese ``sem graça'', de que não há efeito, diferença ou vício. Aqui,
+        $H_0:p=0{,}5$. A alternativa $H_1$ é o que se quer detectar: $p\ne0{,}5$.
+  \item \emph{Escolha uma estatística de teste}, que mede quão longe os dados estão do esperado sob $H_0$: aqui, o
+        número de caras $X$, ou a distância $|X-50|$.
+  \item \emph{Ache a distribuição da estatística sob $H_0$}, isto é, supondo $H_0$ verdadeira. Com $p=0{,}5$,
+        $X\sim\text{Bin}(100;\ 0{,}5)$.
+  \item \emph{Compare com o observado}: qual a probabilidade, sob $H_0$, de um resultado tão extremo quanto o
+        observado, ou mais? É o \termo{p-valor}.
+\end{enumerate}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=11cm,height=4.8cm,xmin=29,xmax=71,ymin=0,ymax=0.088,axis y line=none,grid=none,
+  xtick={30,40,50,60,70}]
+  \addplot[ybar interval,fill=azul!25!fundopagina,draw=azul!60!fundopagina,line width=0.3pt]
+    table[x expr=\thisrow{k}-0.5,y=p,col sep=comma] {figuras/dados/cap10_binom.csv};
+  \addplot[ybar interval,fill=acento!70!fundopagina,draw=acento,line width=0.3pt,restrict x to domain=29:40.6]
+    table[x expr=\thisrow{k}-0.5,y=p,col sep=comma] {figuras/dados/cap10_binom.csv};
+  \addplot[ybar interval,fill=acento!70!fundopagina,draw=acento,line width=0.3pt,restrict x to domain=59.4:72]
+    table[x expr=\thisrow{k}-0.5,y=p,col sep=comma] {figuras/dados/cap10_binom.csv};
+  \node[acento,font=\small,align=center] at (axis cs:64.5,0.035) {$\Prob(X\ge60)$\\ $\approx0{,}028$};
+  \node[acento,font=\small,align=center] at (axis cs:35.5,0.035) {$\Prob(X\le40)$\\ $\approx0{,}028$};
+  \draw[-{Stealth[length=2mm]},black] (axis cs:60,0.075) node[above,font=\small] {observado} -- (axis cs:60,0.014);
+\end{axis}
+\end{tikzpicture}
+\caption{A distribuição do número de caras em 100 lançamentos de uma moeda honesta. O p-valor bilateral de 60 caras é
+a área em laranja: a probabilidade, sob $H_0$, de um resultado pelo menos tão longe de 50 quanto o observado, em
+qualquer direção. Somadas, as duas caudas dão 0,057.}
+\label{fig:pvalor}
+\end{figure}
+
+\comparar{cap15_moeda}
+
+O p-valor de 60 caras é 0,057: uma moeda honesta produz um resultado tão desequilibrado quanto esse em cerca de 6\% das
+vezes. É incomum, mas não raríssimo. A aproximação normal ($z=2$, p-valor 0,046) erra um pouco, porque não usa a
+correção de continuidade do capítulo~\capnum{limites}. Com o computador, use o teste exato.
+
+\begin{definicao}[p-valor]
+O \termo{p-valor} é a probabilidade, calculada supondo $H_0$ verdadeira, de obter uma estatística de teste pelo menos
+tão extrema quanto a observada.
+\end{definicao}
+
+Um p-valor pequeno diz que os dados seriam surpreendentes se $H_0$ fosse verdadeira. Ou houve um acaso raro, ou $H_0$
+é falsa. Quanto menor o p-valor, mais difícil sustentar a primeira explicação.
+
+\begin{atencao}[O que o p-valor \emph{não} é]
+O p-valor é provavelmente o conceito mais mal interpretado da estatística. Três erros frequentes:
+\begin{itemize}
+  \item \emph{Não} é a probabilidade de $H_0$ ser verdadeira. Ele é calculado \emph{supondo} $H_0$; é
+        $\Prob(\text{dados extremos}\dado H_0)$, não $\Prob(H_0\dado\text{dados})$. Confundir os dois é o mesmo erro
+        do teste diagnóstico do capítulo~\capnum{condicional}.
+  \item \emph{Não} mede o tamanho do efeito. Com amostras enormes, diferenças minúsculas e sem importância prática dão
+        p-valores minúsculos.
+  \item Um p-valor grande \emph{não} prova que $H_0$ é verdadeira. Pode só indicar que a amostra é pequena demais para
+        detectar o efeito. Ausência de evidência não é evidência de ausência.
+\end{itemize}
+\end{atencao}
+
+\section{Decisões e os dois tipos de erro}
+
+Muitas vezes é preciso decidir: lançar ou não o novo site, aprovar ou não o remédio. A regra clássica fixa um
+\termo{nível de significância} $\alpha$, quase sempre 0,05, e \emph{rejeita} $H_0$ quando o p-valor é menor que
+$\alpha$. Um resultado com $p<0{,}05$ é dito \termo{estatisticamente significativo}. Com essa regra, há dois jeitos de
+errar (tabela~\ref{tab:erros}).
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+  \toprule
+  & $H_0$ verdadeira & $H_0$ falsa \\
+  \midrule
+  rejeitar $H_0$ & \textcolor{vermelho}{erro tipo I} (falso positivo), prob.\ $\alpha$ & acerto, prob.\ $1-\beta$ (poder)\\
+  não rejeitar & acerto & \textcolor{vermelho}{erro tipo II} (falso negativo), prob.\ $\beta$\\
+  \bottomrule
+\end{tabular}
+\caption{Os dois tipos de erro de um teste. O nível $\alpha$ controla os falsos positivos. O poder $1-\beta$ é a
+probabilidade de detectar um efeito que existe.}
+\label{tab:erros}
+\end{table}
+
+A regra ``rejeite se $p<\alpha$'' garante que, quando $H_0$ é verdadeira, a chance de rejeitá-la por engano é
+exatamente $\alpha$. Isso porque, sob $H_0$, o p-valor de uma estatística contínua é uniforme em $[0,1]$: há 5\% de
+chance de ele cair abaixo de 0,05. O erro tipo II não é controlado pela regra: depende do tamanho do efeito verdadeiro
+e do tamanho da amostra, e é o assunto da seção sobre poder.
+
+Os dois erros têm uma relação inversa: diminuir $\alpha$ (exigir mais evidência) reduz os falsos positivos, mas aumenta
+os falsos negativos. O 0,05 é uma convenção, proposta por Ronald Fisher nos anos 1920, sem nada de especial. A física
+de partículas exige o equivalente a $p<3\times10^{-7}$ (``cinco sigmas'') para anunciar uma descoberta.
+
+\subsection{Testes e intervalos}
+
+Testes e intervalos de confiança são duas faces da mesma conta. O teste bilateral com nível 0,05 rejeita $H_0:\theta=
+\theta_0$ exatamente quando $\theta_0$ fica fora do intervalo de 95\%. O intervalo é o conjunto dos valores de
+$\theta_0$ que o teste não rejeitaria. Na prática, reporte o intervalo sempre que puder: ele diz tudo o que o teste
+diz, e ainda mostra o tamanho do efeito e a incerteza sobre ele.
+
+\section{O teste $t$}
+
+O teste mais usado compara médias. A estatística é a do intervalo do capítulo anterior: quantos erros padrão a
+estimativa está do valor da hipótese nula.
+
+\paragraph{Uma amostra.} Para testar $H_0:\mu=\mu_0$, use $T=(\bar X-\mu_0)/(S/\sqrt n)$, que sob $H_0$ tem
+distribuição $t$ com $n-1$ graus de liberdade. É o \code{stats.ttest\_1samp}.
+
+\paragraph{Duas amostras.} Para comparar as médias de dois grupos independentes, $H_0:\mu_1=\mu_2$, a estatística é a
+diferença das médias dividida pelo seu erro padrão:
+\[
+  T=\frac{\bar X_1-\bar X_2}{\sqrt{S_1^2/n_1+S_2^2/n_2}}.
+\]
+O erro padrão sai do teorema da variância da soma (capítulo~\capnum{conjuntas}): a variância de uma diferença de
+médias independentes é a soma das variâncias. Sob $H_0$, $T$ tem distribuição aproximadamente $t$, com graus de
+liberdade dados pela fórmula de Welch--Satterthwaite (que está no código Rust). É o \termo{teste de Welch}, que não
+supõe que os dois grupos tenham a mesma variância, e deve ser o padrão. (A versão antiga, que supõe variâncias iguais, é
+o \code{equal\_var=True}.) O programa compara a progressão da doença entre os dois sexos.
+
+\comparar{cap15_t}
+
+A diferença observada entre os sexos é de $-6{,}6$, com p-valor 0,37: uma diferença desse tamanho aparece com
+frequência só pelo acaso de quem está na amostra. O intervalo de 95\% para a diferença, $[-21{,}1;\ 7{,}8]$, contém
+zero, como o teste anunciava, e mostra que os dados são compatíveis com diferenças razoavelmente grandes nos dois
+sentidos. Já a pergunta ``a pressão média é 90?'' tem p-valor da ordem de $10^{-12}$: a média de 94,6 está a 7 erros
+padrão de 90.
+
+\section{O teste qui-quadrado de independência}
+
+Para duas variáveis categóricas, a pergunta é se elas são independentes. No capítulo~\capnum{duas-variaveis}, vimos
+que 80\% dos pacientes com IMC $\ge30$ têm progressão alta, contra 41\% dos demais. Isso pode ser acaso?
+
+Sob $H_0$ (independência), a contagem esperada na célula da linha $i$ e coluna $j$ é
+$E_{ij}=(\text{total da linha }i)(\text{total da coluna }j)/n$, porque a probabilidade conjunta seria o produto das
+marginais. A estatística compara observado e esperado em todas as células:
+\[
+  \chi^2=\sum_{i,j}\frac{(O_{ij}-E_{ij})^2}{E_{ij}}.
+\]
+Sob $H_0$, ela tem aproximadamente uma distribuição \termo{qui-quadrado} com $(\text{linhas}-1)(\text{colunas}-1)$
+graus de liberdade. A aproximação é boa quando todas as contagens esperadas são pelo menos 5. Para tabelas pequenas, há
+o teste exato de Fisher (\code{stats.fisher\_exact}).
+
+\comparar{cap15_quiquadrado}
+
+Com $\chi^2=45{,}3$ e um grau de liberdade, o p-valor é $1{,}7\times10^{-11}$. A associação entre obesidade e
+progressão alta não é acaso. (Mas, lembrando o capítulo~\capnum{duas-variaveis}, isso não diz nada sobre causa.)
+
+\section{Testes de permutação}
+
+Os testes $t$ e qui-quadrado se baseiam em aproximações (normalidade, contagens grandes). Um \termo{teste de
+permutação} dispensa todas elas, com uma ideia de simulação. Se $H_0$ é verdadeira e o sexo não tem relação com a
+progressão, os rótulos ``sexo 1'' e ``sexo 2'' são arbitrários: qualquer embaralhamento deles seria igualmente
+provável. Então embaralhamos os rótulos milhares de vezes, recalculamos a diferença de médias em cada vez, e vemos com
+que frequência ela é pelo menos tão extrema quanto a observada. Essa frequência é o p-valor.
+
+\comparar{cap15_permutacao}
+
+O p-valor de permutação, 0,365, é quase idêntico ao do teste de Welch, 0,367. Com 442 pacientes, o teorema central do
+limite funciona, e o teste $t$ é ótimo. A vantagem da permutação aparece com amostras pequenas, dados estranhos ou
+estatísticas sem fórmula (diferença de medianas, de percentis, de qualquer métrica): a mesma receita serve para todas.
+
+\section{Poder e tamanho de amostra}
+
+O \termo{poder} de um teste é a probabilidade de rejeitar $H_0$ quando ela é falsa: de detectar um efeito que existe.
+Ele depende de três coisas: o tamanho do efeito verdadeiro (efeitos grandes são fáceis de ver), o ruído dos dados e o
+tamanho da amostra. Para planejar um estudo, fixa-se o menor efeito que valeria a pena detectar e escolhe-se $n$ para
+ter poder de, digamos, 80\%.
+
+O programa faz isso para dois grupos cuja diferença verdadeira é de 0,3 desvio padrão, um efeito ``pequeno'' pelas
+convenções usuais. Ele estima o poder por simulação (gerando milhares de estudos e contando quantos dão $p<0{,}05$) e
+compara com a fórmula do \code{statsmodels}.
+
+\comparar{cap15_poder}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap15_poder.pdf}
+\caption{O poder do teste $t$ para detectar uma diferença de 0,3 desvio padrão entre dois grupos, em função do tamanho
+de cada grupo. Os pontos são estimativas por simulação; a curva, a fórmula. São precisos 175 por grupo para 80\% de
+poder.}
+\label{fig:poder}
+\end{figure}
+
+Com 20 pessoas por grupo, um efeito real desse tamanho só é detectado em 15\% dos estudos. É um estudo quase inútil: se
+não der significativo, não se aprende nada, e, se der, a estimativa do efeito estará provavelmente exagerada (só as
+amostras em que o acaso inflou o efeito passam pelo filtro de $p<0{,}05$). Estudos com pouco poder são uma das causas
+principais da ``crise de replicação'' em várias ciências, assunto do capítulo~\capnum{armadilhas}.
+
+\begin{resumo}
+\begin{itemize}
+  \item Um teste supõe a hipótese nula $H_0$ e pergunta quão surpreendentes seriam os dados nesse caso.
+  \item O \emph{p-valor} é $\Prob(\text{resultado tão extremo quanto o observado}\dado H_0)$. Não é a probabilidade de
+        $H_0$, nem mede o tamanho do efeito.
+  \item Rejeitar quando $p<\alpha$ controla o \emph{erro tipo I} (falso positivo) em $\alpha$. O \emph{erro tipo II}
+        (falso negativo) depende do efeito e de $n$; o \emph{poder} é $1-\beta$.
+  \item O teste rejeita $\theta_0$ exatamente quando $\theta_0$ está fora do intervalo de confiança. Prefira reportar
+        intervalos.
+  \item \emph{Teste $t$}: (estimativa $-$ valor nulo)/erro padrão. Para dois grupos, use o de Welch.
+  \item \emph{Qui-quadrado}: compara contagens observadas e esperadas sob independência.
+  \item \emph{Permutação}: embaralhe os rótulos para simular $H_0$. Serve para qualquer estatística.
+  \item Planeje o tamanho da amostra pelo poder. Estudos com pouco poder perdem efeitos reais e exageram os que acham.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Calcule o p-valor bilateral exato de 15 caras em 20 lançamentos. E de 60 caras em 100 contra 600 em 1000? O que
+        acontece com o p-valor quando a mesma proporção vem de mais dados?
+  \item Uma empresa diz que suas lâmpadas duram 1000 horas em média. Uma amostra de 30 lâmpadas teve média 970 e desvio
+        padrão 80. Faça o teste $t$ de $H_0:\mu=1000$ e calcule o intervalo de 95\%.
+  \item ``O p-valor foi 0,03, então há 3\% de chance de a hipótese nula ser verdadeira.'' Corrija a frase.
+  \item ``O p-valor foi 0,40, então provamos que o remédio não funciona.'' Corrija a frase.
+  \item Se 20 hipóteses nulas verdadeiras forem testadas com $\alpha=0{,}05$, qual a probabilidade de pelo menos uma dar
+        significativa? (Suponha testes independentes.)
+  \item Num estudo com $10^6$ usuários, o tempo médio de sessão subiu de 300,0 para 300,5 segundos, com $p<0{,}001$. A
+        diferença é estatisticamente significativa. Ela é importante? Que informação falta para decidir?
+  \item Na tabela de contingência do capítulo~\capnum{duas-variaveis}, confira à mão as contagens esperadas e o valor
+        de $\chi^2$.
+  \item Mostre por simulação que, sob $H_0$, os p-valores do teste $t$ são uniformes: gere $10\,000$ pares de amostras
+        da mesma normal, teste cada par, e faça o histograma dos p-valores.
+  \item Use \code{TTestIndPower} para achar o tamanho de amostra que dá 80\% de poder para efeitos de 0,2, 0,5 e 0,8
+        desvio padrão (os efeitos ``pequeno'', ``médio'' e ``grande'' de Cohen). Como $n$ escala com o efeito?
+  \item (Código) Faça um teste de permutação para a diferença das \emph{medianas} da progressão entre os sexos. O
+        p-valor é parecido com o da diferença das médias?
+\end{exercicios}

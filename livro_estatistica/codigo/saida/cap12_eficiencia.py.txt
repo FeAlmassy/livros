@@ -1,0 +1,2 @@
+       normal: EQM da média 0.0402, da mediana 0.0621
+ t com 3 g.l.: EQM da média 0.1195, da mediana 0.0757

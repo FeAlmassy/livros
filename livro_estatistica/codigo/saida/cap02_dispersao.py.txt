@@ -1,0 +1,6 @@
+amplitude:  24.20
+variância:  19.520
+desvio:     4.418
+coef. var.: 0.168
+quartis:    23.20 25.70 29.27
+IQR:        6.07

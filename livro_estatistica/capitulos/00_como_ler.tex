@@ -1,0 +1,151 @@
+\chapter{Como ler este livro}\label{cap:como-ler}
+
+\section*{Para que serve a estatística}
+
+Você abre um site de compras e ele sugere um produto. Um hospital decide se um remédio novo funciona. Uma empresa muda a
+cor de um botão e quer saber se mais gente clicou por causa disso ou por acaso. Uma pesquisa eleitoral ouve duas mil
+pessoas e diz o que pensam cento e cinquenta milhões. Em todos esses casos, alguém tem \emph{dados}, sempre incompletos e
+cheios de variação, e precisa tirar deles uma conclusão, sabendo \emph{quanto pode confiar} nela.
+
+Duas disciplinas fazem esse trabalho, em sentidos opostos (figura~\ref{fig:prob-est}).
+\begin{itemize}
+  \item A \termo{probabilidade} parte de um modelo conhecido e pergunta como os dados devem sair. ``Se a moeda é
+        honesta, qual a chance de dar 8 caras em 10 lançamentos?''
+  \item A \termo{estatística} faz o caminho de volta: parte dos dados e pergunta que modelo os produziu. ``Deu 8 caras
+        em 10. A moeda é honesta?''
+\end{itemize}
+Primeiro aprendemos a primeira, porque a segunda depende dela. Para dizer se 8 caras em 10 é ``estranho demais'' para
+uma moeda honesta, é preciso saber calcular a chance disso acontecer com uma moeda honesta.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[caixa/.style={draw,line width=0.8pt,minimum width=3.6cm,minimum height=1.5cm,align=center,font=\small}]
+  \node[caixa,draw=azul,fill=azul!8!fundopagina] (m) at (0,0) {\textbf{Modelo}\\ (como o mundo funciona)\\ ex.: moeda honesta};
+  \node[caixa,draw=verde,fill=verde!8!fundopagina] (d) at (8,0) {\textbf{Dados}\\ (o que observamos)\\ ex.: 8 caras em 10};
+  \draw[vetor,azul] (m.north east) to[bend left=22] node[above,font=\small,align=center] {\textbf{probabilidade}\\ prevê os dados} (d.north west);
+  \draw[vetor,verde!70!black] (d.south west) to[bend left=22] node[below,font=\small,align=center] {descobre o modelo\\ \textbf{estatística}} (m.south east);
+\end{tikzpicture}
+\caption{Probabilidade e estatística são o mesmo caminho percorrido em sentidos opostos.}
+\label{fig:prob-est}
+\end{figure}
+
+Ciência de dados é, em boa parte, estatística feita com computador. As médias e os gráficos do começo do livro, os
+testes A/B, os intervalos de confiança, a regressão e a validação de modelos do final são as ferramentas do dia a dia
+de quem trabalha com dados. O livro foi escrito pensando nelas.
+
+\section*{O que você precisa saber antes}
+
+Nada de estatística nem de probabilidade: começamos do zero, e cada conceito é construído a partir dos anteriores.
+De matemática, você precisa de:
+\begin{itemize}
+  \item álgebra do ensino médio: frações, potências, raízes, equações;
+  \item o símbolo de somatório, $\sum_{i=1}^n x_i=x_1+x_2+\cdots+x_n$ (ele aparece o tempo todo);
+  \item cálculo de uma variável: derivadas e integrais, usadas a partir do capítulo de variáveis contínuas;
+  \item um pouco de álgebra linear (vetores e matrizes) nos capítulos de regressão; o livro \emph{Álgebra Linear
+        do Zero} cobre tudo o que é usado.
+\end{itemize}
+De programação, ajuda ter visto Python ou Rust, mas cada linha de código nova é explicada.
+
+\section*{Como os capítulos funcionam}
+
+O livro prefere a intuição à prova formal. Cada ideia aparece primeiro com um exemplo pequeno, feito à mão, e um
+desenho. Depois vem a definição precisa e, por fim, o código, que repete a conta em dados maiores. Quando uma
+demonstração é curta e ensina alguma coisa, ela está lá. Quando é longa e técnica, trocamos a prova por uma
+\emph{simulação}: o computador repete o experimento milhares de vezes, e você vê o resultado acontecer. Para quem
+está começando, isso costuma convencer mais do que uma prova.
+
+Os blocos têm sempre a mesma cara:
+\begin{definicao}[nome]
+Uma \termo{definição} dá nome a uma ideia nova.
+\end{definicao}
+\begin{exemplo}[uma conta]
+Um \termo{exemplo} aplica a ideia em números concretos, passo a passo.
+\end{exemplo}
+\begin{teorema}[um resultado]
+Um \termo{teorema} ou uma \termo{proposição} é um fato importante que decorre das definições.
+\end{teorema}
+\begin{atencao}
+Os quadros de atenção mostram os erros que todo mundo comete, inclusive profissionais.
+\end{atencao}
+\begin{porque}
+Os quadros ``Por quê?'' respondem a dúvida que costuma surgir naquele ponto.
+\end{porque}
+Definições, exemplos e teoremas dividem a mesma numeração dentro do capítulo, então o exemplo~2.5 vem logo depois da
+definição~2.4. No fim de cada capítulo há um resumo e exercícios, com respostas no apêndice.
+
+\section*{O código: Python e Rust lado a lado}
+
+Quase todo capítulo tem código, quase sempre nas duas linguagens:
+\begin{itemize}
+  \item \textbf{Python}, com as bibliotecas que o mercado de ciência de dados usa: \code{numpy} (vetores e contas),
+        \code{pandas} (tabelas), \code{scipy.stats} (distribuições e testes), \code{statsmodels} (modelos
+        estatísticos), \code{scikit-learn} (aprendizado de máquina) e \code{matplotlib}/\code{seaborn} (gráficos).
+        Em Python, quase tudo já vem pronto, e o trabalho é saber \emph{qual} função chamar e \emph{o que} ela
+        devolve.
+  \item \textbf{Rust}, quase sempre escrevendo a conta nós mesmos, com poucas bibliotecas: \code{rand} para sortear
+        números e \code{statrs} para as distribuições. Ver a fórmula virar um laço de repetição mostra o que a
+        função pronta do Python esconde. Rust também é a linguagem do livro principal, \emph{Computação Científica
+        do Zero}.
+\end{itemize}
+Os dois programas aparecem lado a lado, cada um com a saída que produziu embaixo. As saídas não foram digitadas: o
+livro lê cada programa e cada saída diretamente dos arquivos que foram executados. Quando os números das duas
+linguagens diferem, por exemplo em sorteios, o texto explica por quê. Como instalar tudo e rodar os exemplos está no
+apêndice~A.
+
+\section*{De onde vêm os dados}
+
+Usamos dois tipos de dados, e o texto sempre diz qual é qual:
+\begin{itemize}
+  \item \textbf{Dados reais} que vêm junto com as bibliotecas, sem precisar baixar nada. O principal é um conjunto de
+        442 pacientes com diabetes, com idade, sexo, índice de massa corporal, pressão arterial e uma medida da
+        progressão da doença um ano depois (publicado por Efron, Hastie, Johnstone e Tibshirani em 2004 e incluído no
+        \code{scikit-learn}).
+  \item \textbf{Dados simulados}, sorteados pelo computador a partir de um modelo que nós escolhemos. Eles são
+        preciosos para aprender, porque, ao contrário da vida real, sabemos a resposta certa e podemos conferir se o
+        método a encontra.
+\end{itemize}
+
+\section*{Os livros-guia}
+
+O roteiro e a ordem dos assuntos seguem o que os bons livros da área consideram essencial. Se quiser ir além, estes
+são os recomendados:
+\begin{itemize}
+  \item Bussab e Morettin, \emph{Estatística Básica}: o texto brasileiro clássico, da estatística descritiva à
+        inferência.
+  \item Blitzstein e Hwang, \emph{Introduction to Probability}: probabilidade contada com histórias e simulações.
+  \item Wasserman, \emph{All of Statistics}: um panorama rápido e moderno da inferência, pensado para quem vai trabalhar
+        com dados e computação.
+  \item Bruce, Bruce e Gedeck, \emph{Practical Statistics for Data Scientists}: o que, da estatística, o cientista de
+        dados realmente usa.
+  \item Downey, \emph{Think Stats}: estatística ensinada por meio de programação.
+  \item James, Witten, Hastie e Tibshirani, \emph{An Introduction to Statistical Learning}: regressão, classificação e
+        validação de modelos.
+\end{itemize}
+
+\section*{O mapa do livro}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[parte/.style={draw,line width=0.8pt,rounded corners=4pt,minimum width=3.2cm,minimum height=2.5cm,
+    align=center,font=\small,text width=3cm},seta/.style={-{Stealth[length=2.5mm]},line width=1pt,comentario}]
+  \node[parte,draw=azul,fill=azul!6!fundopagina] (a) at (0,0) {\textbf{I. Dados}\\[3pt] descrever, resumir,\\ desenhar};
+  \node[parte,draw=acento,fill=acento!6!fundopagina] (b) at (3.8,0) {\textbf{II. Probabilidade}\\[3pt] modelar o acaso};
+  \node[parte,draw=verde,fill=verde!6!fundopagina] (c) at (7.6,0) {\textbf{III. Inferência}\\[3pt] dos dados ao modelo,\\ com margem de erro};
+  \node[parte,draw=amarelo,fill=amarelo!8!fundopagina] (d) at (11.4,0) {\textbf{IV. Modelos}\\[3pt] prever e explicar\\ com regressão};
+  \draw[seta] (a) -- (b); \draw[seta] (b) -- (c); \draw[seta] (c) -- (d);
+\end{tikzpicture}
+\caption{As quatro partes do livro.}
+\label{fig:mapa}
+\end{figure}
+
+\begin{itemize}
+  \item A \textbf{Parte I} trata dos dados em si: o que são, como resumi-los com poucos números e como desenhá-los. Ainda
+        não há acaso nem modelo, só descrição.
+  \item A \textbf{Parte II} constrói a probabilidade: eventos, chance condicional, a regra de Bayes, as variáveis
+        aleatórias e as distribuições famosas (binomial, Poisson, normal...). Ela termina com os dois grandes teoremas,
+        a lei dos grandes números e o teorema central do limite, e com a simulação por computador.
+  \item A \textbf{Parte III} usa a probabilidade para tirar conclusões dos dados: estimar, dar a margem de erro
+        (intervalos de confiança), testar hipóteses, comparar versões A e B, e a visão bayesiana.
+  \item A \textbf{Parte IV} traz os modelos: regressão linear e logística, como medir se um modelo prevê bem e as
+        armadilhas mais comuns da análise de dados.
+\end{itemize}

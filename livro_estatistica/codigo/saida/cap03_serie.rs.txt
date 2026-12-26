@@ -1,0 +1,7 @@
+1880: anual  1140, móvel 1132.6
+1895: anual  1260, móvel 1100.7
+1910: anual   969, móvel  868.9
+1925: anual   698, móvel  867.4
+1940: anual   676, móvel  859.5
+1955: anual   918, móvel  881.1
+1970: anual   740, móvel  874.6

@@ -1,0 +1,2 @@
+mediana: 140.5, EP bootstrap 5.13
+IC 95% percentil: [129.0, 150.5]

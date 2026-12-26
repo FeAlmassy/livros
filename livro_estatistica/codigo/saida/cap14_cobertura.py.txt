@@ -1,0 +1,3 @@
+intervalos que contêm mu: 97 de 100
+cobertura em 100 000: 0.9503
+cobertura com 1,96 no lugar de t: 0.9352

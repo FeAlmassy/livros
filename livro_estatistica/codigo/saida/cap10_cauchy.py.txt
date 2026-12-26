@@ -1,0 +1,4 @@
+n =       100: média normal  -0.1350   média Cauchy  -5.7096
+n =     10000: média normal   0.0077   média Cauchy  -6.2717
+n =   1000000: média normal   0.0016   média Cauchy   0.0317
+maior |valor| Cauchy: 408982

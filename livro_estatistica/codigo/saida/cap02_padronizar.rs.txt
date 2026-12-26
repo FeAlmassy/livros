@@ -1,0 +1,4 @@
+média de z: 0.000
+|z| < 1: 0.676   Chebyshev: >= 0.000
+|z| < 2: 0.966   Chebyshev: >= 0.750
+|z| < 3: 0.995   Chebyshev: >= 0.889

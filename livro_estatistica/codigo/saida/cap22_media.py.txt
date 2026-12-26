@@ -1,0 +1,3 @@
+10% melhores: prova 1 +2.44, prova 2 +1.11
+10% piores: prova 1 -2.48, prova 2 -1.19
+correlação entre as provas: 0.47

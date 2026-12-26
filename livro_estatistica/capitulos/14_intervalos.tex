@@ -1,0 +1,239 @@
+\chapter{Intervalos de confiança}\label{cap:intervalos}
+
+Uma estimativa sozinha diz pouco. ``A taxa de conversão do novo site é 4,2\%'' pode vir de 50 visitas ou de 50 mil, e
+as duas situações merecem graus de confiança completamente diferentes. Um \termo{intervalo de confiança} acompanha a
+estimativa com uma faixa de valores plausíveis para o parâmetro, cuja largura reflete a quantidade de informação nos
+dados: ``entre 3,9\% e 4,5\%''. Este capítulo mostra como construí-los para médias e proporções, por que a distribuição
+$t$ aparece, como fazer intervalos para qualquer estatística com o bootstrap e, sobretudo, como interpretá-los
+corretamente, o que é menos óbvio do que parece.
+
+\section{A ideia}
+
+Já temos todas as peças. Pelo teorema central do limite, a média amostral é aproximadamente normal, centrada em $\mu$,
+com desvio padrão $\EP=\sigma/\sqrt n$. Então, em 95\% das amostras,
+\[
+  |\bar X-\mu|\le1{,}96\,\EP.
+\]
+A desigualdade é simétrica: dizer que $\bar X$ está a menos de $1{,}96\,\EP$ de $\mu$ é o mesmo que dizer que $\mu$
+está a menos de $1{,}96\,\EP$ de $\bar X$. Isto é, em 95\% das amostras, o intervalo
+\[
+  \big[\bar X-1{,}96\,\EP,\ \bar X+1{,}96\,\EP\big]
+\]
+contém o valor verdadeiro $\mu$. É esse o intervalo de confiança de 95\%. Todos os intervalos deste capítulo têm a
+mesma forma geral:
+\[
+  \text{estimativa}\ \pm\ \text{(valor crítico)}\times\text{(erro padrão)}.
+\]
+
+\begin{definicao}[intervalo de confiança]
+Um \termo{intervalo de confiança} de nível $1-\alpha$ para um parâmetro $\theta$ é um intervalo $[A,B]$, calculado a
+partir dos dados, tal que $\Prob(A\le\theta\le B)=1-\alpha$, onde a probabilidade é sobre as amostras possíveis.
+\end{definicao}
+
+\section{O que ``95\% de confiança'' quer dizer}
+
+A definição esconde uma sutileza que confunde até pesquisadores experientes. Na frase $\Prob(A\le\theta\le B)=0{,}95$,
+quem é aleatório são os extremos $A$ e $B$, que dependem da amostra. O parâmetro $\theta$ é fixo. Antes de coletar os
+dados, há 95\% de chance de o intervalo que vamos calcular acertar. Depois de coletados, o intervalo é um par de
+números concretos, como $[92{,}4;\ 103{,}7]$, e ou contém $\mu$, ou não contém. Não sabemos qual dos dois casos é o
+nosso.
+
+A interpretação correta é sobre o \emph{método}: se repetíssemos o estudo muitas vezes, calculando um intervalo em cada
+vez, 95\% deles conteriam o valor verdadeiro. A figura~\ref{fig:cobertura} mostra isso com 100 amostras de um mundo em
+que sabemos que $\mu=50$.
+
+\comparar{cap14_cobertura}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap14_cobertura.pdf}
+\caption{Cem intervalos de confiança de 95\%, cada um calculado a partir de uma amostra diferente de 20 valores de uma
+normal com média 50 (linha preta). Os laranja não contêm a média verdadeira. Os intervalos variam de posição
+\emph{e} de largura, porque o desvio padrão também é estimado em cada amostra.}
+\label{fig:cobertura}
+\end{figure}
+
+\begin{atencao}[O que o intervalo não diz]
+Não é correto dizer ``há 95\% de probabilidade de $\mu$ estar entre 92,4 e 103,7''. Na estatística clássica,
+$\mu$ não é aleatório, e a frase não faz sentido. (Na bayesiana, faz, e o intervalo correspondente, o
+\emph{intervalo de credibilidade} do capítulo~\capnum{bayes}, muitas vezes dá números parecidos.) Também não é correto
+dizer que 95\% dos \emph{dados} estão no intervalo: o intervalo é sobre a média, não sobre os indivíduos, e fica cada
+vez mais estreito com $n$ maior, enquanto a faixa dos dados não muda.
+\end{atencao}
+
+\section{A distribuição $t$}
+
+Na prática, não conhecemos $\sigma$ e usamos no lugar dele o desvio padrão amostral $S$. Isso adiciona incerteza: com
+amostras pequenas, $S$ pode sair bem menor que $\sigma$, e o intervalo, estreito demais. A simulação mostra o efeito:
+com $n=20$ e o valor crítico 1,96, os intervalos acertam só 93,5\% das vezes, e não 95\%.
+
+A correção foi descoberta em 1908 por William Gosset, químico da cervejaria Guinness, que publicou sob o pseudônimo
+``Student''. Se os dados são normais, a média padronizada com $S$ no lugar de $\sigma$,
+\[
+  T=\frac{\bar X-\mu}{S/\sqrt n},
+\]
+tem uma distribuição exata e conhecida, a \termo{distribuição $t$ de Student} com $n-1$ \termo{graus de liberdade}. Ela
+parece uma normal padrão com caudas mais grossas, que refletem a incerteza extra de estimar $\sigma$
+(figura~\ref{fig:t}). Quanto maior $n$, mais $S$ se aproxima de $\sigma$, e mais a $t$ se aproxima da normal.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=11cm,height=5cm,xmin=-4.5,xmax=4.5,ymin=0,ymax=0.43,axis y line=none,grid=none,
+  xtick={-4,-2,0,2,4},legend style={draw=none,fill=none,font=\small,at={(0.98,0.95)},anchor=north east},
+  legend cell align=left]
+  \addplot[black,line width=1.3pt,samples=120,domain=-4.5:4.5] {exp(-x^2/2)/sqrt(2*pi)};
+  \addlegendentry{normal padrão}
+  \addplot[acento,line width=1.1pt,samples=120,domain=-4.5:4.5] {0.3675525969*(1+x^2/3)^(-2)};
+  \addlegendentry{$t$ com 3 g.l.}
+  \addplot[azul,line width=1.1pt,samples=120,domain=-4.5:4.5,dashed] {0.3937298073*(1+x^2/19)^(-10)};
+  \addlegendentry{$t$ com 19 g.l.}
+\end{axis}
+\end{tikzpicture}
+\caption{A distribuição $t$ com 3 e 19 graus de liberdade, comparada à normal padrão. Com poucos graus de liberdade, as
+caudas são bem mais grossas. Com 19 (amostras de 20), a diferença já é pequena, mas ainda muda o valor crítico de
+95\% de 1,96 para 2,09.}
+\label{fig:t}
+\end{figure}
+
+\begin{proposicao}[intervalo $t$ para a média]
+Se $X_1,\dots,X_n$ são i.i.d. normais, o intervalo
+\[
+  \bar X\pm t_{n-1;\,0{,}975}\,\frac S{\sqrt n}
+\]
+tem cobertura exata de 95\%, onde $t_{n-1;\,0{,}975}$ é o quantil 0,975 da $t$ com $n-1$ graus de liberdade.
+\end{proposicao}
+
+Os valores críticos são 2,26 para $n=10$, 2,09 para $n=20$, 2,01 para $n=50$ e 1,98 para $n=100$. Se os dados não são
+normais, o intervalo $t$ continua aproximadamente correto para $n$ moderado, pelo teorema central do limite, com as
+ressalvas do capítulo~\capnum{limites} sobre assimetria. Na prática, usa-se o intervalo $t$ sempre, já que ele nunca
+é pior que o de 1,96. O programa calcula o intervalo para a pressão média, fingindo que só temos 25 dos 442 pacientes.
+
+\comparar{cap14_media}
+
+O intervalo $[92{,}4;\ 103{,}7]$ contém a média dos 442, $94{,}65$. Com 25 pacientes, essa é a precisão possível:
+uma faixa de 11 mmHg.
+
+\section{Intervalos para proporções}
+
+Para uma proporção, a fórmula natural troca o erro padrão:
+\[
+  \hat p\pm1{,}96\sqrt{\frac{\hat p(1-\hat p)}n}.
+\]
+É o \termo{intervalo de Wald}. Com $n$ grande e $\hat p$ longe de 0 e 1, ele funciona bem: na pesquisa com 520 sim
+em 1000, dá $[0{,}489;\ 0{,}551]$. Com amostras pequenas ou proporções extremas, ele se comporta mal. Com 2 sucessos em
+20, o limite inferior sai \emph{negativo} (o \code{statsmodels} o corta em zero), e a cobertura real fica bem abaixo de
+95\%. A alternativa recomendada é o \termo{intervalo de Wilson}. Em vez de usar $\hat p$ no erro padrão, ele procura
+todos os valores de $p$ que estão a menos de 1,96 erros padrão $\sqrt{p(1-p)/n}$ de $\hat p$, o que leva a resolver uma
+equação do segundo grau.
+
+\comparar{cap14_proporcao}
+
+Com mil entrevistados, os dois intervalos coincidem. Com 2 em 20, o de Wilson fica dentro de $[0,1]$, é assimétrico em
+torno de $\hat p=0{,}1$ (como deve, já que o valor verdadeiro não pode ser negativo, mas pode ser bem maior) e tem
+cobertura muito mais próxima da prometida. Use o de Wilson por padrão.
+
+\section{O bootstrap}
+
+Há fórmulas de erro padrão para médias e proporções, mas não para a mediana, um quantil, uma correlação, a razão entre
+duas médias ou a métrica que seu chefe inventou ontem. O \termo{bootstrap}, proposto por Bradley Efron em 1979, resolve
+todos esses casos com uma ideia só.
+
+O problema é que não conhecemos a distribuição amostral da estatística, porque só temos uma amostra. A saída do
+bootstrap é usar a própria amostra como substituta da população. Sorteamos, \emph{com reposição}, uma
+\termo{reamostra} do mesmo tamanho $n$: alguns casos aparecem duas ou três vezes, outros nenhuma. Calculamos a
+estatística nela. Repetimos milhares de vezes. A distribuição das estatísticas reamostradas imita a distribuição
+amostral (figura~\ref{fig:bootstrap-esquema}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[caixa/.style={draw=#1,fill=#1!8!fundopagina,rounded corners,align=center,font=\small,
+  minimum height=0.9cm}]
+  \node[caixa=azul,minimum width=3.4cm] (am) at (0,0) {amostra original\\ $x_1,\dots,x_n$};
+  \foreach \k/\y in {1/1.5,2/0.5,3/-0.5,4/-1.7} {
+    \ifnum\k=4
+      \node[font=\small] (r\k) at (5,\y) {$\vdots$};
+    \else
+      \node[caixa=acento,minimum width=3cm] (r\k) at (5,\y) {reamostra \k};
+      \node[caixa=verde,minimum width=1.6cm] (e\k) at (8.6,\y) {$\hat\theta^*_\k$};
+      \draw[-{Stealth[length=2mm]},verde] (r\k) -- (e\k);
+    \fi
+    \draw[-{Stealth[length=2mm]},acento] (am.east) -- (r\k.west);
+  }
+  \node[caixa=verde,minimum width=1.6cm] (eB) at (8.6,-1.7) {$\hat\theta^*_B$};
+  \node[font=\footnotesize,acento,align=center] at (2.65,-2.3) {sorteio com\\ reposição, tamanho $n$};
+  \node[font=\small,align=left,anchor=west] at (9.7,0) {histograma dos $\hat\theta^*$:\\ erro padrão e\\ intervalo};
+\end{tikzpicture}
+\caption{O bootstrap. Cada reamostra é sorteada com reposição da amostra original, com o mesmo tamanho, e nela se
+recalcula a estatística. A variação das $B$ estatísticas reamostradas estima a variação da estatística original.}
+\label{fig:bootstrap-esquema}
+\end{figure}
+
+Com as $B$ estatísticas reamostradas, o desvio padrão delas estima o erro padrão, e os percentis 2,5 e 97,5 formam o
+\termo{intervalo bootstrap percentil}. O programa calcula um intervalo para a mediana da progressão da doença.
+
+\comparar{cap14_bootstrap}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap14_bootstrap.pdf}
+\caption{As medianas de $10\,000$ reamostras bootstrap da progressão da doença. O histograma é irregular, porque a
+mediana só assume valores dos dados (ou médias de dois deles). As linhas tracejadas são os percentis 2,5 e 97,5: o
+intervalo de 95\%.}
+\label{fig:bootstrap}
+\end{figure}
+
+\begin{nota}
+O \code{scipy.stats.bootstrap} faz tudo isso numa linha e oferece, além do percentil, o método \code{"BCa"} (o padrão),
+que corrige viés e assimetria e costuma ter cobertura melhor. O bootstrap tem limites: precisa de uma amostra que
+represente bem a população (com $n$ muito pequeno, não há milagre), funciona mal para estatísticas que dependem dos
+extremos, como o máximo, e supõe observações independentes. Com dados temporais ou agrupados, é preciso reamostrar
+blocos ou grupos inteiros.
+\end{nota}
+
+\section{O que controla a largura}
+
+A largura de um intervalo para a média é $2\times t\times S/\sqrt n$, e cada fator tem uma leitura prática:
+\begin{itemize}
+  \item \emph{O nível de confiança}: 99\% em vez de 95\% troca 1,96 por 2,58, e o intervalo fica 31\% mais largo.
+        Mais confiança custa precisão.
+  \item \emph{A variabilidade dos dados}: populações mais heterogêneas dão intervalos mais largos. Medir melhor (menos
+        ruído) estreita o intervalo.
+  \item \emph{O tamanho da amostra}: a largura cai com $\sqrt n$. Para cortá-la pela metade, quadruplique a amostra.
+\end{itemize}
+A última leitura permite planejar um estudo. Para estimar uma proporção perto de 50\% com margem de $\pm m$, é preciso
+$n\approx(1{,}96\times0{,}5/m)^2\approx1/m^2$: margem de 3 pontos pede uns 1100 entrevistados; de 1 ponto, uns 10 mil.
+
+\begin{resumo}
+\begin{itemize}
+  \item Um intervalo de confiança tem a forma \emph{estimativa $\pm$ valor crítico $\times$ erro padrão}.
+  \item ``95\% de confiança'' é uma propriedade do método: 95\% dos intervalos calculados assim contêm o valor
+        verdadeiro. Um intervalo específico contém ou não contém.
+  \item Com $\sigma$ estimado, use a distribuição $t$ com $n-1$ graus de liberdade: $\bar X\pm t_{n-1}S/\sqrt n$.
+  \item Para proporções, prefira o intervalo de Wilson ao de Wald, sobretudo com $n$ pequeno ou $\hat p$ extremo.
+  \item O \emph{bootstrap} faz intervalos para qualquer estatística: reamostre com reposição, recalcule, use os
+        percentis.
+  \item A largura cresce com a confiança e com a variabilidade e cai com $\sqrt n$.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Uma amostra de 16 tempos de entrega tem média 42 minutos e desvio padrão 8. Calcule o intervalo de 95\% para o
+        tempo médio, usando $t_{15;\,0{,}975}=2{,}13$. E o de 99\% ($t_{15;\,0{,}995}=2{,}95$)?
+  \item Um colega diz: ``o intervalo de 95\% é $[3{,}9\%;\ 4{,}5\%]$, então há 95\% de chance de a conversão verdadeira
+        estar aí''. Corrija a frase.
+  \item Se o intervalo de 95\% de uma média é $[10;\ 14]$, qual era a média amostral? E o erro padrão, se $n$ é grande?
+  \item Por que, na figura~\ref{fig:cobertura}, os intervalos têm larguras diferentes? Como seria a figura se $\sigma$
+        fosse conhecido?
+  \item Num teste de usabilidade, 0 de 15 usuários encontraram um defeito. Calcule o intervalo de Wald e o de Wilson
+        para a proporção. Qual faz sentido? (Há também a ``regra de três'': o limite superior de 95\% é cerca de $3/n$.)
+  \item Quantos entrevistados são necessários para estimar uma proporção com margem de $\pm2$ pontos e 95\% de
+        confiança? E se você sabe que a proporção está perto de 10\%?
+  \item Numa reamostra bootstrap de tamanho $n$, qual a probabilidade de um caso específico ficar de fora? Mostre que,
+        para $n$ grande, ela é cerca de $e^{-1}\approx0{,}37$.
+  \item Explique por que o bootstrap não funciona bem para estimar o máximo da população.
+  \item (Código) Simule a cobertura do intervalo de Wald e do de Wilson com $n=20$ e $p=0{,}1$, em $10\,000$
+        repetições. Qual fica mais perto de 95\%?
+  \item (Código) Use o bootstrap para fazer um intervalo de 95\% para a correlação entre IMC e progressão da doença.
+        Compare com o intervalo obtido pela transformação de Fisher, $\tanh\big(\operatorname{arctanh}(r)\pm1{,}96/\sqrt{n-3}\big)$.
+\end{exercicios}

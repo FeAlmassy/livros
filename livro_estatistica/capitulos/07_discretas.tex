@@ -1,0 +1,411 @@
+\chapter{Variáveis aleatórias discretas}\label{cap:discretas}
+
+Nos capítulos anteriores, os resultados dos experimentos eram descritos com palavras: ``cara'', ``soma 7'', ``teste
+positivo''. Em análise de dados, quase sempre o que interessa é um \emph{número}: quantos clientes compraram, quantos
+defeitos apareceram, quantos e-mails chegaram numa hora. Uma \termo{variável aleatória} é exatamente isso: um número
+cujo valor depende do acaso. Este capítulo trata das variáveis que assumem valores separados, como $0,1,2,\dots$, e
+apresenta as quatro distribuições discretas mais usadas: Bernoulli, binomial, geométrica e Poisson. Elas aparecem em
+toda parte, de testes A/B a modelos de contagem.
+
+\section{Variáveis aleatórias}
+
+\begin{definicao}[variável aleatória]
+Uma \termo{variável aleatória} é uma função $X$ que associa um número real $X(\omega)$ a cada resultado $\omega$ do espaço
+amostral. Ela é \termo{discreta} quando assume uma quantidade finita de valores, ou uma lista infinita
+$x_1,x_2,\dots$ (como $0,1,2,\dots$).
+\end{definicao}
+
+O nome engana: uma variável aleatória não é variável nem aleatória, é uma função comum. O acaso está no resultado
+$\omega$. Uma vez sorteado o resultado, o valor $X(\omega)$ fica determinado. Usamos letras maiúsculas ($X$, $Y$) para a
+variável e minúsculas ($x$, $y$) para os valores que ela pode assumir. O evento ``$X$ vale $x$'' é o conjunto dos
+resultados que levam a $x$, e é escrito $\{X=x\}$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[ev/.style={draw=azul!60!fundopagina,fill=azul!6!fundopagina,rounded corners=3pt,line width=0.6pt}]
+  \draw[comentario,line width=0.7pt,rounded corners=6pt] (0,-0.2) rectangle (5.4,4.2);
+  \node[comentario,font=\small] at (0.35,3.9) {$\Omega$};
+  \draw[ev] (0.5,0.1) rectangle (1.5,0.7);
+  \draw[ev] (0.5,1.0) rectangle (2.6,1.6);
+  \draw[ev] (0.5,2.5) rectangle (4.9,3.1);
+  \node[font=\scriptsize] at (1.0,0.4) {(1,1)};
+  \node[font=\scriptsize] at (1.0,1.3) {(1,2)}; \node[font=\scriptsize] at (2.1,1.3) {(2,1)};
+  \foreach \t [count=\i from 0] in {(1,6),(2,5),(3,4),(4,3),(5,2),(6,1)} \node[font=\scriptsize] at (0.85+\i*0.72,2.8) {\t};
+  \draw[ev] (3.9,3.4) rectangle (4.9,4.0); \node[font=\scriptsize] at (4.4,3.7) {(6,6)};
+  \node[font=\small,comentario] at (3.6,1.8) {$\cdots$};
+  \draw[eixo] (7.0,0.0) -- (7.0,4.2);
+  \foreach \v/\y in {2/0.4,3/1.3,7/2.8,12/3.7} {\draw[comentario] (6.9,\y) -- (7.1,\y); \node[right,font=\small] at (7.1,\y) {\v};}
+  \node[font=\small,comentario] at (7.35,2.05) {$\vdots$};
+  \node[font=\small,azul,align=center] at (7.3,-0.5) {valores de $X$};
+  \begin{scope}[-{Stealth[length=1.8mm]},line width=0.7pt,azul]
+    \draw (1.5,0.4) -- (6.9,0.4); \draw (2.6,1.3) -- (6.9,1.3); \draw (4.9,2.8) -- (6.9,2.8); \draw (4.9,3.7) -- (6.9,3.7);
+  \end{scope}
+\end{tikzpicture}
+\caption{A soma de dois dados como variável aleatória: cada par $(d_1,d_2)$ de $\Omega$ é levado a um número
+$X=d_1+d_2$. Cada caixa é um evento $\{X=x\}$: o conjunto dos resultados que levam ao mesmo valor.
+O evento $\{X=7\}$ tem seis pares.}
+\label{fig:va-mapa}
+\end{figure}
+
+Exemplos: o número de caras em 10 lançamentos; o número de clientes que compram, entre os 1000 que visitaram um site; o
+número de tentativas até o primeiro sucesso; o número de chamadas que chegam a uma central num minuto.
+
+\section{Função de probabilidade e função de distribuição}
+
+Para descrever uma variável aleatória discreta, basta dizer que valores ela pode assumir e com que probabilidade.
+
+\begin{definicao}[função de probabilidade]
+A \termo{função de probabilidade} de uma variável discreta $X$ é $p(x)=\Prob(X=x)$. Ela satisfaz $p(x)\ge0$ e
+$\sum_xp(x)=1$, com a soma sobre todos os valores possíveis. A \termo{distribuição} de $X$ é a lista dos valores com suas
+probabilidades.
+\end{definicao}
+
+\begin{definicao}[função de distribuição acumulada]
+A \termo{função de distribuição acumulada} (FDA) de $X$ é $F(x)=\Prob(X\le x)$, para todo $x$ real.
+\end{definicao}
+
+A FDA é a versão teórica da ECDF do capítulo~\capnum{graficos}: uma escada que sobe de 0 a 1, com um degrau de altura
+$p(x)$ em cada valor possível (figura~\ref{fig:pmf-cdf}). Com ela, probabilidades de intervalos viram subtrações:
+$\Prob(a<X\le b)=F(b)-F(a)$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=7.2cm,height=4.6cm,ymin=0,ymax=0.2,xmin=1,xmax=13,xtick={2,4,...,12},
+  ytick={0,0.05,0.1,0.15},yticklabel style={/pgf/number format/fixed},title={\small $p(x)=\Prob(X=x)$},grid=none]
+  \pgfplotsinvokeforeach{2,...,12}{
+    \pgfmathsetmacro\pp{(6-abs(#1-7))/36}
+    \edef\temp{\noexpand\draw[azul,line width=2pt] (axis cs:#1,0) -- (axis cs:#1,\pp);
+      \noexpand\fill[azul] (axis cs:#1,\pp) circle (1.8pt);}
+    \temp
+  }
+\end{axis}
+\begin{axis}[livro,at={(7.6cm,0)},width=7.2cm,height=4.6cm,ymin=0,ymax=1.08,xmin=0,xmax=14,xtick={2,4,...,12},
+  title={\small $F(x)=\Prob(X\le x)$},grid=none]
+  \addplot[acento,line width=1.1pt,const plot,mark=none] coordinates {(0,0) (2,0.0278) (3,0.0833) (4,0.1667) (5,0.2778)
+    (6,0.4167) (7,0.5833) (8,0.7222) (9,0.8333) (10,0.9167) (11,0.9722) (12,1) (14,1)};
+  \addplot[only marks,mark=*,mark size=1.6pt,acento] coordinates {(2,0.0278) (3,0.0833) (4,0.1667) (5,0.2778)
+    (6,0.4167) (7,0.5833) (8,0.7222) (9,0.8333) (10,0.9167) (11,0.9722) (12,1)};
+\end{axis}
+\end{tikzpicture}
+\caption{A soma de dois dados. À esquerda, a função de probabilidade, com o pico em 7. À direita, a FDA: em cada valor
+possível ela dá um salto igual a $p(x)$, e é constante entre eles. O ponto cheio marca o valor da FDA no salto.}
+\label{fig:pmf-cdf}
+\end{figure}
+
+\section{Esperança e variância}
+
+Como resumir uma distribuição num número? Da mesma forma que resumimos dados: com uma média. Mas agora é uma média
+\emph{ponderada pelas probabilidades}.
+
+\begin{definicao}[esperança]
+A \termo{esperança} (ou \emph{valor esperado}, ou \emph{média}) de uma variável discreta $X$ é
+\[
+  \E[X]=\sum_xx\,p(x),
+\]
+a soma de cada valor vezes a sua probabilidade. Costuma-se escrever $\mu=\E[X]$.
+\end{definicao}
+
+Há duas leituras. Na física, $\E[X]$ é o centro de massa: ponha um peso $p(x)$ em cada ponto $x$ de uma régua, e a régua
+se equilibra em $\E[X]$ (a mesma gangorra do capítulo~\capnum{resumos}). Na leitura de frequência, $\E[X]$ é a média a
+longo prazo: repita o experimento muitas vezes, e a média dos valores observados se aproxima de $\E[X]$. Se uma aposta
+paga em média $-0{,}05$ real por real apostado, quem joga muito perde cerca de 5 centavos por real.
+
+\begin{exemplo}[soma de dois dados]\label{ex:esperanca-dados}
+Com a função de probabilidade da figura~\ref{fig:pmf-cdf},
+\[
+  \E[X]=2\cdot\tfrac1{36}+3\cdot\tfrac2{36}+\cdots+7\cdot\tfrac6{36}+\cdots+12\cdot\tfrac1{36}=\tfrac{252}{36}=7.
+\]
+Era de se esperar: a distribuição é simétrica em torno de 7.
+\end{exemplo}
+
+A esperança de uma \emph{função} de $X$ se calcula do mesmo jeito: $\E[g(X)]=\sum_xg(x)\,p(x)$. Não é preciso descobrir
+a distribuição de $g(X)$ antes. Basta aplicar $g$ a cada valor e ponderar pelas mesmas probabilidades. Por exemplo,
+$\E[X^2]=\sum x^2p(x)$.
+
+\begin{proposicao}[linearidade da esperança]\label{prop:linearidade}
+Para números $a$ e $b$ e variáveis $X$ e $Y$ quaisquer:
+\[
+  \E[aX+b]=a\,\E[X]+b
+  \qquad\text{e}\qquad
+  \E[X+Y]=\E[X]+\E[Y].
+\]
+\end{proposicao}
+
+\begin{demonstracao}
+A primeira: $\E[aX+b]=\sum(ax+b)p(x)=a\sum xp(x)+b\sum p(x)=a\E[X]+b$, porque $\sum p(x)=1$. A segunda exige olhar
+para $X$ e $Y$ juntas e é feita no capítulo~\capnum{conjuntas}. A ideia é que $X+Y$ soma, resultado a resultado, os
+valores das duas, e a soma ponderada de uma soma é a soma das somas ponderadas.
+\end{demonstracao}
+
+A segunda regra é surpreendentemente poderosa porque vale \emph{sempre}, mesmo que $X$ e $Y$ dependam uma da outra.
+Por ela, a soma de dois dados tem esperança $3{,}5+3{,}5=7$, sem fazer a tabela: cada dado tem esperança
+$(1+2+\cdots+6)/6=3{,}5$.
+
+\begin{definicao}[variância e desvio padrão]
+A \termo{variância} de $X$ é $\Var(X)=\E\big[(X-\mu)^2\big]$, a esperança do quadrado da distância até a média. O
+\termo{desvio padrão} é $\DP(X)=\sqrt{\Var(X)}$, que tem a unidade de $X$.
+\end{definicao}
+
+É a mesma ideia da variância dos dados (capítulo~\capnum{resumos}), com probabilidades no lugar das frequências. Também
+vale a fórmula alternativa, que costuma ser mais prática:
+\[
+  \Var(X)=\E[X^2]-\mu^2.
+\]
+Para prová-la, expanda o quadrado e use a linearidade: $\E[X^2-2\mu X+\mu^2]=\E[X^2]-2\mu\cdot\mu+\mu^2$. Outra
+propriedade útil: $\Var(aX+b)=a^2\Var(X)$. Somar uma constante não muda o espalhamento, e multiplicar por $a$
+multiplica as distâncias por $|a|$ e os quadrados por $a^2$.
+
+\comparar{cap07_va}
+
+O Python faz a conta exata com \code{Fraction}: $\E[X]=7$ e $\Var(X)=35/6\approx5{,}83$. Depois refaz em ponto flutuante,
+com o produto escalar \code{x @ p}: $\E[X]=\sum x\,p(x)$ é exatamente o produto escalar do vetor de valores pelo vetor de
+probabilidades. O Rust guarda, para cada soma, o número de pares que a produzem, e divide por 36 na hora de usar.
+
+\section{A distribuição de Bernoulli}
+
+O caso mais simples: um experimento com dois resultados, ``sucesso'' e ``fracasso''. Um cliente compra ou não. Um
+e-mail é spam ou não. Um paciente responde ao tratamento ou não.
+
+\begin{definicao}[Bernoulli]
+$X$ tem distribuição de \termo{Bernoulli} com parâmetro $p$, e escrevemos $X\sim\text{Bernoulli}(p)$, quando
+$\Prob(X=1)=p$ e $\Prob(X=0)=1-p$. O valor 1 representa o sucesso.
+\end{definicao}
+
+Pela definição, $\E[X]=1\cdot p+0\cdot(1-p)=p$. Como $X^2=X$ (porque $0^2=0$ e $1^2=1$), $\E[X^2]=p$, e
+$\Var(X)=p-p^2=p(1-p)$. A variância é máxima em $p=1/2$, quando o resultado é mais incerto, e vale zero em $p=0$ ou
+$p=1$, quando não há incerteza nenhuma.
+
+Uma variável de Bernoulli é um \termo{indicador}: vale 1 quando um evento ocorre e 0 quando não ocorre. E a esperança de
+um indicador é a probabilidade do evento. Essa ponte entre esperança e probabilidade aparece o tempo todo, e é por isso
+que a fração de sucessos numa amostra (a média de zeros e uns) estima a probabilidade de sucesso.
+
+\section{A distribuição binomial}
+
+Repita um experimento de Bernoulli $n$ vezes, de forma independente, sempre com a mesma probabilidade $p$ de sucesso, e
+conte os sucessos.
+
+\begin{definicao}[binomial]
+O número $X$ de sucessos em $n$ tentativas independentes, cada uma com probabilidade $p$ de sucesso, tem distribuição
+\termo{binomial}, $X\sim\text{Bin}(n,p)$:
+\[
+  \Prob(X=k)=\binom nk\,p^k(1-p)^{n-k},\qquad k=0,1,\dots,n.
+\]
+\end{definicao}
+
+\begin{porque}[De onde vem a fórmula]
+Pense numa sequência específica de resultados com $k$ sucessos, por exemplo SSFF com $n=4$ e $k=2$. Pela independência,
+sua probabilidade é o produto: $p\cdot p\cdot(1-p)\cdot(1-p)=p^2(1-p)^2$. Toda sequência com 2 sucessos e 2 fracassos
+tem essa mesma probabilidade, qualquer que seja a ordem. Quantas sequências assim existem? É o número de maneiras de
+escolher as 2 posições dos sucessos entre as 4: $\binom42=6$ (figura~\ref{fig:caminhos}). Então
+$\Prob(X=2)=6p^2(1-p)^2$. Em geral, há $\binom nk$ sequências, cada uma com probabilidade $p^k(1-p)^{n-k}$.
+\end{porque}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[q/.style={minimum size=0.55cm,draw=comentario!60!fundopagina,font=\small\bfseries,inner sep=0pt}]
+  \def\S{S}
+  \foreach \a/\b/\c/\d [count=\i from 0] in {S/S/F/F,S/F/S/F,S/F/F/S,F/S/S/F,F/S/F/S,F/F/S/S} {
+    \pgfmathsetmacro\xx{mod(\i,3)*4.4}
+    \pgfmathsetmacro\yy{-div(\i,3)*0.9}
+    \foreach \l [count=\j from 0] in {\a,\b,\c,\d} {
+      \edef\ll{\l}\ifx\ll\S \def\cor{verde!35!fundopagina}\else \def\cor{fundopagina}\fi
+      \node[q,fill=\cor] at (\xx+\j*0.6,\yy) {\l};
+    }
+    \node[font=\scriptsize,comentario,right] at (\xx+2.2,\yy) {$p^2(1-p)^2$};
+  }
+\end{tikzpicture}
+\caption{As $\binom42=6$ sequências de 4 tentativas com exatamente 2 sucessos (S) e 2 fracassos (F). Cada uma tem a
+mesma probabilidade, $p^2(1-p)^2$, e $\Prob(X=2)$ é a soma das seis.}
+\label{fig:caminhos}
+\end{figure}
+
+Para a média e a variância, há um atalho elegante. Escreva $X=X_1+X_2+\cdots+X_n$, onde $X_i$ é o indicador de sucesso
+na tentativa $i$, uma Bernoulli$(p)$. Pela linearidade, $\E[X]=p+p+\cdots+p=np$. Para a variância, vale um fato que o
+capítulo~\capnum{conjuntas} demonstra: a variância de uma soma de variáveis \emph{independentes} é a soma das
+variâncias. Logo $\Var(X)=np(1-p)$.
+
+\[
+  X\sim\text{Bin}(n,p)\quad\Longrightarrow\quad\E[X]=np,\qquad\Var(X)=np(1-p).
+\]
+
+Com 10 tentativas e $p=0{,}3$, esperamos 3 sucessos, com variância $10\cdot0{,}3\cdot0{,}7=2{,}1$. No \code{scipy},
+cada distribuição é um objeto (\code{stats.binom(n=10, p=0.3)}) com os mesmos métodos: \code{pmf} para $\Prob(X=k)$,
+\code{cdf} para $\Prob(X\le k)$, \code{sf} para $\Prob(X>k)$, \code{mean}, \code{var} e \code{rvs} para sortear
+valores. No Rust, a biblioteca \code{statrs} oferece o mesmo, com uma diferença perigosa: \code{Binomial::new} recebe
+os parâmetros na ordem $(p,n)$.
+
+\comparar{cap07_binomial}
+
+As contas exatas das duas linguagens coincidem até a última casa. Na simulação, o Rust não usa a distribuição pronta:
+ele faz 10 tentativas e conta os sucessos, que é a própria definição da binomial. As frequências simuladas ficam perto
+de $0{,}2668$, como deviam.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap07_binomial.pdf}
+\caption{A distribuição binomial com $n=10$ e três valores de $p$. Com $p=0{,}5$, ela é simétrica. Com $p$ pequeno, ela
+se concentra perto de zero e tem cauda à direita.}
+\label{fig:binomial}
+\end{figure}
+
+\begin{exemplo}[taxa de conversão]\label{ex:conversao}
+Uma loja on-line converte 3\% das visitas em compras. Num dia com 500 visitas, supondo visitas independentes, o número de
+compras é Bin$(500;\,0{,}03)$, com média 15 e desvio padrão $\sqrt{500\cdot0{,}03\cdot0{,}97}\approx3{,}8$. Um dia com
+8 compras é ruim ou só azar? Está a menos de dois desvios padrão da média, e $\Prob(X\le8)\approx0{,}035$: incomum, mas
+não absurdo. Perguntas desse tipo, ``isso é diferente do esperado ou é só acaso?'', são o assunto da Parte III.
+\end{exemplo}
+
+\section{A distribuição geométrica}
+
+Em vez de fixar o número de tentativas e contar os sucessos, conte as tentativas até o primeiro sucesso. Quantas
+ligações um vendedor faz até a primeira venda? Quantos lançamentos até sair o primeiro 6?
+
+\begin{definicao}[geométrica]
+O número $X$ de tentativas independentes até o primeiro sucesso, com probabilidade $p$ de sucesso em cada uma, tem
+distribuição \termo{geométrica}, $X\sim\text{Geo}(p)$:
+\[
+  \Prob(X=k)=(1-p)^{k-1}p,\qquad k=1,2,3,\dots
+\]
+\end{definicao}
+
+A fórmula é direta: $X=k$ quer dizer $k-1$ fracassos seguidos de um sucesso. Também é direto que
+$\Prob(X>k)=(1-p)^k$, porque $X>k$ quer dizer que as $k$ primeiras tentativas fracassaram.
+
+\begin{proposicao}[média da geométrica]
+Se $X\sim\text{Geo}(p)$, então $\E[X]=1/p$ e $\Var(X)=(1-p)/p^2$.
+\end{proposicao}
+
+\begin{demonstracao}[Demonstração (da média)]
+Condicione na primeira tentativa. Com probabilidade $p$, ela é um sucesso, e $X=1$. Com probabilidade $1-p$, ela
+fracassa, e o processo recomeça do zero, como se nada tivesse acontecido: são mais $X'$ tentativas, onde $X'$ tem a
+mesma distribuição de $X$. Então $\mu=\E[X]$ satisfaz $\mu=p\cdot1+(1-p)(1+\mu)$. Resolvendo, $\mu=1/p$. (A variância
+sai do mesmo truque aplicado a $\E[X^2]$.)
+\end{demonstracao}
+
+Com $p=1/6$, esperamos 6 lançamentos até o primeiro 6. Com uma taxa de conversão de 3\%, esperamos $1/0{,}03\approx33$
+visitas até a primeira compra.
+
+O argumento da demonstração esconde uma propriedade marcante, a \termo{falta de memória}: se já fracassamos $m$ vezes, a
+distribuição das tentativas \emph{restantes} é a mesma do começo. Em fórmulas, $\Prob(X>m+k\dado X>m)=\Prob(X>k)$. Um
+número que não sai na roleta há 20 rodadas não está ``atrasado'': a roleta não tem memória. Acreditar no contrário é a
+\termo{falácia do jogador}.
+
+\comparar{cap07_geometrica}
+
+Atenção à convenção: o \code{scipy} conta as tentativas \emph{incluindo} o sucesso (começa em 1), como aqui. Outras
+bibliotecas, inclusive a \code{rand\_distr} do Rust, contam só os fracassos antes do sucesso (começam em 0), o que
+diminui a média em 1. Por isso, o Rust escreve a função de probabilidade e a simulação à mão: o laço \code{while} tenta
+de novo até o sucesso, exatamente como a definição.
+
+\section{A distribuição de Poisson}
+
+Muitas contagens não têm um número de tentativas definido: chamadas numa central por minuto, acessos a um servidor por
+segundo, acidentes numa estrada por mês, erros de digitação por página. O que esses casos têm em comum é um número
+enorme de ``oportunidades'' (cada instante, cada pessoa que poderia ligar), cada uma com chance minúscula de gerar um
+evento. A distribuição de Poisson é o limite da binomial nessa situação.
+
+\begin{definicao}[Poisson]
+$X$ tem distribuição de \termo{Poisson} com parâmetro $\lambda>0$, $X\sim\text{Poisson}(\lambda)$, quando
+\[
+  \Prob(X=k)=e^{-\lambda}\frac{\lambda^k}{k!},\qquad k=0,1,2,\dots
+\]
+Sua média e sua variância são iguais a $\lambda$.
+\end{definicao}
+
+\begin{teorema}[Poisson como limite da binomial]\label{teo:poisson-limite}
+Se $X_n\sim\text{Bin}(n,\lambda/n)$, então, para cada $k$ fixo, $\Prob(X_n=k)\to e^{-\lambda}\lambda^k/k!$ quando
+$n\to\infty$.
+\end{teorema}
+
+\begin{demonstracao}
+Com $p=\lambda/n$,
+\begin{align*}
+  \Prob(X_n=k)&=\frac{n(n-1)\cdots(n-k+1)}{k!}\,\frac{\lambda^k}{n^k}\Big(1-\frac\lambda n\Big)^{n-k}\\
+  &=\frac{\lambda^k}{k!}\cdot\underbrace{\frac{n}{n}\cdot\frac{n-1}{n}\cdots\frac{n-k+1}{n}}_{\to\,1}
+  \cdot\underbrace{\Big(1-\frac\lambda n\Big)^{n}}_{\to\,e^{-\lambda}}\cdot\underbrace{\Big(1-\frac\lambda n\Big)^{-k}}_{\to\,1}.
+\end{align*}
+O primeiro grupo tem $k$ fatores (fixo), cada um tendendo a 1. O limite $(1-\lambda/n)^n\to e^{-\lambda}$ é o limite
+fundamental do cálculo. O último tem expoente fixo e base tendendo a 1.
+\end{demonstracao}
+
+A média $\lambda=np$ é o número esperado de eventos. Na prática, a Poisson é uma boa aproximação da binomial quando $n$ é
+grande e $p$ é pequeno. O programa compara as duas para 1000 clientes, cada um comprando com chance 0,003.
+
+\comparar{cap07_poisson}
+
+As duas colunas coincidem até a terceira casa decimal. E a Poisson tem uma vantagem: só precisa de $\lambda$. Não é
+preciso saber quantas pessoas ``poderiam'' ter comprado, só quantas compram em média. Por isso ela é o modelo padrão
+para contagens. Se uma loja tem em média 3 vendas por hora, uma hora com 8 ou mais vendas tem probabilidade de cerca de
+1\%.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap07_poisson.pdf}
+\caption{A distribuição de Poisson para três valores de $\lambda$. O pico fica perto de $\lambda$, e a distribuição se
+espalha mais quando $\lambda$ cresce (a variância é $\lambda$). Com $\lambda$ pequeno, ela é bem assimétrica.}
+\label{fig:poisson}
+\end{figure}
+
+\begin{atencao}[Média igual à variância é uma hipótese forte]
+Na Poisson, a variância é obrigatoriamente igual à média. Contagens reais muitas vezes variam mais do que isso (a
+\emph{sobredispersão}): o número de compras por cliente, por exemplo, mistura clientes que quase nunca compram com
+clientes que compram sempre. Antes de usar a Poisson, compare a média e a variância das contagens. Se a variância for
+bem maior, modelos como a binomial negativa são mais adequados.
+\end{atencao}
+
+\section{Resumo das distribuições}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{lllll}
+\toprule
+distribuição & conta o quê & $\Prob(X=k)$ & média & variância \\
+\midrule
+Bernoulli$(p)$ & um sucesso (0 ou 1) & $p^k(1-p)^{1-k}$ & $p$ & $p(1-p)$ \\
+Bin$(n,p)$ & sucessos em $n$ tentativas & $\binom nk p^k(1-p)^{n-k}$ & $np$ & $np(1-p)$ \\
+Geo$(p)$ & tentativas até o 1.º sucesso & $(1-p)^{k-1}p$ & $1/p$ & $(1-p)/p^2$ \\
+Poisson$(\lambda)$ & eventos num intervalo & $e^{-\lambda}\lambda^k/k!$ & $\lambda$ & $\lambda$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{resumo}
+\begin{itemize}
+  \item Uma \emph{variável aleatória} é um número que depende do resultado de um experimento. Uma discreta é descrita pela
+        \emph{função de probabilidade} $p(x)=\Prob(X=x)$ ou pela FDA $F(x)=\Prob(X\le x)$.
+  \item \emph{Esperança}: $\E[X]=\sum x\,p(x)$, o centro de massa e a média a longo prazo. É linear:
+        $\E[aX+b]=a\E[X]+b$ e $\E[X+Y]=\E[X]+\E[Y]$, sempre.
+  \item \emph{Variância}: $\Var(X)=\E[(X-\mu)^2]=\E[X^2]-\mu^2$, e $\Var(aX+b)=a^2\Var(X)$.
+  \item \emph{Bernoulli} é um sucesso ou fracasso; a esperança de um indicador é a probabilidade do evento.
+  \item \emph{Binomial}: soma de $n$ Bernoullis independentes, com média $np$ e variância $np(1-p)$.
+  \item \emph{Geométrica}: tentativas até o primeiro sucesso, com média $1/p$ e sem memória.
+  \item \emph{Poisson}: contagens de eventos raros, limite da binomial com $np=\lambda$; média e variância iguais a
+        $\lambda$.
+  \item No \code{scipy}: \code{pmf}, \code{cdf}, \code{sf}, \code{mean}, \code{var}, \code{rvs}. Cuidado com as
+        convenções (ordem dos parâmetros, geométrica começando em 0 ou 1).
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Uma moeda é lançada 3 vezes, e $X$ é o número de caras. Escreva a função de probabilidade de $X$, desenhe a FDA e
+        calcule $\E[X]$ e $\Var(X)$ pela definição. Confira com as fórmulas da binomial.
+  \item Uma aposta custa 10 reais. Com probabilidade 0,01 ela paga 500 reais, e com probabilidade 0,99 não paga nada.
+        Qual o ganho esperado (o prêmio menos o custo)? Vale a pena jogar muitas vezes?
+  \item Mostre que $\Var(aX+b)=a^2\Var(X)$ a partir da definição.
+  \item Um teste de múltipla escolha tem 10 questões, cada uma com 4 alternativas. Um aluno chuta todas. Qual a
+        probabilidade de ele acertar pelo menos 6? Qual o número esperado de acertos?
+  \item No exemplo da taxa de conversão (500 visitas, $p=0{,}03$), calcule $\Prob(X\le8)$ com a binomial e com a
+        Poisson de mesma média, e compare.
+  \item Prove a falta de memória da geométrica: $\Prob(X>m+k\dado X>m)=\Prob(X>k)$, usando $\Prob(X>k)=(1-p)^k$.
+  \item Um site recebe em média 2 pedidos de suporte por hora. Qual a probabilidade de uma hora sem nenhum pedido? E de
+        mais de 4?
+  \item Num álbum de figurinhas com $N$ figurinhas diferentes, cada figurinha comprada é uma das $N$ ao acaso. Depois de
+        ter $i$ diferentes, o número de compras até conseguir uma nova é geométrico com $p=(N-i)/N$. Use a linearidade
+        para mostrar que o número esperado de compras para completar o álbum é $N(1+\frac12+\cdots+\frac1N)$. Quanto dá
+        para $N=100$? (Cerca de 519.)
+  \item Mostre que a função de probabilidade da Poisson soma 1, usando a série $e^\lambda=\sum_{k\ge0}\lambda^k/k!$.
+        Mostre também que $\E[X]=\lambda$.
+  \item (Código) Simule o álbum do exercício 8 com $N=100$ (sorteie figurinhas até ter todas) e repita 1000 vezes.
+        Compare a média com a fórmula.
+\end{exercicios}

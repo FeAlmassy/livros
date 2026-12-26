@@ -1,0 +1,114 @@
+\chapter{Python e Rust: instalação e uso}\label{cap:apendice-a}
+
+Este apêndice explica como preparar o computador para rodar todos os exemplos do livro, como os programas estão
+organizados e o mínimo de cada linguagem para lê-los. Os exemplos foram executados com Python~3.14 e Rust~1.100, mas
+qualquer versão recente das duas funciona.
+
+\section{Python}
+
+\paragraph{Instalação.} Instale o Python pelo site oficial (\code{python.org}) ou pelo gerenciador de pacotes do seu
+sistema (\code{brew install python} no macOS, \code{sudo apt install python3 python3-venv} no Ubuntu). Depois crie um
+\emph{ambiente virtual}, uma pasta com um Python e bibliotecas só deste projeto, e instale as bibliotecas:
+\begin{verbatim}
+python3 -m venv .venv
+source .venv/bin/activate          # no Windows: .venv\Scripts\activate
+pip install numpy scipy pandas matplotlib seaborn statsmodels scikit-learn
+\end{verbatim}
+Com o ambiente ativado, \code{python} passa a ser o Python do ambiente. Para usar os exemplos de forma interativa, vale
+instalar também o \code{jupyter} (\code{pip install jupyter}) e abrir um caderno com \code{jupyter lab}.
+
+\paragraph{As bibliotecas.} Cada uma tem um papel, e os exemplos as importam com os apelidos usuais.
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{ll>{\raggedright\arraybackslash}X}
+  \toprule
+  biblioteca & importação usual & para que serve \\
+  \midrule
+  \code{numpy} & \code{import numpy as np} & vetores, matrizes, sorteios (\code{np.random.default\_rng}) \\
+  \code{pandas} & \code{import pandas as pd} & tabelas (\code{DataFrame}), leitura de CSV, agrupamentos \\
+  \code{scipy.stats} & \code{from scipy import stats} & distribuições, testes clássicos \\
+  \code{statsmodels} & \code{import statsmodels.formula.api as smf} & regressões com tabelas de inferência \\
+  \code{scikit-learn} & \code{from sklearn... import ...} & modelos preditivos, validação, métricas \\
+  \code{matplotlib} & \code{import matplotlib.pyplot as plt} & gráficos \\
+  \code{seaborn} & \code{import seaborn as sns} & gráficos estatísticos prontos \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{O essencial para ler os exemplos.} Um vetor do \code{numpy} faz contas elemento a elemento: se \code{x} é um
+vetor, \code{x ** 2} eleva cada elemento ao quadrado, \code{x.mean()} é a média e \code{x > 0} é um vetor de
+verdadeiros e falsos, que pode ser somado (conta os verdadeiros) ou usado para filtrar (\code{x[x > 0]}). Numa tabela do
+\code{pandas}, \code{df["bmi"]} é uma coluna, \code{df[df["sex"] == 1]} são as linhas que satisfazem a condição e
+\code{df.groupby("sex")["bmi"].mean()} calcula a média por grupo. Os textos formatados \code{f"\{x:.3f\}"} mostram
+\code{x} com três casas decimais.
+
+\section{Rust}
+
+\paragraph{Instalação.} O caminho oficial é o \code{rustup}, que instala o compilador e o \code{cargo}, o gerenciador de
+projetos. No macOS e no Linux:
+\begin{verbatim}
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+\end{verbatim}
+No Windows, baixe o instalador em \code{rustup.rs}. Confira com \code{cargo --version}.
+
+\paragraph{O projeto.} Os exemplos em Rust formam um único projeto, \code{estatistica}, com três dependências declaradas
+no arquivo \code{Cargo.toml}:
+\begin{verbatim}
+[dependencies]
+rand = "0.9"          # números aleatórios
+rand_distr = "0.5"    # sorteios de distribuições (Normal, Exp, Beta...)
+statrs = "0.18"       # densidades, distribuições acumuladas, quantis
+\end{verbatim}
+Cada exemplo é um arquivo em \code{src/bin/}, e roda com \code{cargo run --release --bin cap08\_normal} (o nome do
+arquivo sem o \code{.rs}). Na primeira vez, o \code{cargo} baixa e compila as bibliotecas.
+
+\paragraph{A biblioteca do livro.} O arquivo \code{src/lib.rs} tem quatro funções que vários exemplos usam:
+\begin{itemize}
+  \item \code{ler\_csv(caminho)} lê um CSV numérico e devolve os nomes e as colunas, com \code{colunas[j][i]} o valor
+        da coluna $j$ na linha $i$;
+  \item \code{coluna(\&nomes, \&colunas, "bmi")} devolve a coluna com aquele nome;
+  \item \code{resolver(a, b)} resolve o sistema $A\vet x=\vet b$ por eliminação de Gauss com pivoteamento parcial;
+  \item \code{minimos\_quadrados(\&x, \&y)} monta e resolve as equações normais $X^{\mathsf T}X\vet b=X^{\mathsf
+        T}\vet y$ e devolve também $(X^{\mathsf T}X)^{-1}$, usada nos erros padrão.
+\end{itemize}
+
+\paragraph{O essencial para ler os exemplos.} \code{let x = 3.0;} cria uma variável que não muda; \code{let mut} cria
+uma que muda. \code{Vec<f64>} é um vetor de números reais e \code{\&[f64]} é uma referência a um trecho dele, que
+permite ler sem copiar. Os iteradores encadeiam operações: \code{x.iter().map(|v| v * v).sum::<f64>()} soma os
+quadrados, onde \code{|v| v * v} é uma função anônima. \code{println!("\{m:.3\}")} imprime \code{m} com três casas.
+Sorteios seguem sempre o mesmo padrão:
+\begin{verbatim}
+let mut rng = StdRng::seed_from_u64(42);       // gerador com semente
+let u: f64 = rng.random();                     // uniforme em [0, 1)
+let z: f64 = Normal::new(0.0, 1.0).unwrap().sample(&mut rng);
+\end{verbatim}
+Para quem quiser aprender a linguagem a fundo, o livro \emph{Computação Científica do Zero} parte do começo.
+
+\section{Como rodar tudo}
+
+A pasta \code{codigo/} tem a estrutura abaixo.
+\begin{verbatim}
+codigo/
+  preparar/    dados.py (grava os CSVs) e figuras.py (dados de figuras)
+  dados/       os CSVs que os exemplos leem
+  python/      um arquivo por exemplo: cap08_normal.py, ...
+  rust/        o projeto Cargo: src/lib.rs e src/bin/cap08_normal.rs, ...
+  saida/       a saída de cada exemplo, como aparece no livro
+\end{verbatim}
+Todos os programas rodam de dentro da pasta \code{codigo/}, porque leem caminhos como
+\code{dados/diabetes.csv}. Primeiro grave os dados com \code{python preparar/dados.py}. Depois, os dois comandos abaixo rodam o mesmo exemplo em
+Python e em Rust:
+\begin{verbatim}
+python python/cap08_normal.py
+cargo run --release --manifest-path rust/Cargo.toml --bin cap08_normal
+\end{verbatim} Alguns
+programas em Rust leem um CSV gravado pelo programa correspondente em Python, para que as duas linguagens usem exatamente
+os mesmos dados sorteados. Nesses casos, rode o Python antes. O texto avisa quando isso acontece.
+
+O conjunto de diabetes vem com o \code{scikit-learn} (\code{sklearn.datasets.load\_diabetes}) e não precisa ser
+baixado. O livro usa a versão sem padronização (\code{scaled=False}), com as variáveis nas unidades originais.
+
+\paragraph{Por que os sorteios diferem.} Com a mesma semente, \code{numpy} e \code{rand} produzem sequências
+diferentes, porque usam geradores diferentes (PCG64 no \code{numpy}, ChaCha no \code{StdRng} do \code{rand}). Por isso,
+nos exemplos de simulação, os números das duas linguagens concordam só aproximadamente, como devem concordar duas
+simulações independentes do mesmo experimento. Nos exemplos com dados fixos, eles batem em todas as casas mostradas.

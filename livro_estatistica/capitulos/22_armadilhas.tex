@@ -1,0 +1,238 @@
+\chapter{Armadilhas: como a estatística engana}\label{cap:armadilhas}
+
+Os capítulos anteriores apresentaram ferramentas. Este último trata de como elas falham quando são usadas sem cuidado.
+Cada erro descrito aqui já levou a conclusões erradas publicadas em revistas científicas, a produtos lançados com base em
+efeitos que não existiam e a políticas públicas mal avaliadas. Quase nenhum deles é um erro de conta. São erros de
+\emph{raciocínio}: sobre quantas perguntas foram feitas, sobre de onde vieram os dados, sobre o que causa o quê. Saber
+reconhecê-los é tão importante quanto saber calcular um intervalo de confiança, e é o que separa quem roda modelos de
+quem tira conclusões confiáveis.
+
+\section{Testes múltiplos}
+
+Um teste com nível de 5\% tem 5\% de chance de dar falso positivo quando não há efeito. Isso é aceitável para um teste.
+Mas com 20 testes independentes de hipóteses nulas verdadeiras, a probabilidade de pelo menos um falso positivo é
+$1-0{,}95^{20}\approx64\%$. Quem testa 20 métricas num teste A/B, 20 subgrupos de clientes ou 20 genes vai ``descobrir''
+alguma coisa quase com certeza, mesmo que não haja nada.
+
+O programa simula uma situação típica de genômica ou de triagem de variáveis: 1000 testes $t$, dos quais 900 são de
+hipóteses nulas verdadeiras e 100 de efeitos reais (de meio desvio padrão, com 50 observações por grupo).
+
+\comparar{cap22_multiplos}
+
+Sem correção, 103 testes dão significativos, e 38 deles (37\%) são falsos. Há duas correções clássicas.
+\begin{itemize}
+  \item \termo{Bonferroni}: com $m$ testes, use nível $\alpha/m$ em cada um. A probabilidade de \emph{algum} falso
+        positivo fica abaixo de $\alpha$. Aqui, o nível passa a ser $0{,}05/1000=0{,}00005$. Não há nenhum falso
+        positivo, mas sobram só 6 dos 100 efeitos reais. Bonferroni é seguro e muito conservador.
+  \item \termo{Benjamini--Hochberg} (BH): controla a \termo{taxa de falsas descobertas} (FDR), a fração \emph{esperada}
+        de falsos entre os resultados declarados significativos. Ordene os p-valores, $p_{(1)}\le\dots\le p_{(m)}$,
+        encontre o maior $k$ com $p_{(k)}\le\alpha k/m$ e rejeite as $k$ hipóteses com os menores p-valores. Aqui,
+        foram 25 descobertas, 3 delas falsas.
+\end{itemize}
+A fração de falsos com BH foi 0,12, acima dos 5\%. Isso não contradiz a garantia, que vale para a fração
+\emph{esperada}, em média sobre muitas repetições. Numa única realização com poucas descobertas, a fração observada
+varia bastante. Na prática, BH é o padrão quando se testam muitas hipóteses e se aceita alguma fração de falsos em troca
+de poder. Bonferroni é usado quando um único falso positivo é caro.
+
+\begin{atencao}[O jardim dos caminhos que se bifurcam]
+O problema dos testes múltiplos não exige que alguém faça 20 testes de propósito. Basta tomar, depois de ver os dados,
+decisões que pareçam razoáveis: remover este \emph{outlier}, usar o log, olhar só os clientes novos, mudar o período,
+trocar a métrica. Cada escolha é um teste implícito, e escolher o caminho que dá $p<0{,}05$ é o \termo{p-hacking}. A
+defesa é \emph{decidir a análise antes de ver os dados} (pré-registro, um plano de análise escrito antes do teste A/B)
+e relatar todas as análises feitas, não só a que deu certo.
+\end{atencao}
+
+\section{A crise de replicação}
+
+Em 2015, um projeto coordenado repetiu 100 estudos publicados em revistas importantes de psicologia. Só cerca de um
+terço dos resultados significativos se repetiu, e os efeitos replicados eram, em média, metade dos originais. Projetos
+parecidos encontraram problemas em economia, medicina e biologia do câncer. As causas são as deste capítulo, combinadas:
+\begin{itemize}
+  \item \emph{Poder baixo.} Estudos pequenos têm pouca chance de detectar efeitos reais. Quando um deles dá
+        significativo, o efeito estimado tende a ser exagerado, porque só as estimativas que por acaso saíram grandes
+        passam no corte de $p<0{,}05$ (a \termo{maldição do vencedor}).
+  \item \emph{Viés de publicação.} Resultados significativos são publicados; os nulos ficam na gaveta. A literatura vira
+        uma amostra selecionada dos estudos feitos.
+  \item \emph{Hipóteses improváveis.} Pelo raciocínio do capítulo~\capnum{bayes}, se só 10\% das hipóteses testadas são
+        verdadeiras, mesmo com poder de 80\% e $\alpha=5\%$, cerca de 36\% dos resultados significativos são falsos
+        (veja o exercício~\ref{ex:ppv}).
+  \item \emph{Flexibilidade analítica:} o p-hacking da seção anterior.
+\end{itemize}
+Na empresa, o mesmo mecanismo aparece como a sequência de testes A/B ``vencedores'' cujos ganhos somados nunca aparecem na
+receita.
+
+\section{Regressão à média}
+
+Selecione os 10\% de alunos com as melhores notas numa prova e olhe a nota deles na prova seguinte: ela será, em média,
+pior. Os 10\% piores, por sua vez, vão melhorar. Nenhum ensino, nenhum castigo, nenhum remédio precisa explicar isso.
+Cada nota é habilidade mais sorte, e quem ficou no topo provavelmente teve, além de habilidade, sorte acima da média
+naquele dia. Na prova seguinte, a habilidade continua, mas a sorte é sorteada de novo.
+
+O programa simula 10\,000 alunos, cada nota igual a uma habilidade $\Normal(0;1)$ mais uma sorte $\Normal(0;1)$
+independente. (Os números do Rust diferem um pouco porque os geradores aleatórios são diferentes.)
+
+\comparar{cap22_media}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.62\linewidth]{figuras/cap22_media.pdf}
+\caption{As notas de 10\,000 alunos simulados em duas provas. A reta de regressão (laranja) tem inclinação 0,5, menor
+que a diagonal: quem foi muito bem na primeira prova vai, em média, um pouco menos bem na segunda, e quem foi mal
+melhora.}
+\label{fig:regressao-media}
+\end{figure}
+
+Os 10\% melhores tinham média $+2{,}44$ desvios na primeira prova e caíram para $+1{,}11$ na segunda: perderam mais da
+metade da vantagem. A correlação entre as provas é cerca de 0,5, e a reta de regressão tem inclinação 0,5
+(figura~\ref{fig:regressao-media}). Foi exatamente isso que deu nome à ``regressão'': Galton observou, no século XIX,
+que filhos de pais muito altos tendiam a ser menos altos que os pais.
+
+A regressão à média engana sempre que se seleciona com base num valor extremo e se mede de novo:
+\begin{itemize}
+  \item pacientes começam um tratamento quando estão no pior momento da doença, e melhoram de qualquer jeito;
+  \item lojas com as piores vendas do trimestre recebem um consultor e ``melhoram'' no trimestre seguinte;
+  \item o atleta que aparece na capa da revista depois de uma temporada excepcional tem uma temporada pior em seguida.
+\end{itemize}
+A defesa é um grupo de controle selecionado do mesmo jeito: ele regride tanto quanto o tratado, e a diferença entre os
+dois é o efeito real.
+
+\section{Viés de seleção}
+
+Toda análise usa os dados que chegaram até você, e a pergunta é sempre: \emph{por que estes dados, e não outros?}
+\begin{itemize}
+  \item \emph{Sobrevivência.} Na Segunda Guerra, os aviões que voltavam das missões tinham mais buracos nas asas que nos
+        motores. A conclusão intuitiva era reforçar as asas. O estatístico Abraham Wald recomendou reforçar os motores:
+        os aviões atingidos nos motores eram os que \emph{não voltavam}. Do mesmo modo, estudar só empresas de sucesso
+        para descobrir a receita do sucesso ignora as que fizeram tudo igual e quebraram.
+  \item \emph{Não resposta.} Uma pesquisa de satisfação respondida por 8\% dos clientes mede a opinião de quem gosta de
+        responder pesquisas, frequentemente os muito satisfeitos e os furiosos.
+  \item \emph{Dados de produção.} Um modelo de crédito treinado só com os clientes que foram aprovados nunca viu como se
+        comportam os que seriam recusados.
+  \item \emph{Colisores.} Se só são aceitos numa faculdade os alunos com nota alta \emph{ou} talento esportivo, entre os
+        aceitos as duas coisas parecem negativamente correlacionadas, mesmo que sejam independentes na população
+        (figura~\ref{fig:dags}, à direita).
+\end{itemize}
+
+\section{Correlação, causalidade e confusão}
+
+O capítulo~\capnum{duas-variaveis} já avisou que correlação não é causalidade, e o paradoxo de Simpson mostrou uma
+associação que se inverte ao separar por grupos. Com as ferramentas do livro, dá para organizar melhor o assunto. A
+associação entre $X$ e $Y$ pode vir de três estruturas diferentes (figura~\ref{fig:dags}):
+\begin{itemize}
+  \item \emph{causa}: $X$ afeta $Y$, diretamente ou por meio de um \emph{mediador};
+  \item \emph{confusão}: uma variável $Z$ afeta as duas. Sorvete e afogamentos sobem juntos no verão; o calor é o
+        confundidor. Ajustar por $Z$ (regressão múltipla, estratificação) remove essa associação;
+  \item \emph{colisor}: $X$ e $Y$ afetam uma terceira variável $C$. Não há associação na população, mas ela aparece
+        quando se seleciona ou se ajusta por $C$. Aqui, ajustar \emph{cria} o problema.
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[no/.style={circle,draw,minimum size=0.75cm,inner sep=0pt,font=\small},
+                    seta/.style={-{Stealth},thick}]
+  \begin{scope}
+    \node[no] (x) at (0,0) {$X$}; \node[no] (m) at (1.2,1) {$M$}; \node[no] (y) at (2.4,0) {$Y$};
+    \draw[seta] (x) -- (m); \draw[seta] (m) -- (y); \draw[seta] (x) -- (y);
+    \node[font=\small] at (1.2,-0.8) {causa (via mediador)};
+  \end{scope}
+  \begin{scope}[xshift=4.2cm]
+    \node[no] (x) at (0,0) {$X$}; \node[no,fill=acento!20!fundopagina] (z) at (1.2,1) {$Z$}; \node[no] (y) at (2.4,0) {$Y$};
+    \draw[seta] (z) -- (x); \draw[seta] (z) -- (y);
+    \node[font=\small] at (1.2,-0.8) {confusão: ajuste por $Z$};
+  \end{scope}
+  \begin{scope}[xshift=8.4cm]
+    \node[no] (x) at (0,1) {$X$}; \node[no,fill=vermelho!20!fundopagina] (c) at (1.2,0) {$C$}; \node[no] (y) at (2.4,1) {$Y$};
+    \draw[seta] (x) -- (c); \draw[seta] (y) -- (c);
+    \node[font=\small] at (1.2,-0.8) {colisor: não ajuste por $C$};
+  \end{scope}
+\end{tikzpicture}
+\caption{Três estruturas causais. As setas indicam ``causa''. Na confusão, o ajuste por $Z$ remove uma associação
+espúria; no colisor, ajustar por $C$ (ou selecionar os dados por ele) cria uma associação que não existe.}
+\label{fig:dags}
+\end{figure}
+
+A única forma de eliminar a confusão por variáveis \emph{não medidas} é a aleatorização (capítulo~\capnum{testes-ab}). Sem
+ela, a inferência causal exige hipóteses explícitas sobre a estrutura do problema. Desenhos como os da figura, os
+\emph{grafos causais}, são a ferramenta moderna para isso, e a área tem métodos próprios (pareamento por escore de
+propensão, variáveis instrumentais, diferenças em diferenças, regressão descontínua). Os livros de Pearl e de Hernán e
+Robins são bons próximos passos.
+
+\section{Outras armadilhas frequentes}
+
+\paragraph{Significância não é relevância.} Com dez milhões de usuários em cada grupo, uma diferença de 0,05 ponto
+percentual na conversão (de 10,00\% para 10,05\%) dá $p<0{,}001$ e pode não pagar o custo da mudança. Com 20 pacientes, um efeito enorme pode dar $p=0{,}2$. Relate
+sempre o tamanho do efeito e o intervalo de confiança, nunca só o p-valor.
+
+\paragraph{Ausência de evidência não é evidência de ausência.} ``Não significativo'' quer dizer que os dados não
+descartam o efeito zero, não que o efeito é zero. Um intervalo de $[-2\%;+15\%]$ não significativo é compatível com um
+efeito grande. Para afirmar que não há efeito relevante, mostre que o intervalo inteiro está dentro de uma faixa
+desprezível.
+
+\paragraph{Médias de razões e razões de médias.} A média das taxas de conversão de 10 lojas não é a taxa de conversão das
+10 lojas juntas, se elas têm tamanhos diferentes. Escolha conscientemente o que se quer medir.
+
+\paragraph{Escalas e eixos.} Um gráfico de barras cujo eixo começa em 98 transforma uma diferença de 1\% numa diferença
+visual enorme (capítulo~\capnum{graficos}). Desconfie de gráficos sem escala, e de porcentagens sem a base (``o risco
+dobrou'' pode ser de 1 em um milhão para 2 em um milhão).
+
+\paragraph{Extrapolação.} Um modelo ajustado com IMC entre 18 e 42 não diz nada sobre IMC 60. Um modelo treinado antes
+de uma pandemia pode não valer depois dela. A relação entre as variáveis só é conhecida na região e na época em que os
+dados foram coletados.
+
+\section{Uma lista de verificação}
+
+Antes de acreditar num resultado, seu ou de outra pessoa, vale passar por estas perguntas.
+\begin{enumerate}
+  \item De onde vieram os dados? Quem ficou de fora, e por quê?
+  \item A análise foi decidida antes de ver os dados? Quantas outras análises foram tentadas?
+  \item Quantas comparações foram feitas? Houve correção para testes múltiplos?
+  \item Qual o tamanho do efeito e qual o intervalo de confiança? O efeito é relevante na prática?
+  \item O estudo tinha poder para detectar um efeito realista? Se o efeito estimado é surpreendentemente grande, pode ser
+        a maldição do vencedor?
+  \item Os grupos foram selecionados por um valor extremo? Pode ser regressão à média?
+  \item Se a conclusão é causal, houve aleatorização? Se não, quais confundidores podem explicar o resultado? Ajustou-se
+        por algum colisor ou mediador?
+  \item O modelo foi avaliado em dados que não viu? Houve vazamento?
+  \item O resultado se repetiu em outros dados?
+\end{enumerate}
+
+\begin{resumo}
+\begin{itemize}
+  \item Muitos testes produzem falsos positivos com certeza. Bonferroni controla a chance de algum falso; BH controla a
+        fração esperada de falsos entre as descobertas.
+  \item O p-hacking e a flexibilidade analítica são testes múltiplos disfarçados. Decida a análise antes de ver os dados.
+  \item A crise de replicação vem de poder baixo, viés de publicação, hipóteses improváveis e flexibilidade analítica.
+  \item Regressão à média: valores extremos tendem a ficar menos extremos ao serem medidos de novo. Use grupo de
+        controle.
+  \item Viés de seleção: pergunte sempre por que estes dados chegaram até você (sobrevivência, não resposta, colisores).
+  \item Confundidores criam associações sem causa; ajuste por eles. Colisores criam associações quando se ajusta por
+        eles; não ajuste. Só a aleatorização elimina confusão não medida.
+  \item Significância não é relevância; não significativo não é efeito zero.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Com 50 testes independentes de hipóteses nulas verdadeiras, a nível 5\%, qual a probabilidade de pelo menos um
+        falso positivo? Qual o número esperado de falsos positivos?
+  \item Aplique à mão Bonferroni e Benjamini--Hochberg, com $\alpha=0{,}05$, aos p-valores 0,001; 0,008; 0,012; 0,04;
+        0,2 e 0,6. Quantas hipóteses cada método rejeita?
+  \item\label{ex:ppv} De todas as hipóteses que um laboratório testa, 10\% são verdadeiras. Os testes têm poder de 80\%
+        e nível de 5\%. Que fração dos resultados significativos é falsa? E se o poder fosse de 30\%?
+  \item Um pesquisador testa um suplemento em 10 subgrupos (por idade, sexo e região) e encontra efeito significativo
+        só em mulheres de 40 a 50 anos. Como você interpretaria esse resultado?
+  \item Uma escola implanta um programa de reforço para os 5\% de alunos com as piores notas no primeiro bimestre. No
+        segundo bimestre, as notas desses alunos sobem bastante. O programa funcionou? Como você avaliaria?
+  \item No exemplo das provas, com variância da habilidade $\sigma_h^2$ e da sorte $\sigma_s^2$, mostre que a correlação
+        entre as provas é $\sigma_h^2/(\sigma_h^2+\sigma_s^2)$. O que acontece com a regressão à média quando a sorte
+        é pequena?
+  \item Um estudo observa que, entre pacientes hospitalizados, fumantes têm menos de uma certa doença que não fumantes.
+        Explique como a hospitalização pode atuar como colisor.
+  \item Dê um exemplo, da sua área de interesse, de cada uma das três estruturas da figura~\ref{fig:dags}.
+  \item Um teste A/B com 2 milhões de usuários encontra aumento da conversão de 10,00\% para 10,15\%,
+        com $p<0{,}001$. Que outras
+        informações você pediria antes de recomendar a mudança?
+  \item (Código) Simule 1000 estudos pequenos (20 por grupo) de um efeito real de 0,3 desvio padrão. Entre os que deram
+        $p<0{,}05$, qual a média do efeito estimado? Compare com 0,3: é a maldição do vencedor.
+  \item (Código) Simule duas variáveis independentes, ``nota'' e ``talento'', normais padrão. Selecione os casos com
+        $\text{nota}+\text{talento}>1{,}5$ e calcule a correlação entre elas na população e entre os selecionados.
+\end{exercicios}

@@ -1,0 +1,318 @@
+\chapter{Desenhando os dados}\label{cap:graficos}
+
+Os resumos do capítulo anterior jogam fora quase toda a informação: 442 valores viram cinco números. Um bom gráfico
+mostra todos os valores de uma vez e revela o que os números escondem: dois grupos misturados, uma cauda longa, um
+valor absurdo, uma mudança no meio de uma série. Por isso, a regra de ouro da análise de dados é \emph{desenhe antes de
+calcular}. Este capítulo apresenta os gráficos básicos, explica as escolhas por trás de cada um e mostra como fazê-los em
+Python. Em Rust, onde gráficos exigem bibliotecas mais pesadas, calculamos os mesmos números que o gráfico desenha e
+conferimos que as duas linguagens concordam.
+
+\section{Que gráfico para que variável}
+
+O tipo da variável (capítulo~\capnum{dados}) decide o gráfico (figura~\ref{fig:qual-grafico}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  q/.style={draw,line width=0.8pt,rounded corners=4pt,align=center,font=\small,minimum height=0.9cm,inner sep=4pt},
+  g/.style={draw,line width=0.6pt,rounded corners=3pt,align=center,font=\footnotesize,inner sep=3pt,text width=2.5cm,minimum height=0.85cm},
+  h/.style={g,text width=4.4cm},
+  liga/.style={-{Stealth[length=2mm]},line width=0.7pt,comentario}]
+  \node[q,draw=acento,fill=acento!6!fundopagina] (c) at (-5.2,0) {uma variável\\ \textbf{categórica}};
+  \node[q,draw=azul,fill=azul!6!fundopagina] (n) at (-1.6,0) {uma variável\\ \textbf{numérica}};
+  \node[q,draw=verde,fill=verde!6!fundopagina] (d) at (3.6,0) {\textbf{duas} variáveis};
+  \node[g,draw=acento] (c1) at (-5.2,-1.7) {gráfico de barras\\ (contagens)};
+  \node[g,draw=azul] (n1) at (-3.0,-3.0) {histograma,\\ densidade};
+  \node[g,draw=azul] (n2) at (-0.2,-3.0) {boxplot,\\ ECDF};
+  \node[h,draw=verde] (d1) at (3.6,-1.7) {numérica × numérica: dispersão};
+  \node[h,draw=verde] (d2) at (3.6,-2.85) {numérica × categórica:\\ boxplots lado a lado};
+  \node[h,draw=verde] (d3) at (3.6,-4.0) {numérica × tempo:\\ linha (série temporal)};
+  \draw[liga] (c) -- (c1); \draw[liga] (n) -- (n1); \draw[liga] (n) -- (n2); \draw[liga] (d) -- (d1);
+  \draw[liga] (d.east) -| ($(d1.east)+(0.35,0)$) |- (d2.east); \draw[liga] ($(d1.east)+(0.35,0)$) |- (d3.east);
+\end{tikzpicture}
+\caption{O gráfico certo para cada situação. Os da esquerda descrevem uma variável. Os da direita mostram a relação
+entre duas.}
+\label{fig:qual-grafico}
+\end{figure}
+
+Para uma variável categórica, o gráfico de barras é quase sempre a melhor escolha: uma barra por categoria, com altura
+igual à frequência. As categorias de uma variável nominal podem aparecer em qualquer ordem, e ordená-las da mais à
+menos frequente facilita a leitura. As de uma ordinal devem seguir a ordem natural.
+
+\begin{atencao}[E o gráfico de pizza?]
+O olho humano compara mal ângulos e áreas, e compara bem comprimentos alinhados. Numa pizza com fatias de 23\% e 27\%,
+é difícil dizer qual é maior. Num gráfico de barras, é imediato. Use pizza, se for usar, só para mostrar uma parte
+de um todo com duas ou três fatias.
+\end{atencao}
+
+\section{O histograma}
+
+O histograma desenha a tabela de frequências de uma variável numérica: o eixo horizontal é dividido em classes de mesma
+largura, e cada classe vira uma barra de altura igual à sua frequência. As barras se tocam, porque as classes cobrem o
+eixo sem buracos. Num gráfico de barras de categorias, elas ficam separadas.
+
+A única decisão é a \emph{largura das classes}, e ela muda muito o desenho (figura~\ref{fig:classes}). Com poucas
+classes largas, perdemos os detalhes. Com muitas classes estreitas, cada barra tem poucos valores, e o desenho vira um
+pente de ruído.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap03_classes.pdf}
+\caption{O mesmo IMC dos 442 pacientes, com 5, 20 e 80 classes (larguras de 4,84, 1,21 e 0,30). Com 5, só se vê ``um morro''. Com 20, aparece a forma
+da distribuição: um pico em torno de 25 e uma cauda à direita. Com 80, o desenho fica serrilhado pelo acaso.
+Gráfico feito pelo programa \code{cap03\_histograma.py}.}
+\label{fig:classes}
+\end{figure}
+
+Há regras práticas para escolher a largura. A de \termo{Freedman--Diaconis} usa uma largura de $2\,\mathrm{IQR}/n^{1/3}$:
+as classes ficam mais estreitas quando há mais dados (mais dados aguentam mais detalhe) e mais largas quando os dados
+são mais espalhados. O $\mathrm{IQR}$ aparece no lugar do desvio padrão para que valores atípicos não alarguem demais
+as classes. O \code{numpy} e o \code{matplotlib} aceitam \code{bins="fd"} para usá-la. Mas nenhuma regra substitui
+olhar: experimente algumas larguras.
+
+Em Rust, sem biblioteca de gráficos, desenhamos o histograma com caracteres, deitado. Cada linha é uma classe, e o
+número de \code{\#} é a frequência dividida por 3. É feio, mas mostra exatamente o que um histograma é: contagens por
+classe.
+
+\comparar{cap03_histograma}
+
+\begin{porque}[Por que o Rust usa \code{.min(k - 1)}?]
+Com 12 classes de largura $(\max-\min)/12$, a conta $\lfloor(x-\min)/\text{largura}\rfloor$ dá 0 para o menor valor e
+exatamente 12 para o maior, uma classe que não existe. Por convenção, a última classe é fechada dos dois lados e
+recebe o máximo. O \code{numpy} faz o mesmo. É o tipo de detalhe que a biblioteca resolve sem você perceber, e que
+causa um erro de índice quando você mesmo escreve o laço.
+\end{porque}
+
+\section{Densidade: um histograma suave}
+
+O histograma tem dois incômodos: o desenho depende de onde começam as classes, e ele é feito de degraus, enquanto a
+distribuição verdadeira de algo como o IMC provavelmente é suave. A \termo{estimativa de densidade por núcleo}
+(\emph{kernel density estimate}, ou KDE) resolve os dois com uma ideia simples. Em vez de jogar cada valor numa caixa,
+pomos em cima de cada valor um pequeno ``morrinho'' de área $1/n$ e somamos todos os morrinhos (figura~\ref{fig:kde-ideia}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,width=12cm,height=5.4cm,xmin=-1,xmax=13,ymin=0,ymax=0.19,grid=none,samples=160,
+  xlabel={$x$},ylabel={densidade},ytick={0,0.05,0.1,0.15},
+  yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2}]
+  \foreach \c in {2,3,5,9,10} {
+    \edef\temp{\noexpand\addplot[domain=-1:13,azul!60!fundopagina,line width=0.7pt,dashed] {exp(-0.5*(x-\c)^2)/(5*sqrt(2*pi))};}
+    \temp
+  }
+  \addplot[domain=-1:13,acento,line width=1.6pt] {(exp(-0.5*(x-2)^2)+exp(-0.5*(x-3)^2)+exp(-0.5*(x-5)^2)+exp(-0.5*(x-9)^2)+exp(-0.5*(x-10)^2))/(5*sqrt(2*pi))};
+  \addplot[only marks,mark=*,mark size=2.2pt,corpotexto] coordinates {(2,0) (3,0) (5,0) (9,0) (10,0)};
+\end{axis}
+\end{tikzpicture}
+\caption{Como se constrói uma KDE, com cinco valores (2, 3, 5, 9 e 10) e janela $h=1$. Cada valor ganha um morrinho em
+forma de sino (tracejado), de área $1/5$. A soma dos morrinhos (em laranja) é a estimativa da densidade: alta onde os
+valores se aglomeram, baixa onde estão isolados.}
+\label{fig:kde-ideia}
+\end{figure}
+
+\begin{definicao}[estimativa de densidade por núcleo]
+Dados $x_1,\dots,x_n$ e uma \termo{janela} $h>0$, a estimativa de densidade por núcleo no ponto $t$ é
+\[
+  \hat f(t)=\frac1{nh}\sum_{i=1}^n K\!\left(\frac{t-x_i}{h}\right),\qquad K(u)=\frac1{\sqrt{2\pi}}e^{-u^2/2}.
+\]
+A função $K$ é o \termo{núcleo}: o formato do morrinho. Aqui ele é a curva normal, que estudaremos no
+capítulo~\capnum{continuas}.
+\end{definicao}
+
+O papel da janela $h$ é o mesmo da largura das classes: com $h$ pequeno, cada valor vira um pico separado. Com $h$
+grande, tudo se funde num único morro. A \termo{regra de Scott}, padrão do \code{scipy}, escolhe $h=s\,n^{-1/5}$, em que
+$s$ é o desvio padrão.
+
+\begin{porque}[Por que o eixo vertical não é ``número de pacientes''?]
+Porque uma densidade é feita para que a \emph{área} sob a curva seja 1: a área entre $a$ e $b$ é a fração dos valores
+entre $a$ e $b$. A altura sozinha não é uma fração. Ela é ``fração por unidade de $x$'', e por isso a densidade da
+progressão da doença tem alturas como 0,005. Um histograma desenhado com \code{stat="density"} usa a mesma escala, com
+altura igual a frequência relativa dividida pela largura da classe, e as duas coisas ficam comparáveis
+(figura~\ref{fig:kde}). Essa ideia de ``área é probabilidade'' é o coração das variáveis contínuas, no
+capítulo~\capnum{continuas}.
+\end{porque}
+
+O Python desenha a curva com o \code{seaborn} e calcula a densidade em alguns pontos com o \code{scipy}. O Rust
+implementa a fórmula da definição diretamente: para cada ponto $t$, soma um morrinho por paciente.
+
+\comparar{cap03_densidade}
+
+Os números coincidem nas seis casas: as duas linguagens fazem exatamente a mesma conta. A densidade é maior perto de
+100 do que perto de 150, o que confirma que o pico fica à esquerda da média (152), como no histograma do
+capítulo~\capnum{resumos}.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.82\linewidth]{figuras/cap03_kde.pdf}
+\caption{Histograma (na escala de densidade) e KDE da progressão da doença, feitos pelo \code{seaborn} no programa
+\code{cap03\_densidade.py}. A curva é um resumo suave das barras.}
+\label{fig:kde}
+\end{figure}
+
+\section{A função de distribuição empírica}
+
+Há um gráfico que não exige escolher nada, nem classes nem janela, e que mostra todos os dados.
+
+\begin{definicao}[função de distribuição empírica]
+A \termo{função de distribuição empírica} (ECDF, do inglês \emph{empirical cumulative distribution function}) de
+$x_1,\dots,x_n$ é
+\[
+  \hat F(t)=\frac{\text{número de valores }x_i\le t}{n},
+\]
+a fração dos dados que fica em $t$ ou abaixo de $t$.
+\end{definicao}
+
+O gráfico de $\hat F$ é uma escada que começa em 0, à esquerda de todos os dados, e sobe $1/n$ em cada valor, até
+chegar a 1 depois do maior. Onde os dados se concentram, a escada sobe rápido. Onde são raros, ela fica quase plana. A
+ECDF é a ``frequência acumulada'' do capítulo~\capnum{dados} levada ao limite, com uma classe para cada valor.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.82\linewidth]{figuras/cap03_ecdf.pdf}
+\caption{A ECDF do IMC. Na altura 0,5 do eixo vertical lê-se a mediana (25,7). Nas alturas 0,25 e 0,75 leem-se os
+quartis.}
+\label{fig:ecdf}
+\end{figure}
+
+A ECDF e os quantis são duas leituras do mesmo gráfico. Para saber que fração dos pacientes tem IMC até 30, entre no
+eixo horizontal em 30 e leia a altura. Para achar o quantil de ordem $p$, entre no eixo vertical em $p$ e leia a
+posição.
+
+\comparar{cap03_ecdf}
+
+Assim, 43\% dos pacientes têm IMC até 25, o limite que a Organização Mundial da Saúde usa para ``peso normal''. E
+$1-0{,}785=21{,}5\%$ têm IMC acima de 30, o limite da obesidade. A ECDF reaparecerá no capítulo~\capnum{simulacao}, como
+peça central do bootstrap.
+
+\section{Comparando grupos e relacionando variáveis}
+
+Para comparar uma variável numérica entre grupos, desenhamos um boxplot para cada grupo, lado a lado, na mesma escala.
+Para ver a relação entre duas variáveis numéricas, usamos o \termo{gráfico de dispersão}: um ponto por observação, com
+uma variável no eixo horizontal e a outra no vertical (figura~\ref{fig:grupos}).
+
+\comparar{cap03_grupos}
+
+O método \code{groupby} do \code{pandas} divide a tabela pelos valores de uma coluna e aplica um resumo a cada parte.
+É uma das operações mais usadas em análise de dados. Em Rust, fazemos o mesmo separando à mão os valores de cada
+grupo: \code{zip} percorre as duas colunas juntas, e \code{filter} fica só com as linhas do grupo.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figuras/cap03_grupos.pdf}
+\caption{À esquerda, o IMC nos dois grupos de sexo: as caixas quase coincidem. À direita, IMC contra progressão da
+doença: os pontos sobem da esquerda para a direita, e pacientes com IMC mais alto tendem a ter progressão maior.
+Gráficos do programa \code{cap03\_grupos.py}.}
+\label{fig:grupos}
+\end{figure}
+
+Os dois grupos têm IMC parecido: medianas de 25,5 e 25,9, caixas que se sobrepõem quase inteiras. O gráfico de dispersão
+conta outra história: há uma tendência clara de subida. Mas ela é ``nebulosa'', e para um mesmo IMC a progressão varia
+muito. Medir a força dessa tendência com um número é o assunto do próximo capítulo.
+
+\section{Séries temporais}
+
+Quando as observações são feitas ao longo do tempo, a ordem importa, e o gráfico natural é uma linha ligando os
+valores na ordem do tempo. Um histograma desses dados jogaria fora justamente a ordem. Como exemplo, usamos uma série
+clássica que vem com o \code{statsmodels}: a vazão anual do rio Nilo, medida em Assuã, de 1871 a 1970.
+
+\comparar{cap03_serie}
+
+Séries anuais oscilam muito de um ano para outro, o que esconde as tendências. A \termo{média móvel} de 10 anos
+substitui cada valor pela média dele e dos nove anteriores. A oscilação ano a ano se cancela em parte, e o que sobra é
+o comportamento de longo prazo. O \code{rolling(window=10).mean()} do \code{pandas} faz isso numa linha, e em Rust a
+janela é a fatia \code{\&v[i - 9..=i]}.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\linewidth]{figuras/cap03_nilo.pdf}
+\caption{A vazão do Nilo, de 1871 a 1970, com a média móvel de 10 anos. Por volta de 1899, o nível da série cai e não
+volta mais: a média passa de 1098 para 850.}
+\label{fig:nilo}
+\end{figure}
+
+A figura~\ref{fig:nilo} mostra algo que nenhum resumo global revelaria: a série tem dois patamares. Antes de 1899, a
+vazão média era de 1098. Depois, de 850. A média dos cem anos, no meio do caminho, não descreve bem nenhum dos dois
+períodos. Detectar esse tipo de mudança é um problema clássico da estatística, e esta série é usada há décadas para
+testar os métodos.
+
+\section{Gráficos que mentem}
+
+Um gráfico pode ser exato em todos os números e mesmo assim enganar. O truque mais comum é o eixo truncado
+(figura~\ref{fig:truncado}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[livro,name=a,width=6.2cm,height=5cm,ybar,bar width=0.9cm,ymin=95,ymax=101,symbolic x coords={A,B},
+  xtick=data,grid=none,title={\small eixo começando em 95},enlarge x limits=0.5,ytick={95,96,...,101}]
+  \addplot[fill=vermelho!35!fundopagina,draw=vermelho] coordinates {(A,97) (B,99)};
+\end{axis}
+\begin{axis}[livro,at={(a.east)},anchor=west,xshift=1.6cm,width=6.2cm,height=5cm,ybar,bar width=0.9cm,ymin=0,ymax=105,
+  symbolic x coords={A,B},xtick=data,grid=none,title={\small eixo começando em 0},enlarge x limits=0.5]
+  \addplot[fill=verde!30!fundopagina,draw=verde!70!black] coordinates {(A,97) (B,99)};
+\end{axis}
+\end{tikzpicture}
+\caption{Os mesmos dois números, 97 e 99. Com o eixo começando em 95 (à esquerda), B parece ter o dobro de A. Com o
+eixo começando em 0 (à direita), vê-se que a diferença é de 2\%.}
+\label{fig:truncado}
+\end{figure}
+
+\begin{atencao}[Regras para não enganar (nem se enganar)]
+\begin{itemize}
+  \item Em gráficos de barras, o eixo vertical começa em zero, porque o leitor compara o \emph{comprimento} das barras.
+        Em gráficos de linha e de dispersão, não precisa: ali se comparam posições.
+  \item Compare grupos sempre na mesma escala. Dois histogramas lado a lado com eixos diferentes enganam.
+  \item Dados muito assimétricos (rendas, populações de cidades, tempos de resposta) ficam espremidos num canto. Uma
+        escala logarítmica, em que cada marca do eixo vale dez vezes a anterior, distribui melhor os valores, desde
+        que isso fique claro no rótulo.
+  \item Escreva no eixo o que é medido e em que unidade.
+  \item Desconfie de gráficos com poucos pontos e tendências fortes: com três pontos, quase tudo parece uma reta.
+\end{itemize}
+\end{atencao}
+
+\section{O quarteto de Anscombe}
+
+Em 1973, o estatístico Francis Anscombe publicou quatro pequenos conjuntos de dados, com onze pares $(x,y)$ cada um,
+construídos para mostrar por que se deve desenhar os dados. Os quatro têm, até a segunda casa decimal, a mesma média de
+$x$ (9), a mesma média de $y$ (7,50), as mesmas variâncias e a mesma reta de regressão (capítulo~\capnum{regressao}).
+Pelos números, são iguais. Desenhados, são completamente diferentes: uma nuvem com tendência de subida, uma curva perfeita,
+uma reta perfeita com um único ponto fora do lugar, e uma coluna vertical com um ponto isolado que cria sozinho toda a
+``tendência''. O último exercício do capítulo pede para conferir isso.
+
+\begin{resumo}
+\begin{itemize}
+  \item Desenhe antes de calcular. O tipo da variável decide o gráfico: barras para categorias, histograma,
+        densidade, boxplot ou ECDF para uma variável numérica, dispersão para duas numéricas, linha para séries
+        temporais.
+  \item O histograma depende da largura das classes. A regra de Freedman--Diaconis é um bom começo, mas experimente.
+  \item A \emph{KDE} soma um morrinho por valor e dá uma versão suave do histograma. Sua \emph{janela} faz o papel da
+        largura das classes. A área sob uma densidade é 1.
+  \item A \emph{ECDF} $\hat F(t)$ é a fração dos dados $\le t$. Ela não exige escolha nenhuma, e nela se leem os
+        quantis.
+  \item Em séries temporais, a ordem importa. A média móvel revela a tendência.
+  \item Eixo truncado em barras, escalas diferentes e poucos pontos enganam.
+\end{itemize}
+\end{resumo}
+
+\begin{exercicios}
+  \item Para cada situação, diga qual gráfico usaria: (a)~a marca de carro de 500 clientes; (b)~o tempo que cada um de
+        2000 usuários passou num site; (c)~o número de vendas por dia ao longo de um ano; (d)~a altura e o peso de 300
+        pessoas; (e)~o salário em cinco departamentos de uma empresa.
+  \item Os valores 1, 2, 2, 3, 7 têm ECDF $\hat F$. Calcule $\hat F(0)$, $\hat F(2)$, $\hat F(2{,}5)$, $\hat F(7)$ e
+        $\hat F(10)$, e desenhe a escada.
+  \item Mostre que a KDE da definição tem área 1, sabendo que $\int_{-\infty}^{\infty}K(u)\,du=1$. (Sugestão: troque
+        de variável, $u=(t-x_i)/h$, em cada parcela.)
+  \item Pela regra de Freedman--Diaconis, quantas classes teria o histograma do IMC, se a amplitude é 24,2 e a largura
+        sugerida é 1,60? E se tivéssemos oito vezes mais pacientes, com o mesmo IQR?
+  \item Por que um histograma de uma série temporal (como a vazão do Nilo) esconde a informação mais importante dela?
+  \item Uma empresa mostra num gráfico de barras que o faturamento ``disparou'' de 50,1 para 51,3 milhões, com o eixo
+        começando em 50. Calcule o aumento percentual e explique por que o gráfico engana.
+  \item (Código) Mude o número de classes do histograma em Rust para 6 e para 24. Compare com a figura~\ref{fig:classes}.
+  \item (Código) No \code{cap03\_densidade.py}, use \code{stats.gaussian\_kde(y, bw\_method=0.1)} e depois
+        \code{bw\_method=1.0}, e desenhe as duas curvas. O que acontece em cada caso?
+  \item (Código) Desenhe com o \code{seaborn} um histograma da pressão arterial (\code{bp}) separado por grupo de sexo,
+        com \code{sns.histplot(df, x="bp", hue="grupo")}. Os grupos diferem?
+  \item (Código) O \code{seaborn} traz o quarteto de Anscombe (\code{sns.load\_dataset("anscombe")},
+        que precisa de internet). Calcule a média e a variância de \code{x} e de \code{y} em cada um dos quatro
+        conjuntos com \code{groupby("dataset")}, e depois desenhe os quatro gráficos de dispersão.
+\end{exercicios}

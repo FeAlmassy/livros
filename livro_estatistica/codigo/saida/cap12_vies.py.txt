@@ -1,0 +1,5 @@
+verdadeira: 4.0
+divisor n:     média 3.200  (teoria 3.200)
+divisor n - 1: média 4.000
+EQM com divisor n: 5.777
+EQM com divisor n - 1: 8.027

@@ -1,0 +1,3 @@
+exata:                  P(X <= 45) = 0.1841
+normal, sem correção:   0.1587
+normal, com correção:   0.1841

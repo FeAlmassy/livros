@@ -1,0 +1,3 @@
+  0 variáveis de ruído: R² 0.396, R² ajustado 0.393
+ 50 variáveis de ruído: R² 0.469, R² ajustado 0.399
+100 variáveis de ruído: R² 0.533, R² ajustado 0.392

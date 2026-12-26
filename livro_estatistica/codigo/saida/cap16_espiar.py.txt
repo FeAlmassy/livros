@@ -1,0 +1,2 @@
+falsos positivos olhando só no fim: 0.053
+falsos positivos espiando 40 vezes: 0.319

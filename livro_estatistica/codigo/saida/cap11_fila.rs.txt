@@ -1,0 +1,2 @@
+espera média: 5.61 min  (erro padrão 0.08)
+dias com espera média acima de 10 min: 0.092
